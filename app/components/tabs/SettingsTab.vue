@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import type { Tab } from '~/composables/useTabs'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
@@ -67,7 +66,7 @@ async function removeRule(w: Workspace, tool: string) {
               {{ ws.omp.value.version }}
               <UBadge
                 v-if="!ws.omp.value.supported"
-                label="too old — needs 18.8.9+"
+                :label="`too old — needs ${ws.omp.value.minVersion}+`"
                 color="warning"
                 variant="subtle"
                 size="sm"

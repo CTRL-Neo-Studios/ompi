@@ -3,7 +3,6 @@
 // (here: workspaces), each with a hover "…" menu.
 import type { DropdownMenuItem, NavigationMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import type { Workspace } from '~/composables/useWorkspaces'
 import type { SessionMeta } from '~/utils/omp/types'
 
@@ -189,7 +188,7 @@ onBeforeUnmount(() => unregister?.())
             variant="subtle"
             icon="i-lucide-triangle-alert"
             :title="`omp ${ws.omp.value.version} is too old`"
-            description="ompi needs omp 18.8.9 or later. Run `omp update`."
+            :description="`ompi needs omp ${ws.omp.value.minVersion} or later. Run \`omp update\`.`"
           />
           <div
             v-if="ws.loading.value && !ws.sessions.value.length"

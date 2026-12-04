@@ -1,9 +1,8 @@
 <script setup lang="ts">
 // Side panel: the session's entry tree laid out like `git log` (a straight chain stays in one
 // column, each sibling branch indents one level), plus a context-usage breakdown.
-import { useVirtualList } from '@vueuse/core'
-import { computed, ref, watch } from 'vue'
 import type { Session } from '~/composables/useSession'
+import LabelModal from '~/components/LabelModal.vue'
 import type { Entry } from '~/utils/omp/schema'
 import { activePath, textOf } from '~/utils/omp/transcript'
 import type { ContextBreakdown } from '~/utils/omp/types'
@@ -11,6 +10,7 @@ import type { ContextBreakdown } from '~/utils/omp/types'
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
+const overlay = useOverlay()
 
 const tab = ref<'graph' | 'context'>('graph')
 const filter = ref<'conversation' | 'all'>('conversation')
@@ -107,10 +107,10 @@ function menu(r: Row) {
       ? [[{
           label: label ? `Remove label “${label}”` : 'Label…',
           icon: 'i-lucide-bookmark',
-          onSelect: () => {
+          onSelect: async () => {
             if (label) return void run('remove the label', () => s.setLabel(r.id))
-            const name = window.prompt('Label this entry')
-            if (name?.trim()) void run('add the label', () => s.setLabel(r.id, name.trim()))
+            const name = await overlay.create(LabelModal, { destroyOnClose: true }).open({ title: 'Label this entry' })
+            if (name) void run('add the label', () => s.setLabel(r.id, name))
           },
         }]]
       : []),

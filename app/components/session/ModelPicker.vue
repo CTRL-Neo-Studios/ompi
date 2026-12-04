@@ -1,6 +1,5 @@
 <script setup lang="ts">
 // The catalog is ~1.6 MB (576 models on a typical setup), so it's fetched once per app run.
-import { computed, ref, watch } from 'vue'
 import type { Session } from '~/composables/useSession'
 import type { Model } from '~/utils/omp/schema'
 

@@ -90,8 +90,7 @@ impl Host {
         }
         let omp = omp::get().await?;
         if !omp.info.supported {
-            let [a, b, c] = omp::MIN_VERSION;
-            return Err(format!("omp {} is too old; ompi needs {a}.{b}.{c} or later", omp.info.version));
+            return Err(format!("omp {} is too old; ompi needs {} or later", omp.info.version, omp.info.min_version));
         }
         let mut cmd = Command::new(&omp.info.path);
         cmd.args(["--mode", "rpc-ui"]);

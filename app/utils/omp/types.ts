@@ -9,6 +9,7 @@ export interface OmpInfo {
   version: string
   agentDir: string
   supported: boolean
+  minVersion: string
 }
 
 export interface SessionMeta {

@@ -16,6 +16,8 @@ pub struct OmpInfo {
     pub version: String,
     pub agent_dir: String,
     pub supported: bool,
+    /// `MIN_VERSION`, so the UI never hard-codes it.
+    pub min_version: String,
 }
 
 pub struct Omp {
@@ -43,8 +45,9 @@ async fn discover() -> Result<Omp, String> {
     let version = version_out.trim().trim_start_matches("omp/").to_string();
     let agent_dir = run(&path, &["config", "path"], &env).await?.trim().to_string();
     let supported = parse_version(&version).is_some_and(|v| v >= MIN_VERSION);
+    let [a, b, c] = MIN_VERSION;
     Ok(Omp {
-        info: OmpInfo { path: path.to_string_lossy().into_owned(), version, agent_dir, supported },
+        info: OmpInfo { path: path.to_string_lossy().into_owned(), version, agent_dir, supported, min_version: format!("{a}.{b}.{c}") },
         env,
     })
 }

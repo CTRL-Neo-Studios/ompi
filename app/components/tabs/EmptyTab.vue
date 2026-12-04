@@ -1,6 +1,5 @@
 <script setup lang="ts">
 // The Chat template's home page: a greeting, then quick starts (here: workspaces and recent sessions).
-import { computed } from 'vue'
 import type { Tab } from '~/composables/useTabs'
 
 defineProps<{ tab: Tab }>()

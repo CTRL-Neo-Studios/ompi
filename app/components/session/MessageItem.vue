@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import LabelModal from '~/components/LabelModal.vue'
 import type { Session } from '~/composables/useSession'
 import type { Dialog } from '~/utils/omp/schema'
 import type { Item, Part } from '~/utils/omp/transcript'
@@ -9,6 +9,7 @@ import type { Item, Part } from '~/utils/omp/transcript'
 const props = defineProps<{ session: Session, item: Item, approvals: Map<string, Extract<Dialog, { method: 'select' }>> }>()
 const emit = defineEmits<{ approve: [d: Dialog, value: string], alwaysAllow: [d: Dialog, tool: string] }>()
 const toast = useToast()
+const overlay = useOverlay()
 
 const editing = ref(false)
 const draft = ref<string[]>([])
@@ -67,10 +68,10 @@ const menu = computed<DropdownMenuItem[][]>(() => {
         ? [{
             label: label.value ? 'Remove label' : 'Label…',
             icon: 'i-lucide-bookmark',
-            onSelect: () => {
+            onSelect: async () => {
               if (label.value) return void run('remove the label', () => s.setLabel(item.entryId))
-              const name = window.prompt('Label this message')
-              if (name?.trim()) void run('add the label', () => s.setLabel(item.entryId, name.trim()))
+              const name = await overlay.create(LabelModal, { destroyOnClose: true }).open({ title: 'Label this message' })
+              if (name) void run('add the label', () => s.setLabel(item.entryId, name))
             },
           }]
         : []),

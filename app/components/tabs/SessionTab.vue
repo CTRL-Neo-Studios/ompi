@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import type { UIMessage } from 'ai'
 import type { Tab } from '~/composables/useTabs'
+import type { Item } from '~/utils/omp/transcript'
 import type { Dialog } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
 
@@ -10,15 +11,15 @@ const ws = useWorkspaces()
 const ui = useUi()
 const toast = useToast()
 
-// Resolved once: a kept-alive view can outlive its tab's entry in the store (closing a tab
-// removes the session before KeepAlive drops the view), so it must never re-look it up.
+// Resolved once: closing a tab drops its session before this pane unmounts, so it must never
+// re-look it up.
 const resolved = tabs.sessionOf(props.tab.id)
 if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
 const session = computed(() => resolved)
 const modelsOpen = ref(false)
 watch(() => ui.modelPickerRequest.value, () => tabs.activeId.value === props.tab.id && (modelsOpen.value = true))
 
-// Kept-alive background tabs stay mounted, so each shortcut checks this is the active tab.
+// Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
 const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () => tabs.activeId.value === props.tab.id && handler() })
 defineShortcuts({
   meta_m: ifActive(() => (modelsOpen.value = true)),
@@ -103,15 +104,16 @@ const chatStatus = computed(() => (session.value.streaming.value ? (liveParts.va
 const liveParts = computed(() => session.value.live.value.messages.flatMap(m => m.parts))
 
 /** UChatMessages wants AI-SDK-shaped messages; ompi renders each one itself through the
- *  `#content` slot, so `parts` only needs to be non-empty and `item` carries the real data. */
+ *  `#content` slot, so `parts` only needs to be non-empty and `metadata` carries the item.
+ *  The streaming turn is the one message without an item. */
 const messages = computed(() => {
-  const out = session.value.items.value.map(item => ({
+  const out: UIMessage<Item | undefined>[] = session.value.items.value.map(item => ({
     id: item.kind === 'event' ? `ev-${item.entryId}` : item.entryId,
-    role: item.kind === 'user' ? ('user' as const) : ('assistant' as const),
-    parts: [{ type: 'text' as const, text: '' }],
-    item,
+    role: item.kind === 'user' ? 'user' : 'assistant',
+    parts: [{ type: 'text', text: '' }],
+    metadata: item,
   }))
-  if (liveParts.value.length) out.push({ id: 'live', role: 'assistant', parts: [{ type: 'text', text: '' }], item: undefined as never })
+  if (liveParts.value.length) out.push({ id: 'live', role: 'assistant', parts: [{ type: 'text', text: '' }] })
   return out
 })
 
@@ -223,9 +225,9 @@ watch(
           </template>
           <template #content="{ message }">
             <MessageItem
-              v-if="(message as any).item"
+              v-if="message.metadata"
               :session="session"
-              :item="(message as any).item"
+              :item="message.metadata"
               :approvals="approvals"
               @approve="approve"
               @always-allow="alwaysAllow"

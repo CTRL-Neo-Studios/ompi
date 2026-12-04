@@ -3,7 +3,6 @@
 // `/` autocompletes slash commands; TUI-only commands map to ompi features or are refused.
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { readImage } from '@tauri-apps/plugin-clipboard-manager'
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Session } from '~/composables/useSession'
 import type { ImageBlock, SlashCommand } from '~/utils/omp/schema'
 

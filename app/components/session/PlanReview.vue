@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { save } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
-import { ref, watch } from 'vue'
 import type { ApproveMode, Session } from '~/composables/useSession'
 
 const props = defineProps<{ session: Session }>()

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // Renders omp's blocking UI requests that aren't tool approvals: questions from the `ask`
 // tool, selects, confirms, text inputs and editors. Timeouts are enforced here, as RPC asks.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Session } from '~/composables/useSession'
 import type { Dialog } from '~/utils/omp/schema'
 

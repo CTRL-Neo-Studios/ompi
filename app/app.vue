@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 
 const tabs = useTabs()
 const ws = useWorkspaces()

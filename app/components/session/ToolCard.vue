@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import type { Dialog } from '~/utils/omp/schema'
 import type { ToolView } from '~/utils/omp/transcript'
 
