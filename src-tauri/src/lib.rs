@@ -4,15 +4,13 @@ mod host;
 mod omp;
 mod overlays;
 mod sessions;
-#[cfg(desktop)]
-mod window_effects;
 
 use host::Host;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::Manager;
+use tauri_plugin_decorum::WebviewWindowExt;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let host = Arc::new(Host::default());
     let builder = tauri::Builder::default()
@@ -22,6 +20,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_decorum::init())
         .manage(host.clone())
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
@@ -40,10 +39,6 @@ pub fn run() {
             commands::scope_set,
             commands::workspace_rules_set,
         ]);
-
-    #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_decorum::init()); // decorum (1/2)
-
     let app = builder
         .setup(move |app| {
             if cfg!(debug_assertions) {
@@ -68,13 +63,11 @@ pub fn run() {
                 }
             });
 
-            // Desktop window effects: comment out a line to disable it.
-            #[cfg(desktop)]
-            {
-                let main = app.get_webview_window("main").expect("main window");
-                window_effects::decorum(&main)?; // decorum (2/2)
-                // window_effects::vibrancy(&main)?;
-            }
+            // Overlay titlebar with inset traffic lights; `titleBarStyle` is set in tauri.conf.json.
+            let main = app.get_webview_window("main").expect("main window");
+            main.create_overlay_titlebar()?;
+            #[cfg(target_os = "macos")]
+            main.set_traffic_lights_inset(12.0, 16.0)?;
             Ok(())
         })
         .build(tauri::generate_context!())

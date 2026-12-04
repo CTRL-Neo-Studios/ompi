@@ -1,3 +1,5 @@
+> **Legacy.** This is the plan from the first, one-shot implementation pass, kept for its protocol findings (tested on omp 18.8.9). It isn't maintained: the code and README are the source of truth. Known drift on omp 19: plans are proposed with `bash propose <slug>`, not `write xd://propose`.
+
 # ompi — desktop app for omp
 
 This is a desktop front end for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 2. It has one window with:

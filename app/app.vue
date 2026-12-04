@@ -77,12 +77,3 @@ onBeforeUnmount(() => unlisten?.());
 		</UDashboardGroup>
 	</UApp>
 </template>
-
-<style>
-div[data-tauri-decorum-tb] {
-    pointer-events: none;
-    div[data-tauri-drag-region] {
-        pointer-events: none;
-    }
-}
-</style>
