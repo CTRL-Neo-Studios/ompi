@@ -2,10 +2,10 @@
 // Model and tool output is untrusted. Default plugins are off so raw HTML is never parsed
 // (the `html` default is the only HTML path); only safe markdown features are re-enabled,
 // and the security plugin drops dangerous URL schemes (javascript:, data:text/html, …).
-import alert from "@comark/nuxt/plugins/alert";
-import security from "@comark/nuxt/plugins/security";
-import shiki from "@comark/nuxt/plugins/shiki";
-import taskList from "@comark/nuxt/plugins/task-list";
+import alert from "@comark/vue/plugins/alert";
+import security from "@comark/vue/plugins/security";
+import shiki from "@comark/plugin-shiki";
+import taskList from "@comark/vue/plugins/task-list";
 
 defineProps<{ value: string; streaming?: boolean }>();
 

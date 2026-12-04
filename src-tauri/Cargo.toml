@@ -15,20 +15,20 @@ name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.6.3", features = [ "config-json5" ] }
+tauri-build = { version = "2.8.0", features = [ "config-json5" ] }
 
 [dependencies]
 serde_json = { version = "1.0", features = ["raw_value"] }
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.11.6", features = [ "devtools", "config-json5"] }
-tauri-plugin-log = "2.9.2"
-tauri-plugin-clipboard-manager = "2.3.3"
-tauri-plugin-os = "2.3.2"
-tauri-plugin-dialog = "2.7.3"
-tauri-plugin-opener = "2.5.5"
-tauri-plugin-notification = "2.4.0"
-tauri-plugin-store = "2.4.5"
+tauri = { version = "2.13.0", features = [ "devtools", "config-json5"] }
+tauri-plugin-log = "2.10.2"
+tauri-plugin-clipboard-manager = "2.5.0"
+tauri-plugin-os = "2.4.0"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-notification = "2.8.1"
+tauri-plugin-store = "2.5.1"
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt"] }
 base64 = "0.22"
 parking_lot = "0.12"

@@ -4,7 +4,7 @@ export default defineNuxtConfig({
 
     modules: [
       "@nuxt/ui",
-      "@comark/nuxt",
+      "@comark/vue",
       "@type32/nuxt-ui-extras",
       "@vueuse/nuxt",
       "@nuxt/image",
@@ -43,7 +43,7 @@ export default defineNuxtConfig({
             include: [
                 "@tauri-apps/plugin-store",
                 "@comark/vue",
-                "shiki",
+                "@comark/plugin-shiki",
                 "@tauri-apps/plugin-dialog",
                 "@tauri-apps/plugin-clipboard-manager",
                 "@tauri-apps/api/path",
