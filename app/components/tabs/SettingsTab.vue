@@ -20,8 +20,7 @@ async function setModel(w: Workspace, model: string) {
 }
 
 async function removeRule(w: Workspace, tool: string) {
-  const rules = { ...(w.prefs.rules ?? {}) }
-  delete rules[tool]
+  const { [tool]: _, ...rules } = w.prefs.rules ?? {}
   await ws.setPrefs(w.path, { rules })
   try {
     await host.setWorkspaceRules(w.id, rules)

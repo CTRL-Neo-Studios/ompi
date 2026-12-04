@@ -24,17 +24,17 @@ export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
   sessionList: () => invoke<SessionMeta[]>('session_list'),
   open: (args: OpenArgs) => invoke<number>('session_open', { args }),
-  close: (handle: number) => invoke<void>('session_close', { handle }),
+  close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),
-  detach: (handle: number) => invoke<void>('session_detach', { handle }),
-  refreshFile: (handle: number) => invoke<void>('session_refresh_file', { handle }),
-  deleteSession: (file: string) => invoke<void>('session_delete', { file }),
+  detach: (handle: number) => invoke('session_detach', { handle }),
+  refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
+  deleteSession: (file: string) => invoke('session_delete', { file }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),
-  setScope: (runKey: string, scope: Scope, planning: boolean) => invoke<void>('scope_set', { runKey, scope, planning }),
-  setWorkspaceRules: (workspaceId: string, rules: Record<string, Policy>) => invoke<void>('workspace_rules_set', { workspaceId, rules }),
+  setScope: (runKey: string, scope: Scope, planning: boolean) => invoke('scope_set', { runKey, scope, planning }),
+  setWorkspaceRules: (workspaceId: string, rules: Record<string, Policy>) => invoke('workspace_rules_set', { workspaceId, rules }),
 
   /** Fire-and-forget frame; replies arrive on the attached channel. */
-  send: (handle: number, frame: object) => invoke<void>('session_send', { handle, frame: JSON.stringify(frame) }),
+  send: (handle: number, frame: object) => invoke('session_send', { handle, frame: JSON.stringify(frame) }),
 
   /** Request/response: Rust assigns the id. Resolves with `data`, throws omp's error. */
   async request<T = unknown>(handle: number, command: object, schema?: z.ZodType<T>): Promise<T> {
@@ -44,10 +44,10 @@ export const host = {
     return schema ? schema.parse(r.data) : (r.data as T)
   },
 
-  attach(handle: number, onFrame: (raw: unknown) => void): Promise<void> {
+  async attach(handle: number, onFrame: (raw: unknown) => void): Promise<void> {
     const channel = new Channel<unknown>()
     channel.onmessage = onFrame
-    return invoke<void>('session_attach', { handle, channel })
+    await invoke('session_attach', { handle, channel })
   },
 
   onStatus: (fn: (s: HostStatus) => void): Promise<UnlistenFn> => listen<HostStatus>('omp:status', e => fn(e.payload)),

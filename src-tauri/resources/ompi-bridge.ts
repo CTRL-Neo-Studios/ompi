@@ -11,8 +11,6 @@
 
 const VERSION = 1
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
-/** Provider replay metadata that describes the original text and must not survive an edit. */
-const REPLAY_FIELDS = ['providerPayload', 'responseId', 'contextSnapshot', 'errorId'] as const
 
 interface ContentBlock {
   type: string
@@ -186,8 +184,9 @@ export default function ompiBridge(pi: ExtensionApi): void {
         const { textSignature: _signature, ...rest } = b
         return { ...rest, text: texts[i++] ?? b.text }
       })
-      const message: AgentMessage = { ...original, content }
-      for (const k of REPLAY_FIELDS) delete message[k]
+      // Drop provider replay metadata: it describes the original text and must not survive an edit.
+      const { providerPayload: _p, responseId: _r, contextSnapshot: _c, errorId: _e, ...kept } = original
+      const message: AgentMessage = { ...kept, content }
       let leaf = sm.appendMessageToBranch(message, entry.parentId)
       // Keep tool calls paired with their results: copy the chain of direct tool-result children.
       const callIds = new Set(content.filter(b => b.type === 'toolCall' && b.id).map(b => b.id))

@@ -72,7 +72,7 @@ onBeforeUnmount(() => unlisten?.())
         <TabStrip />
         <div class="relative min-h-0 flex-1">
           <!-- One pane per tab, mounted on first visit and hidden (not unmounted) when inactive,
-					     so switching tabs keeps scroll and drafts. Closing a tab unmounts its pane. -->
+               so switching tabs keeps scroll and drafts. Closing a tab unmounts its pane. -->
           <template
             v-for="t in tabs.tabs.value"
             :key="`${t.kind}:${t.id}`"

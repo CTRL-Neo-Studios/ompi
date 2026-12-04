@@ -80,11 +80,13 @@ export interface Session {
   setPlanning(on: boolean, planFilePath?: string): Promise<void>
   readPendingPlan(): Promise<string>
   approvePlan(mode: ApproveMode): Promise<void>
+  /** Close the review and send the user's comments; the model revises and proposes again. */
+  refinePlan(note: string): Promise<void>
   /**
-	 * Move the session's current position within this file (omp `navigateTree`).
-	 * Targeting a user message rewinds to just before it, ready for a resend; any other entry
-	 * lands on the newest point of its subtree.
-	 */
+   * Move the session's current position within this file (omp `navigateTree`).
+   * Targeting a user message rewinds to just before it, ready for a resend; any other entry
+   * lands on the newest point of its subtree.
+   */
   goto(entryId: string): Promise<void>
   /** Continue the conversation right after `entryId` (after a user message, its reply branch is dropped). */
   continueFrom(entryId: string): Promise<void>
@@ -173,8 +175,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   }
 
   /** Append only what's new; fall back to a full reload when the cursor entry is gone.
-	 *  `turn_end` and `agent_end` both sync, so calls are chained: two in flight would both
-	 *  fetch from the same cursor and append the same entries twice. */
+   *  `turn_end` and `agent_end` both sync, so calls are chained: two in flight would both
+   *  fetch from the same cursor and append the same entries twice. */
   let syncChain: Promise<void> = Promise.resolve()
   function syncEntries(): Promise<void> {
     syncChain = syncChain.then(async () => {
@@ -281,17 +283,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         return
       }
       case 'setStatus': {
-        const next = { ...statusChips.value }
-        if (f.statusText) next[f.statusKey] = stripAnsi(f.statusText)
-        else delete next[f.statusKey]
-        statusChips.value = next
+        const { [f.statusKey]: _, ...rest } = statusChips.value
+        statusChips.value = f.statusText ? { ...rest, [f.statusKey]: stripAnsi(f.statusText) } : rest
         return
       }
       case 'setWidget': {
-        const next = { ...widgets.value }
-        if (f.widgetLines?.length) next[f.widgetKey] = f.widgetLines.map(stripAnsi)
-        else delete next[f.widgetKey]
-        widgets.value = next
+        const { [f.widgetKey]: _, ...rest } = widgets.value
+        widgets.value = f.widgetLines?.length ? { ...rest, [f.widgetKey]: f.widgetLines.map(stripAnsi) } : rest
         return
       }
       case 'open_url':
@@ -489,9 +487,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await host.request(need(), { type: 'follow_up', message })
     },
     abort,
-    answer(dialog, response) {
+    async answer(dialog, response) {
       dialogs.value = dialogs.value.filter(d => d.id !== dialog.id)
-      return host.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
+      await host.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
     },
     async setScope(next) {
       scope.value = next
@@ -500,6 +498,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     setPlanning,
     readPendingPlan,
     approvePlan,
+    async refinePlan(note) {
+      pendingPlan.value = undefined
+      await prompt(note)
+    },
     goto,
     async continueFrom(entryId) {
       const e = tree.value.byId.get(entryId)

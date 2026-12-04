@@ -46,8 +46,7 @@ const approve = (mode: ApproveMode) => run('approve the plan', () => props.sessi
 function refine() {
   const note = comments.value.trim() || 'Refine the plan.'
   comments.value = ''
-  props.session.pendingPlan.value = undefined
-  void run('send your comments', () => props.session.prompt(note))
+  void run('send your comments', () => props.session.refinePlan(note))
 }
 
 async function saveAs() {
