@@ -9,7 +9,7 @@ import type { Frame } from "~/utils/omp/frames";
 import { host } from "~/utils/omp/host";
 import { applyFrame, emptyLive } from "~/utils/omp/live";
 import type { LiveTurn } from "~/utils/omp/live";
-import { BridgeReply, EntriesPage, Model, SessionState, SlashCommand, parseEntries } from "~/utils/omp/schema";
+import { BridgeReply, EntriesPage, Model, ProposeDetails, SessionState, SlashCommand, parseEntries } from "~/utils/omp/schema";
 import type { Dialog, Entry, ImageBlock } from "~/utils/omp/schema";
 import { activePath, buildItems, buildTree, labels, newestLeaf, planModeOnPath } from "~/utils/omp/transcript";
 import type { Item, Tree } from "~/utils/omp/transcript";
@@ -115,14 +115,6 @@ const Breakdown = z.object({
 	categories: z.array(z.object({ label: z.string(), tokens: z.number() })).catch([]),
 	unavailable: z.string().optional(),
 });
-/** `write xd://propose` result: omp wraps the device's own result in `details.xdev.inner`. */
-const ProposeDetails = z.object({
-	xdev: z.object({
-		tool: z.literal("propose"),
-		inner: z.object({ planFilePath: z.string(), title: z.string().optional() }),
-	}),
-});
-
 /** Plan slug from `local://<slug>-plan.md`. */
 export const planSlug = (planFilePath: string): string | undefined => /^local:\/\/(.+)-plan\.md$/.exec(planFilePath)?.[1];
 
@@ -213,9 +205,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 			// Like the TUI: a submitted plan ends the turn so the model can't keep going (or
 			// re-propose in a loop) while the review is open.
 			if (f.type === "tool_execution_end" && planning.value && !f.isError) {
-				const d = ProposeDetails.safeParse(f.result.details);
-				if (d.success) {
-					pendingPlan.value = d.data.xdev.inner;
+				const plan = ProposeDetails.safeParse(f.result.details).data;
+				if (plan) {
+					pendingPlan.value = plan;
 					void abort().catch(() => undefined);
 				}
 			}
@@ -351,9 +343,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 			if (e.type !== "message") continue;
 			if (e.message.role === "user") return;
 			if (e.message.role !== "toolResult" || e.message.isError) continue;
-			const d = ProposeDetails.safeParse(e.message.details);
-			if (d.success) {
-				pendingPlan.value = d.data.xdev.inner;
+			const plan = ProposeDetails.safeParse(e.message.details).data;
+			if (plan) {
+				pendingPlan.value = plan;
 				return;
 			}
 		}

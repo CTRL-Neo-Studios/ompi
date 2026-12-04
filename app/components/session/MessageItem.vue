@@ -133,8 +133,7 @@ const step = (d: -1 | 1) => {
 					v-else-if="p.kind === 'tool'"
 					:call="p.call"
 					:approval="approvals.get(p.call.id)"
-					@approve="emit('approve', approvals.get(p.call.id)!, 'Approve')"
-					@deny="emit('approve', approvals.get(p.call.id)!, 'Deny')"
+					@answer="v => emit('approve', approvals.get(p.call.id)!, v)"
 					@always-allow="emit('alwaysAllow', approvals.get(p.call.id)!, p.call.name)"
 				/>
 			</template>

@@ -199,8 +199,7 @@ watch(
 									:call="p.call"
 									:approval="approvals.get(p.call.id)"
 									streaming
-									@approve="approve(approvals.get(p.call.id)!, 'Approve')"
-									@deny="approve(approvals.get(p.call.id)!, 'Deny')"
+									@answer="v => approve(approvals.get(p.call.id)!, v)"
 									@always-allow="alwaysAllow(approvals.get(p.call.id)!, p.call.name)"
 								/>
 							</template>

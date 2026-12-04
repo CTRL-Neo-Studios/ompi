@@ -4,7 +4,7 @@ import type { Dialog } from "~/utils/omp/schema";
 import type { ToolView } from "~/utils/omp/transcript";
 
 const props = defineProps<{ call: ToolView; approval?: Extract<Dialog, { method: "select" }>; streaming?: boolean }>();
-const emit = defineEmits<{ approve: []; deny: []; alwaysAllow: [] }>();
+const emit = defineEmits<{ answer: [value: string]; alwaysAllow: [] }>();
 
 const ICONS: Record<string, string> = {
 	bash: "i-lucide-square-terminal",
@@ -48,11 +48,15 @@ const label = computed(() => {
 	return props.call.status === "error" ? `${name} failed` : name;
 });
 
+// omp's own options (Approve / Approve bash for this session / Deny), plus ompi's per-workspace rule.
 const actions = computed(() =>
 	props.approval
 		? [
-				{ label: "Approve", icon: "i-lucide-check", color: "primary" as const, onClick: () => emit("approve") },
-				{ label: "Deny", icon: "i-lucide-x", color: "neutral" as const, variant: "outline" as const, onClick: () => emit("deny") },
+				...props.approval.options.map(o => ({
+					label: o,
+					...(o === "Approve" ? { icon: "i-lucide-check", color: "primary" as const } : o === "Deny" ? { icon: "i-lucide-x", color: "neutral" as const, variant: "outline" as const } : { color: "neutral" as const, variant: "soft" as const }),
+					onClick: () => emit("answer", o),
+				})),
 				{ label: `Always allow ${props.call.name} here`, color: "neutral" as const, variant: "ghost" as const, onClick: () => emit("alwaysAllow") },
 			]
 		: undefined,

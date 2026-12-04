@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyFrame, emptyLive } from "./live";
 import { parseFrame } from "./frames";
-import { parseEntries } from "./schema";
+import { ProposeDetails, parseEntries } from "./schema";
 import { activePath, buildItems, buildTree, labels, newestLeaf, planModeOnPath, splitMentions } from "./transcript";
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
@@ -106,5 +106,14 @@ describe("transcript", () => {
 		expect(parseFrame({ type: "brand_new_event", x: 1 }).type).toBe("ignored");
 		expect(parseFrame({ type: "message_update" }).type).toBe("ignored");
 		expect(parseFrame({ type: "extension_ui_request", id: "d", method: "select", title: "Allow tool: bash", options: ["Approve", "Deny"] }).type).toBe("dialog");
+	});
+
+	test("a proposed plan is found in both omp 18 and omp 19 result shapes", () => {
+		const plan = { planFilePath: "local://probe-plan.md", title: "probe-plan" };
+		expect(ProposeDetails.safeParse({ xdev: { tool: "propose", inner: plan } }).data).toEqual(plan);
+		const bash = (tool: string) => ({ toolCommands: [{ tool: "ls", exitCode: 0, args: {} }, { tool, mode: "execute", exitCode: 0, inner: { ...plan, planExists: true } }] });
+		expect(ProposeDetails.safeParse(bash("propose")).data).toEqual(plan);
+		expect(ProposeDetails.safeParse(bash("cat")).data).toBeUndefined();
+		expect(ProposeDetails.safeParse({ diff: "x" }).data).toBeUndefined();
 	});
 });

@@ -23,8 +23,9 @@ pub enum Policy {
 }
 
 /// Tools that run code or act outside the working tree. Prompted while planning because
-/// omp's plan-mode guard only blocks `write`/`edit`.
-const PLAN_GATED_TOOLS: &[&str] = &["bash", "eval", "browser", "task", "computer"];
+/// omp's plan-mode guard only blocks `write`/`edit`. Not `bash`: the clamped Write mode already
+/// asks before exec-tier commands, and an override would also prompt the read-tier `propose`.
+const PLAN_GATED_TOOLS: &[&str] = &["eval", "browser", "task", "computer"];
 
 pub fn dir(app_data: &Path) -> PathBuf {
     app_data.join("overlays")
@@ -91,7 +92,8 @@ mod tests {
     fn planning_clamps_full_access() {
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, true)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "write");
-        assert_eq!(v["tools"]["approval"]["bash"], "prompt");
+        assert_eq!(v["tools"]["approval"]["eval"], "prompt");
+        assert!(v["tools"]["approval"].get("bash").is_none(), "an override would prompt `propose` too");
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAsk, true)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "always-ask", "planning never loosens a stricter scope");
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, false)).unwrap();
