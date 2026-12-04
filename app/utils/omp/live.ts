@@ -1,7 +1,10 @@
 // In-progress assistant output built from streaming frames. It's dropped once the turn's
 // persisted entries arrive (`get_entries {since}`), so it only has to look right, not be durable.
 import type { Frame } from './frames'
+import type { Dialog } from './schema'
 import type { Part, ToolView } from './transcript'
+
+export type ApprovalDialog = Extract<Dialog, { method: 'select' }>
 
 export interface LiveMessage {
   id: string
@@ -70,4 +73,18 @@ export function applyFrame(live: LiveTurn, f: Frame): boolean {
     default:
       return false
   }
+}
+
+/** omp's tool approvals are `select` dialogs titled `Allow tool: <name>` and carry no call id.
+ *  Each attaches to the newest running call of that tool that has none yet. Keyed by call id. */
+export function approvalsByCall(dialogs: readonly Dialog[], tools: Iterable<ToolView>): Map<string, ApprovalDialog> {
+  const running = [...tools].filter(t => t.status === 'running').reverse()
+  const out = new Map<string, ApprovalDialog>()
+  for (const d of dialogs) {
+    if (d.method !== 'select') continue
+    const tool = /^Allow tool: (\S+)/.exec(d.title)?.[1]
+    const call = tool && running.find(t => t.name === tool && !out.has(t.id))
+    if (call) out.set(call.id, d)
+  }
+  return out
 }

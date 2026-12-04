@@ -1,6 +1,7 @@
 // Turn omp session entries into renderable transcript items for the active branch.
 // Pure functions over parsed entries; the session composable feeds them.
-import type { ContentBlock, Entry, ImageBlock, MessageEntry, ToolResult } from './schema'
+import { ProposeDetails } from './schema'
+import type { ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
 
 export type Part
   = | { kind: 'text', text: string }
@@ -80,6 +81,17 @@ export function newestLeaf(tree: Tree, rootId: string): string {
     for (const c of tree.children.get(id) ?? []) stack.push(c.id)
   }
   return best
+}
+
+/** Where "continue from here" lands. navigateTree rewinds to just *before* a user message, so
+ *  for one this walks its first-child chain to the end of that exchange (its reply).
+ *  Undefined when the entry is missing or a user message has no reply yet. */
+export function continueTarget(tree: Tree, entryId: string): string | undefined {
+  const e = tree.byId.get(entryId)
+  if (!e || messageRole(e) !== 'user') return e?.id
+  let cur = e
+  for (let next = tree.children.get(cur.id)?.[0]; next && messageRole(next) !== 'user'; next = tree.children.get(cur.id)?.[0]) cur = next
+  return cur === e ? undefined : cur.id
 }
 
 const messageRole = (e: Entry): string | undefined => (e.type === 'message' ? e.message.role : undefined)
@@ -250,3 +262,20 @@ export function planModeOnPath(tree: Tree, leafId: string | null): { enabled: bo
   }
   return { enabled: false }
 }
+
+/** The plan proposed since the last user message on the active path: the newest `propose` result. */
+export function proposedPlanOnPath(tree: Tree, leafId: string | null): ProposedPlan | undefined {
+  const path = activePath(tree, leafId)
+  for (let i = path.length - 1; i >= 0; i--) {
+    const e = path[i]!
+    if (e.type !== 'message') continue
+    if (e.message.role === 'user') return undefined
+    if (e.message.role !== 'toolResult' || e.message.isError) continue
+    const plan = ProposeDetails.safeParse(e.message.details).data
+    if (plan) return plan
+  }
+  return undefined
+}
+
+/** Plan slug from `local://<slug>-plan.md`. */
+export const planSlug = (planFilePath: string): string | undefined => /^local:\/\/(.+)-plan\.md$/.exec(planFilePath)?.[1]

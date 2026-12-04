@@ -1,19 +1,18 @@
 // One live omp session: transcript (persisted entries + streaming overlay), dialogs, state,
 // commands, and bridge operations. The tab registry caches one per session tab.
 import { computed, ref, shallowRef, triggerRef } from 'vue'
-import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { z } from 'zod'
 import { stripAnsi } from '~/utils/ansi'
+import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
 import type { Frame } from '~/utils/omp/frames'
 import { host } from '~/utils/omp/host'
 import { applyFrame, emptyLive } from '~/utils/omp/live'
 import type { LiveTurn } from '~/utils/omp/live'
-import { BridgeReply, EntriesPage, Model, ProposeDetails, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
-import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
-import { activePath, buildItems, buildTree, labels, newestLeaf, planModeOnPath } from '~/utils/omp/transcript'
-import type { Item, Tree } from '~/utils/omp/transcript'
-import type { BridgeCapabilities, ContextBreakdown, HostStatus, Phase, Scope } from '~/utils/omp/types'
+import { EntriesPage, Model, ProposeDetails, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
+import type { Dialog, Entry, ImageBlock, ProposedPlan } from '~/utils/omp/schema'
+import { buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
+import type { BridgeCapabilities, HostStatus, Phase, Scope } from '~/utils/omp/types'
 
 export interface SessionTarget {
   cwd: string
@@ -31,79 +30,9 @@ export interface Notice {
   text: string
 }
 
-export interface PendingPlan {
-  planFilePath: string
-  title?: string
-}
-
 export type ApproveMode = 'here' | 'compact' | 'new'
 
-export interface Session {
-  readonly target: SessionTarget
-  handle: Ref<number | undefined>
-  phase: Ref<Phase>
-  exit: Ref<string | undefined>
-  sessionFile: Ref<string | undefined>
-  state: ShallowRef<SessionState | undefined>
-  entries: ShallowRef<Entry[]>
-  tree: ComputedRef<Tree>
-  leafId: Ref<string | null>
-  items: ComputedRef<Item[]>
-  entryLabels: ComputedRef<Map<string, string>>
-  live: ShallowRef<LiveTurn>
-  streaming: ComputedRef<boolean>
-  dialogs: Ref<Dialog[]>
-  statusChips: Ref<Record<string, string>>
-  widgets: Ref<Record<string, string[]>>
-  notices: Ref<Notice[]>
-  commandOutput: Ref<{ id: number, text: string }[]>
-  commands: ShallowRef<SlashCommand[]>
-  caps: Ref<BridgeCapabilities>
-  planning: Ref<boolean>
-  planFilePath: Ref<string | undefined>
-  pendingPlan: Ref<PendingPlan | undefined>
-  retry: Ref<string | undefined>
-  compacting: Ref<boolean>
-  scope: Ref<Scope>
-
-  start(): Promise<void>
-  /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
-  ensureRunning(): Promise<void>
-  stop(): Promise<void>
-  onStatus(s: HostStatus): void
-  /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
-  prompt(message: string, images?: ImageBlock[]): Promise<void>
-  followUp(message: string): Promise<void>
-  abort(): Promise<void>
-  answer(dialog: Dialog, response: object): Promise<void>
-  setScope(scope: Scope): Promise<void>
-  setPlanning(on: boolean, planFilePath?: string): Promise<void>
-  readPendingPlan(): Promise<string>
-  approvePlan(mode: ApproveMode): Promise<void>
-  /** Close the review and send the user's comments; the model revises and proposes again. */
-  refinePlan(note: string): Promise<void>
-  /**
-   * Move the session's current position within this file (omp `navigateTree`).
-   * Targeting a user message rewinds to just before it, ready for a resend; any other entry
-   * lands on the newest point of its subtree.
-   */
-  goto(entryId: string): Promise<void>
-  /** Continue the conversation right after `entryId` (after a user message, its reply branch is dropped). */
-  continueFrom(entryId: string): Promise<void>
-  /** Switch to sibling `id`'s branch, landing at the newest entry in it. */
-  switchBranch(id: string): Promise<void>
-  editUser(entryId: string, text: string, images?: ImageBlock[]): Promise<void>
-  editAssistant(entryId: string, texts: string[]): Promise<void>
-  fork(entryId?: string): Promise<void>
-  setLabel(entryId: string, label?: string): Promise<void>
-  contextBreakdown(): Promise<ContextBreakdown>
-  setModel(provider: string, modelId: string): Promise<void>
-  setThinking(level: string): Promise<void>
-  thinkingLevels(): Promise<string[]>
-  models(): Promise<Model[]>
-  removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<void>
-  reloadEntries(): Promise<void>
-}
+export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
@@ -117,15 +46,11 @@ const Breakdown = z.object({
   categories: z.array(z.object({ label: z.string(), tokens: z.number() })).catch([]),
   unavailable: z.string().optional(),
 })
-/** Plan slug from `local://<slug>-plan.md`. */
-export const planSlug = (planFilePath: string): string | undefined => /^local:\/\/(.+)-plan\.md$/.exec(planFilePath)?.[1]
 
 const NOTICE_LIMIT = 6
-const BRIDGE_TIMEOUT_MS = 30_000
-let bridgeSeq = 0
 
 /** `key` must be stable for the tab across webview reloads: the Rust host reattaches by it. */
-export function createSession(target: SessionTarget, initialScope: Scope, key: string): Session {
+export function createSession(target: SessionTarget, initialScope: Scope, key: string) {
   const handle = ref<number>()
   const phase = ref<Phase>('starting')
   const exit = ref<string>()
@@ -143,14 +68,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false })
   const planning = ref(false)
   const planFilePath = ref<string>()
-  const pendingPlan = ref<PendingPlan>()
+  const pendingPlan = ref<ProposedPlan>()
   const retry = ref<string>()
   const compacting = ref(false)
   const scope = ref<Scope>(initialScope)
   // One overlay file per process (rewriting it changes approval behaviour live), keyed by tab.
   const runKey = key
 
-  const bridgeWaiters = new Map<string, (r: z.infer<typeof BridgeReply>) => void>()
   let seq = 0
   let startPromise: Promise<void> | undefined
 
@@ -167,6 +91,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     if (handle.value === undefined) throw new Error('This session isn\'t running.')
     return handle.value
   }
+
+  const bridge = createBridge(message => host.request(need(), { type: 'prompt', message }))
+
+  // ── Entries and state ──────────────────────────────────────────────────────────────────
 
   async function reloadEntries(): Promise<void> {
     const page = await host.request(need(), { type: 'get_entries' }, EntriesPage)
@@ -201,6 +129,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     if (state.value.sessionFile) sessionFile.value = state.value.sessionFile
   }
 
+  // ── Frames ─────────────────────────────────────────────────────────────────────────────
+
   async function onFrame(raw: unknown): Promise<void> {
     const f = parseFrame(raw)
     if (applyFrame(live.value, f)) {
@@ -231,7 +161,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         await syncEntries()
         live.value = emptyLive()
         await refreshState()
-        detectProposedPlan()
+        if (planning.value) pendingPlan.value = proposedPlanOnPath(tree.value, leafId.value) ?? pendingPlan.value
         return
       case 'dialog':
         if (!dialogs.value.some(d => d.id === f.id)) dialogs.value = [...dialogs.value, f]
@@ -276,12 +206,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       case 'cancel':
         dialogs.value = dialogs.value.filter(d => d.id !== f.targetId)
         return
-      case 'notify': {
-        if (!f.message.startsWith('ompi:')) return notify(f.notifyType ?? 'info', f.message)
-        const reply = BridgeReply.safeParse(JSON.parse(f.message.slice(5)))
-        if (reply.success) bridgeWaiters.get(reply.data.req)?.(reply.data)
+      case 'notify':
+        if (!bridge.onNotify(f.message)) notify(f.notifyType ?? 'info', f.message)
         return
-      }
       case 'setStatus': {
         const { [f.statusKey]: _, ...rest } = statusChips.value
         statusChips.value = f.statusText ? { ...rest, [f.statusKey]: stripAnsi(f.statusText) } : rest
@@ -298,65 +225,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     }
   }
 
-  /** Run a bridge op; its reply arrives as a notify frame correlated by `req`. */
-  async function bridge<T>(op: string, args: object, schema: z.ZodType<T>): Promise<T> {
-    const req = `r${++bridgeSeq}`
-    const bytes = new TextEncoder().encode(JSON.stringify({ req, op, ...args }))
-    const payload = btoa(String.fromCodePoint(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-    const { promise: reply, resolve, reject } = Promise.withResolvers<z.infer<typeof BridgeReply>>()
-    const timer = setTimeout(() => {
-      bridgeWaiters.delete(req)
-      reject(new Error(`omp didn't answer the ${op} request.`))
-    }, BRIDGE_TIMEOUT_MS)
-    bridgeWaiters.set(req, (r) => {
-      clearTimeout(timer)
-      bridgeWaiters.delete(req)
-      resolve(r)
-    })
-    await host.request(need(), { type: 'prompt', message: `/ompi ${payload}` })
-    const r = await reply
-    if (!r.ok) throw new Error(r.error ?? `${op} failed`)
-    return schema.parse(r)
-  }
+  // ── Turns ──────────────────────────────────────────────────────────────────────────────
 
-  function applyPlanState(p: { enabled: boolean, planFilePath?: string }): void {
-    planning.value = p.enabled
-    planFilePath.value = p.planFilePath
-    if (!p.enabled) pendingPlan.value = undefined
-  }
-
-  async function setPlanning(on: boolean, path?: string): Promise<void> {
-    const r = on ? await bridge('plan.enter', path ? { planFilePath: path } : {}, PlanReply) : await bridge('plan.exit', {}, PlanReply)
-    applyPlanState(r.plan)
-    // omp's plan guard only blocks write/edit, so executable tools are clamped while planning.
-    await host.setScope(runKey, scope.value, r.plan.enabled)
-    await syncEntries()
-  }
-
-  /** After a planning turn, the newest `xd://propose` result since the last user message is the plan to review. */
-  function detectProposedPlan(): void {
-    if (!planning.value) return
-    const path = activePath(tree.value, leafId.value)
-    for (let i = path.length - 1; i >= 0; i--) {
-      const e = path[i]!
-      if (e.type !== 'message') continue
-      if (e.message.role === 'user') return
-      if (e.message.role !== 'toolResult' || e.message.isError) continue
-      const plan = ProposeDetails.safeParse(e.message.details).data
-      if (plan) {
-        pendingPlan.value = plan
-        return
-      }
-    }
-  }
-
-  async function readPendingPlan(): Promise<string> {
-    const p = pendingPlan.value
-    const slug = p && planSlug(p.planFilePath)
-    if (!slug || !sessionFile.value) throw new Error('No plan is waiting for review.')
-    return host.readPlan(sessionFile.value, slug)
-  }
-
+  /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
     if (!message.trim() && !images?.length) return
     await host.request(need(), {
@@ -367,11 +238,38 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     })
   }
 
+  async function abort(): Promise<void> {
+    await host.request(need(), { type: 'abort' })
+  }
+
+  // ── Plan mode ──────────────────────────────────────────────────────────────────────────
+
+  function applyPlanState(p: { enabled: boolean, planFilePath?: string }): void {
+    planning.value = p.enabled
+    planFilePath.value = p.planFilePath
+    if (!p.enabled) pendingPlan.value = undefined
+  }
+
+  async function setPlanning(on: boolean, path?: string): Promise<void> {
+    const r = on ? await bridge.call('plan.enter', path ? { planFilePath: path } : {}, PlanReply) : await bridge.call('plan.exit', {}, PlanReply)
+    applyPlanState(r.plan)
+    // omp's plan guard only blocks write/edit, so executable tools are clamped while planning.
+    await host.setScope(runKey, scope.value, r.plan.enabled)
+    await syncEntries()
+  }
+
+  async function readPendingPlan(): Promise<string> {
+    const p = pendingPlan.value
+    const slug = p && planSlug(p.planFilePath)
+    if (!slug || !sessionFile.value) throw new Error('No plan is waiting for review.')
+    return host.readPlan(sessionFile.value, slug)
+  }
+
   async function approvePlan(mode: ApproveMode): Promise<void> {
     const p = pendingPlan.value
     if (!p) return
     const planText = await readPendingPlan()
-    await bridge('plan.approve', { planFilePath: p.planFilePath }, PlanReply)
+    await bridge.call('plan.approve', { planFilePath: p.planFilePath }, PlanReply)
     applyPlanState({ enabled: false })
     await host.setScope(runKey, scope.value, false)
     if (mode === 'new') {
@@ -388,14 +286,17 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     await prompt('Implement the approved plan.')
   }
 
-  async function abort(): Promise<void> {
-    await host.request(need(), { type: 'abort' })
-  }
+  // ── Branches ───────────────────────────────────────────────────────────────────────────
 
+  /** Move the session's current position within this file (omp `navigateTree`).
+   *  Targeting a user message rewinds to just before it, ready for a resend; any other entry
+   *  lands on the newest point of its subtree. */
   async function goto(entryId: string): Promise<void> {
-    await bridge('goto', { entryId }, z.object({ cancelled: z.boolean() }))
+    await bridge.call('goto', { entryId }, z.object({ cancelled: z.boolean() }))
     await reloadEntries()
   }
+
+  // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
 
   async function start(): Promise<void> {
     phase.value = 'starting'
@@ -414,7 +315,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       handle.value = h
       await host.attach(h, raw => void onFrame(raw).catch((e: unknown) => notify('error', String(e))))
       await Promise.all([reloadEntries(), refreshState()])
-      const hello = await bridge('hello', {}, Hello)
+      const hello = await bridge.call('hello', {}, Hello)
       caps.value = hello.capabilities
       // Restore plan mode from the session's own history; this also picks up plans started in the TUI.
       const onPath = planModeOnPath(tree.value, leafId.value)
@@ -458,19 +359,20 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     scope,
 
     start,
-    ensureRunning() {
+    /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
+    ensureRunning(): Promise<void> {
       if (handle.value !== undefined || startPromise) return startPromise ?? Promise.resolve()
       startPromise = start().finally(() => {
         startPromise = undefined
       })
       return startPromise
     },
-    async stop() {
+    async stop(): Promise<void> {
       if (handle.value !== undefined) await host.close(handle.value)
       handle.value = undefined
       phase.value = 'exited'
     },
-    onStatus(s) {
+    onStatus(s: HostStatus): void {
       if (s.handle !== handle.value) return
       if (s.sessionFile) sessionFile.value = s.sessionFile
       if (s.phase === 'exited') {
@@ -483,41 +385,36 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       }
     },
     prompt,
-    async followUp(message) {
+    async followUp(message: string): Promise<void> {
       await host.request(need(), { type: 'follow_up', message })
     },
     abort,
-    async answer(dialog, response) {
+    async answer(dialog: Dialog, response: object): Promise<void> {
       dialogs.value = dialogs.value.filter(d => d.id !== dialog.id)
       await host.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
     },
-    async setScope(next) {
+    async setScope(next: Scope): Promise<void> {
       scope.value = next
       await host.setScope(runKey, next, planning.value)
     },
     setPlanning,
     readPendingPlan,
     approvePlan,
-    async refinePlan(note) {
+    /** Close the review and send the user's comments; the model revises and proposes again. */
+    async refinePlan(note: string): Promise<void> {
       pendingPlan.value = undefined
       await prompt(note)
     },
     goto,
-    async continueFrom(entryId) {
-      const e = tree.value.byId.get(entryId)
-      if (!e) return
-      if (e.type !== 'message' || e.message.role !== 'user') return goto(entryId)
-      // navigateTree rewinds *before* a user message. To continue after one, walk down its
-      // first-child chain to the end of that exchange (the reply) and land there.
-      let cur: Entry = e
-      for (let next = tree.value.children.get(cur.id)?.[0]; next; next = tree.value.children.get(cur.id)?.[0]) {
-        if (next.type === 'message' && next.message.role === 'user') break
-        cur = next
-      }
-      if (cur === e) throw new Error('This message has no reply to continue from yet.')
-      await goto(cur.id)
+    /** Continue the conversation right after `entryId` (after a user message, its reply branch is dropped). */
+    async continueFrom(entryId: string): Promise<void> {
+      if (!tree.value.byId.has(entryId)) return
+      const id = continueTarget(tree.value, entryId)
+      if (!id) throw new Error('This message has no reply to continue from yet.')
+      await goto(id)
     },
-    async switchBranch(id) {
+    /** Switch to sibling `id`'s branch, landing at the newest entry in it. */
+    async switchBranch(id: string): Promise<void> {
       const e = tree.value.byId.get(id)
       const isUser = e?.type === 'message' && e.message.role === 'user'
       const leaf = newestLeaf(tree.value, id)
@@ -525,47 +422,47 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       if (isUser && leaf === id) throw new Error('That branch has no reply yet.')
       await goto(leaf)
     },
-    async editUser(entryId, text, images) {
+    async editUser(entryId: string, text: string, images?: ImageBlock[]): Promise<void> {
       if (!tree.value.byId.has(entryId)) return
       if (streaming.value) await abort()
       // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
       await goto(entryId)
       await prompt(text, images)
     },
-    async editAssistant(entryId, texts) {
+    async editAssistant(entryId: string, texts: string[]): Promise<void> {
       if (streaming.value) await abort()
-      await bridge('editAssistant', { entryId, texts }, z.object({ entryId: z.string() }))
+      await bridge.call('editAssistant', { entryId, texts }, z.object({ entryId: z.string() }))
       await reloadEntries()
     },
-    async fork(entryId) {
+    async fork(entryId?: string): Promise<void> {
       await host.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) })
       await host.refreshFile(need())
       await Promise.all([reloadEntries(), refreshState()])
     },
-    async setLabel(entryId, label) {
-      await bridge('label', { entryId, ...(label ? { label } : {}) }, z.object({}))
+    async setLabel(entryId: string, label?: string): Promise<void> {
+      await bridge.call('label', { entryId, ...(label ? { label } : {}) }, z.object({}))
       await syncEntries()
     },
-    contextBreakdown: () => bridge('context', {}, Breakdown),
-    async setModel(provider, modelId) {
+    contextBreakdown: () => bridge.call('context', {}, Breakdown),
+    async setModel(provider: string, modelId: string): Promise<void> {
       await host.request(need(), { type: 'set_model', provider, modelId })
       await refreshState()
     },
-    async setThinking(level) {
+    async setThinking(level: string): Promise<void> {
       await host.request(need(), { type: 'set_thinking_level', level })
       await refreshState()
     },
-    async thinkingLevels() {
+    async thinkingLevels(): Promise<string[]> {
       return (await host.request(need(), { type: 'get_available_thinking_levels' }, z.object({ levels: z.array(z.string()) }))).levels
     },
-    async models() {
+    async models(): Promise<Model[]> {
       const r = await host.request(need(), { type: 'get_available_models' }, z.object({ models: z.array(z.unknown()) }))
       return r.models.flatMap((m) => {
         const p = Model.safeParse(m)
         return p.success ? [p.data] : []
       })
     },
-    async removeQueued(message, queue) {
+    async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<void> {
       await host.request(need(), { type: 'remove_queued_message', message, queue })
       await refreshState()
     },

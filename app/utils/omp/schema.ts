@@ -142,6 +142,7 @@ export type Dialog = z.infer<typeof Dialog>
 export const BridgeReply = z.object({ req: z.string(), ok: z.boolean(), error: z.string().optional() }).passthrough()
 
 const Propose = z.object({ tool: z.literal('propose'), inner: z.object({ planFilePath: z.string(), title: z.string().optional() }) })
+export type ProposedPlan = z.infer<typeof Propose>['inner']
 /** Tool-result details → the plan a `propose` call submitted, or undefined. omp 18 runs it as
  *  `write xd://propose` (`details.xdev`); omp 19 as `bash propose <slug>` (one of `details.toolCommands`). */
 export const ProposeDetails = z.union([

@@ -4,6 +4,7 @@ import type { Tab } from '~/composables/useTabs'
 import type { Item } from '~/utils/omp/transcript'
 import type { Dialog } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
+import { approvalsByCall } from '~/utils/omp/live'
 
 const props = defineProps<{ tab: Tab }>()
 const tabs = useTabs()
@@ -26,18 +27,7 @@ defineShortcuts({
   meta_shift_p: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && void session.value.setPlanning(!session.value.planning.value)),
 })
 
-/** Tool approvals attach to the newest running call of the same tool (omp sends no call id). */
-const approvals = computed(() => {
-  const out = new Map<string, Extract<Dialog, { method: 'select' }>>()
-  const running = [...session.value.live.value.tools.values()].filter(t => t.status === 'running')
-  for (const d of session.value.dialogs.value) {
-    if (d.method !== 'select') continue
-    const tool = /^Allow tool: (\S+)/.exec(d.title)?.[1]
-    const call = tool && [...running].reverse().find(t => t.name === tool && !out.has(t.id))
-    if (call) out.set(call.id, d)
-  }
-  return out
-})
+const approvals = computed(() => approvalsByCall(session.value.dialogs.value, session.value.live.value.tools.values()))
 
 const approvalIds = computed(() => new Set([...approvals.value.values()].map(d => d.id)))
 const looseDialogs = computed(() => session.value.dialogs.value.filter(d => !approvalIds.value.has(d.id)))

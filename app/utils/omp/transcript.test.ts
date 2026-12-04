@@ -1,9 +1,11 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { applyFrame, emptyLive } from './live'
+import { applyFrame, approvalsByCall, emptyLive } from './live'
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
-import { activePath, buildItems, buildTree, labels, newestLeaf, planModeOnPath, splitMentions } from './transcript'
+import type { Dialog } from './schema'
+import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, proposedPlanOnPath, splitMentions } from './transcript'
+import type { ToolView } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
   type: 'message',
@@ -115,5 +117,47 @@ describe('transcript', () => {
     expect(ProposeDetails.safeParse(bash('propose')).data).toEqual(plan)
     expect(ProposeDetails.safeParse(bash('cat')).data).toBeUndefined()
     expect(ProposeDetails.safeParse({ diff: 'x' }).data).toBeUndefined()
+  })
+
+  test('continue from a user message lands at the end of its reply, not on the message', () => {
+    const tree = buildTree(parseEntries([
+      msg('u1', null, 'user', 'q'),
+      msg('a1', 'u1', 'assistant', [{ type: 'toolCall', id: 'c1', name: 'read', arguments: {} }]),
+      msg('r1', 'a1', 'toolResult', [{ type: 'text', text: 'ok' }], { toolCallId: 'c1', toolName: 'read', isError: false }),
+      msg('a2', 'r1', 'assistant', [{ type: 'text', text: 'done' }]),
+      msg('u2', 'a2', 'user', 'next'),
+      msg('u3', 'a2', 'user', 'no reply yet'),
+    ]))
+    expect(continueTarget(tree, 'u1')).toBe('a2')
+    expect(continueTarget(tree, 'u3')).toBeUndefined()
+    expect(continueTarget(tree, 'r1')).toBe('r1')
+    expect(continueTarget(tree, 'gone')).toBeUndefined()
+  })
+
+  test('a proposed plan counts only since the last user message', () => {
+    const proposed = (id: string, parentId: string, title: string) => msg(id, parentId, 'toolResult', [{ type: 'text', text: 'Plan ready for review.' }], {
+      toolCallId: `c-${id}`, toolName: 'bash', isError: false,
+      details: { toolCommands: [{ tool: 'propose', inner: { planFilePath: `local://${title}-plan.md`, title } }] },
+    })
+    const tree = buildTree(parseEntries([
+      msg('u1', null, 'user', 'plan it'),
+      proposed('p1', 'u1', 'old'),
+      msg('u2', 'p1', 'user', 'refine'),
+      msg('a2', 'u2', 'assistant', [{ type: 'text', text: 'thinking' }]),
+      proposed('p2', 'a2', 'new'),
+      msg('a3', 'p2', 'assistant', [{ type: 'text', text: 'submitted' }]),
+    ]))
+    expect(proposedPlanOnPath(tree, 'a3')?.title).toBe('new')
+    expect(proposedPlanOnPath(tree, 'a2')).toBeUndefined()
+  })
+
+  test('approvals attach to the newest running call of their tool', () => {
+    const tool = (id: string, name: string, status: ToolView['status']): ToolView => ({ id, name, args: {}, status })
+    const ask = (id: string, title: string): Dialog => ({ id, method: 'select', title, options: ['Approve', 'Deny'] })
+    const out = approvalsByCall(
+      [ask('d1', 'Allow tool: bash\nCommand: ls'), ask('d2', 'Allow tool: bash\nCommand: pwd'), ask('d3', 'Pick a color'), ask('d4', 'Allow tool: eval')],
+      [tool('b0', 'bash', 'done'), tool('b1', 'bash', 'running'), tool('w1', 'write', 'running'), tool('b2', 'bash', 'running')],
+    )
+    expect([...out].map(([call, d]) => `${call}:${d.id}`)).toEqual(['b2:d1', 'b1:d2'])
   })
 })

@@ -10,6 +10,7 @@ import type { HostStatus } from '~/utils/omp/types'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useWorkspaces } from './useWorkspaces'
+import type { Workspace } from './useWorkspaces'
 
 export type TabParams
   = | { kind: 'empty' }
@@ -211,4 +212,15 @@ export function useTabs(): Tabs {
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
   })()
   return shared
+}
+
+export async function newSessionIn(ws: Workspace): Promise<void> {
+  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model, extraDirs: ws.prefs.extraDirs })
+}
+
+export function useTabTitle(tabId: string): string {
+  const tabs = useTabs()
+  const tab = tabs.tabs.value.find(t => t.id === tabId)
+  if (!tab) return ''
+  return TAB_KINDS[tab.kind].title(tab, tabs.sessionOf(tab.id))
 }

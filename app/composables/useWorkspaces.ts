@@ -1,11 +1,19 @@
 // Workspaces (folders ompi runs sessions in) and the session index read from omp's store.
 // Workspaces are the union of project folders found in the store and folders the user added.
+import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
 import { computed, ref, shallowRef } from 'vue'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { host } from '~/utils/omp/host'
 import type { OmpInfo, Scope, SessionMeta } from '~/utils/omp/types'
+
+/** The access scopes a session or workspace default can use. */
+export const SCOPES: { value: Scope, label: string, icon: string, description: string }[] = [
+  { value: 'always-ask', label: 'Always ask', icon: 'i-lucide-shield', description: 'Ask before edits and commands' },
+  { value: 'write', label: 'Write', icon: 'i-lucide-shield-half', description: 'Edits run; commands ask first' },
+  { value: 'yolo', label: 'Full access', icon: 'i-lucide-shield-off', description: 'Everything runs without asking' },
+]
 
 export interface WorkspacePrefs {
   scope: Scope
@@ -143,4 +151,10 @@ export function useWorkspaces(): Workspaces {
     await refresh()
   })()
   return shared
+}
+
+export async function addWorkspaceFolder(): Promise<Workspace | undefined> {
+  const picked = await openDialog({ directory: true, multiple: false, title: 'Add a workspace folder' })
+  if (typeof picked !== 'string') return undefined
+  return useWorkspaces().addFolder(picked)
 }

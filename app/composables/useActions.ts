@@ -1,50 +1,10 @@
 // One action list feeds the ⌘K palette, keyboard shortcuts and menus.
 import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
-import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import { computed, ref } from 'vue'
-import type { ComputedRef, Ref } from 'vue'
-import { TAB_KINDS, useTabs } from './useTabs'
-import { useWorkspaces } from './useWorkspaces'
-import type { Workspace } from './useWorkspaces'
-import type { Scope } from '~/utils/omp/types'
-
-export const SCOPES: { value: Scope, label: string, icon: string, description: string }[] = [
-  { value: 'always-ask', label: 'Always ask', icon: 'i-lucide-shield', description: 'Ask before edits and commands' },
-  { value: 'write', label: 'Write', icon: 'i-lucide-shield-half', description: 'Edits run; commands ask first' },
-  { value: 'yolo', label: 'Full access', icon: 'i-lucide-shield-off', description: 'Everything runs without asking' },
-]
-
-export interface UiState {
-  paletteOpen: Ref<boolean>
-  sidePanelOpen: Ref<boolean>
-  sidebarCollapsed: Ref<boolean>
-  /** Set by the palette; the active session tab opens its model picker when this changes. */
-  modelPickerRequest: Ref<number>
-  /** Text to place in the active composer (e.g. a slash command with a hint to fill in). */
-  composerInsert: Ref<{ text: string, seq: number } | undefined>
-}
-
-let ui: UiState | undefined
-export function useUi(): UiState {
-  ui ??= {
-    paletteOpen: ref(false),
-    sidePanelOpen: ref(true),
-    sidebarCollapsed: ref(false),
-    modelPickerRequest: ref(0),
-    composerInsert: ref(),
-  }
-  return ui
-}
-
-export async function newSessionIn(ws: Workspace): Promise<void> {
-  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model, extraDirs: ws.prefs.extraDirs })
-}
-
-export async function addWorkspaceFolder(): Promise<Workspace | undefined> {
-  const picked = await openDialog({ directory: true, multiple: false, title: 'Add a workspace folder' })
-  if (typeof picked !== 'string') return undefined
-  return useWorkspaces().addFolder(picked)
-}
+import { computed } from 'vue'
+import type { ComputedRef } from 'vue'
+import { newSessionIn, useTabTitle, useTabs } from './useTabs'
+import { useUi } from './useUi'
+import { SCOPES, addWorkspaceFolder, useWorkspaces } from './useWorkspaces'
 
 export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]> } {
   const tabs = useTabs()
@@ -148,11 +108,4 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   })
 
   return { groups }
-}
-
-export function useTabTitle(tabId: string): string {
-  const tabs = useTabs()
-  const tab = tabs.tabs.value.find(t => t.id === tabId)
-  if (!tab) return ''
-  return TAB_KINDS[tab.kind].title(tab, tabs.sessionOf(tab.id))
 }
