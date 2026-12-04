@@ -8,7 +8,14 @@ export default defineNuxtConfig({
       "@vueuse/nuxt",
       "@nuxt/icon",
       "@nuxt/fonts",
+      "@nuxt/eslint",
     ],
+
+    eslint: {
+        config: {
+            stylistic: true,
+        },
+    },
 
     css: ["~/assets/css/main.css"],
 
