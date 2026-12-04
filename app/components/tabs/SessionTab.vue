@@ -99,8 +99,23 @@ function reveal(entryId: string) {
 	void nextTick(() => document.getElementById(`entry-${entryId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
 }
 
-const chatStatus = computed(() => (session.value.streaming.value ? "streaming" : "ready"));
+const chatStatus = computed(() => (session.value.streaming.value ? (liveParts.value.length ? "streaming" : "submitted") : "ready"));
 const liveParts = computed(() => session.value.live.value.messages.flatMap(m => m.parts));
+
+/** UChatMessages wants AI-SDK-shaped messages; ompi renders each one itself through the
+ *  `#content` slot, so `parts` only needs to be non-empty and `item` carries the real data. */
+const messages = computed(() => {
+	const out = session.value.items.value.map(item => ({
+		id: item.kind === "event" ? `ev-${item.entryId}` : item.entryId,
+		role: item.kind === "user" ? ("user" as const) : ("assistant" as const),
+		parts: [{ type: "text" as const, text: "" }],
+		item,
+	}));
+	if (liveParts.value.length) out.push({ id: "live", role: "assistant", parts: [{ type: "text", text: "" }], item: undefined as never });
+	return out;
+});
+
+const title = computed(() => useTabTitle(props.tab.id));
 
 watch(
 	() => session.value.notices.value.at(-1),
@@ -113,85 +128,112 @@ watch(
 </script>
 
 <template>
-	<div class="flex h-full min-h-0">
-		<div class="flex min-w-0 flex-1 flex-col">
-			<UAlert
-				v-if="session.phase.value === 'exited' && session.exit.value"
-				color="error"
-				variant="subtle"
-				icon="i-lucide-circle-alert"
-				title="omp stopped"
-				class="m-3"
-				:actions="[{ label: 'Restart', icon: 'i-lucide-rotate-ccw', onClick: () => session.ensureRunning() }]"
-			>
-				<template #description><pre class="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{{ session.exit.value }}</pre></template>
-			</UAlert>
+	<UDashboardPanel :id="`chat-${tab.id}`" class="relative min-h-0" :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none' }">
+		<template #header>
+			<UDashboardNavbar class="absolute inset-x-0 top-0 z-10 border-b-0 backdrop-blur-sm sm:px-4" :toggle="false" :ui="{ left: 'min-w-0' }">
+				<template #left>
+					<span class="max-w-md truncate text-sm font-medium text-highlighted" :class="{ 'text-muted': title === 'Untitled session' }">{{ title }}</span>
+					<UBadge v-if="session.planning.value" label="Plan" icon="i-lucide-map" size="sm" variant="subtle" color="info" />
+				</template>
+				<template #right>
+					<span class="truncate text-xs text-dimmed">{{ session.target.cwd.split("/").at(-1) }}</span>
+					<UTooltip text="Context graph" :kbds="['meta', '\\']">
+						<UButton icon="i-lucide-git-graph" color="neutral" :variant="ui.sidePanelOpen.value ? 'soft' : 'ghost'" aria-label="Toggle context panel" @click="ui.sidePanelOpen.value = !ui.sidePanelOpen.value" />
+					</UTooltip>
+				</template>
+			</UDashboardNavbar>
+		</template>
 
-			<div class="min-h-0 flex-1 overflow-y-auto">
-				<div class="mx-auto flex max-w-3xl flex-col gap-5 px-6 py-6">
-					<div v-if="session.phase.value === 'starting'" class="flex flex-col gap-3">
-						<USkeleton class="h-10 w-2/3 self-end" />
-						<USkeleton class="h-24 w-full" />
-					</div>
-					<p v-else-if="!session.items.value.length && !liveParts.length" class="py-16 text-center text-muted">
-						{{ session.planning.value ? "Plan mode is on. Describe what to plan." : "Start by asking omp to do something in " + session.target.cwd.split("/").at(-1) + "." }}
-					</p>
+		<template #body>
+			<UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
+				<UAlert
+					v-if="session.phase.value === 'exited' && session.exit.value"
+					color="error"
+					variant="subtle"
+					icon="i-lucide-circle-alert"
+					title="omp stopped"
+					class="mt-(--ui-header-height)"
+					:actions="[{ label: 'Restart', icon: 'i-lucide-rotate-ccw', onClick: () => session.ensureRunning() }]"
+				>
+					<template #description><pre class="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{{ session.exit.value }}</pre></template>
+				</UAlert>
 
-					<MessageItem
-						v-for="item in session.items.value"
-						:key="item.kind === 'event' ? `ev-${item.entryId}` : item.entryId"
-						:session="session"
-						:item="item"
-						:approvals="approvals"
-						@approve="approve"
-						@always-allow="alwaysAllow"
-					/>
-
-					<div v-if="liveParts.length" class="flex flex-col gap-2">
-						<template v-for="(p, i) in liveParts" :key="i">
-							<UChatReasoning v-if="p.kind === 'thinking'" :text="p.text" streaming>
-								<p class="text-sm whitespace-pre-wrap text-muted">{{ p.text }}</p>
-							</UChatReasoning>
-							<OmpMarkdown v-else-if="p.kind === 'text'" :value="p.text" streaming />
-							<ToolCard
-								v-else-if="p.kind === 'tool'"
-								:call="p.call"
-								:approval="approvals.get(p.call.id)"
-								streaming
-								@approve="approve(approvals.get(p.call.id)!, 'Approve')"
-								@deny="approve(approvals.get(p.call.id)!, 'Deny')"
-								@always-allow="alwaysAllow(approvals.get(p.call.id)!, p.call.name)"
-							/>
-						</template>
-					</div>
-					<UChatShimmer v-if="session.streaming.value && !liveParts.length" text="Thinking…" class="text-sm" />
-
-					<div v-for="c in session.commandOutput.value.slice(-3)" :id="`cmd-out-${tab.id}`" :key="c.id" class="rounded-lg border border-default bg-elevated/50 p-3">
-						<pre class="overflow-x-auto font-mono text-xs whitespace-pre text-default">{{ c.text }}</pre>
-					</div>
-
-					<UAlert v-if="session.retry.value" color="warning" variant="subtle" icon="i-lucide-refresh-cw" :description="session.retry.value" />
-					<UAlert v-if="session.compacting.value" color="info" variant="subtle" icon="i-lucide-shrink" description="Compacting context…" />
-
-					<SessionDialogs v-for="d in looseDialogs" :key="d.id" :session="session" :dialog="d" />
-					<PlanReview v-if="session.pendingPlan.value" :session="session" />
-
-					<div v-for="(lines, k) in session.widgets.value" :key="k" class="rounded-md bg-elevated/50 px-3 py-2 font-mono text-xs text-muted">
-						<div v-for="(l, i) in lines" :key="i">{{ l }}</div>
-					</div>
+				<div v-if="session.phase.value === 'starting'" class="flex flex-col gap-3 pt-(--ui-header-height)">
+					<USkeleton class="h-10 w-2/3 self-end" />
+					<USkeleton class="h-24 w-full" />
 				</div>
-			</div>
+				<div v-else-if="!messages.length" class="flex flex-1 flex-col justify-center gap-2">
+					<h1 class="text-3xl font-bold text-highlighted sm:text-4xl">{{ session.target.cwd.split("/").at(-1) }}</h1>
+					<p class="text-muted">{{ session.planning.value ? "Plan mode is on. Describe what to plan." : "What should omp do here?" }}</p>
+				</div>
 
-			<div class="mx-auto w-full max-w-3xl px-6 pb-4">
-				<Composer :session="session" @open-models="modelsOpen = true" @tui-command="onTuiCommand" />
-			</div>
-		</div>
+				<UChatMessages
+					v-else
+					should-auto-scroll
+					:messages="messages"
+					:status="chatStatus"
+					:spacing-offset="160"
+					:user="{ ui: { content: 'w-full' } }"
+					class="pt-(--ui-header-height) pb-4 sm:pb-6"
+				>
+					<template #indicator>
+						<UChatShimmer text="Thinking…" class="text-sm" />
+					</template>
+					<template #content="{ message }">
+						<MessageItem
+							v-if="(message as any).item"
+							:session="session"
+							:item="(message as any).item"
+							:approvals="approvals"
+							@approve="approve"
+							@always-allow="alwaysAllow"
+						/>
+						<div v-else class="flex flex-col gap-2">
+							<template v-for="(p, i) in liveParts" :key="i">
+								<UChatReasoning v-if="p.kind === 'thinking'" :text="p.text" streaming chevron="leading">
+									<OmpMarkdown :value="p.text" streaming />
+								</UChatReasoning>
+								<OmpMarkdown v-else-if="p.kind === 'text'" :value="p.text" streaming />
+								<ToolCard
+									v-else-if="p.kind === 'tool'"
+									:call="p.call"
+									:approval="approvals.get(p.call.id)"
+									streaming
+									@approve="approve(approvals.get(p.call.id)!, 'Approve')"
+									@deny="approve(approvals.get(p.call.id)!, 'Deny')"
+									@always-allow="alwaysAllow(approvals.get(p.call.id)!, p.call.name)"
+								/>
+							</template>
+						</div>
+					</template>
+				</UChatMessages>
 
-		<aside v-if="ui.sidePanelOpen.value" class="w-80 shrink-0 border-l border-default bg-elevated/30">
+				<div v-for="c in session.commandOutput.value.slice(-3)" :id="`cmd-out-${tab.id}`" :key="c.id" class="rounded-lg border border-default bg-elevated/50 p-3">
+					<pre class="overflow-x-auto font-mono text-xs whitespace-pre text-default">{{ c.text }}</pre>
+				</div>
+				<UAlert v-if="session.retry.value" color="warning" variant="subtle" icon="i-lucide-refresh-cw" :description="session.retry.value" />
+				<UAlert v-if="session.compacting.value" color="info" variant="subtle" icon="i-lucide-shrink" description="Compacting context…" />
+				<SessionDialogs v-for="d in looseDialogs" :key="d.id" :session="session" :dialog="d" />
+				<PlanReview v-if="session.pendingPlan.value" :session="session" />
+				<div v-for="(lines, k) in session.widgets.value" :key="k" class="rounded-md bg-elevated/50 px-3 py-2 font-mono text-xs text-muted">
+					<div v-for="(l, i) in lines" :key="i">{{ l }}</div>
+				</div>
+
+				<Composer
+					:session="session"
+					class="sticky bottom-0 z-10 [&_form]:rounded-b-none"
+					@open-models="modelsOpen = true"
+					@tui-command="onTuiCommand"
+				/>
+			</UContainer>
+		</template>
+	</UDashboardPanel>
+
+	<UDashboardPanel v-if="ui.sidePanelOpen.value" :id="`ctx-${tab.id}`" :default-size="22" :min-size="16" :max-size="40" resizable class="min-h-0" :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0' }">
+		<template #body>
 			<ContextPanel :session="session" @reveal="reveal" />
-		</aside>
+		</template>
+	</UDashboardPanel>
 
-		<ModelPicker v-model:open="modelsOpen" :session="session" />
-		<span class="hidden">{{ chatStatus }}</span>
-	</div>
+	<ModelPicker v-model:open="modelsOpen" :session="session" />
 </template>

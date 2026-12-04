@@ -9,6 +9,13 @@
 :root {
   --ui-radius: 0.5rem;
   --ui-primary: black;
+  --ui-container: var(--container-3xl);
+}
+
+@layer base {
+  body {
+    @apply bg-neutral-50 dark:bg-neutral-950;
+  }
 }
 
 :root, .light {

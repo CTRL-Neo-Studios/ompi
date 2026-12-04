@@ -92,7 +92,7 @@ const step = (d: -1 | 1) => {
 		<div class="h-px flex-1 bg-border" />
 	</div>
 
-	<div v-else :id="`entry-${item.entryId}`" class="group flex flex-col gap-1" :class="item.kind === 'user' ? 'items-end' : 'items-start'">
+	<div v-else :id="`entry-${item.entryId}`" class="group flex w-full flex-col gap-1" :class="item.kind === 'user' ? 'items-end' : 'items-start'">
 		<UBadge v-if="label" :label="label" icon="i-lucide-bookmark" size="sm" variant="subtle" />
 
 		<div v-if="editing" class="flex w-full flex-col gap-2 rounded-lg border border-primary/50 p-2">
@@ -114,12 +114,12 @@ const step = (d: -1 | 1) => {
 			</div>
 		</div>
 
-		<div v-else-if="item.kind === 'user'" class="flex max-w-[85%] flex-col items-end gap-1.5">
+		<div v-else-if="item.kind === 'user'" class="flex flex-col items-end gap-1.5">
 			<div v-if="item.files.length" class="flex flex-wrap justify-end gap-1">
 				<UBadge v-for="f in item.files" :key="f" :label="f.split('/').at(-1)" :title="f" icon="i-lucide-paperclip" color="neutral" variant="outline" size="sm" />
 			</div>
 			<img v-for="(img, i) in item.images" :key="i" :src="`data:${img.mimeType};base64,${img.data}`" class="max-h-48 rounded-md border border-default" alt="Attached image" />
-			<div v-if="item.text" class="rounded-2xl bg-elevated px-4 py-2 whitespace-pre-wrap text-highlighted">{{ item.text }}</div>
+			<p v-if="item.text" class="whitespace-pre-wrap">{{ item.text }}</p>
 		</div>
 
 		<div v-else class="flex w-full flex-col gap-2">

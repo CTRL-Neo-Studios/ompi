@@ -196,7 +196,7 @@ const placeholder = computed(() =>
 			</div>
 		</div>
 
-		<UChatPrompt ref="prompt" v-model="text" :placeholder="placeholder" :submit-on-enter="false" variant="subtle" :rows="2" @keydown="onKeydown" @paste="onPaste">
+		<UChatPrompt ref="prompt" v-model="text" :placeholder="placeholder" :submit-on-enter="false" color="neutral" variant="subtle" :ui="{ base: 'px-1.5' }" @keydown="onKeydown" @paste="onPaste">
 			<template #header>
 				<div v-if="files.length || images.length" class="flex flex-wrap gap-1">
 					<UBadge v-for="f in files" :key="f" :label="f.split('/').at(-1)" :title="f" icon="i-lucide-paperclip" color="neutral" variant="outline">
@@ -208,7 +208,7 @@ const placeholder = computed(() =>
 					</div>
 				</div>
 			</template>
-			<UChatPromptSubmit :status="status" :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value" @stop="session.abort()" @click.prevent="send('send')" />
+			<UChatPromptSubmit :status="status" color="neutral" size="sm" :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value" @stop="session.abort()" @click.prevent="send('send')" />
 			<template #footer>
 				<SessionControls :session="session" @open-models="emit('openModels')" @attach="attach" />
 			</template>

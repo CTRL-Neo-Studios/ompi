@@ -5,7 +5,7 @@ import type { Workspace } from "~/composables/useWorkspaces";
 import { host } from "~/utils/omp/host";
 import type { Scope } from "~/utils/omp/types";
 
-defineProps<{ tab: Tab }>();
+const { tab } = defineProps<{ tab: Tab }>();
 const ws = useWorkspaces();
 const toast = useToast();
 
@@ -32,7 +32,8 @@ async function removeRule(w: Workspace, tool: string) {
 </script>
 
 <template>
-	<div class="h-full overflow-y-auto">
+	<UDashboardPanel :id="`settings-${tab.id}`" class="min-h-0" :ui="{ root: 'min-h-0' }">
+		<template #body>
 		<div class="mx-auto flex max-w-3xl flex-col gap-8 p-8">
 			<header>
 				<h1 class="text-2xl font-semibold text-highlighted">Settings</h1>
@@ -103,5 +104,6 @@ async function removeRule(w: Workspace, tool: string) {
 				</ul>
 			</section>
 		</div>
-	</div>
+		</template>
+	</UDashboardPanel>
 </template>

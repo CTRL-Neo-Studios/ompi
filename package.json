@@ -32,7 +32,7 @@
     "@type32/nuxt-cs-utils": "^2.2.2",
     "@type32/nuxt-ui-extras": "^0.1.1",
     "@vueuse/nuxt": "15.0.0",
-    "nuxt": "^4.6.1",
+    "nuxt": "^4.6.2",
     "shiki": "^4.3.1",
     "tailwindcss": "^4.3.3",
     "typescript": "6.0.3",

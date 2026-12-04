@@ -58,16 +58,16 @@ onBeforeUnmount(() => unlisten?.());
 </script>
 
 <template>
-	<UApp :tooltip="{ delayDuration: 400 }" :toaster="{ position: 'bottom-right' }">
-		<UDashboardGroup storage="local" storage-key="ompi" class="h-screen">
+	<UApp :toaster="{ position: 'top-right' }" :tooltip="{ delayDuration: 200 }">
+		<UDashboardGroup unit="rem" storage="local" storage-key="ompi">
 			<AppSidebar />
-			<div class="flex min-w-0 flex-1 flex-col">
+			<div class="m-4 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-default/75 shadow-sm ring ring-default lg:ml-0">
 				<TabStrip />
 				<div class="relative min-h-0 flex-1">
 					<!-- One pane per tab, mounted on first visit and hidden (not unmounted) when inactive,
 					     so switching tabs keeps scroll and drafts. Closing a tab unmounts its pane. -->
 					<template v-for="t in tabs.tabs.value" :key="`${t.kind}:${t.id}`">
-						<div v-if="visited.has(t.id)" v-show="t.id === tabs.activeId.value" class="absolute inset-0">
+						<div v-if="visited.has(t.id)" v-show="t.id === tabs.activeId.value" class="absolute inset-0 flex">
 							<component :is="TAB_KINDS[t.kind].component" :tab="t" />
 						</div>
 					</template>
