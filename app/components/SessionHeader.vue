@@ -145,9 +145,9 @@ const readout = computed(() => {
           type="button"
           class="name"
           :class="{ 'text-muted': !meta?.title && !session.state.value?.sessionName }"
-          :title="meta ? 'Rename' : undefined"
-          :disabled="!meta"
-          @click="rename"
+          :title="session.openAgent.value ? 'Back to the session' : meta ? 'Rename' : undefined"
+          :disabled="!meta && !session.openAgent.value"
+          @click="session.openAgent.value ? (session.openAgent.value = undefined) : rename()"
         >
           {{ title }}
         </button>
@@ -175,6 +175,28 @@ const readout = computed(() => {
           </template>
         </UPopover>
       </div>
+      <!-- An agent's own conversation is open: one level under the session. -->
+      <template v-if="session.openAgent.value">
+        <span
+          class="text-muted"
+          aria-hidden="true"
+        >/</span>
+        <span class="sub">
+          <b>{{ session.openAgent.value }}</b>
+          <UTooltip text="Back to the session">
+            <button
+              type="button"
+              aria-label="Back to the session"
+              @click="session.openAgent.value = undefined"
+            >
+              <UIcon
+                name="i-lucide-x"
+                class="size-3.5"
+              />
+            </button>
+          </UTooltip>
+        </span>
+      </template>
       <UBadge
         v-if="session.planning.value"
         label="Plan"
@@ -193,6 +215,16 @@ const readout = computed(() => {
       class="ms-auto"
       data-tauri-drag-region
     />
+    <span
+      v-if="session?.compacting.value"
+      class="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[13px] whitespace-nowrap text-info"
+      role="status"
+    >
+      <UIcon
+        name="i-lucide-shrink"
+        class="size-3.5"
+      />Compacting…
+    </span>
     <UTooltip
       v-if="session && readout"
       text="Tokens in context · cost so far. Opens Usage."
@@ -256,4 +288,10 @@ const readout = computed(() => {
 .title-group:is(:hover, :focus-within, .open) { box-shadow: 0 0 0 1px var(--ui-border); }
 .title-group:is(:hover, :focus-within, .open) .more { opacity: 1; border-left-color: var(--ui-border); }
 .title-group .name:enabled:hover, .title-group .more:hover, .title-group.open .more { background: var(--ui-bg-elevated); }
+.sub { display: flex; align-items: center; gap: 4px; min-width: 0; animation: sub-in .16s var(--ease-out); }
+.sub b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text-highlighted); }
+.sub button { display: grid; place-items: center; padding: 3px; border-radius: 5px; color: var(--ui-text-muted); }
+.sub button:hover { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+@keyframes sub-in { from { opacity: 0; transform: translateX(-3px); } }
+@media (prefers-reduced-motion: reduce) { .sub { animation: none; } }
 </style>

@@ -3,7 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
-import type { HostStatus, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
+import type { HostStatus, McpProbe, McpServer, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
 
 export interface OpenArgs {
   cwd: string
@@ -51,7 +51,27 @@ export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
   /** Look for omp again, after it was installed or updated. */
   ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
+  /** Every omp install found (PATH, then the usual places), with versions. */
+  ompCandidates: () => invoke<OmpCandidate[]>('omp_candidates'),
+  /** Run this omp from now on; `null` goes back to the first on PATH. */
+  ompChoose: (path: string | null) => invoke<OmpInfo>('omp_choose', { path }),
   sessionList: () => invoke<SessionMeta[]>('session_list'),
+  /** Every key of omp's own config, with value, type and description (`omp config list --json`). */
+  ompConfigList: () => invoke<Record<string, OmpConfigEntry>>('omp_config_list'),
+  /** `omp config set`: `value` is one argument (JSON for arrays and records). Resolves with the
+   *  key as omp stored it; rejects with omp's own words when it refuses the value. */
+  ompConfigSet: (key: string, value: string) => invoke<OmpConfigEntry>('omp_config_set', { key, value }),
+  /** `omp config reset`: back to omp's default. Resolves with the key as it is afterwards. */
+  ompConfigReset: (key: string) => invoke<OmpConfigEntry>('omp_config_reset', { key }),
+  /** The values an enum key accepts. Only for keys of type `enum`. */
+  ompConfigOptions: (key: string) => invoke<string[]>('omp_config_options', { key }),
+  /** The servers in omp's own `mcp.json`, by name, in file order. */
+  mcpServers: () => invoke<Record<string, McpServer>>('mcp_servers'),
+  /** Add (`renameFrom: null`), replace (`renameFrom`: its name before editing) or remove
+   *  (`server: null`) one server. Resolves with the servers afterwards. */
+  mcpSave: (name: string, server: McpServer | null, renameFrom: string | null) => invoke<Record<string, McpServer>>('mcp_save', { name, server, renameFrom }),
+  /** Connect to a server definition and list its tools. Failures come back as `ok: false`. */
+  mcpTest: (server: McpServer) => invoke<McpProbe>('mcp_test', { server }),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
   /** `omp usage --json`: quota windows for every signed-in account. */

@@ -59,6 +59,7 @@ const VERBS: Record<string, [string, string, string?]> = {
   ask: ['Asking', 'Asked'],
   eval: ['Running code', 'Ran code'],
   lsp: ['Asking the language server', 'Asked the language server'],
+  wait: ['Waiting for the agents', 'Waited for the agents'],
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
@@ -82,6 +83,11 @@ export function toolCallView(call: ToolView): ToolCallView {
   const lines = diff ? parseDiff(diff) : undefined
   const verbs = VERBS[call.name]
   const running = call.status === 'running'
+  // Agents write to each other at `agent://<name>`: that is a message, not a file.
+  const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
+  if (peer) {
+    return { verb: running ? 'Sending a message to' : 'Sent a message to', icon: 'i-lucide-send', subject: peer, content: str(a.content), output: '' }
+  }
   return {
     verb: verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name,
     after: verbs?.[2],

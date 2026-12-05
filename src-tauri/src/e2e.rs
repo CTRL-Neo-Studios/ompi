@@ -223,7 +223,18 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "omp_info" => to_value(commands::omp_info().await?),
         // The e2e host keeps its own watcher on the data folder it started with.
         "omp_redetect" => to_value(crate::omp::redetect().await?.info.clone()),
+        "omp_candidates" => to_value(crate::omp::candidates().await),
+        // The e2e host keeps to the omp it was started with.
+        "omp_choose" => Err("the e2e host can't switch omp".to_string()),
         "omp_models" => to_value(commands::omp_models().await?),
+        // omp's CLI and agent folder already point at the isolated store (PI_CODING_AGENT_DIR).
+        "omp_config_list" => to_value(commands::omp_config_list().await?),
+        "omp_config_set" => to_value(commands::omp_config_set(arg(&args, "key")?, arg(&args, "value")?).await?),
+        "omp_config_reset" => to_value(commands::omp_config_reset(arg(&args, "key")?).await?),
+        "omp_config_options" => to_value(commands::omp_config_options(arg(&args, "key")?).await?),
+        "mcp_servers" => to_value(commands::mcp_servers().await?),
+        "mcp_save" => to_value(commands::mcp_save(arg(&args, "name")?, arg(&args, "server")?, arg(&args, "renameFrom")?).await?),
+        "mcp_test" => to_value(commands::mcp_test(arg(&args, "server")?).await?),
         "omp_usage" => to_value(commands::omp_usage().await?),
         "omp_stats" => to_value(commands::omp_stats().await?),
         "omp_history" => to_value(commands::omp_history(arg(&args, "daysFrom")?, arg(&args, "modelsFrom")?).await?),

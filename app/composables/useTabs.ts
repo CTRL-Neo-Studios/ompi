@@ -58,7 +58,8 @@ export interface Tabs {
   active: ComputedRef<Tab | undefined>
   activeSession: ComputedRef<Session | undefined>
   sessionOf(tabId: string): Session | undefined
-  statusOf(tabId: string): { streaming: boolean, needsInput: boolean, planning: boolean, exited: boolean }
+  /** `agents`: how many of the task tool's agents are working. */
+  statusOf(tabId: string): { streaming: boolean, needsInput: boolean, planning: boolean, exited: boolean, agents: number }
   /** Running and needs-input state of any session process, by session file, from `omp:status`. */
   liveStatus(file: string): { streaming: boolean, needsInput: boolean } | undefined
   /** Rename a session: through its process if one is running, else a short-lived one. */
@@ -257,6 +258,7 @@ export function useTabs(): Tabs {
         needsInput: (s?.dialogs.value.length ?? 0) > 0 || !!s?.pendingPlan.value,
         planning: s?.planning.value ?? false,
         exited: s?.phase.value === 'exited' && !!s.exit.value,
+        agents: s?.activeAgents.value.length ?? 0,
       }
     },
     liveStatus(file) {

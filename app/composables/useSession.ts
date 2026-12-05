@@ -4,6 +4,8 @@
 // The tab registry caches one per session tab.
 import { computed, ref, shallowRef } from 'vue'
 import { z } from 'zod'
+import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, withFileFacts } from '~/utils/omp/agents'
+import type { AgentFileFacts } from '~/utils/omp/agents'
 import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
 import { host } from '~/utils/omp/host'
@@ -124,6 +126,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   /** URLs the agent's browser visited on the current branch, and its newest screenshot. */
   const browser = computed(() => browserActivity(path.value))
   const streaming = computed(() => phase.value === 'streaming')
+  /** How far `start` has got, for the loading view: omp's process, the session's entries, then
+   *  what it can do (the bridge, the slash commands). */
+  const startStage = ref<'process' | 'session' | 'tools'>('process')
 
   /** Apply an event and return the effects it asks for. */
   function dispatch(e: SessionEvent): Effect[] {
@@ -250,7 +255,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   let frameChain: Promise<void> = Promise.resolve()
   function enqueue(raw: unknown): Promise<void> {
     frameChain = frameChain
-      .then(() => runEffects(dispatch({ type: 'frame', frame: parseFrame(raw) })))
+      .then(() => runEffects(dispatch({ type: 'frame', frame: parseFrame(raw), at: Date.now() })))
       .catch((e: unknown) => notify('error', errorText(e)))
     return frameChain
   }
@@ -286,6 +291,78 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
           await runEffects(dispatch(eff.event))
           break
       }
+    }
+  }
+
+  // ── Agents ─────────────────────────────────────────────────────────────────────────────
+
+  /** What each saved agent's own file adds (see `agentFileFacts`); read when its block is shown. */
+  const agentFacts = shallowRef<Record<string, AgentFileFacts>>({})
+  const savedAgents = computed(() => agentsFromItems(items.value).map(a => (agentFacts.value[a.id] ? withFileFacts(a, agentFacts.value[a.id]!) : a)))
+  /** Every agent this conversation started: saved ones, with what omp reports live on top. */
+  const agents = computed(() => mergeAgents(savedAgents.value, core.value.agents))
+  const agentMail = computed(() => mergeMail(core.value.agents.mail, ...Object.values(agentFacts.value).map(f => f.mail)))
+  const activeAgents = computed(() => agents.value.filter(isActive))
+  /** The agent whose own conversation is shown in place of the session's. */
+  const openAgent = ref<string>()
+  /** The agent picked out in the sidebar's Agents list. */
+  const agentPick = ref<string>()
+
+  /** omp keeps an agent's conversation beside the session's: `<session>/<agent id>.jsonl`. */
+  function agentFile(id: string): string | undefined {
+    const known = agents.value.find(a => a.id === id)?.sessionFile
+    if (known) return known
+    return sessionFile.value && !/[\\/]/.test(id) ? `${sessionFile.value.replace(/\.jsonl$/, '')}/${id}.jsonl` : undefined
+  }
+
+  const AgentPage = z.object({ entries: z.array(z.unknown()), nextByte: z.number().catch(0), reset: z.boolean().catch(false) })
+  /** An agent's entries from byte `fromByte` of its file. omp reads the files of agents it
+   *  started itself; for one from an earlier run, ompi reads the file (the newest part, once). */
+  async function agentEntries(id: string, fromByte = 0): Promise<z.infer<typeof AgentPage>> {
+    if (handle.value !== undefined) {
+      try {
+        return await api.request(handle.value, { type: 'get_subagent_messages', subagentId: id, fromByte }, AgentPage)
+      }
+      catch {
+        // Not an agent of this process.
+      }
+    }
+    const file = agentFile(id)
+    if (!file) throw new Error(`${id}'s conversation isn't saved.`)
+    if (fromByte > 0) return { entries: [], nextByte: fromByte, reset: false }
+    const tail = EntriesTail.parse(await api.sessionTail(file))
+    return { entries: tail.entries, nextByte: 1, reset: false }
+  }
+
+  const factsAsked = new Set<string>()
+  /** Read what the files of these agents add, once each has stopped working (a live agent's
+   *  frames say more, and its file is still being written). */
+  function loadAgentFacts(ids: readonly string[]): void {
+    for (const id of ids) {
+      const live = core.value.agents.byId[id]
+      if (factsAsked.has(id) || (live && isActive(live))) continue
+      factsAsked.add(id)
+      agentEntries(id).then((page) => {
+        agentFacts.value = { ...agentFacts.value, [id]: agentFileFacts(id, page.entries) }
+      }, () => undefined)
+    }
+  }
+
+  /** Ask omp for agent frames, and for the agents already running (a reloaded webview finds
+   *  its process mid-run). An omp without them answers with an error: agents then show from
+   *  the task tool's own updates. */
+  async function watchAgents(h: number): Promise<void> {
+    try {
+      await api.request(h, { type: 'set_subagent_subscription', level: 'progress' })
+      const { subagents } = await api.request(h, { type: 'get_subagents' }, z.object({ subagents: z.array(z.record(z.string(), z.unknown())) }))
+      for (const a of subagents) {
+        void enqueue(a.progress
+          ? { type: 'subagent_progress', payload: { progress: a.progress, sessionFile: a.sessionFile, parentToolCallId: a.parentToolCallId } }
+          : { type: 'subagent_lifecycle', payload: { ...a, status: a.status === 'running' ? 'started' : a.status } })
+      }
+    }
+    catch {
+      // No subagent bus.
     }
   }
 
@@ -416,6 +493,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     titleAsked = false
     let h: number | undefined
     try {
+      startStage.value = 'process'
       const opened = await api.open({
         cwd: target.cwd,
         resume: sessionFile.value,
@@ -433,7 +511,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       if (opened.reattached) scope.value = opened.scope
       await api.attach(h, raw => void enqueue(raw))
       if (!visible) await api.setVisible(h, false)
+      startStage.value = 'session'
       await Promise.all([reloadEntries(), refreshState()])
+      startStage.value = 'tools'
       const hello = await bridge.call('hello', {}, Hello)
       caps.value = { ...hello.capabilities, goto: true, label: true }
       // Restore plan mode from the session's own history; this also picks up plans started in the TUI.
@@ -444,6 +524,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
       // The bridge forgets the mode with its process: give it the instructions again.
       if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
+      await watchAgents(h)
       dispatch({ type: 'commands', commands: (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands })
       // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
       dispatch({ type: 'started', activity: (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle' })
@@ -464,6 +545,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     target,
     handle,
     phase,
+    startStage,
     exit,
     sessionFile,
     state,
@@ -671,5 +753,26 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await refreshState()
     },
     reloadEntries,
+
+    agents,
+    agentMail,
+    activeAgents,
+    openAgent,
+    /** Show an agent's own conversation in place of the session's; undefined goes back. */
+    viewAgent(id?: string): void {
+      openAgent.value = id
+    },
+    agentPick,
+    agentEntries,
+    loadAgentFacts,
+    /** Send a running agent a message, as its user. */
+    async steerAgent(id: string, message: string): Promise<void> {
+      await api.request(need(), { type: 'steer_subagent', subagentId: id, message })
+    },
+    /** Stop one running agent. */
+    async stopAgent(id: string): Promise<void> {
+      const r = await api.request(need(), { type: 'cancel_subagent', subagentId: id }, z.object({ cancelled: z.boolean().catch(true) }))
+      if (!r.cancelled) throw new Error(`${id} isn't running.`)
+    },
   }
 }

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // Settings › Appearance: preset, theme and accent (`useSettings`).
 import { errorText } from '~/utils/background'
-import { ACCENTS, PRESETS, THEMES } from '~/utils/settings'
-import type { Accent, Preset, Theme } from '~/utils/settings'
+import { ACCENTS, FOLDS, PRESETS, THEMES } from '~/utils/settings'
+import type { Accent, Fold, Preset, Theme } from '~/utils/settings'
 
 const { settings, update } = useSettings()
 const toast = useToast()
 const save = (p: Promise<void>) => p.catch((e: unknown) => toast.add({ title: 'Couldn\'t save the setting', description: errorText(e), color: 'error' }))
 const appearance = computed(() => settings.value.appearance)
+const transcript = computed(() => settings.value.transcript)
 
 /** The 500 shade of each accent, for the swatches. */
 const swatch = (a: Accent) => (a === 'mono' ? 'var(--ui-text-highlighted)' : `var(--color-${a}-500)`)
@@ -96,6 +97,60 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
               @click="save(update('appearance', { accent: a }))"
             />
           </UTooltip>
+        </div>
+      </SettingRow>
+    </div>
+
+    <h3 class="mt-2 text-sm font-medium text-highlighted">
+      Transcript
+    </h3>
+    <div class="set-card">
+      <SettingRow
+        id="fold-tools"
+        label="Tool calls"
+        description="Diffs and output under each call. Preview shows an edit's first lines and folds other output unless the call failed."
+      >
+        <div
+          class="seg"
+          role="radiogroup"
+          aria-label="Tool calls"
+        >
+          <button
+            v-for="f in FOLDS"
+            :key="f.value"
+            type="button"
+            role="radio"
+            :title="f.description"
+            :aria-checked="transcript.tools === f.value"
+            :class="{ on: transcript.tools === f.value }"
+            @click="save(update('transcript', { tools: f.value as Fold }))"
+          >
+            {{ f.label }}
+          </button>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="fold-thinking"
+        label="Thinking"
+        description="The model's reasoning before it answers. It opens while it streams either way."
+      >
+        <div
+          class="seg"
+          role="radiogroup"
+          aria-label="Thinking"
+        >
+          <button
+            v-for="f in FOLDS"
+            :key="f.value"
+            type="button"
+            role="radio"
+            :title="f.description"
+            :aria-checked="transcript.thinking === f.value"
+            :class="{ on: transcript.thinking === f.value }"
+            @click="save(update('transcript', { thinking: f.value as Fold }))"
+          >
+            {{ f.label }}
+          </button>
         </div>
       </SettingRow>
     </div>

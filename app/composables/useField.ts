@@ -190,24 +190,32 @@ export function useField(): FieldApi {
         }
         ctx!.setTransform(k, 0, 0, k, 0, 0)
         ctx!.clearRect(0, 0, W, H)
-        // Columns of text dim the light behind them: the transcript above the composer, and each
-        // sidebar that is open.
+        // Everything you read keeps the light off it (UI-POLISH: the mockup's levels let the dots
+        // through the interface): the transcript above the composer, each open sidebar, and on
+        // views without a composer (Settings, a new session) the whole panel. What is left glows:
+        // the gutters, and the space around the composer.
         const calm: Calm[] = []
         const shell = panel.closest('.shell')
         if (island) {
           const r = island.getBoundingClientRect()
-          calm.push([r.left, r.right, -99, r.top - 24, 0.82])
+          calm.push([r.left, r.right, -99, r.top - 24, 0.94])
+        }
+        else {
+          const r = panel.getBoundingClientRect()
+          calm.push([r.left + 24, r.right - 24, -99, H + 99, 0.97])
         }
         const right = shell?.querySelector<HTMLElement>('.side.right')
         if (right && !shell?.classList.contains('no-right')) {
           const r = right.getBoundingClientRect()
-          calm.push([r.left, r.right, -99, H + 99, 0.82])
+          calm.push([r.left, r.right, -99, H + 99, 0.94])
         }
         const left = shell?.querySelector<HTMLElement>('.side:first-child')
         if (left && !shell?.classList.contains('no-left')) {
           const r = left.getBoundingClientRect()
-          calm.push([r.left, r.right, -99, H + 99, 0.62])
+          calm.push([r.left, r.right, -99, H + 99, 0.9])
         }
+        // On a light ground the dots are dark ink on paper: half strength.
+        ctx!.globalAlpha = document.documentElement.classList.contains('dark') ? 1 : 0.5
         const src = island?.getBoundingClientRect()
         const source: [number, number] = src ? [src.left + src.width / 2, src.bottom - 30] : [W / 2, H - 60]
         glowField({ width: W, height: H }, calm, motion.clock, motion.energy, now, source, (x, y, band) => {

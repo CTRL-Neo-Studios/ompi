@@ -53,6 +53,8 @@ interface Row {
   active: boolean
   running: boolean
   waiting: boolean
+  /** Agents working in it (the task tool's); they can outlast the turn that started them. */
+  agents: number
 }
 
 const projects = computed(() =>
@@ -62,7 +64,8 @@ const projects = computed(() =>
     const state = (files: SessionMeta[]) => {
       const viewIds = files.map(f => openFiles.value.get(f.file)).filter(v => v !== undefined)
       const st = files.map(f => tabs.liveStatus(f.file)).find(Boolean) ?? viewIds.map(v => tabs.statusOf(v)).find(Boolean)
-      return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming, waiting: !!st?.needsInput }
+      const agents = Math.max(0, ...viewIds.map(v => tabs.statusOf(v).agents))
+      return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming || agents > 0, waiting: !!st?.needsInput, agents }
     }
     // A row stands for every copy of its conversation: it is current while any of them is open.
     const flatten = (n: SessionNode, depth: number): Row[] => [
@@ -304,6 +307,11 @@ onBeforeUnmount(() => unregister?.())
                 >
                   <span class="copies num">+{{ r.copies }}</span>
                 </UTooltip>
+                <span
+                  v-if="r.agents"
+                  class="copies num"
+                  :title="r.agents === 1 ? '1 agent working' : `${r.agents} agents working`"
+                >{{ r.agents }}</span>
                 <i
                   v-if="r.running"
                   class="spin"

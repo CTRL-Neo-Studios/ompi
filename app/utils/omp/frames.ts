@@ -1,6 +1,7 @@
 // Discriminated parse of the stdout frames ompi acts on. Frames that fail to parse or that
 // ompi doesn't route on come back as `{ type: "ignored" }`.
 import { z } from 'zod'
+import { AgentProgress } from './agents'
 import { Dialog, Message, SlashCommand, ToolResult } from './schema'
 
 const ui = z.discriminatedUnion('method', [
@@ -39,6 +40,10 @@ const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('auto_compaction_end'), aborted: z.boolean().catch(false), errorMessage: z.string().optional() }),
   z.object({ type: z.literal('auto_retry_start'), attempt: z.number(), maxAttempts: z.number(), delayMs: z.number(), errorMessage: z.string().catch('') }),
   z.object({ type: z.literal('auto_retry_end'), success: z.boolean() }),
+  // Agents the task tool started (`set_subagent_subscription`), and the messages between them.
+  z.object({ type: z.literal('subagent_lifecycle'), payload: z.object({ id: z.string(), index: z.number().catch(0), agent: z.string().catch('task'), status: z.string(), description: z.string().optional(), sessionFile: z.string().optional(), parentToolCallId: z.string().optional() }) }),
+  z.object({ type: z.literal('subagent_progress'), payload: z.object({ progress: AgentProgress, sessionFile: z.string().optional(), parentToolCallId: z.string().optional() }) }),
+  z.object({ type: z.literal('irc_message'), message: z.object({ details: z.object({ from: z.string(), to: z.string(), body: z.string() }), timestamp: z.number().optional() }) }),
 ])
 
 export type Frame

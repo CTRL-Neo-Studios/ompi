@@ -71,6 +71,8 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0) }),
   z.object({ ...base, type: z.literal('branch_summary'), summary: z.string().catch('') }),
   z.object({ ...base, type: z.literal('label'), targetId: z.string(), label: z.string().optional() }),
+  // A message one agent sent another, as the receiver's own file records it.
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
   z.object({ ...base, type: z.string() }).transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'other' as const, originalType: e.type })),
 ])
 export type Entry = z.infer<typeof Entry>

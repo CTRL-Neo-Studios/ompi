@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // One tool call as a single row (UI-OVERHAUL §7): "Read path", "Edited path +2 −1", "Ran
-// command". An edit's diff sits inline under its row; other output opens from the row. A browser
+// command". An edit's diff and other output open under the row, folded or previewed by default
+// (Settings › Appearance › Tool calls). A browser
 // row switches the right sidebar to Browser. A call waiting for approval says so; the approval
 // itself is a card in the composer's request slot.
 import type { ApprovalDialog } from '~/utils/omp/requests'
@@ -13,26 +14,67 @@ const view = computed(() => toolCallView(props.call))
 const failed = computed(() => props.call.status === 'error')
 const running = computed(() => props.call.status === 'running')
 const isBrowser = computed(() => props.call.name === 'browser')
-/** Output, content or arguments to open from the row. The diff is always shown. */
-const hasDetail = computed(() => !!(view.value.output && !view.value.diff) || !!view.value.content || !!view.value.rawArgs || !!(view.value.command && view.value.command.includes('\n')))
-const open = ref(failed.value)
-watch(failed, f => f && (open.value = true))
+
+/** What opens under the row: an edit's diff, or output, content, arguments, a long command. */
+const blocks = computed(() => {
+  const v = view.value
+  const out: { text: string, error?: boolean }[] = []
+  // A trailing newline isn't a line of its own.
+  const trim = (t: string) => t.replace(/\n+$/, '')
+  if (v.command?.includes('\n')) out.push({ text: `$ ${v.command}` })
+  if (v.content) out.push({ text: trim(v.content) })
+  if (v.output && !v.diff) out.push({ text: trim(v.output), error: failed.value })
+  if (v.rawArgs) out.push({ text: JSON.stringify(v.rawArgs, null, 2) })
+  return out
+})
+const hasBody = computed(() => !isBrowser.value && (!!view.value.diff?.length || blocks.value.length > 0))
+const lineCount = computed(() => view.value.diff?.length ?? blocks.value.reduce((n, b) => n + b.text.split('\n').length, 0))
+
+// Folding (UI-POLISH, from Settings › Appearance › Tool calls): Folded shows only the row;
+// Preview shows an edit's first lines, keeps other output folded unless the call failed; Expanded
+// shows everything. The row toggles folded and open; "Show all" opens the rest of a preview.
+const PREVIEW_LINES = 6
+const { settings } = useSettings()
+type Shown = 'folded' | 'preview' | 'all'
+function initial(): Shown {
+  const pref = settings.value.transcript.tools
+  if (pref === 'expanded') return 'all'
+  if (failed.value) return 'preview'
+  if (pref === 'preview' && view.value.diff?.length) return 'preview'
+  return 'folded'
+}
+const shown = ref<Shown>(initial())
+watch(failed, f => f && shown.value === 'folded' && (shown.value = 'preview'))
+const clipped = computed(() => shown.value === 'preview' && lineCount.value > PREVIEW_LINES)
+const diffLines = computed(() => (clipped.value ? view.value.diff?.slice(0, PREVIEW_LINES) : view.value.diff) ?? [])
+const shownBlocks = computed(() => {
+  if (!clipped.value) return blocks.value
+  let left = PREVIEW_LINES
+  const out: { text: string, error?: boolean }[] = []
+  for (const b of blocks.value) {
+    if (left <= 0) break
+    const lines = b.text.split('\n')
+    out.push({ ...b, text: lines.slice(0, left).join('\n') })
+    left -= lines.length
+  }
+  return out
+})
 
 function onRow() {
   if (isBrowser.value) showSideTab('browser')
-  else if (hasDetail.value) open.value = !open.value
+  else if (hasBody.value) shown.value = shown.value === 'folded' ? (settings.value.transcript.tools === 'expanded' || lineCount.value <= PREVIEW_LINES ? 'all' : 'preview') : 'folded'
 }
 </script>
 
 <template>
   <div class="flex min-w-0 flex-col">
     <component
-      :is="isBrowser || hasDetail ? 'button' : 'div'"
-      :type="isBrowser || hasDetail ? 'button' : undefined"
+      :is="isBrowser || hasBody ? 'button' : 'div'"
+      :type="isBrowser || hasBody ? 'button' : undefined"
       class="tool-row group"
-      :class="{ link: isBrowser || hasDetail }"
+      :class="{ link: isBrowser || hasBody }"
       :title="isBrowser ? 'Show the browser' : undefined"
-      :aria-expanded="hasDetail && !isBrowser ? open : undefined"
+      :aria-expanded="hasBody ? shown !== 'folded' : undefined"
       @click="onRow"
     >
       <i
@@ -62,38 +104,52 @@ function onRow() {
         class="shrink-0 text-warning"
       >needs your approval</span>
       <UIcon
-        v-if="hasDetail && !isBrowser"
+        v-if="hasBody"
         name="i-lucide-chevron-right"
         class="size-3.5 shrink-0 text-dimmed opacity-0 transition duration-150 ease-out group-hover:opacity-100"
-        :class="{ 'rotate-90 opacity-100': open }"
+        :class="{ 'rotate-90 opacity-100': shown !== 'folded' }"
       />
     </component>
 
-    <div
-      v-if="view.diff"
-      class="diff"
-    >
+    <template v-if="hasBody && shown !== 'folded'">
       <div
-        v-for="(l, i) in view.diff"
-        :key="i"
-        :class="l.kind === 'add' ? 'text-success' : l.kind === 'del' ? 'text-error' : 'text-muted'"
+        v-if="view.diff?.length"
+        class="diff"
+        :class="{ clipped }"
       >
-        {{ l.text }}
+        <div
+          v-for="(l, i) in diffLines"
+          :key="i"
+          :class="l.kind === 'add' ? 'text-success' : l.kind === 'del' ? 'text-error' : 'text-muted'"
+        >
+          {{ l.text }}
+        </div>
       </div>
-    </div>
-
-    <div
-      v-if="open && hasDetail"
-      class="detail"
-    >
-      <pre v-if="view.command && view.command.includes('\n')">$ {{ view.command }}</pre>
-      <pre v-if="view.content">{{ view.content }}</pre>
-      <pre
-        v-if="view.output && !view.diff"
-        :class="{ 'text-error': failed }"
-      >{{ view.output }}</pre>
-      <pre v-if="view.rawArgs">{{ JSON.stringify(view.rawArgs, null, 2) }}</pre>
-    </div>
+      <div
+        v-else
+        class="detail"
+        :class="{ clipped }"
+      >
+        <pre
+          v-for="(b, i) in shownBlocks"
+          :key="i"
+          :class="{ 'text-error': b.error }"
+        >{{ b.text }}</pre>
+      </div>
+      <button
+        v-if="clipped || (shown === 'all' && lineCount > PREVIEW_LINES && settings.transcript.tools !== 'expanded')"
+        type="button"
+        class="more"
+        @click="shown = clipped ? 'all' : 'preview'"
+      >
+        <template v-if="clipped">
+          <span class="num">{{ lineCount - PREVIEW_LINES }}</span> more {{ lineCount - PREVIEW_LINES === 1 ? 'line' : 'lines' }} · Show all
+        </template>
+        <template v-else>
+          Show less
+        </template>
+      </button>
+    </template>
   </div>
 </template>
 
@@ -129,6 +185,11 @@ function onRow() {
   line-height: 1.6;
 }
 .diff { padding: 8px 0; }
+/* A preview fades out at its last line, where "Show all" sits. */
+.clipped { overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); margin-bottom: 0; }
+.more { align-self: flex-start; margin: 2px 0 6px; padding: 2px 8px; font-size: 12px; color: var(--ui-text-muted); border-radius: 6px; background: var(--ui-bg-elevated); transition: background-color .15s ease-out, color .15s ease-out; }
+.more:hover { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
+.more:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
 .diff > div { padding: 0 12px; white-space: pre; }
 .detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; }
 .detail pre { white-space: pre-wrap; word-break: break-word; color: var(--ui-text-muted); }

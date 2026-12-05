@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { UIMessage } from 'ai'
 import type { Tab } from '~/composables/useTabs'
-import type { Item, RewindPlan } from '~/utils/omp/transcript'
-import { pendingCalls, rewindPlan } from '~/utils/omp/transcript'
+import type { Item, ItemGroup, RewindPlan } from '~/utils/omp/transcript'
+import { groupItems, pendingCalls, rewindPlan, stepPlace } from '~/utils/omp/transcript'
+import { doingOf } from '~/utils/omp/agents'
 import { approvalsByCall } from '~/utils/omp/live'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background } from '~/utils/background'
@@ -18,6 +19,7 @@ const toast = useToast()
 const resolved = tabs.sessionOf(props.tab.id)
 if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
 const session = computed(() => resolved)
+provideSession(resolved)
 const resumePicker = ref(false)
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
@@ -87,31 +89,52 @@ useEventListener(scroller, 'scroll', () => {
 }, { passive: true })
 const scrollToEnd = () => scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
 
+// Agents at work (the task tool's): a line above the composer says so wherever the transcript is scrolled.
+const crew = computed(() => {
+  const active = session.value.activeAgents.value
+  const lead = active.find(a => a.status === 'running') ?? active[0]
+  if (!lead) return undefined
+  const calls = new Set(active.map(a => a.callId))
+  const doing = doingOf(lead)
+  return { running: active.length, total: session.value.agents.value.filter(a => calls.has(a.callId)).length, lead, doing: doing.charAt(0).toLowerCase() + doing.slice(1) }
+})
+function showCrew() {
+  const s = session.value
+  if (!s.activeAgents.value.some(a => a.id === s.agentPick.value)) s.agentPick.value = crew.value?.lead.id
+  showSideTab('overview')
+}
+
 const chatStatus = computed(() => (session.value.streaming.value ? (liveParts.value.length ? 'streaming' : 'submitted') : 'ready'))
 const liveParts = computed(() => session.value.live.value.messages.flatMap(m => m.parts))
 
 /** UChatMessages wants AI-SDK-shaped messages; ompi renders each one itself through the
- *  `#content` slot, so `parts` only needs to be non-empty and `metadata` carries the item.
- *  The streaming turn is the one message without an item. */
+ *  `#content` slot, so `parts` only needs to be non-empty and `metadata` carries a block of
+ *  items: a user message, an event, or every step of one reply (`groupItems`). The step that is
+ *  streaming joins the reply it continues; otherwise it is the one message without items. */
+interface Block extends ItemGroup { live: boolean }
 const messages = computed(() => {
-  const out: UIMessage<Item | undefined>[] = session.value.items.value.map(item => ({
-    id: item.kind === 'event' ? `ev-${item.entryId}` : item.entryId,
-    role: item.kind === 'user' ? 'user' : 'assistant',
-    parts: [{ type: 'text', text: '' }],
-    metadata: item,
-  }))
+  const groups = groupItems(session.value.items.value)
   const pending = session.value.pendingPrompt.value
+  const streaming = liveParts.value.length > 0
+  const last = groups.at(-1)
+  const joins = streaming && !pending && last?.steps.at(-1)?.kind === 'assistant'
+  const out: UIMessage<Block | undefined>[] = groups.map(g => ({
+    id: g.id,
+    role: g.role,
+    parts: [{ type: 'text', text: '' }],
+    metadata: { ...g, live: joins && g === last },
+  }))
   if (pending) out.push({ id: 'pending', role: 'user', parts: [{ type: 'text', text: pending.text }] })
-  if (liveParts.value.length) out.push({ id: 'live', role: 'assistant', parts: [{ type: 'text', text: '' }] })
+  if (streaming && !joins) out.push({ id: 'live', role: 'assistant', parts: [{ type: 'text', text: '' }] })
   return out
 })
+/** The whole reply's text, which the copy action on its last step copies. */
+const replyText = (b: Block) => b.steps.flatMap(s => (s.kind === 'assistant' ? s.parts.flatMap(p => (p.kind === 'text' ? [p.text] : [])) : [])).join('\n\n')
+const stepKey = (s: Item) => (s.kind === 'event' ? `ev-${s.entryId}` : s.entryId)
 
 // Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
 // and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
 const rewinding = ref<{ index: number, plan: RewindPlan }>()
-/** A message's position among the items, by id (items come first, in order). */
-const indexById = computed(() => new Map(messages.value.map((m, i) => [m.id, i])))
-const at = (id: string) => indexById.value.get(id) ?? -1
 const canRewind = (i: number) => !session.value.streaming.value && !!rewindPlan(session.value.tree.value, session.value.items.value, i)
 function askRewind(i: number) {
   const plan = rewindPlan(session.value.tree.value, session.value.items.value, i)
@@ -208,16 +231,22 @@ watch(
           <span class="num">{{ session.partial.value.shown.toLocaleString() }}</span> of
           <span class="num">{{ session.partial.value.total.toLocaleString() }}</span> entries; omp still has all of it.
         </p>
-        <div
+        <SessionLoading
           v-if="session.phase.value === 'starting'"
-          class="flex flex-col gap-3 pt-(--ui-header-height)"
-        >
-          <USkeleton class="h-10 w-2/3 self-end" />
-          <USkeleton class="h-24 w-full" />
-        </div>
+          class="view-in"
+          :stage="session.startStage.value"
+          :resumed="!!session.sessionFile.value"
+        />
+        <AgentThread
+          v-else-if="session.openAgent.value"
+          :id="session.openAgent.value"
+          :key="session.openAgent.value"
+          :session="session"
+          class="view-in"
+        />
         <div
           v-else-if="!messages.length"
-          class="flex flex-1 flex-col justify-center gap-2"
+          class="view-in flex flex-1 flex-col justify-center gap-2"
         >
           <h1 class="text-3xl font-bold text-highlighted sm:text-4xl">
             {{ session.target.cwd.split("/").at(-1) }}
@@ -234,9 +263,10 @@ watch(
           :messages="messages"
           :status="chatStatus"
           :spacing-offset="160"
-          :user="{ variant: 'naked', ui: { root: 'mt-2', container: 'pb-5', content: 'w-full' } }"
-          :assistant="{ variant: 'naked', ui: { container: 'pb-5', content: 'w-full' } }"
+          :user="{ variant: 'naked', ui: { root: 'mt-2', container: 'pb-7', content: 'w-full' } }"
+          :assistant="{ variant: 'naked', ui: { container: 'pb-7', content: 'w-full' } }"
           :ui="{ root: 'px-[13px]' }"
+          class="view-in"
           :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-(--ui-header-height) pb-4 sm:pb-6'"
         >
           <template #indicator>
@@ -246,21 +276,45 @@ watch(
             />
           </template>
           <template #content="{ message }">
+            <!-- One block: a user message, an event, or all the steps of a reply. -->
             <div
-              v-if="message.metadata && at(message.id) === cutFrom"
-              class="rewind-point"
-            >
-              Rewind point
-            </div>
-            <MessageItem
               v-if="message.metadata"
-              :session="session"
-              :item="message.metadata"
-              :approvals="approvals"
-              :can-rewind="canRewind(at(message.id))"
-              :dropped="at(message.id) >= cutFrom"
-              @rewind="askRewind(at(message.id))"
-            />
+              class="reply flex flex-col gap-2.5"
+            >
+              <template
+                v-for="(step, k) in message.metadata.steps"
+                :key="stepKey(step)"
+              >
+                <div
+                  v-if="message.metadata.start + k === cutFrom"
+                  class="rewind-point"
+                >
+                  Rewind point
+                </div>
+                <MessageItem
+                  :session="session"
+                  :item="step"
+                  :approvals="approvals"
+                  :place="stepPlace(k, message.metadata.steps.length, message.metadata.live)"
+                  :reply-text="message.metadata.steps.length > 1 ? replyText(message.metadata) : undefined"
+                  :can-rewind="canRewind(message.metadata.start + k)"
+                  :dropped="message.metadata.start + k >= cutFrom"
+                  @rewind="askRewind(message.metadata.start + k)"
+                />
+              </template>
+              <!-- The step streaming now, under the steps of the reply it continues. -->
+              <div
+                v-if="message.metadata.live"
+                data-live-turn
+                class="flex flex-col items-start gap-2.5"
+              >
+                <TurnParts
+                  :parts="liveParts"
+                  :approvals="approvals"
+                  streaming
+                />
+              </div>
+            </div>
             <p
               v-else-if="message.id === 'pending'"
               class="you ms-auto max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
@@ -330,10 +384,23 @@ watch(
             edge="bottom"
             :layers="6"
             :step="2"
-            :tint="0.3"
+            :tint="crew ? 0.55 : 0.3"
             class="-z-10"
             :style="{ top: '-36px' }"
           />
+          <!-- While agents work: how many, and what the one in front is doing. Opens them in the sidebar. -->
+          <button
+            v-if="crew && !session.openAgent.value"
+            type="button"
+            class="crew"
+            title="Show the agents"
+            @click="showCrew"
+          >
+            <AgentGlyph status="running" />
+            <b>{{ crew.running }} of {{ crew.total }} {{ crew.total === 1 ? 'agent' : 'agents' }} running</b>
+            <span>{{ crew.lead.id }}: {{ crew.doing }}</span>
+            <small>Show</small>
+          </button>
           <div
             ref="island"
             class="island"
@@ -345,7 +412,8 @@ watch(
                 color="neutral"
                 variant="outline"
                 size="sm"
-                class="to-end absolute -top-10 left-1/2 rounded-full"
+                class="to-end absolute left-1/2 rounded-full"
+                :class="crew && !session.openAgent.value ? '-top-[68px]' : '-top-10'"
                 aria-label="Scroll to bottom"
                 @click="scrollToEnd"
               />
@@ -374,6 +442,14 @@ watch(
 .to-end { translate: -50% 0; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
+.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 8px 7px; font-size: 12.5px; text-align: left; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
+.crew b { flex: none; font-weight: 500; color: var(--ui-text-highlighted); }
+.crew > span:last-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew small { flex: none; margin-left: auto; font-size: 12px; color: var(--ui-text-dimmed); }
+.crew:hover small { color: var(--ui-text-highlighted); }
+.crew:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; border-radius: 6px; }
+@keyframes crew-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .crew { animation: none; } }
 .rewind-point {
   display: flex;
   align-items: center;

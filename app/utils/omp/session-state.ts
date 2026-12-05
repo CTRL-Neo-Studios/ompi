@@ -8,6 +8,8 @@
 // `waiting` is not a stored state: it is idle or streaming with a dialog open (see `statusOf`).
 import { stripAnsi } from '../ansi'
 import { webUrl } from '../links'
+import { agentsOnFrame, agentsStopped, emptyAgents } from './agents'
+import type { AgentsState } from './agents'
 import type { Frame } from './frames'
 import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
@@ -33,6 +35,8 @@ export interface SessionCore {
   /** omp said `session_settled`: nothing is running, queued or scheduled. */
   settled: boolean
   live: LiveTurn
+  /** Agents the task tool started, as the frames report them (see `agents.ts`). */
+  agents: AgentsState
   dialogs: Dialog[]
   statusChips: Record<string, string>
   widgets: Record<string, string[]>
@@ -54,7 +58,8 @@ export interface SessionCore {
 }
 
 export type SessionEvent
-  = | { type: 'frame', frame: Frame }
+  /** `at`: when the frame arrived (ms), for the agents' clocks. */
+  = | { type: 'frame', frame: Frame, at?: number }
     | { type: 'starting' }
     /** The start sequence finished; `activity` is what the host reports (a reattach can be mid-turn). */
     | { type: 'started', activity: 'idle' | 'streaming' }
@@ -108,6 +113,7 @@ export function initialCore(): SessionCore {
     activity: 'starting',
     settled: true,
     live: emptyLive(),
+    agents: emptyAgents(),
     dialogs: [],
     statusChips: {},
     widgets: {},
@@ -144,7 +150,7 @@ const step = (state: SessionCore, ...effects: Effect[]): Step => ({ state, effec
 export function reduce(s: SessionCore, e: SessionEvent): Step {
   switch (e.type) {
     case 'frame':
-      return onFrame(s, e.frame)
+      return onFrame(s, e.frame, e.at ?? Date.now())
     case 'starting':
       return step({ ...s, activity: 'starting', exit: undefined })
     case 'started':
@@ -179,10 +185,12 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
 
 /** Process gone: nothing live, nothing pending, no stale flags. */
 function ended(s: SessionCore): SessionCore {
-  return { ...s, activity: 'exited', live: emptyLive(), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined }
+  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined }
 }
 
-function onFrame(s: SessionCore, f: Frame): Step {
+function onFrame(before: SessionCore, f: Frame, at: number): Step {
+  const agents = agentsOnFrame(before.agents, f, at)
+  const s = agents ? { ...before, agents } : before
   const live = cloneLive(s.live)
   if (applyFrame(live, f)) {
     const next = { ...s, live }
@@ -232,11 +240,13 @@ function onFrame(s: SessionCore, f: Frame): Step {
     case 'notice':
       // omp's info notices are mostly MCP mount chatter; surface our own and real problems.
       return step(f.source === 'ompi' || f.level !== 'info' ? notice(s, f.level, f.message) : s)
+    // omp compacts on its own when the context passes its threshold. Say so both times: the
+    // conversation the model sees changes, and nothing else on screen would show why.
     case 'auto_compaction_start':
-      return step({ ...s, compacting: true })
+      return step(notice({ ...s, compacting: true }, 'info', f.reason === 'overflow' ? 'The context is full: omp is compacting the conversation' : 'omp is compacting the conversation to free up context'))
     case 'auto_compaction_end': {
       const next = { ...s, compacting: false }
-      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : next, { type: 'reload' })
+      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : f.aborted ? next : notice(next, 'info', 'Context compacted'), { type: 'reload' })
     }
     case 'auto_retry_start':
       return step({ ...s, retry: `Retrying (${f.attempt}/${f.maxAttempts}) in ${Math.round(f.delayMs / 1000)} s: ${f.errorMessage}` })

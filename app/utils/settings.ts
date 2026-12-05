@@ -20,8 +20,22 @@ export type Theme = typeof THEMES[number]['value']
 export const ACCENTS = ['mono', 'blue', 'indigo', 'violet', 'pink', 'rose', 'orange', 'amber', 'lime', 'emerald', 'teal', 'cyan'] as const
 export type Accent = typeof ACCENTS[number]
 
+/** How much of a tool call's diff or output, or of a model's thinking, shows before you open it. */
+export const FOLDS = [
+  { value: 'folded', label: 'Folded', description: 'Just the line that says what it was' },
+  { value: 'preview', label: 'Preview', description: 'The first few lines, the rest a click away' },
+  { value: 'expanded', label: 'Expanded', description: 'All of it' },
+] as const
+export type Fold = typeof FOLDS[number]['value']
+
 export interface Settings {
   appearance: { preset: Preset, theme: Theme, accent: Accent }
+  transcript: {
+    /** Diffs and output under tool calls. In Preview, output stays folded unless the call failed. */
+    tools: Fold
+    /** The model's thinking. */
+    thinking: Fold
+  }
   notifications: {
     /** A session that isn't in front asks a question or wants an approval. */
     needsInput: boolean
@@ -32,6 +46,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   appearance: { preset: 'default', theme: 'system', accent: 'orange' },
+  transcript: { tools: 'preview', thinking: 'folded' },
   notifications: { needsInput: true, finished: false },
 }
 
@@ -43,6 +58,10 @@ const Schema = z.object({
     theme: field(z.enum(THEMES.map(t => t.value) as [Theme, ...Theme[]]), d.appearance.theme),
     accent: field(z.enum(ACCENTS), d.appearance.accent),
   }).catch(d.appearance),
+  transcript: z.object({
+    tools: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.tools),
+    thinking: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.thinking),
+  }).catch(d.transcript),
   notifications: z.object({
     needsInput: field(z.boolean(), d.notifications.needsInput),
     finished: field(z.boolean(), d.notifications.finished),
@@ -53,5 +72,5 @@ const Schema = z.object({
  *  preset a later version removed) doesn't reset everything else. */
 export function parseSettings(raw: unknown): Settings {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  return Schema.parse({ appearance: obj.appearance ?? {}, notifications: obj.notifications ?? {} }) as Settings
+  return Schema.parse({ appearance: obj.appearance ?? {}, transcript: obj.transcript ?? {}, notifications: obj.notifications ?? {} }) as Settings
 }

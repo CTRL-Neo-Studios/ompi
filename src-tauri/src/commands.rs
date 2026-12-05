@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, omp, sessions, watch};
+use crate::{artifacts, omp, ompcfg, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -53,6 +53,20 @@ pub async fn omp_info() -> Res<omp::OmpInfo> {
     omp::get().await.map(|o| o.info.clone())
 }
 
+/// Every omp install found on this computer, for Settings › About.
+#[tauri::command]
+pub async fn omp_candidates() -> Res<Vec<omp::Candidate>> {
+    Ok(omp::candidates().await)
+}
+
+/// Run `path` from now on (`None`: the first omp on PATH). New sessions use it.
+#[tauri::command]
+pub async fn omp_choose(app: AppHandle, path: Option<String>) -> Res<omp::OmpInfo> {
+    let omp = omp::choose(path).await?;
+    watch_sessions(&app, &omp.info.agent_dir);
+    Ok(omp.info.clone())
+}
+
 /// Look for omp again (after installing or updating it) and watch the session store it reports.
 #[tauri::command]
 pub async fn omp_redetect(app: AppHandle) -> Res<omp::OmpInfo> {
@@ -89,6 +103,50 @@ pub fn watch_sessions(app: &AppHandle, agent_dir: &str) {
 pub async fn omp_models() -> Res<serde_json::Value> {
     let v = omp_json("models", &["models", "--json"], 30).await?;
     Ok(v.get("models").cloned().unwrap_or(v))
+}
+
+/// Every omp config key with its value, type and description (`omp config list --json`).
+#[tauri::command]
+pub async fn omp_config_list() -> Res<serde_json::Value> {
+    ompcfg::config_list().await
+}
+
+/// `omp config set`: `value` is one argument (JSON for arrays and records). Returns the key as
+/// omp stored it; a value omp refuses is an error carrying omp's words.
+#[tauri::command]
+pub async fn omp_config_set(key: String, value: String) -> Res<serde_json::Value> {
+    ompcfg::config_set(&key, &value).await
+}
+
+/// `omp config reset`: the key goes back to omp's default. Returns it as it is afterwards.
+#[tauri::command]
+pub async fn omp_config_reset(key: String) -> Res<serde_json::Value> {
+    ompcfg::config_reset(&key).await
+}
+
+/// The values an enum key accepts (see `ompcfg::config_options` for how they are found).
+#[tauri::command]
+pub async fn omp_config_options(key: String) -> Res<Vec<String>> {
+    ompcfg::config_options(&key).await
+}
+
+/// The servers in omp's own `mcp.json`, by name, in file order.
+#[tauri::command]
+pub async fn mcp_servers() -> Res<serde_json::Value> {
+    ompcfg::mcp_read().await
+}
+
+/// Add, replace (`rename_from` is its name before editing) or remove (`server: None`) one MCP
+/// server. Returns the servers afterwards.
+#[tauri::command]
+pub async fn mcp_save(name: String, server: Option<serde_json::Value>, rename_from: Option<String>) -> Res<serde_json::Value> {
+    ompcfg::mcp_write(&name, server, rename_from).await
+}
+
+/// Connect to one server definition and list its tools. A failure is a result, not an error.
+#[tauri::command]
+pub async fn mcp_test(server: serde_json::Value) -> Res<ompcfg::McpProbe> {
+    Ok(ompcfg::mcp_test(server).await)
 }
 
 /// Provider quota windows and resets for every signed-in account (`omp usage --json`).

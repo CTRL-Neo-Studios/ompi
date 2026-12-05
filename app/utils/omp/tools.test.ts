@@ -34,3 +34,9 @@ describe('tool call views', () => {
     expect(toolCallView(call('edit', { input: 'no header' }, { result: { content: [], details: { path: '/w/x.ts' } } })).subject).toBe('/w/x.ts')
   })
 })
+
+test('a write to another agent reads as a message', () => {
+  const v = toolCallView({ id: 'w', name: 'write', args: { path: 'agent://Beta?progress', content: 'apple' }, status: 'done' })
+  expect([v.verb, v.subject, v.content]).toEqual(['Sent a message to', 'Beta', 'apple'])
+  expect(toolCallView({ id: 'x', name: 'wait', args: {}, status: 'running' }).verb).toBe('Waiting for the agents')
+})

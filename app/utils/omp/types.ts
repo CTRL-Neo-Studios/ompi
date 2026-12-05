@@ -10,6 +10,50 @@ export interface OmpInfo {
   agentDir: string
   supported: boolean
   minVersion: string
+  /** How this omp was picked: OMPI_OMP_PATH, the choice in Settings, or the first on PATH. */
+  pickedBy: 'env' | 'chosen' | 'path'
+}
+
+/** An omp install found on this computer (Settings › About). */
+export interface OmpCandidate {
+  path: string
+  /** What installed it, from where it lives: bun, Homebrew, npm, Cargo, or the folder. */
+  source: string
+  version: string | null
+  /** The first omp on PATH: what runs when none is chosen. */
+  onPath: boolean
+}
+
+export type OmpConfigType = 'boolean' | 'number' | 'enum' | 'string' | 'array' | 'record'
+
+/** One key of omp's own config (`omp config list --json`). No `value`: unset, omp has no default. */
+export interface OmpConfigEntry {
+  value?: unknown
+  type: OmpConfigType
+  description: string
+  /** omp won't print the value (credentials). */
+  redacted?: boolean
+}
+
+/** A server in omp's `mcp.json`. Fields ompi doesn't know are carried through untouched. */
+export interface McpServer {
+  type?: string
+  url?: unknown
+  headers?: unknown
+  command?: unknown
+  args?: unknown
+  env?: unknown
+  [field: string]: unknown
+}
+
+/** What testing an MCP server found (Settings › MCP servers). */
+export interface McpProbe {
+  ok: boolean
+  serverName: string | null
+  serverVersion: string | null
+  tools: string[]
+  error: string | null
+  ms: number
 }
 
 export interface SessionMeta {

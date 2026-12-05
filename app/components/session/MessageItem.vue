@@ -4,11 +4,21 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import LabelModal from '~/components/LabelModal.vue'
 import type { Session } from '~/composables/useSession'
 import type { ApprovalDialog } from '~/utils/omp/requests'
-import type { Item, Part } from '~/utils/omp/transcript'
+import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
-const props = defineProps<{ session: Session, item: Item, approvals: Map<string, ApprovalDialog>, canRewind?: boolean, dropped?: boolean }>()
+const props = defineProps<{
+  session: Session
+  item: Item
+  approvals: Map<string, ApprovalDialog>
+  canRewind?: boolean
+  dropped?: boolean
+  /** Where this step sits in its reply: the header goes on the first, the actions on the last. */
+  place?: StepPlace
+  /** The whole reply's text, for the copy action on its last step. */
+  replyText?: string
+}>()
 const emit = defineEmits<{ rewind: [] }>()
 const toast = useToast()
 const overlay = useOverlay()
@@ -62,7 +72,7 @@ const time = computed(() => {
   return t ? new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''
 })
 
-const copyText = computed(() => (props.item.kind === 'user' ? props.item.text : textParts.value.map(p => p.text).join('\n\n')))
+const copyText = computed(() => (props.item.kind === 'user' ? props.item.text : props.replyText ?? textParts.value.map(p => p.text).join('\n\n')))
 
 const menu = computed<DropdownMenuItem[][]>(() => {
   const item = props.item
@@ -106,7 +116,7 @@ const step = (d: -1 | 1) => {
       :name="item.icon"
       class="size-3.5"
     />
-    <span>{{ item.text }}</span>
+    <span>{{ item.from ? `${item.from}: ${item.text}` : item.text }}</span>
     <div class="fade-rule to-right flex-1" />
   </div>
 
@@ -114,7 +124,7 @@ const step = (d: -1 | 1) => {
     v-else
     :id="`entry-${item.entryId}`"
     class="msg group relative flex w-full flex-col transition-opacity duration-200 ease-out"
-    :class="[item.kind === 'user' ? 'user items-end gap-1' : 'items-start gap-2.5', { 'opacity-30': dropped }]"
+    :class="[item.kind === 'user' ? 'user items-end gap-1' : 'items-start gap-2.5', `step-${place ?? 'only'}`, { 'opacity-30': dropped }]"
   >
     <!-- Technical only (main.css): a log-style header, who and when. -->
     <div
@@ -220,66 +230,90 @@ const step = (d: -1 | 1) => {
       :class="{ shown: (siblings?.count ?? 0) > 1 }"
     >
       <template v-if="siblings && siblings.count > 1">
-        <button
-          type="button"
-          class="act"
-          :disabled="siblings.index === 0"
-          aria-label="Previous branch"
-          title="Previous branch"
-          @click="step(-1)"
+        <UTooltip
+          text="Previous branch"
+          :content="{ side: 'bottom' }"
         >
-          <UIcon name="i-lucide-chevron-left" />
-        </button>
+          <button
+            type="button"
+            class="act"
+            :disabled="siblings.index === 0"
+            aria-label="Previous branch"
+            @click="step(-1)"
+          >
+            <UIcon name="i-lucide-chevron-left" />
+          </button>
+        </UTooltip>
         <span class="num px-0.5">{{ siblings.index + 1 }}/{{ siblings.count }}</span>
+        <UTooltip
+          text="Next branch"
+          :content="{ side: 'bottom' }"
+        >
+          <button
+            type="button"
+            class="act"
+            :disabled="siblings.index === siblings.count - 1"
+            aria-label="Next branch"
+            @click="step(1)"
+          >
+            <UIcon name="i-lucide-chevron-right" />
+          </button>
+        </UTooltip>
+      </template>
+      <UTooltip
+        :text="copied ? 'Copied' : 'Copy'"
+        :content="{ side: 'bottom' }"
+      >
         <button
           type="button"
           class="act"
-          :disabled="siblings.index === siblings.count - 1"
-          aria-label="Next branch"
-          title="Next branch"
-          @click="step(1)"
+          :aria-label="copied ? 'Copied' : 'Copy'"
+          @click="copy"
         >
-          <UIcon name="i-lucide-chevron-right" />
+          <UIcon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" />
         </button>
-      </template>
-      <button
-        type="button"
-        class="act"
-        :aria-label="copied ? 'Copied' : 'Copy'"
-        :title="copied ? 'Copied' : 'Copy'"
-        @click="copy"
-      >
-        <UIcon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" />
-      </button>
-      <button
+      </UTooltip>
+      <UTooltip
         v-if="canEdit"
-        type="button"
-        class="act"
-        :aria-label="item.kind === 'user' ? 'Edit and resend' : 'Edit'"
-        :title="item.kind === 'user' ? 'Edit and resend' : 'Edit'"
-        @click="startEdit"
+        :text="item.kind === 'user' ? 'Edit and resend' : 'Edit'"
+        :content="{ side: 'bottom' }"
       >
-        <UIcon name="i-lucide-pencil" />
-      </button>
-      <button
+        <button
+          type="button"
+          class="act"
+          :aria-label="item.kind === 'user' ? 'Edit and resend' : 'Edit'"
+          @click="startEdit"
+        >
+          <UIcon name="i-lucide-pencil" />
+        </button>
+      </UTooltip>
+      <UTooltip
         v-if="canRewind"
-        type="button"
-        class="act"
-        aria-label="Rewind to here"
-        title="Rewind to here"
-        @click="emit('rewind')"
+        text="Rewind to here"
+        :content="{ side: 'bottom' }"
       >
-        <UIcon name="i-lucide-history" />
-      </button>
-      <button
-        type="button"
-        class="act"
-        aria-label="Show in tree"
-        title="Show in tree"
-        @click="showSideTab('tree', item.entryId)"
+        <button
+          type="button"
+          class="act"
+          aria-label="Rewind to here"
+          @click="emit('rewind')"
+        >
+          <UIcon name="i-lucide-history" />
+        </button>
+      </UTooltip>
+      <UTooltip
+        text="Show in tree"
+        :content="{ side: 'bottom' }"
       >
-        <UIcon name="i-lucide-git-branch" />
-      </button>
+        <button
+          type="button"
+          class="act"
+          aria-label="Show in tree"
+          @click="showSideTab('tree', item.entryId)"
+        >
+          <UIcon name="i-lucide-git-branch" />
+        </button>
+      </UTooltip>
       <UDropdownMenu
         v-if="menu.flat().length"
         :items="menu"
@@ -308,7 +342,7 @@ const step = (d: -1 | 1) => {
 
 <style scoped>
 /* The actions float in the gap under the message instead of taking a row of their own
-   (UI-POLISH F1): messages sit 20 px apart, turns 28 px, and the row appears on hover. */
+   (UI-POLISH F1), 5 px clear of it; messages sit 28 px apart and the row appears on hover. */
 .acts {
   position: absolute;
   top: 100%;
@@ -319,7 +353,7 @@ const step = (d: -1 | 1) => {
   gap: 2px;
   height: 22px;
   max-width: 100%;
-  margin-top: -1px;
+  margin-top: 5px;
   color: var(--ui-text-dimmed);
   font-size: 12px;
   opacity: 0;
@@ -327,6 +361,10 @@ const step = (d: -1 | 1) => {
 }
 .msg.items-end > .acts { left: auto; right: 0; }
 .msg:is(:hover, :focus-within) .acts, .acts.shown, .acts:has([data-state="open"]) { opacity: 1; }
+/* A reply's steps share one row of actions, under the last step, shown on hover anywhere in it.
+   A step that is part of a branch keeps its arrows. (The hover rule is in main.css: it starts
+   outside this component.) */
+.msg:is(.step-first, .step-middle) > .acts:not(.shown) { display: none; }
 .act {
   display: grid;
   place-items: center;

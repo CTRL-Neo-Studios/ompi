@@ -264,8 +264,7 @@ timings, the tree always visible), mono throughout, and which micrographics it a
 `plans/mockups/ui-direction.html` (`?preset=technical`): one canvas with no panel box, log-style
 `YOU` / `OMP` turn headers with the time, user messages flush left with a rule, mono tool rows,
 glass composer and request card with a cut corner, the dot matrix behind the centre column. Build
-that. A separate `plans/mockups/technical.html` was drawn by mistake on 5 Dec 2026 as a new
-direction; it is not the reference.
+that. A separate mockup drawn by mistake on 5 Dec 2026 was deleted.
 
 Found while checking: omp's session files already record, per reply, `usage` (tokens in, out,
 cache, reasoning; cost), `duration`, `ttft`, `stopReason` and `model`, and each tool result has a
@@ -294,10 +293,96 @@ there without changes to omp.
 Default and Minimal were compared with the mockup in the same way. They match, apart from the
 changes made on purpose in this plan (progressive header blur, soft panel and composer edges,
 fills instead of boxes on code, hover actions floating instead of reserving a row). One fix: a
-diff now spans the column, as in the mockup, instead of fitting its widest line. One difference
-left: omp writes each step of a reply as its own message, so steps sit 20 px apart where the
-mockup's single message has them 2 px apart. Joining them would mean grouping messages in the
-transcript, which is a change of its own.
+diff now spans the column, as in the mockup, instead of fitting its widest line. omp writes each step of a reply as its own message; the transcript now groups them
+(`groupItems`): a reply's steps sit 10 px apart in one block, with one `OMP` header (Technical) at
+the top and one row of actions under the last step, shown on hover anywhere in the reply, whose
+copy takes the whole reply. A step that streams joins the block of the reply it continues. Steps
+before the last lose their own actions (rewind to a mid-reply step stays in the Tree tab).
+
+**Follow-ups, 5 Dec 2026.**
+
+- Technical's field was too strong over the interface, worst in light mode and on Settings. Now
+  everything readable is dimmed under it (transcript 94%, sidebars 90–94%, and on views without a
+  composer the whole panel 97%), and in light mode the dots are drawn at half strength.
+- Settings › About › "omp to run": every omp found (each on the login shell's PATH, then
+  `~/.bun/bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`,
+  `~/.cargo/bin`, symlinks counted once), labelled by what installed it, with its version. The
+  choice is kept in `<app data>/omp.json`; order of precedence is `OMPI_OMP_PATH`, then the choice,
+  then PATH. New sessions use it; open ones keep theirs. Only one omp is installed on the test Mac,
+  so switching between two is untested.
+- Lists of hoverable rows in Settings (Projects) have room above and below, so a highlight never
+  touches the card's edge.
+
+- Folding (Settings › Appearance › Transcript). Tool calls: Folded (the row only), Preview (an
+  edit's first 6 lines fading out with "N more lines · Show all"; other output folded unless the
+  call failed), Expanded. The row folds and unfolds; Show all and Show less switch a preview.
+  Default Preview. Thinking: Folded (default), Preview (its first two lines under "Thought", a
+  click opens it), Expanded; it opens while it streams either way. Checked with a 20-line command
+  output and a streaming thought; a long diff wasn't seen (the local model can't make an edit
+  omp accepts), and it uses the same preview path.
+
+- Models, omp's settings and MCP (5 Dec). Checked in the e2e host against its own agent folder.
+  - Model picker: a strip of providers beside the list (All models, then each provider with a
+    brand icon from Simple Icons or two letters, name and count in a tooltip). One provider's view
+    lists its whole catalog from `get_available_models`; All keeps omp's ranking.
+  - Settings › Models: default thinking, a model and thinking level per role (`modelRoles`, written
+    whole), and presets (`modelPresets`: apply, delete, save the current roles). Always writes the
+    global layer, whatever `modelRoleStorage` says.
+  - Settings › MCP servers: the servers in `<agent dir>/mcp.json`: add, edit, rename, remove and
+    Test (stdio and HTTP: initialize, then `tools/list`; SSE isn't tested). Other fields and key
+    order in the file are kept. Project `.mcp.json` files aren't listed.
+  - Settings › omp settings: a Context card (compact automatically, compact at N %, while idle,
+    mid-turn) and every key from `omp config list --json`, searched and grouped, edited through
+    `omp config set`/`reset`. Enum choices come from omp's "Valid values" error, as its CLI
+    doesn't list them.
+  - Auto-compaction shows: a toast when it starts and ends, "Compacting…" in the header, a longer
+    divider in the transcript, and Overview's "Compacts at" row with a tick on the meter (from the
+    room omp keeps for it). Not seen live: no session here reached its threshold.
+  - Message actions sit 5 px under the message, messages 28 px apart, each with a tooltip. "Show in
+    tree" did nothing under 1000 px (the right sidebar was refused) and lost its request when the
+    sidebar was closed. The right sidebar now opens at any width, taking the left one's place
+    under 1000 px.
+  - A starting session shows a dot-matrix sketch of a conversation with a light sweeping across it
+    and the three real steps (omp, the session, tools and commands), not skeleton blocks. The sweep
+    stops with reduced motion.
+
+- Transitions (5 Dec). Switching views cross-fades: the new one comes into focus over 200 ms
+  (opacity, a 6 px blur, 4 px rise), the old blurs out in 110 ms. Settings sections do the same
+  one after the other, and a session's content does it when it replaces the loading view. Off with
+  reduced motion. The loading view itself was checked: it sits centred inside the chat panel (the
+  misplaced one in a screenshot was an overlay injected while testing, not the app).
+- Agents (omp's task tool), drafted in `mockups/ui-direction.html` ("Mock: agents (next step)"):
+  - Transcript: one block per task call. A row per agent (status, name, what it is doing or its
+    result, time and cost). In Default and Technical each row has a track of its time (solid
+    working, dotted waiting) and a message is an arrow from the sender's track to the receiver's.
+    Under it the messages as lines, "A → B, C", one line each, a click opens one; hovering a line
+    lights its arrow. Minimal has the rows and lines only.
+  - Island: while any run, one line ("2 of 3 agents running · WebQC: writing…") that opens them.
+  - Overview: an Agents section; a row opens model, context, steps so far, Open and Stop.
+  - Open: the agent's own conversation in the panel, "project / session / agent" in the header (the
+    session's name leads back), its assignment as the first message, "Message <agent>" composer.
+  - The session's sidebar row counts running agents.
+  - Built in ompi (the mockup stays the reference). What omp gives, on 19.4.5:
+    - `set_subagent_subscription {level: "progress"}` turns on `subagent_lifecycle` (started,
+      completed, failed, aborted; an agent starts again when a message reaches it) and
+      `subagent_progress` (status, recent tools, output, model, context, cost). `irc_message`
+      carries each message between agents. `get_subagents` lists the running ones,
+      `get_subagent_messages {subagentId, fromByte}` reads one's conversation, `steer_subagent`
+      writes to a running one as its user, `cancel_subagent` stops one.
+    - The session file keeps only the task call's first result (agents still `pending`) and the
+      `wait` results. Each agent's conversation is its own file, `<session>/<agent>.jsonl`, with
+      the messages it received (`custom_message`, `irc:incoming`). A session read back from disk
+      shows its agents from those: `session_tail` now also opens an agent's file.
+    - Code: `utils/omp/agents.ts` (model, tested), `session/agents/` (`AgentsBlock`, `AgentThread`,
+      `AgentGlyph`), `session/side/AgentsList.vue`; the session exposes `agents`, `agentMail`,
+      `activeAgents`, `viewAgent`, `steerAgent`, `stopAgent`.
+    - Differs from the draft: a track shows the stretches the agent worked (omp doesn't say which
+      part was waiting), and a message line is "A → B" (omp sends one frame per receiver).
+      Statuses are working, finished, failed, stopped, and "ended with the session" for a saved
+      agent nothing says the end of.
+    - Not done: an agent's approval or question shown with its name (they arrive like the
+      session's own); the live text of an open agent (its conversation shows finished messages,
+      with a line for what it is doing now).
 
 ## Part 3: decisions that are yours
 

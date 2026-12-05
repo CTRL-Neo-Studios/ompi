@@ -86,7 +86,7 @@ async function removeRule(w: Workspace, tool: string) {
     </p>
     <div
       v-else
-      class="set-card"
+      class="set-card list"
     >
       <div
         v-for="w in shown"

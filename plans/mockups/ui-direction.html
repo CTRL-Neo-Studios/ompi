@@ -461,6 +461,77 @@ button.tool:hover .mono { text-decoration: underline; }
 :root[data-preset="technical"] .modal { background: var(--glass); border-color: var(--edge); box-shadow: inset 0 1px 0 var(--shine), 0 24px 64px #00000040; -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
 :root[data-preset="technical"] .scrim { background: color-mix(in srgb, var(--ground) 70%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
 
+
+/* ── Agents: the helpers omp starts with its task tool, shown as one block ───────
+   One row per agent (status, name, what it is doing, time), not a card each. In Default and
+   Technical every row carries a track of its own time (solid: working, dotted: waiting) and a
+   message between agents is an arrow from the sender's track to the receiver's: who spoke to
+   whom, and when, without reading the thread. Minimal keeps the rows and the thread only. */
+.agents { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text-2); }
+.ag-head { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+.ag-head b { font-weight: 500; color: var(--text); }
+.ag-head .num { font-size: 12px; color: var(--text-3); }
+.roster { position: relative; display: grid; grid-template-columns: 12px max-content minmax(72px, 1.4fr) minmax(56px, 1fr) max-content; column-gap: 10px; margin: 2px 0 6px; }
+.ag { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; padding: 4px 8px; margin: 0 -8px; border-radius: 6px; text-align: left; animation: rise .18s var(--out) backwards; }
+.ag:hover, .ag.on { background: var(--hover); }
+.ag > svg { width: 12px; height: 12px; color: var(--add); }
+.ag b { font-weight: 500; color: var(--text); }
+.ag .doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag.done .doing { color: var(--text); }
+.ag .track { position: relative; height: 12px; }
+.ag .track i { position: absolute; top: 5px; height: 2px; border-radius: 1px; transform-origin: left; animation: fill .22s var(--out) backwards; }
+.ag .track i.work { background: var(--text); }
+.ag .track i.wait { background: linear-gradient(90deg, var(--text-3) 50%, transparent 0) 0 0 / 4px 2px; }
+.ag .when { grid-column: 5; font-size: 12px; color: var(--text-3); white-space: nowrap; text-align: right; }
+.links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.links g { color: var(--text-3); transition: color .15s ease-out; }
+.links g.hot { color: var(--signal); }
+.links path { fill: none; stroke: currentColor; stroke-width: 1.2; }
+.links .tip { fill: currentColor; stroke: none; }
+.links circle { fill: currentColor; stroke: none; }
+.thread { display: flex; flex-direction: column; }
+.irc { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 10px; align-items: baseline; padding: 3px 8px; margin: 0 -8px; border-radius: 6px; text-align: left; animation: rise .18s var(--out) backwards; }
+.irc:hover, .irc.hot { background: var(--hover); }
+.irc .who { color: var(--text); white-space: nowrap; }
+.irc .who em { font-style: normal; color: var(--text-3); padding: 0 3px; }
+.irc .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irc.open .txt { white-space: normal; color: var(--text); }
+.irc time { font-size: 12px; color: var(--text-3); font-family: var(--num); }
+
+/* While agents run, one line on the island says so; it opens them in the sidebar. */
+/* It sits above the island, not in it: the island's lit rim belongs to the composer alone. */
+.crew { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 720px; margin: 0 auto; padding: 0 8px 7px; font-size: 12.5px; color: var(--text-2); text-align: left; animation: rise .18s var(--out); }
+.crew b { font-weight: 500; color: var(--text); }
+.crew span:last-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew small { margin-left: auto; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.crew:hover small { color: var(--text); }
+
+/* Overview lists them; a row opens what that agent is doing, with Open and Stop. */
+.arow { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; border-radius: 6px; font-size: 13px; text-align: left; color: var(--text); }
+.arow:hover { background: var(--hover); }
+.arow[aria-expanded="true"] { background: var(--active); }
+.arow > svg { width: 12px; height: 12px; color: var(--add); }
+.arow small { margin-left: auto; font-size: 12px; color: var(--text-3); font-family: var(--num); }
+.adetail { padding: 6px 0 10px 20px; animation: rise .16s var(--out); }
+.adetail .tools { margin: 6px 0 10px; }
+.adetail .btns { display: flex; gap: 6px; }
+
+/* An agent opened in the panel: its place in the header, and its assignment as the first message. */
+.sub { display: flex; align-items: center; gap: 6px; min-width: 0; animation: rise .16s var(--out); }
+.sub b { font-weight: 500; white-space: nowrap; }
+.bar.in-agent .tg .name { font-weight: 400; color: var(--text-2); }
+.bar.in-agent .tg .more { display: none; }
+.brief { max-width: 85%; padding: 8px 12px; border-radius: 10px; background: var(--hover); }
+.brief small { display: block; font-size: 12px; color: var(--text-3); margin-bottom: 2px; }
+.brief dl { display: none; margin-top: 8px; font-size: 13px; }
+.brief.open dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
+.brief dt { color: var(--text-3); }
+.brief button { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+.brief button:hover { color: var(--text); }
+.swap { animation: view .22s var(--out); }
+@keyframes view { from { opacity: 0; filter: blur(6px); transform: translateY(4px); } }
+:root[data-preset="technical"] :is(.ag-head, .irc .who, .brief small) { font-family: 'Geist Mono', ui-monospace, monospace; }
+:root[data-preset="technical"] .ag-head { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -494,7 +565,7 @@ button.tool:hover .mono { text-decoration: underline; }
 
     <button class="item folder"><svg><use href="#folder"/></svg><span>ompi</span><svg><use href="#chev"/></svg></button>
     <div class="kids">
-      <button class="item on"><span>UI overhaul plan</span></button>
+      <button class="item on"><span>UI overhaul plan</span><small id="crew-count" title="Agents running" hidden></small></button>
       <button class="item"><span>Split session helpers</span><i class="spin plain" title="Running"></i><i class="spin micro mg frames" title="Running"></i></button>
       <button class="item"><span>Release hardening</span><small>2h</small></button>
       <button class="item"><span>ESLint stylistic rules</span><small>1d</small></button>
@@ -513,6 +584,7 @@ button.tool:hover .mono { text-decoration: underline; }
       <button class="item" id="theme"><span>Mock: switch theme</span></button>
       <button class="item" id="cycle"><span>Mock: next request</span></button>
       <button class="item" id="stream"><span>Mock: stream a reply</span></button>
+      <button class="item" id="crew-step"><span>Mock: agents (next step)</span></button>
     </div>
   </div></nav>
 
@@ -532,6 +604,7 @@ button.tool:hover .mono { text-decoration: underline; }
           <div class="list" id="convo-list"></div>
         </div>
       </div>
+      <div class="sub" id="sub" hidden><span class="crumb">/</span><b id="sub-name"></b></div>
       <button class="meta num" data-usage title="Usage">82k · $0.31</button>
       <button class="icon" id="toggle-right" title="Hide or show details (⌘\)" aria-label="Toggle details sidebar"><svg><use href="#right"/></svg></button>
     </header>
@@ -563,6 +636,7 @@ button.tool:hover .mono { text-decoration: underline; }
     </div>
 
     <div class="dock">
+      <button class="crew" id="crew" title="Show the agents" hidden></button>
       <div class="island">
         <div class="slot" id="slot"><div><div class="ask" id="card"></div></div></div>
         <div class="composer">
@@ -613,6 +687,10 @@ button.tool:hover .mono { text-decoration: underline; }
         <div class="kv" data-part="0"><span>Messages</span><span class="num">38.1k</span></div>
         <div class="kv" data-part="1"><span>Tool results</span><span class="num">29.6k</span></div>
         <div class="kv" data-part="2"><span>System and tools</span><span class="num">14.7k</span></div>
+      </section>
+      <section id="agents-sec" hidden>
+        <div class="sec">Agents</div>
+        <div id="agents-list"></div>
       </section>
       <section>
         <div class="sec">Changes</div>
@@ -1070,6 +1148,195 @@ $('stream').onclick = () => {
   }
   next()
 }
+
+
+// ── Agents ──────────────────────────────────────────────────────────────────────
+// omp's task tool starts helpers that work at once and message each other. "Mock: agents" walks
+// one run: started, one finished, all finished. Times are seconds since the agents started.
+const SPAN = 30
+const AGENTS = [
+  { name: 'WebQA', model: 'opus-5.5 · high', ctx: 2, end: 27, cost: 0.21, segs: [['work', 0, 5], ['wait', 5, 24], ['work', 24, 27]],
+    doing: [[0, 'Writing the scenario'], [5, 'Waiting for WebQC’s question'], [24, 'Checking the three fit']], result: 'Confirmed the three questions fit together.',
+    steps: [[0, 'Sent the scenario to WebQB, WebQC'], [5, 'Waited for WebQC'], [24, 'Read WebQC’s question']] },
+  { name: 'WebQB', model: 'opus-5.5 · high', ctx: 2, end: 11, cost: 0.14, segs: [['wait', 0, 5], ['work', 5, 11]],
+    doing: [[0, 'Waiting for WebQA’s scenario'], [5, 'Writing the backend question']], result: 'How does one post reach every follower with the feed open?',
+    steps: [[0, 'Waited for WebQA'], [5, 'Read WebQA’s scenario'], [10, 'Sent the question to WebQC']] },
+  { name: 'WebQC', model: 'opus-5.5 · high', ctx: 2, end: 23, cost: 0.21, segs: [['wait', 0, 11], ['work', 11, 23]],
+    doing: [[0, 'Waiting for WebQA and WebQB'], [11, 'Writing the data question']], result: 'Where should the “currently napping” status live?',
+    steps: [[0, 'Waited for WebQA'], [5, 'Waited for WebQB'], [11, 'Read both questions'], [22, 'Sent the question to WebQA, WebQB']] },
+]
+const MAIL = [
+  { at: 5, from: 0, to: [1, 2], text: 'Scenario: NapTrack, a social app where cats post live nap updates such as “sunbeam acquired”. My question: how should the browser get new updates for the feed without reloading?' },
+  { at: 11, from: 1, to: [2], text: 'Builds on WebQA’s: the app runs on several server instances. How does one “sunbeam acquired” post reach every follower who has the feed open?' },
+  { at: 22, from: 2, to: [0, 1], text: 'Final: where should the “currently napping” status live, so every instance agrees and a nap ends on its own when nobody updates it?' },
+]
+const CREW_AT = [0, 7, 16, 27]
+let crewStep = 0, crewMsgs = [], crewPick = -1, crewRoster = null
+const secs = n => `${n}s`
+const stateOf = (a, t) => (t >= a.end ? 'done' : 'run')
+const doingOf = (a, t) => (t >= a.end ? a.result : a.doing.filter(d => d[0] <= t).at(-1)[1])
+const statusGlyph = done => {
+  if (done) return [icon('check', 'draw')]
+  return [el('i', 'spin plain'), el('i', 'spin micro mg frames')]
+}
+
+function agentsBlock(t) {
+  const box = el('div', 'agents'), running = AGENTS.filter(a => t < a.end).length
+  const top = el('div', 'ag-head')
+  const cost = AGENTS.reduce((n, a) => n + a.cost, 0).toFixed(2)
+  top.append(el('b', '', running ? `${AGENTS.length} agents` : `${AGENTS.length} agents finished`),
+    el('span', '', running ? `${running} running` : ''), el('span', 'num', running ? secs(t) : `${secs(t)} · $${cost}`))
+  const roster = el('div', 'roster')
+  AGENTS.forEach((a, i) => {
+    const row = el('button', `ag ${stateOf(a, t)}`), done = t >= a.end
+    row.style.animationDelay = `${i * 40}ms`
+    row.title = `Show ${a.name}`
+    const st = el('span'); st.style.display = 'contents'; st.append(...statusGlyph(done))
+    const track = el('span', 'track micro')
+    a.segs.filter(g => g[1] < t).forEach(([kind, from, to]) => {
+      const seg = el('i', kind), end = Math.min(to, t)
+      seg.style.left = `${(from / SPAN) * 100}%`; seg.style.width = `${((end - from) / SPAN) * 100}%`
+      track.append(seg)
+    })
+    row.append(st, el('b', '', a.name), el('span', 'doing', doingOf(a, t)), track, el('span', 'when num', done ? `${secs(a.end)} · $${a.cost.toFixed(2)}` : secs(t)))
+    row.onclick = () => pickAgent(i)
+    roster.append(row)
+  })
+  const links = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  links.setAttribute('class', 'links micro')
+  roster.append(links)
+  const thread = el('div', 'thread')
+  MAIL.filter(m => m.at <= t).forEach((m, k) => {
+    const row = el('button', 'irc'), who = el('span', 'who')
+    who.append(AGENTS[m.from].name, el('em', '', '→'), m.to.map(i => AGENTS[i].name).join(', '))
+    row.append(who, el('span', 'txt', m.text), el('time', '', secs(m.at)))
+    row.onclick = () => row.classList.toggle('open')
+    const hot = on => { row.classList.toggle('hot', on); links.querySelector(`[data-m="${k}"]`)?.classList.toggle('hot', on) }
+    row.onmouseenter = () => hot(true); row.onmouseleave = () => hot(false)
+    thread.append(row)
+  })
+  box.append(top, roster, thread)
+  crewRoster = { roster, links, t }
+  return box
+}
+
+/** The arrows: from the sender's track down or up to each receiver's, at the moment it was sent. */
+function drawLinks() {
+  if (!crewRoster?.roster.isConnected) return
+  const { roster, links, t } = crewRoster
+  const base = roster.getBoundingClientRect()
+  const tracks = [...roster.querySelectorAll('.track')].map(e => e.getBoundingClientRect())
+  if (!tracks[0]?.width) return links.replaceChildren()
+  const mid = i => tracks[i].top + tracks[i].height / 2 - base.top
+  links.innerHTML = MAIL.filter(m => m.at <= t).map((m, k) => {
+    const x = tracks[0].left - base.left + (m.at / SPAN) * tracks[0].width, y0 = mid(m.from)
+    const arms = m.to.map((i) => {
+      const y = mid(i), d = y > y0 ? -1 : 1
+      return `<path d="M${x} ${y0}V${y + d * 4}"/><path class="tip" d="M${x} ${y + d}l-3 ${d * 5}h6z"/>`
+    }).join('')
+    return `<g data-m="${k}"><circle cx="${x}" cy="${y0}" r="2.2"/>${arms}</g>`
+  }).join('')
+}
+new ResizeObserver(drawLinks).observe($('col'))
+
+function agentsList(t) {
+  const list = $('agents-list')
+  list.replaceChildren()
+  AGENTS.forEach((a, i) => {
+    const row = el('button', 'arow'), done = t >= a.end
+    row.setAttribute('aria-expanded', String(i === crewPick))
+    row.append(...statusGlyph(done), el('span', '', a.name), el('small', '', done ? `$${a.cost.toFixed(2)}` : `${a.ctx}%`))
+    row.onclick = () => { crewPick = crewPick === i ? -1 : i; agentsList(t) }
+    list.append(row)
+    if (i !== crewPick) return
+    const d = el('div', 'adetail'), steps = el('div', 'tools')
+    const kv = (k, v) => { const r = el('div', 'kv'); r.append(el('span', '', k), el('span', 'num', v)); return r }
+    a.steps.filter(x => x[0] <= t).forEach(x => steps.append(el('div', 'tool', x[1])))
+    if (!done) { const now = el('div', 'tool'); now.append(...statusGlyph(false), doingOf(a, t)); steps.append(now) }
+    const btns = el('div', 'btns'), open = el('button', 'btn main', 'Open'), stop = el('button', 'btn', 'Stop')
+    open.onclick = () => openAgent(i)
+    btns.append(open, ...(done ? [] : [stop]))
+    d.append(kv('Model', a.model), kv('Context', `${a.ctx}% of 1M`), kv(done ? 'Took' : 'Running for', secs(done ? a.end : t)), steps, btns)
+    list.append(d)
+  })
+  paint()
+}
+const pickAgent = (i) => { crewPick = i; tab('overview'); agentsList(CREW_AT[crewStep]); $('agents-sec').scrollIntoView({ block: 'nearest' }) }
+
+function crewRender() {
+  const t = CREW_AT[crewStep]
+  closeAgent()
+  crewMsgs.forEach(m => m.remove()); crewMsgs = []
+  const running = crewStep ? AGENTS.filter(a => t < a.end) : []
+  $('agents-sec').hidden = !crewStep
+  $('crew').hidden = !running.length
+  $('crew-count').hidden = !running.length
+  $('crew-count').textContent = running.length
+  if (!crewStep) return
+  const ask = el('div', 'msg user'), you = el('div', 'you', 'Spin up three agents. Each writes one full-stack question about the same app, and the three have to connect.')
+  ask.dataset.time = '11:48'; ask.append(you)
+  const msg = el('div', 'msg')
+  msg.dataset.time = '11:48'
+  msg.append(el('div', 'say', 'Three agents, one layer of the stack each. WebQA sets the scenario, WebQB builds on it, and WebQC closes the chain.'), agentsBlock(t))
+  if (!running.length) msg.append(el('div', 'say', 'All three connect: the browser’s live feed, how a post fans out across servers, and where the nap status lives. I’ll ask you them next.'))
+  $('working').before(ask, msg)
+  crewMsgs = [ask, msg]; tools(ask); tools(msg)
+  if (running.length) {
+    const lead = running.find(a => a.segs.some(g => g[0] === 'work' && g[1] <= t && t < g[2])) ?? running[0]
+    $('crew').replaceChildren(...statusGlyph(false), el('b', '', `${running.length} of ${AGENTS.length} agents running`), el('span', '', `${lead.name}: ${doingOf(lead, t).toLowerCase()}`), el('small', '', 'Show'))
+  }
+  agentsList(t); paint(); drawLinks()
+  $('scroll').scrollTop = $('scroll').scrollHeight
+}
+$('crew-step').onclick = () => { crewStep = (crewStep + 1) % CREW_AT.length; crewRender() }
+$('crew').onclick = () => pickAgent(Math.max(crewPick, 0))
+
+// An agent opened in the panel: its own conversation, with the main session one step back.
+let agentView = null
+function openAgent(i) {
+  closeAgent()
+  const a = AGENTS[i], t = CREW_AT[crewStep], kept = [...col.children]
+  const brief = el('div', 'brief'), dl = el('dl'), more = el('button', '', 'Show the whole assignment')
+  brief.append(el('small', '', 'Assignment from the main session'), `You are ${a.name}. Write one question for your layer of the stack that connects to the others’.`)
+  ;[['Target', `You are ${a.name}.`], ['Change', 'Wait for the others’ messages, write one question that ties in, and send it to them.'], ['Acceptance', 'Output the question, its options, and how it links to the others’.']]
+    .forEach(([k, v]) => dl.append(el('dt', '', k), el('dd', '', v)))
+  more.onclick = () => { more.textContent = brief.classList.toggle('open') ? 'Show less' : 'Show the whole assignment' }
+  brief.append(dl, more)
+  const ask = el('div', 'msg user swap'); ask.dataset.time = '11:48'; ask.append(brief)
+  const msg = el('div', 'msg swap'), rows = el('div', 'tools'); msg.dataset.time = '11:48'
+  // Its steps and the messages it received, in the order they happened.
+  const letter = (m) => {
+    const row = el('button', 'irc'), who = el('span', 'who')
+    who.append(el('em', '', '←'), AGENTS[m.from].name)
+    row.append(who, el('span', 'txt', m.text), el('time', '', secs(m.at)))
+    row.onclick = () => row.classList.toggle('open')
+    return row
+  }
+  const events = [...a.steps.filter(x => x[0] <= t).map(x => [x[0], 0, el('div', 'tool', x[1])]), ...MAIL.filter(m => m.at <= t && m.to.includes(i)).map(m => [m.at, 1, letter(m)])]
+  events.sort((x, y) => x[0] - y[0] || y[1] - x[1]).forEach(x => rows.append(x[2]))
+  msg.append(rows)
+  if (t >= a.end) msg.append(el('div', 'say', a.result))
+  else { const now = el('div', 'working'); now.append(...statusGlyph(false), doingOf(a, t)); msg.append(now) }
+  col.replaceChildren(ask, msg)
+  $('sub').hidden = false; $('sub-name').textContent = a.name
+  document.querySelector('.bar').classList.add('in-agent')
+  const hint = document.querySelector('.composer .in'), was = hint.textContent
+  hint.textContent = `Message ${a.name}`
+  agentView = { kept, was }
+  paint()
+}
+function closeAgent() {
+  if (!agentView) return
+  col.replaceChildren(...agentView.kept)
+  col.classList.remove('swap'); void col.offsetWidth; col.classList.add('swap')
+  document.querySelector('.composer .in').textContent = agentView.was
+  $('sub').hidden = true
+  document.querySelector('.bar').classList.remove('in-agent')
+  agentView = null
+  drawLinks()
+}
+// In an agent, the session's name in the header leads back to it.
+$('title').addEventListener('click', (e) => { if (agentView) { e.stopImmediatePropagation(); closeAgent() } }, true)
 
 // ── Sidebars, preset, theme ─────────────────────────────────────────────────────
 $('toggle-left').onclick = () => app.classList.toggle('no-left')

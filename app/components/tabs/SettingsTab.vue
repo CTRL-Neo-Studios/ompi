@@ -6,10 +6,14 @@ import type { Tab } from '~/composables/useTabs'
 import type { SettingsSection } from '~/composables/useUi'
 import AboutSection from '~/components/settings/AboutSection.vue'
 import AppearanceSection from '~/components/settings/AppearanceSection.vue'
+import McpSection from '~/components/settings/McpSection.vue'
+import ModelsSection from '~/components/settings/ModelsSection.vue'
 import NotificationsSection from '~/components/settings/NotificationsSection.vue'
+import OmpSection from '~/components/settings/OmpSection.vue'
 import ProjectsSection from '~/components/settings/ProjectsSection.vue'
 import ShortcutsSection from '~/components/settings/ShortcutsSection.vue'
 import ModesSettings from '~/components/ModesSettings.vue'
+import { KNOWN_ROLES } from '~/utils/omp/config'
 import { shortcutGroups } from '~/utils/shortcuts'
 
 const { tab } = defineProps<{ tab: Tab }>()
@@ -21,6 +25,9 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'notifications', label: 'Notifications', icon: 'i-lucide-bell', component: NotificationsSection },
   { id: 'modes', label: 'Modes', icon: 'i-lucide-sparkles', component: ModesSettings },
   { id: 'projects', label: 'Projects', icon: 'i-lucide-folder', component: ProjectsSection },
+  { id: 'models', label: 'Models', icon: 'i-lucide-cpu', component: ModelsSection },
+  { id: 'mcp', label: 'MCP servers', icon: 'i-lucide-plug', component: McpSection },
+  { id: 'omp', label: 'omp settings', icon: 'i-lucide-sliders-horizontal', component: OmpSection },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'i-lucide-keyboard', component: ShortcutsSection },
   { id: 'about', label: 'About', icon: 'i-lucide-info', component: AboutSection },
 ]
@@ -32,14 +39,25 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'appearance', row: 'preset', label: 'Preset', words: 'minimal default technical decoration density' },
   { section: 'appearance', row: 'theme', label: 'Theme', words: 'dark light system mode colour color' },
   { section: 'appearance', row: 'accent', label: 'Accent', words: 'colour color highlight' },
+  { section: 'appearance', row: 'fold-tools', label: 'Tool calls', words: 'fold collapse expand diff output preview transcript' },
+  { section: 'appearance', row: 'fold-thinking', label: 'Thinking', words: 'fold collapse expand reasoning thought preview transcript' },
   { section: 'notifications', row: 'needs-input', label: 'When a session needs your answer', words: 'notify alert question approval' },
   { section: 'notifications', row: 'finished', label: 'When a session finishes its turn', words: 'notify alert done' },
   { section: 'modes', row: '', label: 'Modes', words: 'instructions system prompt custom mode build plan' },
   { section: 'projects', row: '', label: 'Projects', words: 'workspace folder access scope model rules always allow' },
   ...ws.workspaces.value.map(w => ({ section: 'projects' as const, row: `project-${w.id}`, label: w.name, words: `project ${w.path}` })),
+  { section: 'models', row: 'default-thinking', label: 'Default thinking', words: 'model reasoning effort level minimal low medium high xhigh max auto' },
+  ...KNOWN_ROLES.map(r => ({ section: 'models' as const, row: `role-${r.role}`, label: `Model for ${r.role}`, words: `role model ${r.description}` })),
+  { section: 'models', row: 'model-presets', label: 'Model presets', words: 'preset modelpreset roles save apply' },
+  { section: 'mcp', row: '', label: 'MCP servers', words: 'mcp server tools add remove test stdio http sse command url headers env mcp.json' },
+  { section: 'omp', row: 'compaction-enabled', label: 'Compact automatically', words: 'omp compaction context summarise summarize auto' },
+  { section: 'omp', row: 'compaction-threshold', label: 'Compact at', words: 'omp compaction threshold percent context window summarise summarize' },
+  { section: 'omp', row: 'compaction-idle', label: 'Compact while idle', words: 'omp compaction context idle' },
+  { section: 'omp', row: 'compaction-mid-turn', label: 'Compact mid-turn', words: 'omp compaction context tool loop' },
+  { section: 'omp', row: 'omp-all', label: 'All omp settings', words: 'omp config advanced every key' },
   ...shortcutGroups().flatMap(g => g.items.map(s => ({ section: 'shortcuts' as const, row: `shortcut-${s.id}`, label: s.label, words: `shortcut key ${s.keys.join(' ')}` }))),
-  { section: 'about', row: 'omp-version', label: 'omp version', words: 'about update binary' },
-  { section: 'about', row: 'omp-binary', label: 'omp binary', words: 'path OMPI_OMP_PATH' },
+  { section: 'about', row: 'omp-binary', label: 'omp to run', words: 'binary path bun homebrew npm install which version OMPI_OMP_PATH' },
+  { section: 'about', row: 'omp-version', label: 'omp version', words: 'about update' },
   { section: 'about', row: 'omp-data', label: 'Data folder', words: 'agent sessions store' },
 ])
 const query = ref('')
@@ -111,7 +129,7 @@ watch(() => ui.settingsSection.value, () => content.value?.scrollTo({ top: 0 }))
             </ul>
             <ul
               v-else
-              class="flex gap-0.5 overflow-x-auto @2xl:flex-col @2xl:overflow-visible"
+              class="flex gap-0.5 overflow-x-auto [scrollbar-width:none] @2xl:flex-col @2xl:overflow-visible [&::-webkit-scrollbar]:hidden"
             >
               <li
                 v-for="s in SECTIONS"
@@ -140,10 +158,15 @@ watch(() => ui.settingsSection.value, () => content.value?.scrollTo({ top: 0 }))
             class="min-h-0 min-w-0 flex-1 overflow-y-auto"
           >
             <div class="mx-auto w-full max-w-2xl px-6 pt-6 pb-16 @2xl:pt-[calc(var(--ui-header-height)+16px)]">
-              <component
-                :is="current.component"
-                :key="current.id"
-              />
+              <Transition
+                name="view"
+                mode="out-in"
+              >
+                <component
+                  :is="current.component"
+                  :key="current.id"
+                />
+              </Transition>
             </div>
           </div>
         </div>

@@ -62,15 +62,17 @@ defineShortcuts({
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`meta_${i + 2}`, recentView(i + 1)])),
 })
 
-// Sidebars: as the user set them, but a narrow window hides the right one below 1000 px and
-// the left below 720 px. With both hidden the panel becomes one borderless sheet.
+// Sidebars: as the user set them, but a window under 1000 px shows only one of them (the right
+// one while it is open) and under 720 px never the left. With both hidden the panel is one
+// borderless sheet. The right one opens at any width: its buttons must always do something.
 const wideForRight = useMediaQuery('(min-width: 1000px)')
 const wideForLeft = useMediaQuery('(min-width: 720px)')
-const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value)
 // Only a session has details to show: on Settings and the new-session view the right sidebar
 // is closed and its toggle is gone, whatever the user's setting, which applies again on return.
 const hasDetails = computed(() => tabs.active.value?.kind === 'session')
-const showRight = computed(() => hasDetails.value && ui.sidePanelOpen.value && wideForRight.value)
+const showRight = computed(() => hasDetails.value && ui.sidePanelOpen.value)
+// Under 1000 px there is room for one sidebar: the right one, while it is open.
+const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value && (wideForRight.value || !showRight.value))
 
 /** Session views whose side panel has been shown, so it keeps its state across switches. */
 const sideVisited = reactive(new Set<string>())
@@ -148,16 +150,19 @@ onBeforeUnmount(() => unlisten?.())
               v-for="t in tabs.tabs.value"
               :key="`${t.kind}:${t.id}`"
             >
-              <div
-                v-if="visited.has(t.id)"
-                v-show="t.id === tabs.activeId.value"
-                class="absolute inset-0 flex"
-              >
-                <component
-                  :is="TAB_KINDS[t.kind].component"
-                  :tab="t"
-                />
-              </div>
+              <!-- Views cross-fade: the one leaving blurs out under the one coming in. -->
+              <Transition name="view">
+                <div
+                  v-if="visited.has(t.id)"
+                  v-show="t.id === tabs.activeId.value"
+                  class="absolute inset-0 flex"
+                >
+                  <component
+                    :is="TAB_KINDS[t.kind].component"
+                    :tab="t"
+                  />
+                </div>
+              </Transition>
             </template>
           </div>
         </main>

@@ -4,8 +4,8 @@ import { applyFrame, approvalsByCall, emptyLive } from './live'
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
-import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindPlan, splitMentions } from './transcript'
-import type { ToolView } from './transcript'
+import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindPlan, splitMentions, stepPlace } from './transcript'
+import type { Item, ToolView } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
   type: 'message',
@@ -200,5 +200,26 @@ describe('transcript', () => {
     expect(rewindPlan(tree, items, 3)).toEqual({ target: 'u2', drops: 2, draft: true })
     expect(rewindPlan(tree, items, 4)).toBeUndefined()
     expect(items[0]!.kind !== 'event' && items[0]!.time).toBe('t')
+  })
+})
+
+describe('reply blocks', () => {
+  const sib = { index: 0, count: 1, ids: [] as string[] }
+  const user = (id: string) => ({ kind: 'user' as const, entryId: id, text: id, images: [], files: [], siblings: sib, time: '' })
+  const step = (id: string) => ({ kind: 'assistant' as const, entryId: id, parts: [], model: 'm', aborted: false, siblings: sib, time: '' })
+  const event = (id: string) => ({ kind: 'event' as const, entryId: id, icon: 'i', text: 'compacted' })
+
+  test('the steps of one reply form one block; users and events stand alone', () => {
+    const g = groupItems([user('u1'), step('a1'), step('a2'), step('a3'), user('u2'), step('b1'), event('e'), step('c1')] as Item[])
+    expect(g.map(x => [x.id, x.role, x.start, x.steps.length])).toEqual([
+      ['u1', 'user', 0, 1], ['a1', 'assistant', 1, 3], ['u2', 'user', 4, 1], ['b1', 'assistant', 5, 1], ['ev-e', 'assistant', 6, 1], ['c1', 'assistant', 7, 1],
+    ])
+  })
+
+  test('the header goes on the first step and the actions on the last, unless the reply is still streaming', () => {
+    expect([0, 1, 2].map(k => stepPlace(k, 3))).toEqual(['first', 'middle', 'last'])
+    expect(stepPlace(0, 1)).toBe('only')
+    expect(stepPlace(0, 1, true)).toBe('first')
+    expect(stepPlace(1, 2, true)).toBe('middle')
   })
 })

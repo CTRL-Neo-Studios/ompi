@@ -3,6 +3,7 @@
 // the ground beside the panel. `showSideTab` opens a section; with an entry it picks out that turn
 // in the tree. Usage is its own dialog (`UsageDialog.vue`).
 import type { Session } from '~/composables/useSession'
+import { sideTabHandled } from '~/composables/useUi'
 import type { SideTab } from '~/composables/useUi'
 
 const props = defineProps<{ session: Session }>()
@@ -19,13 +20,16 @@ const TABS: { value: SideTab, label: string }[] = [
 const tab = ref<SideTab>('overview')
 const pick = ref<{ entryId: string, seq: number }>()
 
-// Only the session in front follows requests; the others keep their own section.
+// Only the session in front follows requests; the others keep their own section. A request can
+// come before this panel exists (it mounts when the sidebar first opens), so it is read on mount
+// too, once: `sideTabHandled` keeps a later panel from replaying an old one.
 watch(() => ui.sideTabRequest.value?.seq, () => {
   const r = ui.sideTabRequest.value
-  if (!r || tabs.activeSession.value !== props.session) return
+  if (!r || r.seq <= sideTabHandled.seq || tabs.activeSession.value !== props.session) return
+  sideTabHandled.seq = r.seq
   tab.value = r.tab
   if (r.entryId) pick.value = { entryId: r.entryId, seq: r.seq }
-})
+}, { immediate: true })
 </script>
 
 <template>

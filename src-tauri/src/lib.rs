@@ -8,6 +8,7 @@ mod host;
 #[cfg(test)]
 mod host_tests;
 mod omp;
+mod ompcfg;
 mod overlays;
 mod sessions;
 mod watch;
@@ -61,6 +62,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
             commands::omp_redetect,
+            commands::omp_candidates,
+            commands::omp_choose,
             commands::omp_models,
             commands::omp_usage,
             commands::omp_stats,
@@ -84,6 +87,13 @@ pub fn run() {
             commands::plan_save,
             commands::scope_set,
             commands::workspace_rules_set,
+            commands::omp_config_list,
+            commands::omp_config_set,
+            commands::omp_config_reset,
+            commands::omp_config_options,
+            commands::mcp_servers,
+            commands::mcp_save,
+            commands::mcp_test,
         ]);
     let app = builder
         .setup(move |app| {
@@ -92,6 +102,7 @@ pub fn run() {
             }
             if let Ok(data) = app.path().app_data_dir() {
                 overlays::sweep_stale_runs(&data);
+                omp::use_choice_file(data.join("omp.json"));
             }
             // Resolve omp and the login-shell environment off the UI thread, then watch its
             // session store. If omp is missing, `omp_redetect` starts the watcher later.

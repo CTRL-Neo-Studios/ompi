@@ -28,7 +28,8 @@ export interface Siblings {
 export type Item
   = | { kind: 'user', entryId: string, text: string, images: ImageBlock[], files: string[], siblings: Siblings, time: string }
     | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
-    | { kind: 'event', entryId: string, icon: string, text: string }
+    /** `from`: the event is a message another agent sent (`text` is what it said). */
+    | { kind: 'event', entryId: string, icon: string, text: string, from?: string }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -104,7 +105,7 @@ const messageRole = (e: Entry): string | undefined => (e.type === 'message' ? e.
 
 /** Entries the transcript doesn't render (context notices, extension state, …). omp inserts
  *  them between a branch point and the next message, so each resend gets its own one. */
-const isHidden = (e: Entry) => e.type === 'other'
+const isHidden = (e: Entry) => e.type === 'other' || e.type === 'custom_message'
 
 /** The visible branch point above an entry: its parent, skipping hidden entries. */
 function branchPoint(tree: Tree, entry: Entry): string | null {
@@ -197,7 +198,7 @@ function event(e: Entry): { icon: string, text: string } | undefined {
     case 'mode_change':
       return { icon: 'i-lucide-map', text: e.mode === 'plan' ? 'Plan mode on' : e.mode === 'none' ? 'Plan mode off' : `Mode: ${e.mode}` }
     case 'compaction':
-      return { icon: 'i-lucide-shrink', text: `Context compacted (${e.tokensBefore.toLocaleString()} tokens before)` }
+      return { icon: 'i-lucide-shrink', text: `Context compacted · ${e.tokensBefore.toLocaleString()} tokens before · the model now sees a summary of what is above` }
     case 'branch_summary':
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch' }
     default:
@@ -240,6 +241,10 @@ export function buildItems(tree: Tree, leafId: string | null): Item[] {
           time: e.timestamp,
         })
       }
+      continue
+    }
+    if (e.type === 'custom_message') {
+      items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })
       continue
     }
     if (!seenMessage && (e.type === 'model_change' || e.type === 'thinking_level_change')) continue
@@ -308,3 +313,29 @@ export function proposedPlanOnPath(tree: Tree, leafId: string | null): ProposedP
 
 /** Plan slug from `local://<slug>-plan.md`. */
 export const planSlug = (planFilePath: string): string | undefined => /^local:\/\/(.+)-plan\.md$/.exec(planFilePath)?.[1]
+
+/** One block of the transcript: a user message, an event, or a reply, which is every assistant
+ *  message in a row. omp writes each step of a reply (each round of tool calls) as its own
+ *  message; shown apart, one answer reads as many. `start` is the first item's index. */
+export interface ItemGroup { id: string, role: 'user' | 'assistant', start: number, steps: Item[] }
+
+export function groupItems(items: readonly Item[]): ItemGroup[] {
+  const out: ItemGroup[] = []
+  items.forEach((item, i) => {
+    const last = out.at(-1)
+    if (item.kind === 'assistant' && last?.steps.at(-1)?.kind === 'assistant') {
+      last.steps.push(item)
+      return
+    }
+    out.push({ id: item.kind === 'event' ? `ev-${item.entryId}` : item.entryId, role: item.kind === 'user' ? 'user' : 'assistant', start: i, steps: [item] })
+  })
+  return out
+}
+
+/** Where a step sits in its block, for spacing and which step carries the header and actions. */
+export type StepPlace = 'only' | 'first' | 'middle' | 'last'
+export function stepPlace(k: number, count: number, continues = false): StepPlace {
+  const end = k === count - 1 && !continues
+  if (k === 0) return end ? 'only' : 'first'
+  return end ? 'last' : 'middle'
+}

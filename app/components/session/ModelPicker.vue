@@ -5,7 +5,7 @@ import type { Session } from '~/composables/useSession'
 
 const props = defineProps<{ session: Session, onPick?: (selector: string) => Promise<void> }>()
 const open = defineModel<boolean>('open', { default: false })
-const { offline, search, loading, picker, catalog, groups } = useModelList(props.session, open, props.onPick)
+const { offline, search, loading, picker, catalog, groups, provider, providers, all } = useModelList(props.session, open, props.onPick)
 </script>
 
 <template>
@@ -15,23 +15,30 @@ const { offline, search, loading, picker, catalog, groups } = useModelList(props
     :ui="{ content: 'max-w-2xl' }"
   >
     <template #content>
-      <UCommandPalette
-        v-model:search-term="search"
-        :groups="groups"
-        :loading="loading"
-        :virtualize="{ estimateSize: 52 }"
-        placeholder="Search models…"
-        :fuse="{ resultLimit: 200, fuseOptions: { keys: ['label', 'suffix'] } }"
-        class="h-[28rem]"
-        close
-        @update:open="open = $event"
-      >
-        <template #footer>
-          <div class="flex items-center justify-between text-xs text-muted">
-            <span>{{ offline ? `${catalog?.length ?? 0} models` : `${picker?.total ?? 0} models, ranked by omp` }}. Changes apply to this session only.</span>
-          </div>
-        </template>
-      </UCommandPalette>
+      <div class="flex h-[28rem] min-h-0">
+        <ModelProviders
+          v-model:provider="provider"
+          :providers="providers"
+          :total="all.length"
+        />
+        <UCommandPalette
+          v-model:search-term="search"
+          :groups="groups"
+          :loading="loading"
+          :virtualize="{ estimateSize: 52 }"
+          :placeholder="provider ? `Search ${provider} models…` : 'Search models…'"
+          :fuse="{ resultLimit: 400, fuseOptions: { keys: ['label', 'suffix'] } }"
+          class="h-full min-w-0 flex-1"
+          close
+          @update:open="open = $event"
+        >
+          <template #footer>
+            <div class="flex items-center justify-between text-xs text-muted">
+              <span>{{ offline ? `${catalog?.length ?? 0} models` : `${picker?.total ?? 0} models, ranked by omp` }}. Changes apply to this session only.</span>
+            </div>
+          </template>
+        </UCommandPalette>
+      </div>
     </template>
   </UModal>
 </template>

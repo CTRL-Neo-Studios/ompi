@@ -31,6 +31,13 @@ const capacity = computed(() => detailed.value?.contextWindow ?? usage.value?.co
 const parts = computed(() => (detailed.value ? contextParts(detailed.value) : []))
 const used = computed(() => (detailed.value ? parts.value.reduce((n, p) => n + p.tokens, 0) : usage.value?.tokens ?? 0))
 const percent = computed(() => (capacity.value ? Math.min(100, Math.round((used.value / capacity.value) * 100)) : 0))
+/** Where omp compacts on its own: the window less the room it keeps for that. */
+const compactAt = computed(() => {
+  const keep = detailed.value?.autoCompactBufferTokens
+  if (!keep || !capacity.value || keep >= capacity.value) return undefined
+  const tokens = capacity.value - keep
+  return { tokens, percent: Math.round((tokens / capacity.value) * 100) }
+})
 const dots = computed(() => contextDots(parts.value.length ? parts.value : [{ tokens: used.value }], capacity.value))
 // Default: each filled dot takes the field's colour where it sits, the newest hottest (§5).
 const field = useField()
@@ -82,6 +89,10 @@ async function compact() {
           </div>
           <div class="meter">
             <i :style="{ width: `${percent}%` }" />
+            <s
+              v-if="compactAt"
+              :style="{ left: `${compactAt.percent}%` }"
+            />
           </div>
         </div>
         <div class="micro">
@@ -97,7 +108,7 @@ async function compact() {
             <i
               v-for="(d, i) in dots"
               :key="i"
-              :class="{ f: d.filled }"
+              :class="{ f: d.filled, at: compactAt && i === compactAt.percent - 1 }"
               :data-part="d.part"
               :style="d.filled && field.on.value ? { background: dotColour(i) } : undefined"
             />
@@ -114,7 +125,14 @@ async function compact() {
         </div>
         <template v-if="detailed">
           <div
-            v-if="detailed.autoCompactBufferTokens"
+            v-if="compactAt"
+            class="kv text-dimmed"
+            title="omp summarises the conversation on its own when the context reaches this. Change it in Settings › omp settings."
+          >
+            <span>Compacts at</span><span class="num">{{ k(compactAt.tokens) }} · {{ compactAt.percent }}%</span>
+          </div>
+          <div
+            v-else-if="detailed.autoCompactBufferTokens"
             class="kv text-dimmed"
             title="Kept free so omp can compact the conversation before the window fills"
           >
@@ -137,6 +155,13 @@ async function compact() {
       >
         Shows once the session has started.
       </p>
+    </section>
+
+    <section v-if="session.agents.value.length">
+      <p class="side-sec">
+        Agents
+      </p>
+      <AgentsList :session="session" />
     </section>
 
     <section>
@@ -204,7 +229,10 @@ async function compact() {
 .kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
 .kv.part { cursor: default; border-radius: 4px; }
 .kv.part:hover > :first-child { color: var(--ui-text-highlighted); }
-.meter { height: 4px; margin: 6px 0 8px; overflow: hidden; border-radius: 2px; background: var(--ui-bg-accented); }
+.meter { position: relative; height: 4px; margin: 6px 0 8px; border-radius: 2px; background: var(--ui-bg-accented); }
+/* Where omp compacts: a tick on the bar, a ring on that percent's dot. */
+.meter s { position: absolute; top: -3px; bottom: -3px; width: 1.5px; border-radius: 1px; background: var(--ui-text-muted); }
+.matrix i.at { box-shadow: 0 0 0 1.5px var(--ui-bg), 0 0 0 2.5px var(--ui-text-muted); }
 .meter i { display: block; height: 100%; border-radius: 2px; background: var(--ui-text-highlighted); transition: width .22s var(--ease-out); }
 .big { display: flex; align-items: flex-end; gap: 8px; color: var(--ui-text-highlighted); }
 .big b { font: 500 32px/0.9 var(--font-mono); letter-spacing: -.04em; }

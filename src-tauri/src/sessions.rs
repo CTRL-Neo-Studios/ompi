@@ -233,6 +233,21 @@ pub fn owned_session_file(agent_dir: &str, file: &str) -> Result<PathBuf, String
     Ok(path)
 }
 
+/// A file a tail read may open: a session file, or the conversation of an agent a session
+/// started, which omp keeps beside it as `<session stem>/<agent>.jsonl`.
+fn readable_file(agent_dir: &str, file: &str) -> Result<PathBuf, String> {
+    if let Ok(path) = owned_session_file(agent_dir, file) {
+        return Ok(path);
+    }
+    let root = root(agent_dir).canonicalize().map_err(|e| format!("session store: {e}"))?;
+    let path = Path::new(file).canonicalize().map_err(|e| format!("{file}: {e}"))?;
+    let inside = path.parent().and_then(Path::parent).and_then(Path::parent) == Some(root.as_path());
+    if !inside || path.extension().is_none_or(|e| e != "jsonl") {
+        return Err(format!("{file} is not a session file in {}", root.display()));
+    }
+    Ok(path)
+}
+
 /// The most a tail read returns: the newest entries that fit in this many bytes and this count.
 pub const TAIL_BYTES: usize = 16 * 1024 * 1024;
 pub const TAIL_ENTRIES: usize = 3000;
@@ -244,7 +259,7 @@ pub const TAIL_ENTRIES: usize = 3000;
 /// how many entries the file holds.
 pub fn read_tail(agent_dir: &str, file: &str, max_bytes: usize, max_entries: usize) -> Result<serde_json::Value, String> {
     use std::collections::VecDeque;
-    let path = owned_session_file(agent_dir, file)?;
+    let path = readable_file(agent_dir, file)?;
     let reader = BufReader::new(File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?);
     let mut kept: VecDeque<Vec<u8>> = VecDeque::new();
     let (mut bytes, mut total) = (0usize, 0usize);
@@ -352,6 +367,13 @@ mod tests {
         assert_eq!(ids(&read_tail(&agent, &path, 1, usize::MAX).unwrap()), ["e9"]);
         assert_eq!(by_count["total"], 10);
         assert!(read_tail(&agent, "/etc/hosts", 1, 1).is_err());
+        // An agent's conversation sits one folder down, beside its session; nothing deeper is read.
+        let nested = Path::new(&path).with_extension("");
+        std::fs::create_dir_all(nested.join("deep")).unwrap();
+        write(&nested.join("Alpha.jsonl"), &[r#"{"type":"message","id":"a1","parentId":null}"#]);
+        write(&nested.join("deep").join("x.jsonl"), &[r#"{"type":"message","id":"d1","parentId":null}"#]);
+        assert_eq!(ids(&read_tail(&agent, nested.join("Alpha.jsonl").to_str().unwrap(), usize::MAX, usize::MAX).unwrap()), ["a1"]);
+        assert!(read_tail(&agent, nested.join("deep").join("x.jsonl").to_str().unwrap(), 1, 1).is_err());
     }
 
     mod tempdir {

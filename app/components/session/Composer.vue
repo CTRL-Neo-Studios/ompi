@@ -8,6 +8,7 @@ import { readImage } from '@tauri-apps/plugin-clipboard-manager'
 import type { Session } from '~/composables/useSession'
 import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
+import { isActive } from '~/utils/omp/agents'
 import { needsArgs, routeSlash, slashSuggestions } from '~/utils/omp/slash'
 import { imageBlock } from '~/utils/omp/schema'
 import type { ImageBlock } from '~/utils/omp/schema'
@@ -25,7 +26,7 @@ const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
 
-const slash = computed(() => slashSuggestions(text.value, props.session.commands.value))
+const slash = computed(() => (props.session.openAgent.value ? undefined : slashSuggestions(text.value, props.session.commands.value)))
 watch(slash, () => (selected.value = 0))
 
 const queued = computed(() => {
@@ -41,9 +42,27 @@ function compose(): string {
   return [text.value.trim(), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
 }
 
+/** The agent whose conversation is open: the composer then writes to it, as its user. */
+const agent = computed(() => props.session.agents.value.find(a => a.id === props.session.openAgent.value))
+const agentBusy = computed(() => !!agent.value && isActive(agent.value))
+
 async function send(mode: 'send' | 'followUp') {
   const s = props.session
   const raw = text.value.trim()
+  if (agent.value) {
+    const message = compose()
+    if (!message || !agentBusy.value) return
+    text.value = ''
+    files.value = []
+    try {
+      await s.steerAgent(agent.value.id, message)
+    }
+    catch (e) {
+      text.value = raw
+      toast.add({ title: `Couldn't message ${agent.value.id}`, description: errorText(e), color: 'error' })
+    }
+    return
+  }
   const route = routeSlash(raw, files.value.length > 0 || images.value.length > 0, s.commands.value)
   if (route.kind === 'local') {
     emit('tuiCommand', route.name, route.args)
@@ -84,6 +103,11 @@ function onKeydown(e: KeyboardEvent) {
     }
   }
   const empty = !text.value.trim() && !files.value.length && !images.value.length
+  if (agent.value && e.key === 'Escape' && empty) {
+    e.preventDefault()
+    props.session.viewAgent()
+    return
+  }
   if (empty && !e.shiftKey && (e.key === 'Enter' || e.key === 'Escape') && props.requests?.[e.key === 'Enter' ? 'primary' : 'dismiss']()) {
     e.preventDefault()
     return
@@ -156,7 +180,9 @@ defineExpose({ focus: () => prompt.value?.textareaRef?.focus() })
 
 const status = computed(() => (props.session.streaming.value ? 'streaming' : 'ready'))
 const placeholder = computed(() =>
-  props.session.planning.value ? 'Describe what to plan…' : props.session.streaming.value ? 'Steer the current turn (⌘↵ queues a follow-up)…' : 'Ask omp to do something…',
+  agent.value
+    ? (agentBusy.value ? `Message ${agent.value.id}…` : `${agent.value.id} isn't running. Esc goes back to the session.`)
+    : props.session.planning.value ? 'Describe what to plan…' : props.session.streaming.value ? 'Steer the current turn (⌘↵ queues a follow-up)…' : 'Ask omp to do something…',
 )
 </script>
 

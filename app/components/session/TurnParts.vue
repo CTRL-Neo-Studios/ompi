@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // The parts of one assistant message: thinking, text, images and tool calls. Consecutive tool
 // calls form one block of rows. Used for saved messages and for the turn that is streaming.
+import AgentsBlock from '~/components/session/agents/AgentsBlock.vue'
+import ToolCard from '~/components/session/ToolCard.vue'
 import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Part, ToolView } from '~/utils/omp/transcript'
 
@@ -22,6 +24,14 @@ const segments = computed(() => {
 })
 /** Only the newest segment is still arriving. */
 const live = (i: number) => props.streaming && i === segments.value.length - 1
+
+// Thinking folds as Settings › Appearance › Thinking says: Folded shows only "Thought", Preview
+// adds its first two lines (a click opens the rest), Expanded shows it all. While it streams it
+// opens, and folds again when it ends, except in Expanded.
+const { settings } = useSettings()
+const thinking = computed(() => settings.value.transcript.thinking)
+const opened = ref<Record<number, boolean>>({})
+const isOpen = (i: number) => opened.value[i] ?? thinking.value === 'expanded'
 </script>
 
 <template>
@@ -29,18 +39,33 @@ const live = (i: number) => props.streaming && i === segments.value.length - 1
     v-for="(s, i) in segments"
     :key="i"
   >
-    <UChatReasoning
+    <div
       v-if="s.kind === 'thinking'"
-      :text="s.text"
-      :streaming="live(i)"
-      chevron="leading"
+      class="thought"
     >
-      <OmpMarkdown
-        :value="s.text"
+      <UChatReasoning
+        :open="isOpen(i)"
+        :text="s.text"
         :streaming="live(i)"
-        class="text-sm text-muted"
-      />
-    </UChatReasoning>
+        :auto-close-delay="thinking === 'expanded' ? 0 : 500"
+        chevron="leading"
+        @update:open="v => (opened[i] = v)"
+      >
+        <OmpMarkdown
+          :value="s.text"
+          :streaming="live(i)"
+          class="text-sm text-muted"
+        />
+      </UChatReasoning>
+      <button
+        v-if="thinking === 'preview' && !isOpen(i) && !live(i)"
+        type="button"
+        class="peek"
+        @click="opened[i] = true"
+      >
+        {{ s.text.trim() }}
+      </button>
+    </div>
     <OmpMarkdown
       v-else-if="s.kind === 'text'"
       :value="s.text"
@@ -56,7 +81,9 @@ const live = (i: number) => props.streaming && i === segments.value.length - 1
       v-else
       class="flex flex-col gap-0.5 self-stretch text-[13px]"
     >
-      <ToolCard
+      <!-- A task call shows the agents it started (it falls back to a row when there are none). -->
+      <component
+        :is="c.name === 'task' && c.status !== 'error' ? AgentsBlock : ToolCard"
         v-for="c in s.calls"
         :key="c.id"
         :call="c"
@@ -66,3 +93,10 @@ const live = (i: number) => props.streaming && i === segments.value.length - 1
     </div>
   </template>
 </template>
+
+<style scoped>
+.thought { display: flex; flex-direction: column; align-self: stretch; min-width: 0; }
+/* Preview: the thought's first two lines, dimmed, under its toggle. */
+.peek { display: -webkit-box; margin: 2px 0 0 22px; overflow: hidden; font-size: 13px; font-style: italic; line-height: 1.5; text-align: left; color: var(--ui-text-dimmed); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.peek:hover { color: var(--ui-text-muted); }
+</style>

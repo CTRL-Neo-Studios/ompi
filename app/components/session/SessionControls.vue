@@ -38,7 +38,7 @@ async function run(what: string, fn: () => Promise<void>) {
 // --- model popover
 
 const modelsOpen = ref(false)
-const { search, loading, picker, groups } = useModelList(props.session, modelsOpen)
+const { search, loading, picker, groups, provider, providers, all } = useModelList(props.session, modelsOpen)
 // ⌘M and the palette's "Change model…" open it on the session in front.
 watch(() => ui.modelPickerRequest.value, () => {
   if (tabs.activeSession.value === props.session && props.session.handle.value !== undefined) modelsOpen.value = true
@@ -142,17 +142,24 @@ const modeItems = computed(() => [
         </button>
       </UTooltip>
       <template #content>
-        <div class="flex w-[min(460px,calc(100vw-2rem))] flex-col">
-          <UCommandPalette
-            v-model:search-term="search"
-            :groups="groups"
-            :loading="loading"
-            :virtualize="{ estimateSize: 52 }"
-            placeholder="Search models"
-            :fuse="{ resultLimit: 200, fuseOptions: { keys: ['label', 'suffix'] } }"
-            class="h-72"
-            @update:open="modelsOpen = $event"
-          />
+        <div class="flex w-[min(500px,calc(100vw-2rem))] flex-col">
+          <div class="flex h-80 min-h-0">
+            <ModelProviders
+              v-model:provider="provider"
+              :providers="providers"
+              :total="all.length || (picker?.total ?? 0)"
+            />
+            <UCommandPalette
+              v-model:search-term="search"
+              :groups="groups"
+              :loading="loading"
+              :virtualize="{ estimateSize: 52 }"
+              :placeholder="provider ? `Search ${provider} models` : 'Search models'"
+              :fuse="{ resultLimit: 400, fuseOptions: { keys: ['label', 'suffix'] } }"
+              class="h-full min-w-0 flex-1"
+              @update:open="modelsOpen = $event"
+            />
+          </div>
           <div class="border-t border-default pt-2">
             <ThinkingSlider
               v-if="levels.length"
@@ -161,7 +168,8 @@ const modeItems = computed(() => [
               @change="l => run('change thinking', () => session.setThinking(l))"
             />
             <div class="flex items-center justify-between gap-2 px-3.5 pb-2.5 text-xs text-muted">
-              <span><span class="num">{{ picker?.total ?? 0 }}</span> models, ranked by omp. Applies to this session.</span>
+              <span v-if="provider"><span class="num">{{ providers.find(p => p.id === provider)?.count ?? 0 }}</span> from {{ provider }}. Applies to this session.</span>
+              <span v-else><span class="num">{{ picker?.total ?? 0 }}</span> models, ranked by omp. Applies to this session.</span>
               <USwitch
                 :model-value="fast"
                 label="Fast"

@@ -11,8 +11,9 @@ describe('parseSettings', () => {
   })
 
   test('a bad value falls back alone; good ones are kept', () => {
-    expect(parseSettings({ appearance: { preset: 'retro', theme: 'dark', accent: 'violet' }, notifications: { finished: true, needsInput: 'yes' } })).toEqual({
+    expect(parseSettings({ appearance: { preset: 'retro', theme: 'dark', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open' }, notifications: { finished: true, needsInput: 'yes' } })).toEqual({
       appearance: { preset: 'default', theme: 'dark', accent: 'violet' },
+      transcript: { tools: 'expanded', thinking: 'folded' },
       notifications: { needsInput: true, finished: true },
     })
   })

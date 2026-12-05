@@ -6,7 +6,7 @@ import type { Ref } from 'vue'
 /** The right sidebar's sections (`ContextPanel`). */
 export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser'
 /** Settings' sections (`SettingsTab`). */
-export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'models' | 'mcp' | 'omp' | 'shortcuts' | 'about'
 
 export interface UiState {
   paletteOpen: Ref<boolean>
@@ -41,6 +41,9 @@ export function useUi(): UiState {
   }
   return ui
 }
+
+/** The last side-tab request a panel acted on, so one that mounts later doesn't replay it. */
+export const sideTabHandled = { seq: 0 }
 
 /** Open the right sidebar on one of its sections; with `entryId`, pick out that tree row. */
 export function showSideTab(tab: SideTab, entryId?: string): void {
