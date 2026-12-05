@@ -269,7 +269,7 @@ const step = (d: -1 | 1) => {
         class="act"
         aria-label="Show in tree"
         title="Show in tree"
-        @click="showSideTab('graph', item.entryId)"
+        @click="showSideTab('tree', item.entryId)"
       >
         <UIcon name="i-lucide-git-branch" />
       </button>

@@ -29,6 +29,8 @@ async function load(): Promise<void> {
 watch([() => props.session.settled.value, () => props.session.caps.value.browser], () => void load(), { immediate: true })
 
 const activity = computed(() => props.session.browser.value)
+/** The page omp looked at last: the newest tab, else the newest page it visited. */
+const current = computed(() => tabs.value.at(-1)?.url ?? activity.value.urls.at(-1))
 
 async function show(visible: boolean): Promise<void> {
   try {
@@ -42,62 +44,31 @@ async function show(visible: boolean): Promise<void> {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 text-xs">
-    <section class="flex flex-col gap-1">
-      <div class="flex items-center justify-between">
-        <p class="text-sm font-medium text-highlighted">
-          Open tabs
-        </p>
+  <!-- The browser omp is driving (UI-OVERHAUL §7, §8): its address and last screenshot, its
+       tabs, and a switch to show it in a window. A live view isn't observable over RPC. -->
+  <div class="side-pane">
+    <div class="shot">
+      <div class="url">
+        <UIcon
+          name="i-lucide-globe"
+          class="size-3.5 shrink-0"
+        />
+        <span :title="current">{{ current ?? 'No page yet' }}</span>
         <UButton
           icon="i-lucide-refresh-cw"
           size="xs"
-          color="neutral"
           variant="ghost"
+          class="ms-auto -me-1"
           aria-label="Reload tabs"
           :loading="loading"
           :disabled="!session.caps.value.browser"
           @click="load"
         />
       </div>
-      <p
-        v-if="!session.caps.value.browser"
-        class="text-muted"
-      >
-        This omp version doesn't let ompi list its browser tabs.
-      </p>
-      <p
-        v-else-if="error"
-        class="text-error"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-else-if="!tabs.length"
-        class="text-muted"
-      >
-        No tabs open. omp closes idle tabs after a while.
-      </p>
-      <div
-        v-for="t in tabs"
-        :key="t.name"
-        class="flex flex-col rounded-md border border-default px-2 py-1.5"
-      >
-        <span class="truncate font-medium text-highlighted">{{ t.title || t.name }}</span>
-        <span class="truncate text-muted">{{ t.url }}</span>
-        <span class="text-dimmed">{{ t.name }} · {{ t.kind }}</span>
-      </div>
-    </section>
-
-    <section
-      v-if="activity.screenshot"
-      class="flex flex-col gap-1"
-    >
-      <p class="text-sm font-medium text-highlighted">
-        Last screenshot
-      </p>
       <button
+        v-if="activity.screenshot"
         type="button"
-        class="overflow-hidden rounded-md border border-default"
+        class="block w-full"
         title="Show the message that took it"
         @click="emit('reveal', activity.screenshot.entryId)"
       >
@@ -107,29 +78,49 @@ async function show(visible: boolean): Promise<void> {
           class="w-full"
         >
       </button>
-    </section>
-
-    <section
-      v-if="activity.urls.length"
-      class="flex flex-col gap-1"
-    >
-      <p class="text-sm font-medium text-highlighted">
-        Visited
+      <p
+        v-else
+        class="side-note grid aspect-[16/10] place-items-center px-4 text-center"
+      >
+        No screenshot in this session yet.
       </p>
-      <span
-        v-for="u in activity.urls"
-        :key="u"
-        class="truncate text-muted"
-        :title="u"
-      >{{ u }}</span>
-    </section>
+    </div>
 
-    <section class="flex gap-2 border-t border-default pt-3">
+    <div class="flex flex-col">
+      <div class="kv">
+        <span>Driven by omp</span>
+        <span
+          v-if="session.caps.value.browser"
+          class="num"
+        >{{ tabs.length }} tab{{ tabs.length === 1 ? '' : 's' }}</span>
+      </div>
+      <p
+        v-if="!session.caps.value.browser"
+        class="side-note"
+      >
+        This omp version doesn't let ompi list its browser tabs.
+      </p>
+      <p
+        v-else-if="error"
+        class="text-xs text-error"
+      >
+        {{ error }}
+      </p>
+      <div
+        v-for="t in tabs"
+        :key="t.name"
+        class="flex flex-col py-1 text-[13px]"
+        :title="t.url"
+      >
+        <span class="truncate text-highlighted">{{ t.title || t.name }}</span>
+        <span class="truncate text-xs text-dimmed">{{ t.url }}</span>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap gap-1.5">
       <UButton
-        label="Show in a window"
-        icon="i-lucide-app-window"
+        label="Open in a window"
         size="sm"
-        color="neutral"
         variant="outline"
         :disabled="session.handle.value === undefined"
         @click="show(true)"
@@ -137,11 +128,36 @@ async function show(visible: boolean): Promise<void> {
       <UButton
         label="Run headless"
         size="sm"
-        color="neutral"
         variant="ghost"
         :disabled="session.handle.value === undefined"
         @click="show(false)"
       />
-    </section>
+    </div>
+
+    <details
+      v-if="activity.urls.length"
+      class="text-[13px]"
+    >
+      <summary class="side-sec cursor-pointer">
+        Visited ({{ activity.urls.length }})
+      </summary>
+      <span
+        v-for="u in activity.urls"
+        :key="u"
+        class="block truncate text-xs text-muted"
+        :title="u"
+      >{{ u }}</span>
+    </details>
+    <p class="side-note">
+      The headless browser omp uses in this session. omp closes idle tabs after a while.
+    </p>
   </div>
 </template>
+
+<style scoped>
+.shot { overflow: hidden; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-bg); }
+.shot .url { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-bottom: 1px solid var(--ui-border); font-size: 12px; color: var(--ui-text-muted); }
+.shot .url span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
+.kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
+</style>

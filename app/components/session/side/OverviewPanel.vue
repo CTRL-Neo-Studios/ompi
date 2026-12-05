@@ -1,0 +1,187 @@
+<script setup lang="ts">
+// Overview (UI-OVERHAUL §7, Right sidebar): how full the context is, what fills it, and the files
+// changed on this branch. Minimal shows a percentage and a bar; Default a large figure over a
+// grid of 100 dots, one per percent, where hovering a breakdown row picks out its share.
+import type { Session } from '~/composables/useSession'
+import type { ContextBreakdown } from '~/utils/omp/types'
+import { contextDots, contextParts } from '~/utils/omp/sidebar'
+
+const props = defineProps<{ session: Session }>()
+const emit = defineEmits<{ reveal: [entryId: string] }>()
+const toast = useToast()
+
+const breakdown = ref<ContextBreakdown>()
+async function load() {
+  const s = props.session
+  if (!s.caps.value.context || s.handle.value === undefined || s.phase.value !== 'idle') return
+  try {
+    breakdown.value = await s.contextBreakdown()
+  }
+  catch {
+    breakdown.value = undefined
+  }
+}
+// After every turn, and when the session settles after starting.
+watch(() => [props.session.phase.value, props.session.items.value.length] as const, () => void load(), { immediate: true })
+
+const usage = computed(() => props.session.state.value?.contextUsage)
+const detailed = computed(() => (breakdown.value && !breakdown.value.unavailable ? breakdown.value : undefined))
+const capacity = computed(() => detailed.value?.contextWindow ?? usage.value?.contextWindow ?? 0)
+const parts = computed(() => (detailed.value ? contextParts(detailed.value) : []))
+const used = computed(() => (detailed.value ? parts.value.reduce((n, p) => n + p.tokens, 0) : usage.value?.tokens ?? 0))
+const percent = computed(() => (capacity.value ? Math.min(100, Math.round((used.value / capacity.value) * 100)) : 0))
+const dots = computed(() => contextDots(parts.value.length ? parts.value : [{ tokens: used.value }], capacity.value))
+/** The breakdown row under the pointer. */
+const pick = ref<number>()
+
+const compactK = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+const k = (n: number) => compactK.format(n).toLowerCase()
+
+const compactNote = ref('')
+async function compact() {
+  const note = compactNote.value.trim()
+  compactNote.value = ''
+  try {
+    await props.session.prompt(note ? `/compact ${note}` : '/compact')
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t compact', description: e instanceof Error ? e.message : String(e), color: 'error' })
+  }
+}
+</script>
+
+<template>
+  <div class="side-pane">
+    <section>
+      <p class="side-sec">
+        Context
+      </p>
+      <template v-if="capacity">
+        <div class="plain">
+          <div class="kv">
+            <span class="text-highlighted"><span class="num">{{ percent }}%</span> used</span>
+            <span class="num text-dimmed">{{ k(used) }} of {{ k(capacity) }}</span>
+          </div>
+          <div class="meter">
+            <i :style="{ width: `${percent}%` }" />
+          </div>
+        </div>
+        <div class="micro">
+          <div class="big">
+            <b>{{ percent }}</b><span>% used<br><span class="num">{{ k(used) }} of {{ k(capacity) }}</span></span>
+          </div>
+          <div
+            class="matrix"
+            :data-pick="pick"
+            role="img"
+            :aria-label="`${percent}% of the context window used`"
+          >
+            <i
+              v-for="(d, i) in dots"
+              :key="i"
+              :class="{ f: d.filled }"
+              :data-part="d.part"
+            />
+          </div>
+        </div>
+        <div
+          v-for="(p, i) in parts"
+          :key="p.label"
+          class="kv part"
+          @mouseenter="pick = i"
+          @mouseleave="pick = undefined"
+        >
+          <span>{{ p.label }}</span><span class="num">{{ k(p.tokens) }}</span>
+        </div>
+        <template v-if="detailed">
+          <div
+            v-if="detailed.autoCompactBufferTokens"
+            class="kv text-dimmed"
+            title="Kept free so omp can compact the conversation before the window fills"
+          >
+            <span>Kept for compaction</span><span class="num">{{ k(detailed.autoCompactBufferTokens) }}</span>
+          </div>
+          <div class="kv">
+            <span>Free</span><span class="num">{{ k(detailed.freeTokens) }}</span>
+          </div>
+        </template>
+        <p
+          v-else-if="breakdown?.unavailable"
+          class="side-note mt-1"
+        >
+          No breakdown: {{ breakdown.unavailable }}
+        </p>
+      </template>
+      <p
+        v-else
+        class="side-note"
+      >
+        Shows once the session has started.
+      </p>
+    </section>
+
+    <section>
+      <p class="side-sec">
+        Changes
+      </p>
+      <ChangedFiles
+        :session="session"
+        @reveal="emit('reveal', $event)"
+      />
+    </section>
+
+    <section class="flex flex-col gap-1.5">
+      <p class="side-sec mb-0">
+        Compact
+      </p>
+      <UInput
+        v-model="compactNote"
+        placeholder="What to keep (optional)"
+        size="sm"
+        @keydown.enter="compact"
+      />
+      <UButton
+        label="Compact now"
+        size="sm"
+        variant="outline"
+        class="self-start"
+        :disabled="session.streaming.value || session.handle.value === undefined"
+        @click="compact"
+      />
+    </section>
+
+    <button
+      type="button"
+      class="side-note flex items-center gap-1 self-start hover:text-highlighted"
+      @click="showSideTab('usage')"
+    >
+      Usage, quotas and history<UIcon
+        name="i-lucide-chevron-right"
+        class="size-3.5"
+      />
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
+.kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
+.kv.part { cursor: default; border-radius: 4px; }
+.kv.part:hover > :first-child { color: var(--ui-text-highlighted); }
+.meter { height: 4px; margin: 6px 0 8px; overflow: hidden; border-radius: 2px; background: var(--ui-bg-accented); }
+.meter i { display: block; height: 100%; border-radius: 2px; background: var(--ui-text-highlighted); transition: width .22s var(--ease-out); }
+.big { display: flex; align-items: flex-end; gap: 8px; color: var(--ui-text-highlighted); }
+.big b { font: 500 32px/0.9 var(--font-mono); letter-spacing: -.04em; }
+.big > span { font-size: 12px; line-height: 1.35; color: var(--ui-text-muted); }
+/* One dot per percent. Drawn once on entry, then still; a breakdown row picks out its share on hover. */
+.matrix { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin: 16px 0 14px; }
+.matrix i { aspect-ratio: 1; border-radius: 50%; background: var(--ui-bg-accented); transition: opacity .15s ease-out; }
+.matrix i.f { background: var(--ui-text-highlighted); animation: pop .2s var(--ease-out) backwards; }
+@keyframes pop { from { background: var(--ui-bg-accented); transform: scale(.4); } }
+.matrix[data-pick] i.f { opacity: .22; }
+.matrix[data-pick="0"] i[data-part="0"], .matrix[data-pick="1"] i[data-part="1"], .matrix[data-pick="2"] i[data-part="2"],
+.matrix[data-pick="3"] i[data-part="3"], .matrix[data-pick="4"] i[data-part="4"], .matrix[data-pick="5"] i[data-part="5"],
+.matrix[data-pick="6"] i[data-part="6"], .matrix[data-pick="7"] i[data-part="7"] { opacity: 1; }
+:root[data-preset="minimal"] .micro, :root:not([data-preset="minimal"]) .plain { display: none; }
+@media (prefers-reduced-motion: reduce) { .matrix i.f { animation: none; } }
+</style>

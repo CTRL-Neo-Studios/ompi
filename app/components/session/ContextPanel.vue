@@ -1,440 +1,95 @@
 <script setup lang="ts">
-// Side panel: the session's entry tree laid out like `git log` (a straight chain stays in one
-// column, each sibling branch indents one level), a context-usage breakdown, changed files,
-// artifacts, the browser and usage.
+// The right sidebar for one session (UI-OVERHAUL §7): Overview, Artifacts, Tree and Browser, on
+// the ground beside the panel. Usage stays here as a section without a tab (Overview links to it,
+// as does the header's cost readout) until it becomes its own dialog in Phase 6. `showSideTab`
+// opens a section; with an entry it picks out that turn in the tree.
 import type { Session } from '~/composables/useSession'
 import type { SideTab } from '~/composables/useUi'
-import LabelModal from '~/components/LabelModal.vue'
-import ArtifactsPanel from '~/components/session/side/ArtifactsPanel.vue'
-import BrowserPanel from '~/components/session/side/BrowserPanel.vue'
-import ChangedFiles from '~/components/session/side/ChangedFiles.vue'
-import UsagePanel from '~/components/session/side/UsagePanel.vue'
-import { searchTree } from '~/utils/omp/insights'
-import type { Entry } from '~/utils/omp/schema'
-import { activePath, textOf } from '~/utils/omp/transcript'
-import type { ContextBreakdown } from '~/utils/omp/types'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
-const toast = useToast()
-const overlay = useOverlay()
-
-type Tab = SideTab
-const tab = ref<Tab>('graph')
-// Only the active session's panel is visible; the others ignore requests.
 const ui = useUi()
 const tabs = useTabs()
-/** A tree row picked out by "Show in tree", briefly. */
-const highlighted = ref<string>()
-watch(() => ui.sideTabRequest.value?.seq, async () => {
+
+const TABS: { value: SideTab, label: string }[] = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'artifacts', label: 'Artifacts' },
+  { value: 'tree', label: 'Tree' },
+  { value: 'browser', label: 'Browser' },
+]
+const tab = ref<SideTab>('overview')
+const pick = ref<{ entryId: string, seq: number }>()
+
+// Only the session in front follows requests; the others keep their own section.
+watch(() => ui.sideTabRequest.value?.seq, () => {
   const r = ui.sideTabRequest.value
   if (!r || tabs.activeSession.value !== props.session) return
   tab.value = r.tab
-  if (!r.entryId) return
-  query.value = ''
-  await nextTick()
-  const i = rows.value.findIndex(x => x.id === r.entryId)
-  if (i < 0) return
-  scrollTo(Math.max(0, i - 8))
-  highlighted.value = r.entryId
-  setTimeout(() => highlighted.value === r.entryId && (highlighted.value = undefined), 1600)
+  if (r.entryId) pick.value = { entryId: r.entryId, seq: r.seq }
 })
-const TABS: { value: Tab, label: string, icon: string }[] = [
-  { value: 'graph', label: 'Graph', icon: 'i-lucide-git-graph' },
-  { value: 'context', label: 'Context', icon: 'i-lucide-gauge' },
-  { value: 'files', label: 'Changed files', icon: 'i-lucide-file-diff' },
-  { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-archive' },
-  { value: 'browser', label: 'Browser', icon: 'i-lucide-app-window' },
-  { value: 'usage', label: 'Usage', icon: 'i-lucide-chart-column' },
-]
-const filter = ref<'conversation' | 'all'>('conversation')
-const query = ref('')
-const onPathIds = computed(() => new Set(activePath(props.session.tree.value, props.session.leafId.value).map(e => e.id)))
-const hits = computed(() => searchTree(props.session.tree.value, props.session.entryLabels.value, query.value))
-
-interface Row {
-  id: string
-  depth: number
-  icon: string
-  text: string
-  tone: 'user' | 'assistant' | 'tool' | 'error' | 'event'
-  onPath: boolean
-  branches: number
-}
-
-const firstLine = (s: string, n = 90) => {
-  const l = s.trim().split('\n')[0] ?? ''
-  return l.length > n ? `${l.slice(0, n)}…` : l
-}
-
-function describe(e: Entry): Omit<Row, 'id' | 'depth' | 'onPath' | 'branches'> | undefined {
-  if (e.type === 'message') {
-    const m = e.message
-    if (m.role === 'user') return { icon: 'i-lucide-user', text: firstLine(textOf(m.content)) || '(attachments)', tone: 'user' }
-    if (m.role === 'assistant') {
-      const t = firstLine(textOf(m.content))
-      const calls = m.content.filter(b => b.type === 'toolCall').length
-      return { icon: 'i-lucide-sparkles', text: t || (calls ? `${calls} tool call${calls > 1 ? 's' : ''}` : '(thinking)'), tone: m.stopReason === 'error' ? 'error' : 'assistant' }
-    }
-    if (m.role === 'toolResult') {
-      if (filter.value === 'conversation') return undefined
-      return { icon: m.isError ? 'i-lucide-circle-x' : 'i-lucide-wrench', text: m.toolName, tone: m.isError ? 'error' : 'tool' }
-    }
-    return undefined
-  }
-  switch (e.type) {
-    case 'compaction':
-      return { icon: 'i-lucide-shrink', text: 'Compacted', tone: 'event' }
-    case 'branch_summary':
-      return { icon: 'i-lucide-git-branch', text: 'Branch summary', tone: 'event' }
-    case 'mode_change':
-      return { icon: 'i-lucide-map', text: e.mode === 'plan' ? 'Plan mode on' : 'Plan mode off', tone: 'event' }
-    case 'model_change':
-      return filter.value === 'all' ? { icon: 'i-lucide-cpu', text: e.model, tone: 'event' } : undefined
-    default:
-      return undefined
-  }
-}
-
-const rows = computed<Row[]>(() => {
-  const tree = props.session.tree.value
-  const onPath = new Set(activePath(tree, props.session.leafId.value).map(e => e.id))
-  const out: Row[] = []
-  // Iterative DFS; children in file order. Branch points push their later children deeper.
-  const stack: { e: Entry, depth: number }[] = [...(tree.children.get(null) ?? [])].reverse().map(e => ({ e, depth: 0 }))
-  while (stack.length) {
-    const { e, depth } = stack.pop()!
-    const kids = tree.children.get(e.id) ?? []
-    const d = describe(e)
-    if (d) out.push({ id: e.id, depth, onPath: onPath.has(e.id), branches: kids.length, ...d })
-    // Keep the active child (or the first) in this column; siblings indent.
-    const main = kids.find(k => onPath.has(k.id)) ?? kids[0]
-    for (const k of [...kids].reverse()) stack.push({ e: k, depth: k === main ? depth : depth + 1 })
-  }
-  return out
-})
-
-const { list, containerProps, wrapperProps, scrollTo } = useVirtualList(rows, { itemHeight: 28, overscan: 12 })
-watch(
-  () => props.session.leafId.value,
-  (id) => {
-    const i = rows.value.findIndex(r => r.id === id)
-    if (i >= 0) scrollTo(Math.max(0, i - 8))
-  },
-)
-
-async function run(what: string, fn: () => Promise<void>) {
-  try {
-    await fn()
-  }
-  catch (e) {
-    toast.add({ title: `Couldn't ${what}`, description: e instanceof Error ? e.message : String(e), color: 'error' })
-  }
-}
-
-function menu(r: Row) {
-  const s = props.session
-  const label = s.entryLabels.value.get(r.id)
-  return [
-    [
-      { label: 'Continue from here', icon: 'i-lucide-corner-down-right', onSelect: () => void run('move here', () => s.continueFrom(r.id)) },
-      ...(r.onPath
-        ? []
-        : [{ label: 'Continue here with a summary', icon: 'i-lucide-scroll-text', onSelect: () => void summarizeTo(r.id) }]),
-      { label: 'Fork from here', icon: 'i-lucide-git-fork', onSelect: () => void run('fork', () => s.fork(r.id)) },
-    ],
-    ...(s.caps.value.label
-      ? [[{
-          label: label ? `Remove label “${label}”` : 'Label…',
-          icon: 'i-lucide-bookmark',
-          onSelect: async () => {
-            if (label) return void run('remove the label', () => s.setLabel(r.id))
-            const name = await overlay.create(LabelModal, { destroyOnClose: true }).open({ title: 'Label this entry' })
-            if (name) void run('add the label', () => s.setLabel(r.id, name))
-          },
-        }]]
-      : []),
-  ]
-}
-
-function select(r: { id: string, onPath: boolean }) {
-  if (r.onPath) emit('reveal', r.id)
-  else void run('switch branch', () => props.session.continueFrom(r.id))
-}
-
-/** Switch to another branch, carrying a summary of the one being left (omp writes it with the
- *  session's model, so this can take a while). */
-async function summarizeTo(id: string) {
-  const t = toast.add({ title: 'Summarising the current branch…', icon: 'i-lucide-loader-circle', color: 'neutral', duration: 0, actions: [{ label: 'Stop', onClick: () => void props.session.abortSummary().catch(() => undefined) }] })
-  try {
-    await run('switch with a summary', () => props.session.continueFrom(id, {}))
-  }
-  finally {
-    toast.remove(t.id)
-  }
-}
-
-const breakdown = ref<ContextBreakdown>()
-const loadingCtx = ref(false)
-async function loadContext() {
-  if (!props.session.caps.value.context || props.session.handle.value === undefined) return
-  loadingCtx.value = true
-  try {
-    breakdown.value = await props.session.contextBreakdown()
-  }
-  catch (e) {
-    toast.add({ title: 'Couldn\'t read context usage', description: String(e), color: 'error' })
-  }
-  finally {
-    loadingCtx.value = false
-  }
-}
-watch([tab, () => props.session.phase.value], ([t, p]) => t === 'context' && p === 'idle' && void loadContext(), { immediate: true })
-
-const segments = computed(() => {
-  const b = breakdown.value
-  if (!b?.contextWindow) return []
-  const colors = ['bg-primary', 'bg-info', 'bg-success', 'bg-warning', 'bg-secondary', 'bg-error']
-  return [
-    ...b.categories.filter(c => c.tokens > 0).map((c, i) => ({ label: c.label, tokens: c.tokens, color: colors[i % colors.length]! })),
-    ...(b.autoCompactBufferTokens ? [{ label: 'Auto-compact buffer', tokens: b.autoCompactBufferTokens, color: 'bg-accented' }] : []),
-  ].map(s => ({ ...s, pct: (s.tokens / b.contextWindow) * 100 }))
-})
-
-const compactNote = ref('')
-async function compact() {
-  const note = compactNote.value.trim()
-  compactNote.value = ''
-  await run('compact', () => props.session.prompt(note ? `/compact ${note}` : '/compact'))
-}
 </script>
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <div class="flex items-center gap-0.5 border-b border-default px-2 py-1.5">
-      <UTooltip
-        v-for="t in TABS"
-        :key="t.value"
-        :text="t.label"
-      >
-        <UButton
-          :icon="t.icon"
-          :aria-label="t.label"
-          :aria-pressed="tab === t.value"
-          size="xs"
-          color="neutral"
-          :variant="tab === t.value ? 'soft' : 'ghost'"
-          @click="tab = t.value"
-        />
-      </UTooltip>
-      <USelect
-        v-if="tab === 'graph' && !query"
-        v-model="filter"
-        :items="[{ label: 'Conversation', value: 'conversation' }, { label: 'All', value: 'all' }]"
-        size="xs"
-        class="ms-auto w-32"
-      />
-    </div>
-
     <div
-      v-if="tab === 'graph'"
-      class="border-b border-default px-2 py-1.5"
-    >
-      <UInput
-        v-model="query"
-        icon="i-lucide-search"
-        placeholder="Search all branches"
-        size="xs"
-        class="w-full"
-        :ui="{ trailing: 'pe-1' }"
-      >
-        <template
-          v-if="query"
-          #trailing
-        >
-          <UButton
-            icon="i-lucide-x"
-            size="xs"
-            color="neutral"
-            variant="link"
-            aria-label="Clear search"
-            @click="query = ''"
-          />
-        </template>
-      </UInput>
-    </div>
-
-    <div
-      v-if="tab === 'graph' && query"
-      class="min-h-0 flex-1 overflow-y-auto py-1"
+      class="rtabs"
+      role="tablist"
+      aria-label="Session details"
     >
       <button
-        v-for="h in hits"
-        :key="h.entryId"
+        v-for="t in TABS"
+        :key="t.value"
         type="button"
-        class="flex w-full items-start gap-1.5 px-3 py-1 text-left text-xs hover:bg-elevated"
-        :class="onPathIds.has(h.entryId) ? 'text-default' : 'text-dimmed'"
-        :title="onPathIds.has(h.entryId) ? 'Show it' : 'Switch to its branch'"
-        @click="select({ id: h.entryId, onPath: onPathIds.has(h.entryId) })"
+        role="tab"
+        :aria-selected="tab === t.value"
+        @click="tab = t.value"
       >
-        <UIcon
-          :name="h.role === 'user' ? 'i-lucide-user' : 'i-lucide-sparkles'"
-          class="mt-0.5 size-3.5 shrink-0"
-        />
-        <span class="min-w-0 flex-1">{{ h.snippet }}</span>
+        {{ t.label }}
       </button>
-      <p
-        v-if="!hits.length"
-        class="px-3 py-6 text-center text-sm text-muted"
-      >
-        Nothing matches.
-      </p>
     </div>
 
-    <div
-      v-else-if="tab === 'graph'"
-      v-bind="containerProps"
-      class="min-h-0 flex-1 overflow-y-auto py-1"
-    >
-      <div v-bind="wrapperProps">
-        <UContextMenu
-          v-for="{ data: r } in list"
-          :key="r.id"
-          :items="menu(r)"
+    <div class="min-h-0 flex-1 overflow-y-auto pe-3.5 ps-3.5 pb-4">
+      <OverviewPanel
+        v-if="tab === 'overview'"
+        :session="session"
+        @reveal="emit('reveal', $event)"
+      />
+      <ArtifactsPanel
+        v-else-if="tab === 'artifacts'"
+        :session="session"
+      />
+      <TreePanel
+        v-else-if="tab === 'tree'"
+        :session="session"
+        :pick="pick"
+        @reveal="emit('reveal', $event)"
+      />
+      <BrowserPanel
+        v-else-if="tab === 'browser'"
+        :session="session"
+        @reveal="emit('reveal', $event)"
+      />
+      <template v-else>
+        <button
+          type="button"
+          class="side-sec mb-3 flex items-center gap-1 hover:text-highlighted"
+          @click="tab = 'overview'"
         >
-          <button
-            type="button"
-            class="flex h-7 w-full items-center gap-1.5 pe-2 text-left text-xs transition-colors duration-200 ease-out hover:bg-elevated"
-            :class="[r.onPath ? 'text-default' : 'text-dimmed', { 'bg-accented': r.id === highlighted }]"
-            :style="{ paddingInlineStart: `${8 + r.depth * 14}px` }"
-            @click="select(r)"
-          >
-            <span
-              class="h-full w-0.5 shrink-0 rounded"
-              :class="r.onPath ? 'bg-primary' : 'bg-border'"
-            />
-            <UIcon
-              :name="r.icon"
-              class="size-3.5 shrink-0"
-              :class="{ 'text-primary': r.tone === 'user' && r.onPath, 'text-error': r.tone === 'error', 'text-info': r.tone === 'event' }"
-            />
-            <span
-              class="min-w-0 flex-1 truncate"
-              :class="{ 'font-medium': r.id === session.leafId.value }"
-            >{{ r.text }}</span>
-            <UBadge
-              v-if="session.entryLabels.value.get(r.id)"
-              :label="session.entryLabels.value.get(r.id)"
-              size="sm"
-              variant="subtle"
-              class="shrink-0"
-            />
-            <span
-              v-if="r.branches > 1"
-              class="flex shrink-0 items-center gap-0.5 text-dimmed"
-            ><UIcon
-              name="i-lucide-git-branch"
-              class="size-3"
-            />{{ r.branches }}</span>
-          </button>
-        </UContextMenu>
-      </div>
-      <p
-        v-if="!rows.length"
-        class="px-3 py-6 text-center text-sm text-muted"
-      >
-        No messages yet.
-      </p>
-    </div>
-
-    <ChangedFiles
-      v-else-if="tab === 'files'"
-      :session="session"
-      @reveal="emit('reveal', $event)"
-    />
-    <ArtifactsPanel
-      v-else-if="tab === 'artifacts'"
-      :session="session"
-    />
-    <BrowserPanel
-      v-else-if="tab === 'browser'"
-      :session="session"
-      @reveal="emit('reveal', $event)"
-    />
-    <UsagePanel
-      v-else-if="tab === 'usage'"
-      :session="session"
-    />
-
-    <div
-      v-else
-      class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3"
-    >
-      <template v-if="breakdown && !breakdown.unavailable">
-        <div class="flex items-baseline justify-between text-sm">
-          <span class="font-medium text-highlighted">{{ breakdown.usedTokens.toLocaleString() }} tokens</span>
-          <span class="text-muted">of {{ breakdown.contextWindow.toLocaleString() }}</span>
-        </div>
-        <div class="flex h-3 overflow-hidden rounded-full bg-elevated">
-          <div
-            v-for="s in segments"
-            :key="s.label"
-            :class="s.color"
-            :style="{ width: `${s.pct}%` }"
-            :title="`${s.label}: ${s.tokens.toLocaleString()}`"
-          />
-        </div>
-        <ul class="flex flex-col gap-1 text-xs">
-          <li
-            v-for="s in segments"
-            :key="s.label"
-            class="flex items-center gap-2"
-          >
-            <span
-              class="size-2.5 rounded-sm"
-              :class="s.color"
-            />
-            <span class="flex-1">{{ s.label }}</span>
-            <span class="text-muted num">{{ s.tokens.toLocaleString() }}</span>
-          </li>
-          <li class="flex items-center gap-2">
-            <span class="size-2.5 rounded-sm bg-elevated ring-1 ring-default" />
-            <span class="flex-1">Free</span>
-            <span class="text-muted num">{{ breakdown.freeTokens.toLocaleString() }}</span>
-          </li>
-        </ul>
+          <UIcon
+            name="i-lucide-chevron-left"
+            class="size-3.5"
+          />Usage
+        </button>
+        <UsagePanel :session="session" />
       </template>
-      <UAlert
-        v-else-if="breakdown?.unavailable"
-        color="neutral"
-        variant="subtle"
-        :description="`Detailed breakdown unavailable: ${breakdown.unavailable}`"
-      />
-      <USkeleton
-        v-else-if="loadingCtx"
-        class="h-24 w-full"
-      />
-
-      <div class="flex flex-col gap-2 border-t border-default pt-3">
-        <p class="text-sm font-medium text-highlighted">
-          Compact
-        </p>
-        <UInput
-          v-model="compactNote"
-          placeholder="What to keep (optional)"
-          size="sm"
-          @keydown.enter="compact"
-        />
-        <UButton
-          label="Compact now"
-          icon="i-lucide-shrink"
-          size="sm"
-          color="neutral"
-          variant="outline"
-          :disabled="session.streaming.value"
-          @click="compact"
-        />
-      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.rtabs { display: flex; gap: 2px; padding: 2px 8px 14px; }
+.rtabs button { padding: 3px 8px; border-radius: 6px; font-size: 13px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
+.rtabs button:hover { background: var(--ui-bg-elevated); }
+.rtabs button[aria-selected="true"] { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
+.rtabs button:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+</style>

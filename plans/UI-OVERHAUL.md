@@ -264,6 +264,35 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 
 **Phase 5 — right sidebar.** Overview with the context meter, Tree (ported from `ContextPanel.vue`), Artifacts, Browser (scope depends on its spike).
 
+*Done 5 Dec 2026.*
+- **The sidebar** (`ContextPanel.vue`): the mockup's text tabs Overview, Artifacts, Tree and Browser over plain sections (`.side-pane`, `.side-sec` and `.side-note` in `main.css`). `showSideTab(tab, entryId?)` opens a section.
+  - Usage has no tab: five didn't fit in 272 px. Overview links to it ("Usage, quotas and history ›") and the header's readout opens it, until the Phase 6 dialog replaces it.
+- **Overview** (`OverviewPanel.vue`):
+  - **Context:** Minimal shows "N% used" with a bar. Default shows the large figure over a 100-dot grid, one dot per percent, drawn once; hovering a breakdown row picks out that part's dots.
+  - **The figures** come from omp's categories (`contextParts`, `contextDots`, tested) and refresh after each turn. They match the header's token count.
+  - **The auto-compact buffer** is room kept free, not content, so it is listed as "Kept for compaction" and left out of "used". An earlier draft counted it, which showed 43% for a 13% conversation.
+  - **Below:** Changes (the branch's changed files as plain rows), Compact, and the Usage link.
+- **Tree** (`TreePanel.vue`, `TurnBranch.vue`, logic in `sidebar.ts`, tested):
+  - Turns only: each user message with its step count. A run of single answers stays in one column; where a turn branches, its answers go one level in under one connector line.
+  - The current branch is solid, other branches hollow, and the current turn takes the accent. A label shows as a pill.
+  - Search lists matches; picking one selects its turn.
+  - A hollow turn offers Switch here, Summarize and switch, and Label. A turn on the current branch offers Show in the chat and Label; rewinding stays on the message. Right-click adds Fork from here.
+  - "Show in tree" on a message selects the turn it belongs to (`turnOf`).
+  - This replaces the old entry graph and its Conversation/All filter.
+- **Artifacts:** name over "kind · size · time" rows, opening in place as before, with reload in the note line.
+- **Browser** (§8's reduced scope; the live-view spike stays on its own branch): an address bar over the last screenshot, "Driven by omp" with the tab count and tabs, Open in a window / Run headless, the visited pages folded away, and a note.
+- **Checked** in the e2e harness on a session with branches, dark and light, Default and Minimal:
+  - the grid and hover;
+  - the figures against the header;
+  - the tree's levels;
+  - Switch here to a hollow turn (the path re-drew around it);
+  - Show in tree;
+  - Artifacts rows;
+  - the Browser pane with example.com's screenshot;
+  - the Usage link and back.
+- **Tests:** lint, typecheck and 134 TS tests pass.
+- **Not exercised:** Summarize and switch (it needs the model to write a summary) and labels from the tree.
+
 **Phase 6 — usage.** The dialog, once the data source is known.
 
 **Phase 7 — the field.** `useField`, the composer patch and rim, the context meter colouring and the streaming pulse. Last on purpose: it sits on top of finished surfaces and can be tuned without blocking anything.

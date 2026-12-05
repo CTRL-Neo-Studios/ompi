@@ -4,7 +4,8 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 
 /** The right sidebar's sections (`ContextPanel`). */
-export type SideTab = 'graph' | 'context' | 'files' | 'artifacts' | 'browser' | 'usage'
+// Usage leaves for its own dialog in Phase 6.
+export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser' | 'usage'
 
 export interface UiState {
   paletteOpen: Ref<boolean>

@@ -168,6 +168,13 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
   mask-image: linear-gradient(#000 58%, transparent);
 }
 
+/* Right sidebar sections (UI-OVERHAUL §7): a small grey heading over plain rows, no boxes. */
+.side-pane { display: flex; flex-direction: column; gap: 18px; animation: side-in .16s var(--ease-out); }
+.side-sec { margin-bottom: 6px; font-size: 12px; color: var(--ui-text-dimmed); }
+.side-note { font-size: 12px; color: var(--ui-text-dimmed); }
+@keyframes side-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .side-pane { animation: none; } }
+
 /* Something running: a ring tinted with the accent. (Default's dot-matrix spinner waits on D3.) */
 .spin {
   width: 12px;

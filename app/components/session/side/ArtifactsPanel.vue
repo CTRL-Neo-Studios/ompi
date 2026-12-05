@@ -46,59 +46,53 @@ function size(n: number): string {
   return n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} kB` : `${(n / 1024 ** 2).toFixed(1)} MB`
 }
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-function icon(name: string): string {
-  if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return 'i-lucide-image'
-  if (name.endsWith('.md')) return 'i-lucide-file-text'
-  if (name.endsWith('.jsonl')) return 'i-lucide-users'
-  if (name.endsWith('.log')) return 'i-lucide-scroll-text'
-  return 'i-lucide-file'
+/** What a file is, for the line under its name. */
+function kind(name: string): string {
+  if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return 'Image'
+  if (name.endsWith('.md')) return 'Document'
+  if (name.endsWith('.jsonl') || name.endsWith('.json')) return 'Data'
+  if (name.endsWith('.log')) return 'Tool output'
+  return 'File'
 }
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col overflow-y-auto py-1">
-    <div class="flex items-center justify-between px-3 pb-1 text-xs text-muted">
-      <span>{{ list.length }} artifact{{ list.length === 1 ? '' : 's' }}</span>
-      <UButton
-        icon="i-lucide-refresh-cw"
-        size="xs"
-        color="neutral"
-        variant="ghost"
-        aria-label="Reload artifacts"
-        :loading="loading"
-        @click="load"
-      />
-    </div>
-    <UContextMenu
-      v-for="a in list"
-      :key="a.name"
-      :items="[[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(a.path), report) }]]"
-    >
-      <button
-        type="button"
-        class="flex h-8 w-full items-center gap-2 px-3 text-left text-xs hover:bg-elevated"
-        :title="a.path"
-        @click="background(() => show(a), report)"
+  <div class="side-pane">
+    <div>
+      <UContextMenu
+        v-for="a in list"
+        :key="a.name"
+        :items="[[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(a.path), report) }]]"
       >
-        <UIcon
-          :name="icon(a.name)"
-          class="size-3.5 shrink-0 text-muted"
-        />
-        <span class="min-w-0 flex-1 truncate">{{ a.name }}</span>
-        <span class="shrink-0 text-dimmed num">{{ size(a.size) }} · {{ when(a.modified) }}</span>
-      </button>
-    </UContextMenu>
+        <button
+          type="button"
+          class="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-md px-2 py-1.5 text-left text-[13px] text-default hover:bg-elevated"
+          :title="a.path"
+          @click="background(() => show(a), report)"
+        >
+          <span class="truncate">{{ a.name }}</span>
+          <small class="text-xs text-dimmed">{{ kind(a.name) }} · <span class="num">{{ size(a.size) }}</span> · {{ when(a.modified) }}</small>
+        </button>
+      </UContextMenu>
+    </div>
     <p
       v-if="error"
-      class="px-3 py-2 text-xs text-error"
+      class="text-xs text-error"
     >
       {{ error }}
     </p>
-    <p
-      v-else-if="!list.length && !loading"
-      class="px-3 py-6 text-center text-sm text-muted"
-    >
-      {{ session.sessionFile.value ? 'omp hasn\'t saved any artifacts for this session.' : 'The session has no file yet.' }}
+    <p class="side-note flex items-center gap-1">
+      <span class="flex-1">{{ list.length
+        ? 'Files omp saved for this session. Open one to view it.'
+        : session.sessionFile.value ? 'omp hasn\'t saved any files for this session yet.' : 'The session has no file yet.' }}</span>
+      <UButton
+        icon="i-lucide-refresh-cw"
+        size="xs"
+        variant="ghost"
+        aria-label="Reload"
+        :loading="loading"
+        @click="load"
+      />
     </p>
 
     <UModal

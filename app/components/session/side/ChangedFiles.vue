@@ -24,45 +24,38 @@ const totals = computed(() => files.value.reduce((t, f) => ({ adds: t.adds + f.a
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col overflow-y-auto py-1">
-    <p
-      v-if="files.length"
-      class="px-3 pb-1 text-xs text-muted"
-    >
-      {{ files.length }} file{{ files.length > 1 ? 's' : '' }} ·
-      <span class="text-success">+{{ totals.adds }}</span>
-      <span class="text-error"> −{{ totals.dels }}</span>
-    </p>
+  <div class="flex flex-col">
     <button
       v-for="f in files"
       :key="f.path"
       type="button"
-      class="flex h-7 w-full items-center gap-2 px-3 text-left text-xs hover:bg-elevated"
-      :title="`${KIND[f.kind].label}: ${f.path}${f.from ? ` (from ${f.from})` : ''}`"
+      class="-mx-2 flex items-center gap-2 rounded-md px-2 py-0.5 text-left text-[13px] text-default hover:bg-elevated"
+      :title="`${KIND[f.kind].label}: ${f.path}${f.from ? ` (from ${f.from})` : ''}. Show the message that changed it.`"
       @click="emit('reveal', f.entryId)"
     >
-      <span
-        class="w-3 shrink-0 font-mono font-medium"
-        :class="KIND[f.kind].color"
-      >{{ KIND[f.kind].letter }}</span>
       <span
         class="min-w-0 flex-1 truncate"
         :class="{ 'line-through text-dimmed': f.kind === 'deleted' }"
       >{{ short(f.path) }}</span>
-      <span class="shrink-0 num">
-        <span
-          v-if="f.adds"
-          class="text-success"
-        >+{{ f.adds }}</span>
-        <span
-          v-if="f.dels"
-          class="ms-1 text-error"
-        >−{{ f.dels }}</span>
+      <span
+        v-if="f.kind !== 'modified'"
+        class="shrink-0 text-xs"
+        :class="KIND[f.kind].color"
+      >{{ KIND[f.kind].label.toLowerCase() }}</span>
+      <span class="num shrink-0 text-xs">
+        <span class="text-success">+{{ f.adds }}</span>
+        <span class="text-error"> −{{ f.dels }}</span>
       </span>
     </button>
     <p
+      v-if="files.length > 1"
+      class="side-note mt-1"
+    >
+      {{ files.length }} files · <span class="num">+{{ totals.adds }} −{{ totals.dels }}</span>
+    </p>
+    <p
       v-if="!files.length"
-      class="px-3 py-6 text-center text-sm text-muted"
+      class="side-note"
     >
       No files changed on this branch.
     </p>
