@@ -45,8 +45,10 @@ function fakeHost(o: Options = {}) {
       ops.push(req.op)
       if (req.op === 'hello' && o.hello instanceof Error) throw o.hello
       const reply = req.op === 'hello'
-        ? { ok: true, capabilities: { plan: true, editAssistant: true, context: false }, plan: { enabled: false }, ...(o.hello as object) }
-        : { ok: true, plan: { enabled: false } }
+        ? { ok: true, capabilities: { plan: true, editAssistant: true, context: false, modes: true }, plan: { enabled: false }, ...(o.hello as object) }
+        : req.op === 'mode.set'
+          ? { ok: true, mode: 'set' }
+          : { ok: true, plan: { enabled: req.op === 'plan.enter' } }
       queueMicrotask(() => deliver?.({ type: 'extension_ui_request', id: `n${++notifySeq}`, method: 'notify', message: `ompi:${JSON.stringify({ req: req.req, ...reply })}` }))
       return undefined
     },
@@ -176,7 +178,7 @@ describe('session lifecycle', () => {
     const h = fakeHost()
     const s = createSession(target, 'write', 'k6', h.api)
     await s.ensureRunning()
-    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, goto: true, label: true })
+    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, modes: true, goto: true, label: true })
   })
 
   test('moving in the tree and labelling use native RPC, not the bridge', async () => {
@@ -302,5 +304,28 @@ describe('session lifecycle', () => {
     await s.ensureRunning()
     s.onStatus({ handle: s.handle.value!, phase: 'exited', needsInput: false, sessionFile: null, exit: 'omp exited (exit status: 1)\n\nError: Could not restore model acme/gone-1\n' })
     expect(s.unrestoredModel.value).toBe('acme/gone-1')
+  })
+
+  test('a custom mode sends its instructions and settings, and is given again after a restart', async () => {
+    const writing = { id: 'w', name: 'Writing', plan: false, instructions: 'Answer in prose, no code.', model: 'ollama/gemma4:latest', thinking: 'low' }
+    const h = fakeHost()
+    const s = createSession({ ...target, file: '/sessions/m.jsonl' }, 'write', 'k-mode', h.api)
+    await s.ensureRunning()
+    expect(h.ops).not.toContain('mode.set')
+    await s.setMode(writing)
+    expect(h.ops.at(-1)).toBe('mode.set')
+    expect(h.requests).toContainEqual({ type: 'set_model', provider: 'ollama', modelId: 'gemma4:latest' })
+    expect(h.requests).toContainEqual({ type: 'set_thinking_level', level: 'low' })
+    expect(s.currentMode.value.name).toBe('Writing')
+
+    await s.stop()
+    const before = h.ops.length
+    await s.ensureRunning()
+    expect(h.ops.slice(before)).toContain('mode.set')
+
+    // Plan mode is omp's: choosing Plan turns it on, and the Writing instructions go.
+    await s.setMode({ id: 'plan', name: 'Plan', plan: true })
+    expect(s.planning.value).toBe(true)
+    expect(s.currentMode.value.name).toBe('Plan')
   })
 })

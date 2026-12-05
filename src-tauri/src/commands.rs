@@ -102,6 +102,8 @@ pub struct OpenCtx {
     pub data: PathBuf,
     pub bridge: String,
     pub events: Arc<dyn Events>,
+    /// Extra `--config` overlays after ompi's own (the e2e host's local-model roles).
+    pub configs: Vec<String>,
 }
 
 pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: OpenArgs) -> Res<Opened> {
@@ -126,7 +128,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         resume: args.resume,
         model: args.model,
         extra_dirs: args.extra_dirs,
-        configs: vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()],
+        configs: [vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()], ctx.configs].concat(),
         extensions: vec![ctx.bridge],
         owned_files: vec![run],
     };
@@ -138,7 +140,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
 
 #[tauri::command]
 pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, runs: State<'_, Runs>, args: OpenArgs) -> Res<Opened> {
-    let ctx = OpenCtx { data: app_data(&app)?, bridge: bridge_path(&app)?, events: Arc::new(app) };
+    let ctx = OpenCtx { data: app_data(&app)?, bridge: bridge_path(&app)?, events: Arc::new(app), configs: Vec::new() };
     open_session(host.inner(), runs.inner(), ctx, args).await
 }
 
@@ -150,6 +152,21 @@ pub fn session_attach(host: State<'_, Arc<Host>>, handle: u64, channel: Channel<
 #[tauri::command]
 pub fn session_detach(host: State<'_, Arc<Host>>, handle: u64) {
     host.detach(handle);
+}
+
+#[derive(Serialize)]
+pub struct Live {
+    key: String,
+    handle: u64,
+}
+
+pub fn live_sessions(host: &Host) -> Vec<Live> {
+    host.live().into_iter().map(|(key, handle)| Live { key, handle }).collect()
+}
+
+#[tauri::command]
+pub fn session_live(host: State<'_, Arc<Host>>) -> Vec<Live> {
+    live_sessions(host.inner())
 }
 
 #[tauri::command]

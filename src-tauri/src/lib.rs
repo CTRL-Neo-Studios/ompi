@@ -36,6 +36,7 @@ pub fn run() {
             commands::session_attach,
             commands::session_detach,
             commands::session_status,
+            commands::session_live,
             commands::session_send,
             commands::session_visible,
             commands::session_request,

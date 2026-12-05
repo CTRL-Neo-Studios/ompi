@@ -112,6 +112,14 @@ pub struct Host {
 }
 
 impl Host {
+    /// Every running process by key, for a reloaded webview to reattach its tabs and close
+    /// processes no tab owns any more.
+    pub fn live(&self) -> Vec<(String, u64)> {
+        let mut out: Vec<_> = self.procs.lock().iter().filter(|(_, p)| p.phase != Phase::Exited).map(|(h, p)| (p.key.clone(), *h)).collect();
+        out.sort_by_key(|(_, h)| *h);
+        out
+    }
+
     /// The running process opened under `key`, if any.
     pub fn live_handle(&self, key: &str) -> Option<u64> {
         self.procs.lock().iter().find(|(_, p)| p.key == key && p.phase != Phase::Exited).map(|(h, _)| *h)

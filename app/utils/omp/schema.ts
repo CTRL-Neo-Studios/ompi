@@ -99,6 +99,19 @@ export const Model = z.object({
 })
 export type Model = z.infer<typeof Model>
 
+/** A row of omp's own model picker (`get_model_picker`): the TUI's ranking, roles and thinking. */
+export const PickerRow = z.object({
+  provider: z.string(),
+  id: z.string(),
+  name: z.string().catch(''),
+  roles: z.array(z.object({ role: z.string(), label: z.string(), auto: z.boolean().optional() })).optional().catch(undefined),
+  thinkingLevel: z.string().optional().catch(undefined),
+  overContext: z.boolean().optional().catch(undefined),
+  current: z.boolean().optional().catch(undefined),
+})
+export type PickerRow = z.infer<typeof PickerRow>
+export const PickerResult = z.object({ rows: z.array(z.unknown()), recent: z.number().catch(0), total: z.number().catch(0) })
+
 export const SessionState = z.object({
   model: Model.optional().catch(undefined),
   thinkingLevel: z.string().optional(),
@@ -110,6 +123,8 @@ export const SessionState = z.object({
   queuedMessages: z.object({ steering: z.array(z.string()), followUp: z.array(z.string()) }).optional().catch(undefined),
   contextUsage: z.object({ tokens: z.number(), contextWindow: z.number(), percent: z.number() }).optional().catch(undefined),
   fastModeEnabled: z.boolean().optional(),
+  /** Fast mode is on and the active model honours it. */
+  fastModeActive: z.boolean().optional(),
 })
 export type SessionState = z.infer<typeof SessionState>
 

@@ -9,6 +9,12 @@ describe('slash commands', () => {
     expect(routeSlash('/compact', false)).toEqual({ kind: 'send' })
     expect(routeSlash('fix the /plan file', false)).toEqual({ kind: 'send' })
     expect(routeSlash('/plan', true)).toEqual({ kind: 'send' })
+    // TUI-only per the old snapshot, until omp's live list says it runs over RPC.
+    expect(routeSlash('/goal ship it', false)).toEqual({ kind: 'local', name: 'goal', args: 'ship it' })
+    expect(routeSlash('/goal ship it', false, [{ name: 'goal', source: 'builtin' }])).toEqual({ kind: 'send' })
+    // ompi's own commands win even when omp lists them.
+    expect(routeSlash('/fork', false, [{ name: 'fork', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'fork' })
+    expect(routeSlash('/unheard-of', false)).toEqual({ kind: 'send' })
   })
 
   test('suggestions mix ompi\'s commands with omp\'s, hide the bridge, and match aliases', () => {

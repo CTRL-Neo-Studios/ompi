@@ -11,17 +11,21 @@ import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
-import { EntriesPage, Model, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
+import { EntriesPage, Model, PickerResult, PickerRow, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import type { Answer } from '~/utils/omp/requests'
 import { buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
 import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
+import type { Mode } from '~/utils/modes'
+import { BUILD, PLAN } from '~/utils/modes'
 
 export interface SessionTarget {
   cwd: string
   workspaceId: string
   /** Existing session file to resume; absent for a new session. */
   file?: string
+  /** The mode the session starts in (its last one); Build when absent. */
+  mode?: Mode
   /** The workspace's per-tool rules, written to its overlay when the process starts. */
   rules?: Record<string, Policy>
   /** `provider/model` for a new session. Resumed sessions keep their own model. */
@@ -37,8 +41,9 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false) }),
 })
+const ModeReply = z.object({ mode: z.string().nullable() })
 /** `new_session` and `fork` answer `{cancelled: true}` when an extension vetoes the switch. */
 const Switched = z.object({ cancelled: z.boolean().catch(false) }).catch({ cancelled: false })
 function notCancelled(r: { cancelled: boolean }, what: string): void {
@@ -65,7 +70,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const sessionFile = ref(target.file)
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false })
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -93,6 +98,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const runKey = key
 
   let startPromise: Promise<void> | undefined
+  /** The chosen mode. Plan mode itself lives in omp; see `currentMode`. */
+  const mode = ref<Mode>(target.mode ?? BUILD)
   /** Set to resume with another model when omp can't restore the session's own. */
   let modelOverride: string | undefined
   /** `/rename` is asked for once per process: omp declines low-signal input, then waits for more. */
@@ -328,6 +335,24 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     await prompt('Implement the approved plan.')
   }
 
+  // ── Modes ──────────────────────────────────────────────────────────────────────────────
+
+  /** Switch mode: plan mode on or off, the instructions to the bridge, then the mode's model
+   *  and thinking level. Applied in that order so a failure leaves the earlier steps done and
+   *  the reported error names the step that failed. */
+  async function setMode(next: Mode): Promise<void> {
+    if (next.plan !== planning.value) await setPlanning(next.plan)
+    if (caps.value.modes) await bridge.call('mode.set', { name: next.name, instructions: next.instructions ?? '' }, ModeReply)
+    else if (next.instructions) throw new Error('Custom modes need a newer omp: its extension API has no system-prompt hook.')
+    mode.value = next
+    if (next.model) {
+      const at = next.model.indexOf('/')
+      await api.request(need(), { type: 'set_model', provider: next.model.slice(0, at), modelId: next.model.slice(at + 1) })
+    }
+    if (next.thinking) await api.request(need(), { type: 'set_thinking_level', level: next.thinking })
+    if (next.model || next.thinking) await refreshState()
+  }
+
   // ── Branches ───────────────────────────────────────────────────────────────────────────
 
   /** Move the session's current position within this file (omp `navigateTree`).
@@ -372,6 +397,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       else applyPlanState(hello.plan)
       // The overlay must match plan mode: planning clamps Full access and gates executable tools.
       if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
+      // The bridge forgets the mode with its process: give it the instructions again.
+      if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions }, ModeReply)
       dispatch({ type: 'commands', commands: (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands })
       // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
       dispatch({ type: 'started', activity: (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle' })
@@ -484,6 +511,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await api.setScope(runKey, next, planning.value)
     },
     setPlanning,
+    /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
+     *  a planning and a non-planning one. */
+    mode,
+    currentMode: computed<Mode>(() => (planning.value ? (mode.value.plan ? mode.value : PLAN) : (mode.value.plan ? BUILD : mode.value))),
+    setMode,
     readPendingPlan,
     approvePlan,
     /** Close the review and send the user's comments; the model revises and proposes again. */
@@ -534,12 +566,27 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await api.request(need(), { type: 'set_model', provider, modelId })
       await refreshState()
     },
+    /** omp's fast mode (priority service tier). Resolves whether the current model honours it. */
+    async setFastMode(enabled: boolean): Promise<boolean> {
+      const r = await api.request(need(), { type: 'set_fast_mode', enabled }, z.object({ enabled: z.boolean(), active: z.boolean() }))
+      await refreshState()
+      return r.active
+    },
     async setThinking(level: string): Promise<void> {
       await api.request(need(), { type: 'set_thinking_level', level })
       await refreshState()
     },
     async thinkingLevels(): Promise<string[]> {
       return (await api.request(need(), { type: 'get_available_thinking_levels' }, z.object({ levels: z.array(z.string()) }))).levels
+    },
+    /** omp's model picker: ranked like the TUI's, Recent first when `query` is empty. */
+    async modelPicker(query = '', limit = 100): Promise<{ rows: PickerRow[], recent: number, total: number }> {
+      const r = await api.request(need(), { type: 'get_model_picker', ...(query ? { query } : {}), limit }, PickerResult)
+      const rows = r.rows.flatMap((x) => {
+        const p = PickerRow.safeParse(x)
+        return p.success ? [p.data] : []
+      })
+      return { rows, recent: Math.min(r.recent, rows.length), total: r.total }
     },
     async models(): Promise<Model[]> {
       const r = await api.request(need(), { type: 'get_available_models' }, z.object({ models: z.array(z.unknown()) }))

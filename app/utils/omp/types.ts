@@ -43,6 +43,8 @@ export interface BridgeCapabilities {
   editAssistant: boolean
   label: boolean
   context: boolean
+  /** The bridge can join a mode's instructions to the system prompt. */
+  modes: boolean
 }
 
 export interface ContextBreakdown {

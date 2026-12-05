@@ -34,6 +34,9 @@ pub struct Options {
     pub workspace: PathBuf,
     /// Overlays and run files; wiped at start.
     pub data: PathBuf,
+    /// The model omp's default and side roles (titles, commit, smol) use in e2e sessions, so a
+    /// test run never calls a cloud model unless one is chosen in the page. `provider/id`.
+    pub model: String,
 }
 
 struct Broadcast(broadcast::Sender<String>);
@@ -51,6 +54,7 @@ struct Server {
     data: PathBuf,
     bridge: String,
     workspace: PathBuf,
+    configs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +78,10 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     let workspace = std::path::absolute(&opts.workspace).map_err(|e| e.to_string())?;
     let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/ompi-bridge.ts");
 
+    let roles_file = opts.data.join("e2e-roles.yml");
+    let roles = json!({ "modelRoles": { "default": opts.model, "tiny": opts.model, "smol": opts.model, "commit": opts.model } });
+    std::fs::write(&roles_file, roles.to_string()).map_err(|e| format!("{}: {e}", roles_file.display()))?;
+
     let (tx, _) = broadcast::channel(1024);
     let server = Arc::new(Server {
         host: Arc::new(Host::default()),
@@ -82,6 +90,7 @@ pub async fn serve(opts: Options) -> Result<(), String> {
         data: opts.data,
         bridge: bridge.to_string_lossy().into_owned(),
         workspace,
+        configs: vec![roles_file.to_string_lossy().into_owned()],
     });
 
     let listener = TcpListener::bind(("127.0.0.1", opts.port)).await.map_err(|e| e.to_string())?;
@@ -202,13 +211,14 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
     match cmd.as_str() {
         "omp_info" => to_value(commands::omp_info().await?),
         "omp_models" => to_value(commands::omp_models().await?),
+        "session_live" => to_value(commands::live_sessions(host)),
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
             let all = commands::session_list().await?;
             to_value(all.into_iter().filter(|m| Path::new(&m.cwd).starts_with(&s.workspace)).collect::<Vec<_>>())
         }
         "session_open" => {
-            let ctx = OpenCtx { data: s.data.clone(), bridge: s.bridge.clone(), events: s.events.clone() };
+            let ctx = OpenCtx { data: s.data.clone(), bridge: s.bridge.clone(), events: s.events.clone(), configs: s.configs.clone() };
             to_value(commands::open_session(host, &s.runs, ctx, arg::<OpenArgs>(&args, "args")?).await?)
         }
         "session_attach" => {

@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 3
+const VERSION = 4
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 interface ContentBlock {
@@ -94,6 +94,7 @@ interface ExtensionApi {
   registerCommand(name: string, options: { description: string, handler(args: string, ctx: CommandContext): Promise<void> }): void
   on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
+  on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => { systemPrompt?: string[] } | undefined): void
 }
 
 interface ToolCall {
@@ -203,10 +204,26 @@ export default function ompiBridge(pi: ExtensionApi): void {
     s.sessionManager?.appendModeChange?.('none')
   }
 
+  /** ompi's active custom mode. Lives in this process only: ompi sets it again at every start. */
+  let mode: { name: string, instructions: string } | undefined
+
+  // A mode's instructions join the system prompt of every request while the mode is active, so
+  // they hold for the whole session and are not one message that compaction can drop.
+  pi.on?.('before_agent_start', (e) => {
+    if (!mode) return undefined
+    return { systemPrompt: [...e.systemPrompt, `# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`] }
+  })
+
   const ops: Record<string, Op> = {
     async hello() {
       const s = main()
-      return { version: VERSION, capabilities: await capabilities(s), ...(s ? planState(s) : { plan: { enabled: false } }) }
+      return { version: VERSION, capabilities: { ...(await capabilities(s)), modes: !!pi.on }, ...(s ? planState(s) : { plan: { enabled: false } }) }
+    },
+
+    async 'mode.set'(a) {
+      const instructions = typeof a.instructions === 'string' ? a.instructions.trim() : ''
+      mode = instructions ? { name: typeof a.name === 'string' && a.name ? a.name : 'Custom', instructions } : undefined
+      return { mode: mode?.name ?? null }
     },
 
     async 'plan.enter'(a) {

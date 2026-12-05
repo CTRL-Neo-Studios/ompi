@@ -10,21 +10,30 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
   { name: 'tree', source: 'ompi', description: 'Show the context graph' },
 ]
 
-/** TUI-only builtins: these never run over RPC, so ompi handles or refuses them. `ompi` is the
- *  bridge's own command and is never typed by hand. */
+/** Commands ompi does itself, with its own UI, even where omp also offers them over RPC. `ompi`
+ *  is the bridge's command and is never typed by hand. */
+const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'queue', 'resume', 'settings', 'hotkeys', 'quit', 'exit', 'q', 'ompi'])
+
+/** omp builtins that have run only in its terminal UI. Consulted only for a command omp's live
+ *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
+ *  newer omp that adds one over RPC gets it sent. */
 const TUI_ONLY = new Set([
-  'agents', 'branch', 'rewind', 'btw', 'cleanse', 'clear', 'collab', 'copy', 'debug', 'delete', 'exit', 'extensions', 'fork', 'git', 'goal',
-  'guided-goal', 'hotkeys', 'hub', 'join', 'leave', 'live', 'login', 'logout', 'loop', 'new', 'omfg', 'open', 'pause', 'plan', 'plan-review',
-  'queue', 'quit', 'q', 'record', 'restart', 'resume', 'settings', 'setup', 'providers', 'skills', 'tan', 'tree', 'vibe', 'status', 'ompi',
+  'agents', 'btw', 'cleanse', 'clear', 'collab', 'copy', 'debug', 'delete', 'extensions', 'git', 'goal',
+  'guided-goal', 'hub', 'join', 'leave', 'live', 'login', 'logout', 'loop', 'omfg', 'open', 'pause', 'plan-review',
+  'record', 'restart', 'setup', 'providers', 'skills', 'tan', 'vibe', 'status',
 ])
 
 export type Routed = { kind: 'local', name: string, args: string } | { kind: 'send' }
 
 /** Where a composer message goes. Messages with attachments always go to omp. */
-export function routeSlash(text: string, hasAttachments: boolean): Routed {
+export function routeSlash(text: string, hasAttachments: boolean, fromOmp: readonly SlashCommand[] = []): Routed {
   const m = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim())
-  if (!m || hasAttachments || !TUI_ONLY.has(m[1]!)) return { kind: 'send' }
-  return { kind: 'local', name: m[1]!, args: m[2]!.trim() }
+  if (!m || hasAttachments) return { kind: 'send' }
+  const name = m[1]!
+  const local = { kind: 'local' as const, name, args: m[2]!.trim() }
+  if (OMPI_HANDLED.has(name)) return local
+  if (fromOmp.some(c => c.name === name || c.aliases?.includes(name))) return { kind: 'send' }
+  return TUI_ONLY.has(name) ? local : { kind: 'send' }
 }
 
 /** Suggestions for a `/partial` the user is typing; undefined when the text is not one. */

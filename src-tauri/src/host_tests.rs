@@ -90,8 +90,10 @@ async fn opens_and_negotiates() {
     assert_eq!(s.phase, Phase::Idle);
     assert_eq!(s.session_file.as_deref(), Some("/work/sessions/fake.jsonl"), "get_state's sessionFile is picked up");
     assert_eq!(seen.phases().last(), Some(&Phase::Idle));
+    assert_eq!(host.live().iter().map(|(_, handle)| *handle).collect::<Vec<_>>(), [h], "a reloaded webview finds it");
     host.close(h).await;
     assert!(host.status(h).is_none());
+    assert!(host.live().is_empty());
 }
 
 #[tokio::test]

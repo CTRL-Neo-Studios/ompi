@@ -4,6 +4,8 @@ import type { Session } from '~/composables/useSession'
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ openModels: [], attach: [] }>()
 const toast = useToast()
+const modes = useModes()
+const tabs = useTabs()
 
 const levels = ref<string[]>([])
 watch(
@@ -40,14 +42,40 @@ const scopeItems = computed(() =>
   })),
 )
 
-const thinkingItems = computed(() =>
+const fast = computed(() => !!props.session.state.value?.fastModeEnabled)
+const thinkingItems = computed(() => [
   levels.value.map(l => ({
     label: l,
     type: 'checkbox' as const,
     checked: l === thinking.value,
-    onSelect: () => void run('change thinking', () => props.session.setThinking(l)),
+    onSelect: (): void => void run('change thinking', () => props.session.setThinking(l)),
   })),
-)
+  [{
+    label: 'Fast mode',
+    description: fast.value && !props.session.state.value?.fastModeActive ? 'This model has no fast tier' : 'Priority service tier, where the provider offers one',
+    icon: 'i-lucide-zap',
+    type: 'checkbox' as const,
+    checked: fast.value,
+    onSelect: (): void => void run('change fast mode', async () => {
+      const active = await props.session.setFastMode(!fast.value)
+      if (!fast.value && !active) toast.add({ title: 'Fast mode is on, but this model has no fast tier', color: 'neutral', icon: 'i-lucide-zap' })
+    }),
+  }],
+])
+
+const mode = computed(() => props.session.currentMode.value)
+const modeItems = computed(() => [
+  modes.all.value.map(m => ({
+    label: m.name,
+    icon: m.icon,
+    description: m.plan ? 'Plans first; edits wait for your approval' : m.instructions ? m.instructions.split('\n')[0]!.slice(0, 60) : m.id === 'build' ? 'Works directly' : undefined,
+    type: 'checkbox' as const,
+    checked: m.id === mode.value.id,
+    disabled: (m.plan && !props.session.caps.value.plan) || (!!m.instructions && !props.session.caps.value.modes),
+    onSelect: () => void run('switch mode', () => props.session.setMode(m)),
+  })),
+  [{ label: 'Manage modes…', icon: 'i-lucide-settings-2', onSelect: () => tabs.open({ kind: 'settings' }) }],
+])
 </script>
 
 <template>
@@ -99,21 +127,24 @@ const thinkingItems = computed(() =>
       </UTooltip>
     </UDropdownMenu>
 
-    <UTooltip
-      v-if="session.caps.value.plan"
-      text="Plan before editing"
-      :kbds="['meta', 'shift', 'p']"
+    <UDropdownMenu
+      :items="modeItems"
+      :disabled="session.streaming.value"
     >
-      <UButton
-        label="Plan"
-        icon="i-lucide-map"
-        size="sm"
-        :color="session.planning.value ? 'info' : 'neutral'"
-        :variant="session.planning.value ? 'soft' : 'ghost'"
-        :disabled="session.streaming.value"
-        @click="run('toggle plan mode', () => session.setPlanning(!session.planning.value))"
-      />
-    </UTooltip>
+      <UTooltip
+        text="Mode"
+        :kbds="['meta', 'shift', 'p']"
+      >
+        <UButton
+          :label="mode.name"
+          :icon="mode.icon ?? 'i-lucide-sparkles'"
+          trailing-icon="i-lucide-chevron-down"
+          size="sm"
+          :color="mode.plan ? 'info' : 'neutral'"
+          :variant="mode.id === 'build' ? 'ghost' : 'soft'"
+        />
+      </UTooltip>
+    </UDropdownMenu>
 
     <div class="ms-auto flex items-center gap-2">
       <UBadge

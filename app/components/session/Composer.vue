@@ -42,7 +42,7 @@ function compose(): string {
 async function send(mode: 'send' | 'followUp') {
   const s = props.session
   const raw = text.value.trim()
-  const route = routeSlash(raw, files.value.length > 0 || images.value.length > 0)
+  const route = routeSlash(raw, files.value.length > 0 || images.value.length > 0, s.commands.value)
   if (route.kind === 'local') {
     emit('tuiCommand', route.name, route.args)
     text.value = ''

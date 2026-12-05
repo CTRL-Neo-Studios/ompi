@@ -91,6 +91,8 @@ async function removeRule(w: Workspace, tool: string) {
           </p>
         </section>
 
+        <ModesSettings />
+
         <section class="flex flex-col gap-3">
           <h2 class="font-semibold text-highlighted">
             Workspaces

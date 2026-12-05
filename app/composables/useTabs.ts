@@ -9,6 +9,7 @@ import { host } from '~/utils/omp/host'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
+import { useModes } from './useModes'
 import { useWorkspaces, workspaceId } from './useWorkspaces'
 import type { Workspace } from './useWorkspaces'
 
@@ -95,9 +96,15 @@ export function useTabs(): Tabs {
     if (!s) {
       const ws = useWorkspaces().byPath(tab.target.cwd)
       const saved = tab.target.file ? accessByFile[tab.target.file] : undefined
-      s = createSession({ ...tab.target, rules: ws?.prefs.rules }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+      const modes = useModes()
+      s = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
       sessions.set(tab.id, s)
       watch(s.scope, () => void persist())
+      const sess = s
+      // Recorded by session file, so the session is back in its mode after a restart.
+      watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
+        if (file) void modes.recordActive(file, id).catch(() => undefined)
+      })
     }
     return s
   }
@@ -119,6 +126,23 @@ export function useTabs(): Tabs {
     await store.set('access', accessByFile)
     await store.set('active', activeId.value)
     await store.save()
+  }
+
+  /** After a webview reload the host still runs the processes of hidden tabs. Reattach them
+   *  so they count toward the cap and show their status, and close any no tab owns any more
+   *  (a tab closed while the page was going away, a rename that was cut off). */
+  async function adoptLive(): Promise<void> {
+    for (const { key, handle } of await host.live().catch(() => [])) {
+      const tab = tabs.value.find(t => t.id === key)
+      const s = tab && ensureSession(tab)
+      if (s) {
+        void s.ensureRunning()
+          .then(() => s.setVisible(key === activeId.value))
+          .then(stopBeyondCap)
+          .catch(() => undefined)
+      }
+      else if (!tab) void host.close(handle).catch(() => undefined)
+    }
   }
 
   /** When each tab was last shown, for keeping the most recent sessions' processes. */
@@ -268,6 +292,7 @@ export function useTabs(): Tabs {
 
   void (async () => {
     store = await load('tabs.json', { autoSave: false, defaults: {} })
+    await useModes().ready
     const saved = (await store.get<Tab[]>('tabs')) ?? []
     accessByFile = (await store.get<Record<string, Scope>>('access')) ?? {}
     // Tabs opened while the store loaded (a sidebar click at startup) are kept, after the saved ones.
@@ -277,6 +302,7 @@ export function useTabs(): Tabs {
     restored = true
     const want = opened.at(-1)?.id ?? await store.get<string>('active')
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
+    await adoptLive()
   })()
   return shared
 }

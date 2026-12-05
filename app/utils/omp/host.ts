@@ -42,6 +42,8 @@ export const host = {
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
   close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),
+  /** Every running session process by key (a tab id), for reattaching after a reload. */
+  live: () => invoke<{ key: string, handle: number }[]>('session_live'),
   detach: (handle: number) => invoke('session_detach', { handle }),
   /** Hidden idle sessions are stopped after a while and resumed when shown. */
   setVisible: (handle: number, visible: boolean) => invoke('session_visible', { handle, visible }),
