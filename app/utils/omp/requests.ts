@@ -1,5 +1,7 @@
 // Dialogs omp raises and the answers it accepts. Components render these models and call the
 // session with what comes back; they never build an `extension_ui_response` themselves.
+import type { FormInput, HtmlForm, HtmlFormData } from './form'
+import { fieldQuestions, formData, parseHtmlForm } from './form'
 import type { ApprovalDialog } from './live'
 import type { AskQuestion, Dialog } from './schema'
 
@@ -18,6 +20,7 @@ export type Answer
     | { confirmed: boolean }
     | { cancelled: true, timedOut?: true }
     | { answers: { id: string, selectedOptions: string[], customInput?: string }[] }
+    | { data: HtmlFormData }
 
 /** omp 19 labels the one-call option `Approve Once` when a grant exists, else `Approve`; the
  *  session-wide grant is `Approve <tool> for this session`. Any value omp doesn't know is a deny. */
@@ -77,9 +80,26 @@ export function togglePick(picked: Picks, qid: string, label: string, multi: boo
   return { ...picked, [qid]: multi ? (cur.includes(label) ? cur.filter(l => l !== label) : [...cur, label]) : [label] }
 }
 
+/** A form's reply: exactly the names and value shapes omp accepts (see `form.ts`). */
+export const formAnswer = (form: HtmlForm, input: FormInput): Answer => ({ data: formData(form, input) })
+
+/**
+ * omp drops notes over RPC, so ompi sends them as a steer right after the form reply. Undefined
+ * when there are none. `notes` is keyed by field index, like `FormInput`.
+ */
+export function notesMessage(form: HtmlForm, notes: Record<number, string | undefined>): string | undefined {
+  const questions = fieldQuestions(form)
+  const lines = form.fields.flatMap((f, i) => {
+    const note = notes[i]?.trim()
+    return note ? [`- ${questions.get(f) ?? f.name}: ${note}`] : []
+  })
+  return lines.length ? `Notes on my answers:\n${lines.join('\n')}` : undefined
+}
+
 /** A dialog as the UI shows it, in ompi's own terms. */
 export type DialogView
   = | { kind: 'questions', questions: readonly AskQuestion[] }
+    | { kind: 'form', form: HtmlForm }
     | { kind: 'choice', title: string, options: { value: string, description?: string }[] }
     | { kind: 'confirm', title: string, message: string }
     | { kind: 'text', title: string, multiline: boolean, placeholder?: string, prefill: string }
@@ -88,6 +108,8 @@ export function dialogView(d: Dialog): DialogView {
   switch (d.method) {
     case 'ask':
       return { kind: 'questions', questions: d.questions }
+    case 'form':
+      return { kind: 'form', form: parseHtmlForm(d.html) }
     case 'select':
       return { kind: 'choice', title: d.title, options: d.options.map((value, i) => ({ value, description: d.optionDetails?.[i]?.description })) }
     case 'confirm':

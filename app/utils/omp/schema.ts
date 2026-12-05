@@ -137,6 +137,8 @@ export const Dialog = z.discriminatedUnion('method', [
   z.object({ id: z.string(), method: z.literal('input'), title: z.string(), placeholder: z.string().optional(), timeout: z.number().optional() }),
   z.object({ id: z.string(), method: z.literal('editor'), title: z.string(), prefill: z.string().optional() }),
   z.object({ id: z.string(), method: z.literal('ask'), questions: z.array(AskQuestion) }),
+  /** omp 19's `ask` tool: one HTML form, parsed by `form.ts` and answered with `{data}`. */
+  z.object({ id: z.string(), method: z.literal('form'), html: z.string(), timeout: z.number().optional() }),
 ])
 export type Dialog = z.infer<typeof Dialog>
 

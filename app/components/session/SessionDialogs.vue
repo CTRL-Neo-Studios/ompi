@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// Renders omp's blocking UI requests that aren't tool approvals: questions from the `ask`
-// tool, choices, confirms, text inputs and editors. Timeouts are enforced here, as RPC asks.
+// Renders omp's blocking UI requests that aren't tool approvals: the `ask` tool's form,
+// choices, confirms, text inputs and editors. Timeouts are enforced here, as RPC asks.
 import type { Session } from '~/composables/useSession'
 import type { Dialog } from '~/utils/omp/schema'
+import type { FormInput } from '~/utils/omp/form'
 import type { Answer, Picks, Typed } from '~/utils/omp/requests'
-import { askAnswer, askReady, cancel as cancelled, choose, confirm, dialogView, text as typedText, timeoutOf, togglePick } from '~/utils/omp/requests'
+import { askAnswer, askReady, cancel as cancelled, choose, confirm, dialogView, formAnswer, notesMessage, text as typedText, timeoutOf, togglePick } from '~/utils/omp/requests'
 import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session, dialog: Dialog }>()
@@ -39,6 +40,20 @@ const cancel = () => reply(cancelled())
 const toggle = (qid: string, label: string, multi: boolean) => (picked.value = togglePick(picked.value, qid, label, multi))
 const ready = computed(() => view.value.kind !== 'questions' || askReady(view.value.questions, picked.value, custom.value))
 
+/** The form's reply, then any notes as a steer: omp drops notes over RPC. */
+async function submitForm(input: FormInput, notes: Record<number, string | undefined>) {
+  if (view.value.kind !== 'form') return
+  const form = view.value.form
+  const sent = await props.session.answer(props.dialog, formAnswer(form, input)).then(() => true, (e: unknown) => {
+    toast.add({ title: 'Couldn\'t send the answers', description: errorText(e), color: 'error' })
+    return false
+  })
+  const message = notesMessage(form, notes)
+  if (sent && message) {
+    await props.session.prompt(message).catch((e: unknown) => toast.add({ title: 'Couldn\'t send your notes', description: errorText(e), color: 'error' }))
+  }
+}
+
 function submitQuestions() {
   if (view.value.kind === 'questions') void reply(askAnswer(view.value.questions, picked.value, custom.value))
 }
@@ -49,7 +64,14 @@ function submitQuestions() {
     class="border-warning/50 ring-1 ring-warning/40"
     :ui="{ body: 'flex flex-col gap-3' }"
   >
-    <template v-if="view.kind === 'questions'">
+    <FormDialog
+      v-if="view.kind === 'form'"
+      :form="view.form"
+      @submit="submitForm"
+      @cancel="cancel"
+    />
+
+    <template v-else-if="view.kind === 'questions'">
       <div
         v-for="q in view.questions"
         :key="q.id"
