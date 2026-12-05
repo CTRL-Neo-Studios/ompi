@@ -53,6 +53,25 @@ pub async fn omp_info() -> Res<omp::OmpInfo> {
     omp::get().await.map(|o| o.info.clone())
 }
 
+/// omp's model catalogue without a session (`omp models --json`), for choosing a model when a
+/// session can't be opened with its own.
+#[tauri::command]
+pub async fn omp_models() -> Res<serde_json::Value> {
+    let omp = omp::get().await?;
+    let out = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new(&omp.info.path).args(["models", "--json"]).env_clear().envs(&omp.env).kill_on_drop(true).output(),
+    )
+    .await
+    .map_err(|_| "omp models timed out".to_string())?
+    .map_err(|e| format!("omp models: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("omp models failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("omp models: {e}"))?;
+    Ok(v.get("models").cloned().unwrap_or(v))
+}
+
 #[tauri::command]
 pub async fn session_list() -> Res<Vec<sessions::SessionMeta>> {
     let agent = omp::get().await?.info.agent_dir.clone();
@@ -72,6 +91,9 @@ pub struct OpenArgs {
     scope: Scope,
     #[serde(default)]
     planning: bool,
+    /// The workspace's stored per-tool rules; the workspace overlay is rebuilt from them.
+    #[serde(default)]
+    rules: BTreeMap<String, Policy>,
 }
 
 /// What opening a session needs besides the host: where overlays live, the bridge extension,
@@ -89,9 +111,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         return Ok(Opened { handle, reattached: true, run });
     }
     let ws = overlays::workspace_path(&ctx.data, &args.workspace_id)?;
-    if !ws.exists() {
-        overlays::write_atomic(&ws, &overlays::workspace_body(&BTreeMap::new()))?;
-    }
+    overlays::write_atomic(&ws, &overlays::workspace_body(&args.rules))?;
     let run = overlays::run_path(&ctx.data, &args.run_key)?;
     overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning))?;
     let omp = omp::get().await?;

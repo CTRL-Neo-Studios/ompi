@@ -5,7 +5,10 @@ import type { DropdownMenuItem, NavigationMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Workspace } from '~/composables/useWorkspaces'
 import type { SessionMeta } from '~/utils/omp/types'
+import LabelModal from '~/components/LabelModal.vue'
 import { background } from '~/utils/background'
+import { nestSessions } from '~/utils/sessions'
+import type { SessionNode } from '~/utils/sessions'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -34,36 +37,54 @@ function open(s: SessionMeta, w: Workspace, newTab = false) {
 
 type SessionItem = NavigationMenuItem & { meta?: SessionMeta, ws?: Workspace, more?: Workspace }
 
+/** Forks sit under the session they came from, indented by depth. */
+const INDENT = ['', 'ps-5', 'ps-8', 'ps-11']
+
 const items = computed<SessionItem[]>(() =>
   ws.workspaces.value.flatMap((w) => {
-    const all = w.sessions
-    const shown = expanded.value[w.id] ? all : all.slice(0, SHOWN_PER_WORKSPACE)
-    const tabId = (s: SessionMeta) => openFiles.value.get(s.file)
+    const roots = nestSessions(w.sessions)
+    const shown = expanded.value[w.id] ? roots : roots.slice(0, SHOWN_PER_WORKSPACE)
+    const row = (s: SessionMeta, depth: number): SessionItem => {
+      const tabId = openFiles.value.get(s.file)
+      const st = tabs.liveStatus(s.file) ?? (tabId ? tabs.statusOf(tabId) : undefined)
+      return {
+        label: s.title ?? 'Untitled',
+        slot: 'session' as const,
+        meta: s,
+        ws: w,
+        active: !!tabId && tabId === tabs.activeId.value,
+        icon: st?.streaming ? 'i-lucide-loader-circle' : depth ? 'i-lucide-git-fork' : undefined,
+        ui: { linkLeadingIcon: st?.streaming ? 'animate-spin text-primary' : 'text-dimmed' },
+        class: [s.title ? '' : 'text-muted', st?.needsInput ? 'font-semibold' : '', INDENT[Math.min(depth, INDENT.length - 1)]].join(' '),
+        onSelect: () => open(s, w),
+      }
+    }
+    const flatten = (n: SessionNode, depth: number): SessionItem[] => [row(n.meta, depth), ...n.children.flatMap(c => flatten(c, depth + 1))]
     const out: SessionItem[] = [
       { label: w.name, type: 'label', slot: 'workspace' as const, ws: w },
-      ...shown.map((s) => {
-        const st = tabId(s) ? tabs.statusOf(tabId(s)!) : undefined
-        return {
-          label: s.title ?? 'Untitled',
-          slot: 'session' as const,
-          meta: s,
-          ws: w,
-          active: !!tabId(s) && tabId(s) === tabs.activeId.value,
-          icon: st?.streaming ? 'i-lucide-loader-circle' : undefined,
-          class: [s.title ? '' : 'text-muted', st?.needsInput ? 'font-semibold' : ''].join(' '),
-          onSelect: () => open(s, w),
-        }
-      }),
+      ...shown.flatMap(n => flatten(n, 0)),
     ]
-    if (all.length > SHOWN_PER_WORKSPACE)
+    if (roots.length > SHOWN_PER_WORKSPACE)
       out.push({
-        label: expanded.value[w.id] ? 'Show fewer' : `Show ${all.length - SHOWN_PER_WORKSPACE} more`,
+        label: expanded.value[w.id] ? 'Show fewer' : `Show ${roots.length - SHOWN_PER_WORKSPACE} more`,
         class: 'text-dimmed',
         onSelect: () => (expanded.value[w.id] = !expanded.value[w.id]),
       })
     return out
   }),
 )
+
+const overlay = useOverlay()
+async function rename(s: SessionMeta) {
+  const name = await overlay.create(LabelModal, { destroyOnClose: true }).open({ title: 'Rename session', initial: s.title ?? '' })
+  if (!name || name === s.title) return
+  try {
+    await tabs.renameSession(s, name)
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t rename the session', description: String(e), color: 'error' })
+  }
+}
 
 const confirmDelete = ref<SessionMeta>()
 async function doDelete() {
@@ -84,6 +105,7 @@ function sessionActions(s: SessionMeta, w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'Open in new tab', icon: 'i-lucide-square-plus', onSelect: () => open(s, w, true) },
+      { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => void rename(s) },
       { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(s.file), report) },
     ],
     [{ label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = s) }],
@@ -214,7 +236,6 @@ onBeforeUnmount(() => unregister?.())
             :ui="{
               link: 'overflow-hidden pr-7.5',
               linkTrailing: 'translate-x-full group-hover:translate-x-0 group-has-data-[state=open]:translate-x-0 transition-transform ms-0 absolute inset-e-px',
-              linkLeadingIcon: 'animate-spin text-primary',
             }"
           >
             <template #workspace-label="{ item }">

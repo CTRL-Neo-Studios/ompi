@@ -31,6 +31,8 @@ function fakeHost(o: Options = {}) {
     get_state: () => (o.state ? o.state() : { sessionId: 's1' }),
     navigate_tree: cmd => ({ cancelled: false, ...(cmd.entryId === 'u1' ? { editorText: 'first question' } : {}) }),
     set_label: () => undefined,
+    set_session_name: () => undefined,
+    fork: () => ({ cancelled: o.fail?.includes('fork-cancel') ?? false }),
     get_available_commands: () => ({ commands: [] }),
     prompt(cmd) {
       const message = String(cmd.message)
@@ -239,5 +241,64 @@ describe('session lifecycle', () => {
     h.frame({ type: 'agent_end', isTerminal: true })
     await edit
     expect(h.requests.map(r => r.type).filter(t => ['abort', 'navigate_tree', 'prompt'].includes(String(t))).slice(-3)).toEqual(['abort', 'navigate_tree', 'prompt'])
+  })
+
+  test('a session is titled once after a prompt sent here settles, never just for being opened', async () => {
+    const userEntry = { type: 'message', id: 'u1', parentId: null, timestamp: 't', message: { role: 'user', content: [{ type: 'text', text: 'Add caching to the API client' }] } }
+    const h = fakeHost({ entries: async () => ({ entries: [userEntry], leafId: 'u1' }) })
+    const s = createSession({ ...target, file: '/sessions/old.jsonl' }, 'write', 'k-title', h.api)
+    await s.ensureRunning()
+    h.frame({ type: 'session_settled' })
+    await settle()
+    expect(h.prompts.map(p => p.message)).toEqual([])
+
+    await s.prompt('Add caching to the API client')
+    for (const f of [{ type: 'agent_start' }, { type: 'turn_end' }, { type: 'agent_end' }, { type: 'session_settled' }]) h.frame(f)
+    await settle()
+    h.frame({ type: 'session_settled' })
+    await settle()
+    expect(h.prompts.map(p => p.message)).toEqual(['Add caching to the API client', '/rename'])
+    // omp's report of the rename is not shown as command output.
+    h.frame({ type: 'command_output', text: 'Session renamed to API caching.' })
+    h.frame({ type: 'session_info_update', title: 'API caching', sessionId: 's1' })
+    await settle()
+    expect(s.commandOutput.value).toEqual([])
+  })
+
+  test('rename, resume with another model, and a cancelled fork', async () => {
+    const h = fakeHost()
+    const opened: unknown[] = []
+    const open = h.api.open
+    h.api.open = async (args) => {
+      opened.push(args)
+      return open(args)
+    }
+    const s = createSession({ ...target, file: '/sessions/s.jsonl', model: 'a/new-session-only' }, 'write', 'k-rn', h.api)
+    await s.ensureRunning()
+    await s.rename('My session')
+    expect(h.requests).toContainEqual({ type: 'set_session_name', name: 'My session' })
+    expect(opened.at(-1)).toMatchObject({ resume: '/sessions/s.jsonl', model: undefined })
+
+    await s.resumeWith('ollama/gemma4:latest')
+    expect(opened.at(-1)).toMatchObject({ resume: '/sessions/s.jsonl', model: 'ollama/gemma4:latest' })
+    // Once running, the session file records the model: a later restart uses it, not the override.
+    await s.stop()
+    await s.ensureRunning()
+    expect(opened.at(-1)).toMatchObject({ model: undefined })
+  })
+
+  test('a fork an extension cancels is an error, not a silent no-op', async () => {
+    const h = fakeHost({ fail: ['fork-cancel'] })
+    const s = createSession(target, 'write', 'k-fork', h.api)
+    await s.ensureRunning()
+    await expect(s.fork()).rejects.toThrow('cancelled')
+  })
+
+  test('a session omp cannot restore names the missing model', async () => {
+    const h = fakeHost()
+    const s = createSession({ ...target, file: '/sessions/s.jsonl' }, 'write', 'k-x', h.api)
+    await s.ensureRunning()
+    s.onStatus({ handle: s.handle.value!, phase: 'exited', needsInput: false, sessionFile: null, exit: 'omp exited (exit status: 1)\n\nError: Could not restore model acme/gone-1\n' })
+    expect(s.unrestoredModel.value).toBe('acme/gone-1')
   })
 })

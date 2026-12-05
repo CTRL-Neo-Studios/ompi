@@ -6,10 +6,10 @@ import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, Ref } from 'vue'
 import { computed, defineAsyncComponent, markRaw, ref, shallowReactive, watch } from 'vue'
 import { host } from '~/utils/omp/host'
-import type { HostStatus, Scope } from '~/utils/omp/types'
+import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
-import { useWorkspaces } from './useWorkspaces'
+import { useWorkspaces, workspaceId } from './useWorkspaces'
 import type { Workspace } from './useWorkspaces'
 
 export type TabParams
@@ -56,6 +56,10 @@ export interface Tabs {
   activeSession: ComputedRef<Session | undefined>
   sessionOf(tabId: string): Session | undefined
   statusOf(tabId: string): { streaming: boolean, needsInput: boolean, planning: boolean, exited: boolean }
+  /** Running and needs-input state of any session process, by session file, from `omp:status`. */
+  liveStatus(file: string): { streaming: boolean, needsInput: boolean } | undefined
+  /** Rename a session: through its process if one is running, else a short-lived one. */
+  renameSession(meta: SessionMeta, name: string): Promise<void>
   open(params: TabParams, opts?: { replace?: string, background?: boolean }): string
   openSession(target: SessionTarget, opts?: { inActiveIfEmpty?: boolean }): string
   close(id: string): Promise<void>
@@ -67,12 +71,16 @@ export interface Tabs {
 
 let shared: Tabs | undefined
 
+/** Session processes kept running while hidden, besides any that are busy or waiting. */
+export const LIVE_SESSIONS = 4
+
 export function useTabs(): Tabs {
   if (shared) return shared
   const tabs = ref<Tab[]>([])
   const activeId = ref<string>()
   const sessions = shallowReactive(new Map<string, Session>())
   const closed: TabParams[] = []
+  const statusByFile = shallowReactive(new Map<string, HostStatus>())
   let store: Store | undefined
   let restored = false
   /** Each session's access level by session file, so a resumed session keeps the one it had
@@ -87,7 +95,7 @@ export function useTabs(): Tabs {
     if (!s) {
       const ws = useWorkspaces().byPath(tab.target.cwd)
       const saved = tab.target.file ? accessByFile[tab.target.file] : undefined
-      s = createSession(tab.target, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+      s = createSession({ ...tab.target, rules: ws?.prefs.rules }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
       sessions.set(tab.id, s)
       watch(s.scope, () => void persist())
     }
@@ -113,17 +121,36 @@ export function useTabs(): Tabs {
     await store.save()
   }
 
+  /** When each tab was last shown, for keeping the most recent sessions' processes. */
+  const lastShown = new Map<string, number>()
+
   function activate(id: string): void {
     activeId.value = id
+    lastShown.set(id, Date.now())
     const tab = tabs.value.find(t => t.id === id)
     if (tab) void ensureSession(tab)?.ensureRunning()
     // Only the shown session counts as in use; the host stops hidden ones once idle a while.
     for (const [tid, s] of sessions) void s.setVisible(tid === id).catch(() => undefined)
+    stopBeyondCap()
     void persist()
   }
 
+  /** Each omp process holds a few hundred MB. Beyond the most recently shown LIVE_SESSIONS,
+   *  a hidden session that is quiet (settled, nothing waiting on the user) is stopped now
+   *  rather than when the reaper gets to it; showing it again resumes it. */
+  function stopBeyondCap(): void {
+    const running = [...sessions].filter(([, s]) => s.handle.value !== undefined)
+    running.sort(([a], [b]) => (lastShown.get(b) ?? 0) - (lastShown.get(a) ?? 0))
+    for (const [tid, s] of running.slice(LIVE_SESSIONS)) {
+      const quiet = tid !== activeId.value && s.settled.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value
+      if (quiet) void s.stop().catch(() => undefined)
+    }
+  }
+
   function open(params: TabParams, opts: { replace?: string, background?: boolean } = {}): string {
-    const id = opts.replace ?? crypto.randomUUID()
+    // A replacing tab gets a new id too: the id is the session's process key, and the old
+    // process may still be shutting down under the old one.
+    const id = crypto.randomUUID()
     const tab: Tab = { id, ...params }
     if (opts.replace) {
       const old = sessions.get(opts.replace)
@@ -146,6 +173,10 @@ export function useTabs(): Tabs {
 
   host.onStatus((s: HostStatus) => {
     for (const sess of sessions.values()) sess.onStatus(s)
+    if (s.sessionFile) {
+      if (s.phase === 'exited') statusByFile.delete(s.sessionFile)
+      else statusByFile.set(s.sessionFile, s)
+    }
     void persist()
   })
 
@@ -162,6 +193,24 @@ export function useTabs(): Tabs {
         needsInput: (s?.dialogs.value.length ?? 0) > 0 || !!s?.pendingPlan.value,
         planning: s?.planning.value ?? false,
         exited: s?.phase.value === 'exited' && !!s.exit.value,
+      }
+    },
+    liveStatus(file) {
+      const s = statusByFile.get(file)
+      return s && { streaming: s.phase === 'streaming', needsInput: s.needsInput }
+    },
+    async renameSession(meta, name) {
+      const live = [...sessions.values()].find(s => s.sessionFile.value === meta.file && s.handle.value !== undefined)
+      if (live) return live.rename(name)
+      const w = useWorkspaces().byPath(meta.cwd)
+      const temp = createSession({ cwd: meta.cwd, workspaceId: w?.id ?? workspaceId(meta.cwd), file: meta.file }, 'always-ask', `rename-${crypto.randomUUID()}`)
+      try {
+        await temp.ensureRunning()
+        if (temp.handle.value === undefined) throw new Error(temp.exit.value ?? 'omp did not start')
+        await temp.rename(name)
+      }
+      finally {
+        await temp.stop()
       }
     },
     open,
@@ -219,9 +268,12 @@ export function useTabs(): Tabs {
     store = await load('tabs.json', { autoSave: false, defaults: {} })
     const saved = (await store.get<Tab[]>('tabs')) ?? []
     accessByFile = (await store.get<Record<string, Scope>>('access')) ?? {}
-    tabs.value = saved.length ? saved : [{ id: crypto.randomUUID(), kind: 'empty' }]
+    // Tabs opened while the store loaded (a sidebar click at startup) are kept, after the saved ones.
+    const opened = tabs.value.filter(t => t.kind !== 'empty')
+    const all = [...saved, ...opened]
+    tabs.value = all.length ? all : [{ id: crypto.randomUUID(), kind: 'empty' }]
     restored = true
-    const want = await store.get<string>('active')
+    const want = opened.at(-1)?.id ?? await store.get<string>('active')
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
   })()
   return shared

@@ -79,7 +79,10 @@ pub fn run_body(scope: Scope, planning: bool) -> String {
 pub fn write_atomic(path: &Path, body: &str) -> Result<(), String> {
     let parent = path.parent().ok_or("overlay path has no parent")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    let tmp = path.with_extension("yml.tmp");
+    // Unique per write: two sessions of one workspace may rewrite its overlay at the same time.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("yml.{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }

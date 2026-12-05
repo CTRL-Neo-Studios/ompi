@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // Opened through useOverlay(): resolves with the trimmed label, or undefined when cancelled.
 // Replaces window.prompt(), which the macOS webview (WKWebView via wry) doesn't implement.
-defineProps<{ title: string }>()
+const props = defineProps<{ title: string, initial?: string }>()
 const emit = defineEmits<{ close: [label?: string] }>()
-const label = ref('')
+const label = ref(props.initial ?? '')
 </script>
 
 <template>

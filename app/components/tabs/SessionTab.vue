@@ -22,6 +22,7 @@ const resolved = tabs.sessionOf(props.tab.id)
 if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
 const session = computed(() => resolved)
 const modelsOpen = ref(false)
+const resumePicker = ref(false)
 watch(() => ui.modelPickerRequest.value, () => tabs.activeId.value === props.tab.id && (modelsOpen.value = true))
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
@@ -180,12 +181,26 @@ watch(
           icon="i-lucide-circle-alert"
           title="omp stopped"
           class="mt-(--ui-header-height)"
-          :actions="[{ label: 'Restart', icon: 'i-lucide-rotate-ccw', onClick: () => session.ensureRunning() }]"
+          :actions="session.unrestoredModel.value
+            ? [{ label: 'Choose a model', icon: 'i-lucide-cpu', onClick: () => { resumePicker = true } }]
+            : [{ label: 'Restart', icon: 'i-lucide-rotate-ccw', onClick: () => session.ensureRunning() }]"
         >
           <template #description>
+            <p
+              v-if="session.unrestoredModel.value"
+              class="mb-2"
+            >
+              omp can't use this session's model, {{ session.unrestoredModel.value }}, any more. Choose another to continue; the conversation is kept.
+            </p>
             <pre class="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{{ session.exit.value }}</pre>
           </template>
         </UAlert>
+        <ModelPicker
+          v-if="resumePicker"
+          v-model:open="resumePicker"
+          :session="session"
+          :on-pick="model => session.resumeWith(model)"
+        />
 
         <div
           v-if="session.phase.value === 'starting'"

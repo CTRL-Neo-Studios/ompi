@@ -8,11 +8,12 @@ mod host_tests;
 mod omp;
 mod overlays;
 mod sessions;
+mod watch;
 
 use host::Host;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_decorum::WebviewWindowExt;
 
 pub fn run() {
@@ -29,6 +30,7 @@ pub fn run() {
         .manage(commands::Runs::default())
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
+            commands::omp_models,
             commands::session_list,
             commands::session_open,
             commands::session_attach,
@@ -54,9 +56,19 @@ pub fn run() {
                 overlays::sweep_stale_runs(&data);
             }
             // Resolve omp and the login-shell environment once, off the UI thread.
-            tauri::async_runtime::spawn(async {
-                if let Err(e) = omp::get().await {
-                    log::error!("omp discovery failed: {e}");
+            // Then watch its session store, for as long as the app runs.
+            let watch_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let omp = match omp::get().await {
+                    Ok(o) => o,
+                    Err(e) => return log::error!("omp discovery failed: {e}"),
+                };
+                let sink: watch::Sink = Arc::new(move |c| {
+                    let _ = watch_handle.emit("omp:sessions", c);
+                });
+                match watch::start(&omp.info.agent_dir, sink) {
+                    Ok(_watcher) => std::future::pending::<()>().await,
+                    Err(e) => log::error!("{e}"),
                 }
             });
             let reaper_host = host.clone();

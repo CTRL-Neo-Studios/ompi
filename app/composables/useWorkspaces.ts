@@ -6,6 +6,7 @@ import type { Store } from '@tauri-apps/plugin-store'
 import { computed, ref, shallowRef } from 'vue'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { host } from '~/utils/omp/host'
+import { mergeSessions } from '~/utils/sessions'
 import type { OmpInfo, Scope, SessionMeta } from '~/utils/omp/types'
 
 /** The access scopes a session or workspace default can use. */
@@ -50,14 +51,18 @@ export interface Workspaces {
 
 const DEFAULT_PREFS: WorkspacePrefs = { scope: 'write', extraDirs: [] }
 
-/** FNV-1a: a short, stable, filename-safe id for a folder path. */
+/** A short, stable, filename-safe id for a folder path: two independent 32-bit FNV-1a hashes,
+ *  so two folders sharing a workspace overlay by collision is practically impossible. */
 export function workspaceId(path: string): string {
-  let h = 0x811c9dc5
-  for (let i = 0; i < path.length; i++) {
-    h ^= path.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
+  const fnv = (seed: number) => {
+    let h = seed
+    for (let i = 0; i < path.length; i++) {
+      h ^= path.charCodeAt(i)
+      h = Math.imul(h, 0x01000193)
+    }
+    return (h >>> 0).toString(36).padStart(7, '0')
   }
-  return `w${(h >>> 0).toString(36)}`
+  return `w${fnv(0x811c9dc5)}${fnv(0x050c5d1f)}`
 }
 
 let shared: Workspaces | undefined
@@ -148,6 +153,10 @@ export function useWorkspaces(): Workspaces {
     store = await load('workspaces.json', { autoSave: false, defaults: {} })
     added.value = (await store.get<string[]>('added')) ?? []
     prefs.value = (await store.get<Record<string, WorkspacePrefs>>('prefs')) ?? {}
+    // Listen before listing, so nothing written in between is missed; the list then merges in.
+    await host.onSessions((c) => {
+      sessions.value = mergeSessions(sessions.value, c)
+    })
     await refresh()
   })()
   return shared

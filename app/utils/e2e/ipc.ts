@@ -7,7 +7,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 
 /** Commands the Rust host serves; the rest are plugin calls handled in the page. */
 const HOST_COMMANDS = new Set([
-  'omp_info', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_send',
+  'omp_info', 'omp_models', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_send',
   'session_visible', 'session_request', 'session_refresh_file', 'session_close', 'session_delete', 'plan_read', 'plan_save',
   'scope_set', 'workspace_rules_set',
 ])

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
 import { host } from '~/utils/omp/host'
-import type { HostApi } from '~/utils/omp/host'
+import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
@@ -22,6 +22,8 @@ export interface SessionTarget {
   workspaceId: string
   /** Existing session file to resume; absent for a new session. */
   file?: string
+  /** The workspace's per-tool rules, written to its overlay when the process starts. */
+  rules?: Record<string, Policy>
   /** `provider/model` for a new session. Resumed sessions keep their own model. */
   model?: string
   extraDirs?: string[]
@@ -37,6 +39,11 @@ const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath
 const Hello = PlanReply.extend({
   capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false) }),
 })
+/** `new_session` and `fork` answer `{cancelled: true}` when an extension vetoes the switch. */
+const Switched = z.object({ cancelled: z.boolean().catch(false) }).catch({ cancelled: false })
+function notCancelled(r: { cancelled: boolean }, what: string): void {
+  if (r.cancelled) throw new Error(`${what} was cancelled by an omp extension.`)
+}
 const Navigated = z.object({ cancelled: z.boolean(), aborted: z.boolean().optional(), editorText: z.string().optional() })
 export type Navigated = z.infer<typeof Navigated>
 const Breakdown = z.object({
@@ -86,6 +93,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const runKey = key
 
   let startPromise: Promise<void> | undefined
+  /** Set to resume with another model when omp can't restore the session's own. */
+  let modelOverride: string | undefined
+  /** `/rename` is asked for once per process: omp declines low-signal input, then waits for more. */
+  let titleAsked = false
+  /** The user sent a prompt through this session: only then is a title worth a model call
+   *  (opening an old untitled session must not spend one). */
+  let promptedHere = false
   let visible = true
 
   const tree = computed(() => buildTree(entries.value))
@@ -156,12 +170,25 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         const info = await api.request(need(), { type: 'get_state' }, SessionState)
         dispatch({ type: 'state', info })
         if (info.sessionFile) sessionFile.value = info.sessionFile
+        maybeTitle(info)
       }
       finally {
         stateInFlight = undefined
       }
     })()
     return stateInFlight
+  }
+
+  /** omp titles sessions only in its TUI. Once a settled session has a user message and no
+   *  name, ask it for one; the new name arrives as `session_info_update`. */
+  function maybeTitle(info: SessionState): void {
+    if (!promptedHere || titleAsked || info.sessionName || !core.value.settled || streaming.value) return
+    if (!entries.value.some(e => e.type === 'message' && e.message.role === 'user')) return
+    const h = handle.value
+    if (h === undefined) return
+    titleAsked = true
+    dispatch({ type: 'titling' })
+    api.request(h, { type: 'prompt', message: '/rename' }).catch(() => undefined)
   }
 
   /** From the frame queue: refresh without holding up the frames behind this one. */
@@ -223,6 +250,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     // From idle, show the message straight away; a steer is shown where omp injects it.
     const steer = streaming.value
     if (!steer) dispatch({ type: 'prompted', text: message, images })
+    if (!message.startsWith('/')) promptedHere = true
     await api.request(need(), {
       type: 'prompt',
       message,
@@ -279,7 +307,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     // overlay clamped, the review still open, so the user can try again.
     try {
       await api.setScope(runKey, scope.value, false)
-      if (mode === 'new') await api.request(need(), { type: 'new_session' })
+      if (mode === 'new') notCancelled(await api.request(need(), { type: 'new_session' }, Switched), 'Starting a new session')
       if (mode === 'compact') {
         const title = p.title ?? 'the plan'
         await api.request(need(), { type: 'compact', customInstructions: `Keep what's needed to implement the approved plan "${title}".` }, undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
@@ -315,14 +343,16 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   async function start(): Promise<void> {
     dispatch({ type: 'starting' })
+    titleAsked = false
     let h: number | undefined
     try {
       const opened = await api.open({
         cwd: target.cwd,
         resume: sessionFile.value,
-        model: sessionFile.value ? undefined : target.model,
+        model: modelOverride ?? (sessionFile.value ? undefined : target.model),
         extraDirs: target.extraDirs,
         workspaceId: target.workspaceId,
+        rules: target.rules,
         runKey,
         scope: scope.value,
         planning: false,
@@ -345,6 +375,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       dispatch({ type: 'commands', commands: (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands })
       // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
       dispatch({ type: 'started', activity: (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle' })
+      // The session now records the model it runs with; later restarts use that.
+      modelOverride = undefined
     }
     catch (e) {
       // Leave nothing half-open: Restart must be able to start again from scratch.
@@ -388,6 +420,21 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     scope,
 
     start,
+    /** The model omp could not restore when resuming this session, if that is why it exited. */
+    unrestoredModel: computed(() => /Could not restore model (\S+)/.exec(exit.value ?? '')?.[1]),
+    /** Resume with `model` (`provider/id`) instead of the session's own, which omp can't restore. */
+    async resumeWith(model: string): Promise<void> {
+      modelOverride = model
+      if (handle.value !== undefined) await api.close(handle.value).catch(() => undefined)
+      handle.value = undefined
+      await start()
+    },
+    /** Set the session's name; omp saves it in the session file. */
+    async rename(name: string): Promise<void> {
+      await api.request(need(), { type: 'set_session_name', name })
+      titleAsked = true
+      await refreshState()
+    },
     /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
     ensureRunning(): Promise<void> {
       if (handle.value !== undefined || startPromise) return startPromise ?? Promise.resolve()
@@ -467,7 +514,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await reloadEntries()
     },
     async fork(entryId?: string): Promise<void> {
-      await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) })
+      notCancelled(await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) }, Switched), 'The fork')
       await api.refreshFile(need())
       await Promise.all([reloadEntries(), refreshState()])
     },

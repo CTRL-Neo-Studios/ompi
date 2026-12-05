@@ -45,6 +45,8 @@ export interface SessionCore {
   pendingPlan?: ProposedPlan
   /** A prompt sent from idle, shown until its entry is persisted (or omp says it is done with it). */
   pendingPrompt?: { text: string, images: ImageBlock[] }
+  /** ompi asked omp for a title (`/rename`); its one-line report is not shown as command output. */
+  titling: boolean
   seq: number
 }
 
@@ -66,6 +68,8 @@ export type SessionEvent
     | { type: 'notice', level: Notice['level'], text: string }
     /** A prompt was sent from idle; `undefined` text clears it (the send failed). */
     | { type: 'prompted', text?: string, images?: ImageBlock[] }
+    /** ompi sent `/rename` to title the session. */
+    | { type: 'titling' }
 
 export type Effect
   /** Fetch new entries (awaited before the next effect). */
@@ -91,6 +95,8 @@ export interface Step {
 
 const NOTICE_LIMIT = 6
 const BRIDGE_PREFIX = 'ompi:'
+/** What `/rename` without a title reports: renamed, declined (too little to go on), or failed. */
+const TITLE_REPORT = /^(Session renamed to |Could not generate a session title|Rename failed: |Session name not changed)/
 /** The file guard's request to switch the session to full access; ompi owns the access overlay. */
 const ACCESS_PREFIX = 'ompi-access:'
 
@@ -104,6 +110,7 @@ export function initialCore(): SessionCore {
     widgets: {},
     notices: [],
     commandOutput: [],
+    titling: false,
     commands: [],
     compacting: false,
     planning: false,
@@ -146,6 +153,8 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
       return step({ ...ended(s), exit: e.exit })
     case 'synced':
       return step({ ...s, live: emptyLive(), pendingPrompt: undefined })
+    case 'titling':
+      return step({ ...s, titling: true })
     case 'prompted':
       return step({ ...s, pendingPrompt: e.text === undefined ? undefined : { text: e.text, images: e.images ?? [] } })
     case 'answered':
@@ -205,6 +214,7 @@ function onFrame(s: SessionCore, f: Frame): Step {
     case 'ui':
       return onUi(s, f)
     case 'command_output': {
+      if (s.titling && TITLE_REPORT.test(f.text)) return step({ ...s, titling: false })
       const seq = s.seq + 1
       return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text: stripAnsi(f.text) }] })
     }

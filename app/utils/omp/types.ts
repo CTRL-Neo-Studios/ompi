@@ -22,6 +22,11 @@ export interface SessionMeta {
   parentSession: string | null
 }
 
+export interface SessionsChanged {
+  upserted: SessionMeta[]
+  removed: string[]
+}
+
 export interface HostStatus {
   handle: number
   phase: Phase

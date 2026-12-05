@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { useUi } from './useUi'
-import { SCOPES, addWorkspaceFolder, useWorkspaces } from './useWorkspaces'
+import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { background } from '~/utils/background'
 
 /** Every action's onSelect, with failures reported instead of dropped. */
@@ -66,7 +66,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
               icon: 'i-lucide-message-square',
               onSelect: () => {
                 const w = ws.byPath(m.cwd)
-                tabs.openSession({ cwd: m.cwd, workspaceId: w?.id ?? m.cwd, file: m.file, extraDirs: w?.prefs.extraDirs })
+                tabs.openSession({ cwd: m.cwd, workspaceId: w?.id ?? workspaceId(m.cwd), file: m.file, extraDirs: w?.prefs.extraDirs })
               },
             })),
           },

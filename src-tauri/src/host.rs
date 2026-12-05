@@ -141,7 +141,10 @@ impl Host {
         cmd.args(["--mode", "rpc-ui"]);
         if let Some(f) = &args.resume {
             cmd.args(["--resume", f]);
-        } else if let Some(m) = &args.model {
+        }
+        // With `--resume`, an explicit model replaces the session's own: how a session whose
+        // model omp can no longer restore is opened again.
+        if let Some(m) = &args.model {
             cmd.args(["--model", m]);
         }
         for d in &args.extra_dirs {

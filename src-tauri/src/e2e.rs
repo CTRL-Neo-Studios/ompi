@@ -69,7 +69,9 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     if !notes.exists() {
         std::fs::write(&notes, "hello\n").map_err(|e| e.to_string())?;
     }
-    let workspace = opts.workspace.canonicalize().map_err(|e| e.to_string())?;
+    // Not canonicalised: on macOS that turns `/var/folders/…` into `/private/var/folders/…`, while
+    // omp records the cwd without `/private`, and the session filters compare the two.
+    let workspace = std::path::absolute(&opts.workspace).map_err(|e| e.to_string())?;
     let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/ompi-bridge.ts");
 
     let (tx, _) = broadcast::channel(1024);
@@ -87,6 +89,18 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     let token = token()?;
     // The launcher waits for this line.
     println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
+
+    // The session store is shared with the user's real omp: report only the e2e workspace's files.
+    let agent = crate::omp::get().await?.info.agent_dir.clone();
+    let (sessions_tx, root) = (server.events.0.clone(), server.workspace.clone());
+    let sink: crate::watch::Sink = Arc::new(move |mut c: crate::watch::SessionsChanged| {
+        c.upserted.retain(|m| Path::new(&m.cwd).starts_with(&root));
+        if c.upserted.is_empty() && c.removed.is_empty() {
+            return;
+        }
+        let _ = sessions_tx.send(serde_json::json!({ "event": "omp:sessions", "payload": c }).to_string());
+    });
+    let _watcher = crate::watch::start(&agent, sink)?;
 
     let reaper = server.clone();
     tokio::spawn(async move {
@@ -187,6 +201,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
     let host = &s.host;
     match cmd.as_str() {
         "omp_info" => to_value(commands::omp_info().await?),
+        "omp_models" => to_value(commands::omp_models().await?),
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
             let all = commands::session_list().await?;

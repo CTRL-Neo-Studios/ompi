@@ -3,7 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
-import type { HostStatus, OmpInfo, Scope, SessionMeta } from './types'
+import type { HostStatus, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
 
 export interface OpenArgs {
   cwd: string
@@ -14,6 +14,7 @@ export interface OpenArgs {
   runKey: string
   scope: Scope
   planning?: boolean
+  rules?: Record<string, Policy>
 }
 
 export type Policy = 'allow' | 'prompt' | 'deny'
@@ -36,6 +37,8 @@ const Response = z.object({ success: z.boolean(), command: z.string(), data: z.u
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
   sessionList: () => invoke<SessionMeta[]>('session_list'),
+  /** omp's model catalogue without a session (`omp models --json`). */
+  ompModels: () => invoke<unknown[]>('omp_models'),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
   close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),
@@ -66,6 +69,8 @@ export const host = {
   },
 
   onStatus: (fn: (s: HostStatus) => void): Promise<UnlistenFn> => listen<HostStatus>('omp:status', e => fn(e.payload)),
+  /** Session files that appeared, changed or went away in omp's store, from the folder watcher. */
+  onSessions: (fn: (c: SessionsChanged) => void): Promise<UnlistenFn> => listen<SessionsChanged>('omp:sessions', e => fn(e.payload)),
 }
 
 /** What a session needs from the host; tests pass a fake. */
