@@ -32,6 +32,14 @@ const parts = computed(() => (detailed.value ? contextParts(detailed.value) : []
 const used = computed(() => (detailed.value ? parts.value.reduce((n, p) => n + p.tokens, 0) : usage.value?.tokens ?? 0))
 const percent = computed(() => (capacity.value ? Math.min(100, Math.round((used.value / capacity.value) * 100)) : 0))
 const dots = computed(() => contextDots(parts.value.length ? parts.value : [{ tokens: used.value }], capacity.value))
+// Default: each filled dot takes the field's colour where it sits, the newest hottest (§5).
+const field = useField()
+const filledCount = computed(() => dots.value.filter(d => d.filled).length)
+const dotColour = (i: number) => {
+  void field.beat.value
+  return meterColour(field, i, filledCount.value)
+}
+
 /** The breakdown row under the pointer. */
 const pick = ref<number>()
 
@@ -91,6 +99,7 @@ async function compact() {
               :key="i"
               :class="{ f: d.filled }"
               :data-part="d.part"
+              :style="d.filled && field.on.value ? { background: dotColour(i) } : undefined"
             />
           </div>
         </div>
@@ -204,6 +213,7 @@ async function compact() {
 .matrix { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin: 16px 0 14px; }
 .matrix i { aspect-ratio: 1; border-radius: 50%; background: var(--ui-bg-accented); transition: opacity .15s ease-out; }
 .matrix i.f { background: var(--ui-text-highlighted); animation: pop .2s var(--ease-out) backwards; }
+:root[data-preset="default"] .matrix i.f { transition: opacity .15s ease-out, background-color .4s linear; }
 @keyframes pop { from { background: var(--ui-bg-accented); transform: scale(.4); } }
 .matrix[data-pick] i.f { opacity: .22; }
 .matrix[data-pick="0"] i[data-part="0"], .matrix[data-pick="1"] i[data-part="1"], .matrix[data-pick="2"] i[data-part="2"],

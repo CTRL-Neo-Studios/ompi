@@ -243,8 +243,10 @@ watch(
             >
               {{ session.pendingPrompt.value?.text }}
             </p>
+            <!-- The field rises behind this while it streams (useField, place 4). -->
             <div
               v-else
+              data-live-turn
               class="flex flex-col items-start gap-2.5"
             >
               <TurnParts
@@ -293,19 +295,21 @@ watch(
 
         <!-- The island: the request slot fused to the top of the composer. -->
         <div class="sticky bottom-0 z-10 pb-4">
-          <RequestSlot
-            ref="slot"
-            :session="session"
-            :rewind="rewinding ? { text: rewindText } : undefined"
-            @rewind-confirm="confirmRewind"
-            @rewind-cancel="rewinding = undefined"
-          />
-          <Composer
-            :session="session"
-            :fused="blocked"
-            :requests="requests"
-            @tui-command="onTuiCommand"
-          />
+          <div class="island">
+            <RequestSlot
+              ref="slot"
+              :session="session"
+              :rewind="rewinding ? { text: rewindText } : undefined"
+              @rewind-confirm="confirmRewind"
+              @rewind-cancel="rewinding = undefined"
+            />
+            <Composer
+              :session="session"
+              :fused="blocked"
+              :requests="requests"
+              @tui-command="onTuiCommand"
+            />
+          </div>
         </div>
       </UContainer>
     </template>

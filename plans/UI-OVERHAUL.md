@@ -326,6 +326,37 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 
 **Phase 7 — the field.** `useField`, the composer patch and rim, the context meter colouring and the streaming pulse. Last on purpose: it sits on top of finished surfaces and can be tuned without blocking anything.
 
+*Done 5 Dec 2026.*
+- **The maths** (`app/utils/field.ts`, tested), ported from the mockup:
+  - Hashed value noise, three-octave fbm, domain warping (`wave`) and smoothstep.
+  - `advance`: energy eases toward "a reply is streaming" and back down faster; the clock runs about five times faster at full energy.
+  - The 14-band palette: near-black (near-white in light) through a burnt accent to the accent and a warmer highlight.
+  - `patch`: radial dot patches in field space, so every place samples one continuous field.
+- **The loop** (`useField`):
+  - One canvas (`.field-under`) under the panel's content, sized to the panel each frame. It draws at about 24 fps (measured 100 frames in about 4 s).
+  - It pauses while the document is hidden; checked, since it drew nothing while the browser pane was in the background.
+  - With reduced motion the clock stops and a still frame is redrawn twice a second to follow the layout.
+  - The accent is read through a probe element and a 1×1 canvas, so Tailwind's oklch colours come back as RGB, and the palette is rebuilt when the accent or theme changes.
+  - A drawing error is reported once and the loop carries on.
+  - Default only: Minimal hides the canvas, clears the rim and leaves the meter plain.
+- **The four places, and nowhere else:**
+  1. **Inside the composer:** a patch clipped to its outline (square-topped when fused to the request slot), diffused by the frosted glass.
+  2. **The rim:** `--rim` on the new `.island` wrapper, painted as a 1 px masked ring. It takes the field's colour along the top, strongest over a crest.
+  3. **The context meter:** each filled dot takes the field's colour where it sits (`meterColour`), the newest hottest, recoloured on a slower beat with a 0.4 s linear transition.
+  4. **Behind a streaming reply** (`[data-live-turn]`): rises with the energy and fades after.
+- **Tuned:** the mockup's streaming pulse was bright enough to sit behind the reply as wallpaper (§2 rule 6), so it is capped at the burnt middle bands (`PULSE_MAX`) at about half the mockup's gain.
+- **Checked** in the e2e harness with gemma4 and the orange accent:
+  - the composer glow and rim at rest, dark and light;
+  - the meter's colours;
+  - energy rising to 1 while a reply streamed and back to rest about a second after it ended;
+  - the pulse behind the reply, legible after tuning;
+  - Minimal turning all of it off.
+- **Tests:** lint, typecheck, 142 TS tests and 33 Rust tests pass.
+- **Not exercised:** reduced motion (the browser here can't emulate it), and the cost on a slow machine. If it shows, cut the frame rate or the composer patch's cell count first.
+- **Dev only:** `window.__ompiField` exposes the frame count, energy and canvas for inspection.
+
+With this, the plan's seven phases are done. What's left from it: the parked Technical preset, and D3 (redraw the dot-matrix spinner and caret frames or confirm the pack's licence). Until D3 is settled, Default uses the ring spinner and bar caret.
+
 **Parked — Technical preset.** Revisit after Phase 7. The mockup's Technical direction is a starting point, not a specification.
 
 ## 10. Decisions

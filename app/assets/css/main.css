@@ -154,6 +154,26 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 .shell > .panel.bare { border-color: transparent; }
 
+/* The field's canvas (UI-OVERHAUL §5): under the panel's content, shown in Default only. */
+.field-under { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
+html[data-preset="default"] .field-under { display: block; }
+
+/* The island's rim is lit, dimly, by whatever part of the field is passing beneath it (`--rim`). */
+.island { position: relative; }
+html[data-preset="default"] .island::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 1px;
+  border-radius: 12px;
+  pointer-events: none;
+  background: var(--rim, none);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
 /* The panel header: the transcript scrolls under it and dissolves into a blurred fade. */
 .glass-bar::before {
   content: '';
@@ -175,7 +195,7 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 @keyframes side-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .side-pane { animation: none; } }
 
-/* Something running: a ring tinted with the accent. (Default's dot-matrix spinner waits on D3.) */
+/* Something running: a ring tinted with the accent (Minimal); Default swaps in the dot glyph below. */
 .spin {
   width: 12px;
   height: 12px;
@@ -187,6 +207,35 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
 @keyframes ompi-spin { to { transform: rotate(360deg); } }
+
+/* Default: the ring becomes ompi's dot-matrix glyph (utils/dots.ts, keyframes from plugins/dots):
+   a head running clockwise round a 3×3 grid, in the accent. 8 frames × 110 ms. */
+html[data-preset="default"] .spin {
+  border: 0;
+  border-radius: 0;
+  background-color: var(--ui-primary);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: ompi-dots 880ms steps(1) infinite;
+}
+/* The streaming caret takes the same glyph, small, after the last word. */
+html[data-preset="default"] .stream-caret {
+  width: 9px !important;
+  height: 9px !important;
+  margin: 0 0 0 4px !important;
+  vertical-align: -0.05em;
+  background-color: var(--ui-primary) !important;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: ompi-dots 880ms steps(1) infinite !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-preset="default"] .spin, html[data-preset="default"] .stream-caret { animation-duration: 3520ms !important; }
+}
 
 div[data-tauri-decorum-tb] {
   pointer-events: none;

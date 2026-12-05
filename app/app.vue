@@ -85,6 +85,15 @@ function reveal(entryId: string) {
   void nextTick(() => document.getElementById(`entry-${entryId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
 
+// The field draws under the panel's content while the Default preset is on.
+const panel = useTemplateRef<HTMLElement>('panel')
+const fieldCanvas = useTemplateRef<HTMLCanvasElement>('field')
+let stopField: (() => void) | undefined
+onMounted(() => {
+  if (panel.value && fieldCanvas.value) stopField = useField().mount(fieldCanvas.value, panel.value)
+})
+onBeforeUnmount(() => stopField?.())
+
 // Folders dropped anywhere outside a session composer become workspaces.
 // Session tabs register their own drop zone and claim drops over the composer first.
 let unlisten: (() => void) | undefined
@@ -114,14 +123,21 @@ onBeforeUnmount(() => unlisten?.())
         />
 
         <main
+          ref="panel"
           class="panel"
           :class="{ bare: !showLeft && !showRight }"
         >
+          <!-- The field (UI-OVERHAUL §5): under the panel's content, Default preset only. -->
+          <canvas
+            ref="field"
+            class="field-under"
+            aria-hidden="true"
+          />
           <SessionHeader
             :show-left="showLeft"
             :show-right="showRight"
           />
-          <div class="relative min-h-0 flex-1">
+          <div class="relative z-[1] min-h-0 flex-1">
             <!-- One pane per recent view, mounted on first visit and hidden (not unmounted) when
                  inactive, so switching keeps scroll and drafts. Dropping a view unmounts it. -->
             <template
