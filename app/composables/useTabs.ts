@@ -4,9 +4,9 @@
 import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, Ref } from 'vue'
-import { computed, defineAsyncComponent, markRaw, ref, shallowReactive } from 'vue'
+import { computed, defineAsyncComponent, markRaw, ref, shallowReactive, watch } from 'vue'
 import { host } from '~/utils/omp/host'
-import type { HostStatus } from '~/utils/omp/types'
+import type { HostStatus, Scope } from '~/utils/omp/types'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useWorkspaces } from './useWorkspaces'
@@ -75,6 +75,9 @@ export function useTabs(): Tabs {
   const closed: TabParams[] = []
   let store: Store | undefined
   let restored = false
+  /** Each session's access level by session file, so a resumed session keeps the one it had
+   *  instead of the workspace default. Written with the tabs. */
+  let accessByFile: Record<string, Scope> = {}
 
   const active = computed(() => tabs.value.find(t => t.id === activeId.value))
 
@@ -83,8 +86,10 @@ export function useTabs(): Tabs {
     let s = sessions.get(tab.id)
     if (!s) {
       const ws = useWorkspaces().byPath(tab.target.cwd)
-      s = createSession(tab.target, ws?.prefs.scope ?? 'write', tab.id)
+      const saved = tab.target.file ? accessByFile[tab.target.file] : undefined
+      s = createSession(tab.target, saved ?? ws?.prefs.scope ?? 'write', tab.id)
       sessions.set(tab.id, s)
+      watch(s.scope, () => void persist())
     }
     return s
   }
@@ -99,6 +104,11 @@ export function useTabs(): Tabs {
       return file ? { ...t, target: { ...t.target, file } } : { id: t.id, kind: 'empty' as const }
     })
     await store.set('tabs', saved)
+    for (const sess of sessions.values()) {
+      const file = sess.sessionFile.value
+      if (file) accessByFile[file] = sess.scope.value
+    }
+    await store.set('access', accessByFile)
     await store.set('active', activeId.value)
     await store.save()
   }
@@ -208,6 +218,7 @@ export function useTabs(): Tabs {
   void (async () => {
     store = await load('tabs.json', { autoSave: false, defaults: {} })
     const saved = (await store.get<Tab[]>('tabs')) ?? []
+    accessByFile = (await store.get<Record<string, Scope>>('access')) ?? {}
     tabs.value = saved.length ? saved : [{ id: crypto.randomUUID(), kind: 'empty' }]
     restored = true
     const want = await store.get<string>('active')

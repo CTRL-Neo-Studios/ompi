@@ -30,6 +30,12 @@ export type Item
     | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings }
     | { kind: 'event', entryId: string, icon: string, text: string }
 
+/** Tool calls on the active path that have no result yet, oldest first. After a webview reload
+ *  these are the only record of a call waiting on approval: the live turn starts empty. */
+export function pendingCalls(items: readonly Item[]): ToolView[] {
+  return items.flatMap(i => (i.kind === 'assistant' ? i.parts.flatMap(p => (p.kind === 'tool' && p.call.status === 'running' ? [p.call] : [])) : []))
+}
+
 export interface Tree {
   byId: Map<string, Entry>
   children: Map<string | null, Entry[]>

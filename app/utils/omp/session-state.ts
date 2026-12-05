@@ -11,7 +11,7 @@ import type { Frame } from './frames'
 import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
 import { ProposeDetails } from './schema'
-import type { Dialog, ProposedPlan, SessionState, SlashCommand } from './schema'
+import type { Dialog, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
 import type { Part, ToolView } from './transcript'
 
 export type Activity = 'starting' | 'idle' | 'streaming' | 'exited'
@@ -43,6 +43,8 @@ export interface SessionCore {
   planning: boolean
   planFilePath?: string
   pendingPlan?: ProposedPlan
+  /** A prompt sent from idle, shown until its entry is persisted (or omp says it is done with it). */
+  pendingPrompt?: { text: string, images: ImageBlock[] }
   seq: number
 }
 
@@ -62,6 +64,8 @@ export type SessionEvent
     | { type: 'plan-proposed', plan: ProposedPlan }
     | { type: 'plan-dismissed' }
     | { type: 'notice', level: Notice['level'], text: string }
+    /** A prompt was sent from idle; `undefined` text clears it (the send failed). */
+    | { type: 'prompted', text?: string, images?: ImageBlock[] }
 
 export type Effect
   /** Fetch new entries (awaited before the next effect). */
@@ -73,6 +77,8 @@ export type Effect
     | { type: 'abort' }
     /** A bridge reply, for the bridge client to resolve. */
     | { type: 'bridge-reply', message: string }
+    /** The user chose "Switch to full access" in the bridge's file guard. */
+    | { type: 'full-access' }
     /** Look for a plan proposed on the active path (needs the synced entries). */
     | { type: 'find-plan' }
     /** Dispatch this event once the effects before it are done. */
@@ -85,6 +91,8 @@ export interface Step {
 
 const NOTICE_LIMIT = 6
 const BRIDGE_PREFIX = 'ompi:'
+/** The file guard's request to switch the session to full access; ompi owns the access overlay. */
+const ACCESS_PREFIX = 'ompi-access:'
 
 export function initialCore(): SessionCore {
   return {
@@ -137,7 +145,9 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'exited':
       return step({ ...ended(s), exit: e.exit })
     case 'synced':
-      return step({ ...s, live: emptyLive() })
+      return step({ ...s, live: emptyLive(), pendingPrompt: undefined })
+    case 'prompted':
+      return step({ ...s, pendingPrompt: e.text === undefined ? undefined : { text: e.text, images: e.images ?? [] } })
     case 'answered':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== e.dialogId) })
     case 'state':
@@ -157,7 +167,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
 
 /** Process gone: nothing live, nothing pending, no stale flags. */
 function ended(s: SessionCore): SessionCore {
-  return { ...s, activity: 'exited', live: emptyLive(), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {} }
+  return { ...s, activity: 'exited', live: emptyLive(), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined }
 }
 
 function onFrame(s: SessionCore, f: Frame): Step {
@@ -185,6 +195,9 @@ function onFrame(s: SessionCore, f: Frame): Step {
         { type: 'then', event: { type: 'synced' } },
         ...(s.planning ? [{ type: 'find-plan' } as const] : []),
       )
+    // Sent once per prompt: a slash command that never reached the agent leaves nothing to sync.
+    case 'prompt_result':
+      return step(s.pendingPrompt ? { ...s, pendingPrompt: undefined } : s)
     case 'session_settled':
       return step({ ...s, settled: true }, { type: 'refresh-state' })
     case 'dialog':
@@ -227,6 +240,7 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== f.targetId) })
     case 'notify':
       if (f.message.startsWith(BRIDGE_PREFIX)) return step(s, { type: 'bridge-reply', message: f.message })
+      if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
       return step(notice(s, f.notifyType ?? 'info', f.message))
     case 'setStatus': {
       const { [f.statusKey]: _, ...rest } = s.statusChips

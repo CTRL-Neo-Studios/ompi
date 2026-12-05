@@ -77,6 +77,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const planning = view('planning')
   const planFilePath = view('planFilePath')
   const pendingPlan = view('pendingPlan')
+  const pendingPrompt = view('pendingPrompt')
   const retry = view('retry')
   const compacting = view('compacting')
   const settled = view('settled')
@@ -198,6 +199,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         case 'bridge-reply':
           bridge.onNotify(eff.message)
           break
+        case 'full-access':
+          scope.value = 'yolo'
+          void api.setScope(runKey, 'yolo', planning.value).catch((e: unknown) => notify('error', errorText(e)))
+          break
         case 'find-plan': {
           const plan = proposedPlanOnPath(tree.value, leafId.value)
           if (plan) dispatch({ type: 'plan-proposed', plan })
@@ -215,11 +220,17 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
     if (!message.trim() && !images?.length) return
+    // From idle, show the message straight away; a steer is shown where omp injects it.
+    const steer = streaming.value
+    if (!steer) dispatch({ type: 'prompted', text: message, images })
     await api.request(need(), {
       type: 'prompt',
       message,
       ...(images?.length ? { images } : {}),
-      ...(streaming.value ? { streamingBehavior: 'steer' } : {}),
+      ...(steer ? { streamingBehavior: 'steer' } : {}),
+    }).catch((e: unknown) => {
+      if (!steer) dispatch({ type: 'prompted' })
+      throw e
     })
   }
 
@@ -264,17 +275,26 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     if (!p) return
     const planText = await readPendingPlan()
     await bridge.call('plan.approve', { planFilePath: p.planFilePath }, PlanReply)
+    // Until the session has moved on, a failure puts everything back: plan mode on, the
+    // overlay clamped, the review still open, so the user can try again.
+    try {
+      await api.setScope(runKey, scope.value, false)
+      if (mode === 'new') await api.request(need(), { type: 'new_session' })
+      if (mode === 'compact') {
+        const title = p.title ?? 'the plan'
+        await api.request(need(), { type: 'compact', customInstructions: `Keep what's needed to implement the approved plan "${title}".` }, undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
+      }
+    }
+    catch (e) {
+      await bridge.call('plan.enter', { planFilePath: p.planFilePath }, PlanReply).catch(() => undefined)
+      await api.setScope(runKey, scope.value, true).catch(() => undefined)
+      throw e
+    }
     applyPlanState({ enabled: false })
-    await api.setScope(runKey, scope.value, false)
     if (mode === 'new') {
-      await api.request(need(), { type: 'new_session' })
       await api.refreshFile(need())
       await Promise.all([reloadEntries(), refreshState()])
       return prompt(`Implement this approved plan:\n\n${planText}`)
-    }
-    if (mode === 'compact') {
-      const title = p.title ?? 'the plan'
-      await api.request(need(), { type: 'compact', customInstructions: `Keep what's needed to implement the approved plan "${title}".` }, undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
     }
     await syncEntries()
     await prompt('Implement the approved plan.')
@@ -362,6 +382,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     planning,
     planFilePath,
     pendingPlan,
+    pendingPrompt,
     retry,
     compacting,
     scope,

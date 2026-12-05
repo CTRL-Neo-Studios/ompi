@@ -17,7 +17,7 @@ function onDrop(to: number) {
     :class="ui.sidebarCollapsed.value ? 'pl-20' : 'pl-2'"
   >
     <div
-      class="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto"
+      class="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       data-tauri-drag-region
     >
       <div

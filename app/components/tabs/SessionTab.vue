@@ -2,6 +2,7 @@
 import type { UIMessage } from 'ai'
 import type { Tab } from '~/composables/useTabs'
 import type { Item } from '~/utils/omp/transcript'
+import { pendingCalls } from '~/utils/omp/transcript'
 import type { Dialog } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
 import { approvalsByCall } from '~/utils/omp/live'
@@ -31,7 +32,8 @@ defineShortcuts({
   meta_shift_p: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
 })
 
-const approvals = computed(() => approvalsByCall(session.value.dialogs.value, session.value.live.value.tools.values()))
+// Persisted calls first: after a reload the call an approval is for is only in the entries.
+const approvals = computed(() => approvalsByCall(session.value.dialogs.value, [...pendingCalls(session.value.items.value), ...session.value.live.value.tools.values()]))
 
 const approvalIds = computed(() => new Set([...approvals.value.values()].map(d => d.id)))
 const looseDialogs = computed(() => session.value.dialogs.value.filter(d => !approvalIds.value.has(d.id)))
@@ -107,6 +109,8 @@ const messages = computed(() => {
     parts: [{ type: 'text', text: '' }],
     metadata: item,
   }))
+  const pending = session.value.pendingPrompt.value
+  if (pending) out.push({ id: 'pending', role: 'user', parts: [{ type: 'text', text: pending.text }] })
   if (liveParts.value.length) out.push({ id: 'live', role: 'assistant', parts: [{ type: 'text', text: '' }] })
   return out
 })
@@ -226,6 +230,12 @@ watch(
               @approve="approve"
               @always-allow="alwaysAllow"
             />
+            <p
+              v-else-if="message.id === 'pending'"
+              class="whitespace-pre-wrap"
+            >
+              {{ session.pendingPrompt.value?.text }}
+            </p>
             <div
               v-else
               class="flex flex-col gap-2"

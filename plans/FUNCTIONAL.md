@@ -254,6 +254,25 @@ Also from the first real-app run (5 Dec 2026, local gemma4):
 - Model picker prices show float noise (`$0.0499999999999999996/$0.15 per M`). Round for display.
 - A thick grey horizontal scrollbar sits under the tab strip.
 *Harness, built first (5 Dec 2026).* `bun run e2e` serves the webview's commands from the real `Host` over a token-guarded localhost WebSocket (`src-tauri/src/e2e.rs`, cargo feature `e2e`, binary `ompi-e2e`), and a dev-only Nuxt plugin routes the page's IPC there (`app/utils/e2e/ipc.ts`). `session_open`, `scope_set` and `workspace_rules_set` were split into functions both front ends share. Exercised in a headless browser with gemma4: start, stream, approve, reload mid-approval (replayed, reproducing the loose-dialog finding), finish. This is how F4's exit check runs.
+*Done 5 Dec 2026, with gaps noted below.*
+- **Forms.** `form.ts` ports omp's parser and answer rules: hidden values, "Other", decks, and flagged-not-blocked hints. Forms render from the model, never from the HTML (`FormDialog.vue`). Notes go as a steer after the reply.
+- **Approvals by id.** Bridge v3 listens for `tool_approval_requested`, which omp awaits before it opens the dialog. It sends an `ompi-approval:` note, and the host swallows it and tags the next `select` with that title with `approval: {approvalId, toolCallId, toolName}`. The tag is kept on the stored frame, so a replay after a reload carries it. `approvalsByCall` pairs tagged dialogs by call id and falls back to the title for untagged ones. Answers still go through the select labels, which cover once, session, grants and deny, so `resolveToolApproval` isn't needed. Cost: any approval handler turns off omp's speculative tool execution.
+- **File guard.** A bridge `tool_call` hook covers `read`, `write`, `edit`, `grep`, `glob`, `ast_grep` and `ast_edit`. It asks when one of their paths falls outside cwd and the extra directories, unless the run overlay says `yolo`; the bridge reads the overlay itself, from omp's `--config` arguments.
+  - "Allow this folder" calls `sessionManager.addWorkspaceDirectory` directly, because `/add-dir` refuses while streaming.
+  - "Switch to full access" sends `ompi-access:`, which becomes the reducer's `full-access` effect.
+  - "Deny" blocks the call with a reason.
+  - omp runs `tool_call` hooks before `tool_execution_start`, so the guard card is a loose dialog, not inline.
+- **Access level.** Saved per session file in `tabs.json` (`access`), and reused when the session is resumed.
+- **Plan approval.** Now all or nothing: if the overlay write, `new_session` or compaction fails, the bridge re-enters plan mode, the clamp comes back, and the review stays open. Unit test in `useSession.test.ts`.
+- **Run findings.** All four are fixed: the inline replayed approval, the optimistic prompt (`prompted` event), price rounding (`utils/price.ts`) and the tab strip scrollbar.
+- **Exercised in the browser against omp 19.4.4 and gemma4:**
+  - The guard: allow (the folder was added and the read ran), full access (the level switched and the read ran).
+  - omp approvals inline, a reload mid-approval (replayed inline, access kept), and deny.
+  - A form answered with "Other", a form reloaded mid-question, a form cancelled (omp ends the turn), and a note sent as a steer.
+- **Not exercised end to end:**
+  - A form timeout: omp's ask timeout comes from a setting, so the model can't trigger it.
+  - The plan-approval rollback (unit-tested only).
+  - Guard denial (the block path matches omp's own deny).
 *Exit:* each request type is exercised end to end against real omp, including cancel, timeout and reload mid-request.
 
 **F5 — Sessions and projects.** Rename and titles, the folder watcher, fork nesting, the session manager that replaces tabs, recoverable resume.

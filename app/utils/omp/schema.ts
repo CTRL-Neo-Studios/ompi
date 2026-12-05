@@ -132,7 +132,9 @@ export const AskQuestion = z.object({
 export type AskQuestion = z.infer<typeof AskQuestion>
 
 export const Dialog = z.discriminatedUnion('method', [
-  z.object({ id: z.string(), method: z.literal('select'), title: z.string(), options: z.array(z.string()), optionDetails: z.array(z.object({ description: z.string().optional() })).optional(), timeout: z.number().optional() }),
+  z.object({ id: z.string(), method: z.literal('select'), title: z.string(), options: z.array(z.string()), optionDetails: z.array(z.object({ description: z.string().optional() })).optional(), timeout: z.number().optional(),
+    /** Added by ompi's host from the bridge's note when this select is a tool approval. */
+    approval: z.object({ approvalId: z.string(), toolCallId: z.string(), toolName: z.string() }).optional() }),
   z.object({ id: z.string(), method: z.literal('confirm'), title: z.string(), message: z.string().catch(''), timeout: z.number().optional() }),
   z.object({ id: z.string(), method: z.literal('input'), title: z.string(), placeholder: z.string().optional(), timeout: z.number().optional() }),
   z.object({ id: z.string(), method: z.literal('editor'), title: z.string(), prefill: z.string().optional() }),

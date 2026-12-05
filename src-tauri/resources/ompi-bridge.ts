@@ -10,7 +10,11 @@
 // The interfaces below describe omp internals that are not public API. `hello` reports
 // which ones exist so ompi can hide features whose functions disappeared in a newer omp.
 
-const VERSION = 2
+import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from 'node:path'
+import { statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+
+const VERSION = 3
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 interface ContentBlock {
@@ -42,6 +46,9 @@ interface PlanModeState {
 }
 
 interface SessionManager {
+  getCwd?(): string
+  getAdditionalDirectories?(): string[]
+  addWorkspaceDirectory?(directory: string): Promise<string | null>
   getEntry?(id: string): Entry | undefined
   getEntries?(): Entry[]
   appendMessageToBranch?(message: AgentMessage, parentId: string | null): string
@@ -57,6 +64,7 @@ interface AgentSession {
   setPlanReferencePath?(path: string): void
   hasBuiltInTool?(name: string): boolean
   getEnabledToolNames?(): string[]
+  refreshBaseSystemPrompt?(): Promise<void>
   setActiveToolsByName?(names: string[]): Promise<void>
 }
 
@@ -66,13 +74,37 @@ interface AgentRef {
 }
 
 interface CommandContext {
-  ui: { notify(message: string, type?: 'info' | 'warning' | 'error'): void }
+  ui: {
+    notify(message: string, type?: 'info' | 'warning' | 'error'): void
+    select?(title: string, options: string[]): Promise<string | undefined>
+  }
+  cwd?: string
   navigateTree(targetId: string, options?: { summarize?: boolean }): Promise<{ cancelled: boolean }>
+}
+
+interface ApprovalRequested {
+  approvalId: string
+  toolCallId: string
+  toolName: string
+  prompt: { full: string }
 }
 
 interface ExtensionApi {
   pi?: { AgentRegistry?: { global?(): { list?(): AgentRef[] } } }
   registerCommand(name: string, options: { description: string, handler(args: string, ctx: CommandContext): Promise<void> }): void
+  on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
+  on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
+}
+
+interface ToolCall {
+  toolCallId: string
+  toolName: string
+  input: Record<string, unknown>
+}
+
+interface ToolCallResult {
+  block?: boolean
+  reason?: string
 }
 
 interface ContextBreakdown {
@@ -85,6 +117,47 @@ interface ContextBreakdown {
 
 type Args = Record<string, unknown>
 type Op = (args: Args, ctx: CommandContext) => Promise<object>
+
+/** Tools whose `path`/`paths` name files or folders they read or change. */
+const GUARDED_TOOLS = new Set(['read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'ast_edit'])
+const GUARD_ALLOW = 'Allow this folder'
+const GUARD_FULL = 'Switch to full access'
+const GUARD_DENY = 'Deny'
+
+/** The access mode omp runs with, from ompi's run overlay (`--config …/run-*.yml`, JSON).
+ *  It is rewritten when the user changes access, so it is read on every guarded call. */
+async function approvalMode(): Promise<string | undefined> {
+  const argv = process.argv
+  for (let i = 0; i < argv.length - 1; i++) {
+    const file = argv[i + 1]!
+    if (argv[i] !== '--config' || !/[\\/]run-[\w-]+\.yml$/.test(file)) continue
+    try {
+      const body = JSON.parse(await readFile(file, 'utf8')) as { tools?: { approvalMode?: string } }
+      return body.tools?.approvalMode
+    }
+    catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+/** Absolute paths a file tool call names. URIs (`local://`, `xd://`) are omp's own and skipped;
+ *  a trailing `:line` or `:from-to` range is dropped. */
+function callPaths(input: Record<string, unknown>, cwd: string): string[] {
+  const raw = [input.path, ...(Array.isArray(input.paths) ? input.paths : [])]
+  const out: string[] = []
+  for (const p of raw) {
+    if (typeof p !== 'string' || p === '' || /^[a-z][\w+.-]*:\/\//i.test(p)) continue
+    const bare = p.replace(/:\d+(?:-\d+)?$/, '')
+    const home = process.env.HOME ?? ''
+    const expanded = bare === '~' ? home : bare.startsWith('~/') ? home + bare.slice(1) : bare
+    out.push(pathResolve(cwd, expanded))
+  }
+  return out
+}
+
+const inside = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(pathSep) ? root : root + pathSep)
 
 const str = (v: unknown, name: string): string => {
   if (typeof v !== 'string' || v === '') throw new Error(`${name} must be a non-empty string`)
@@ -223,6 +296,56 @@ export default function ompiBridge(pi: ExtensionApi): void {
       }
     },
   }
+
+  // omp's RPC approval is a `select` titled with the prompt text and carries no call id. omp
+  // awaits this event before it opens that dialog, so the note always arrives first; the host
+  // matches it to the dialog by title and tags the dialog with the call id, replays included.
+  // Cost: any approval handler turns off omp's speculative tool execution.
+  pi.on?.('tool_approval_requested', (e, ctx) => {
+    const tag = { approvalId: e.approvalId, toolCallId: e.toolCallId, toolName: e.toolName, title: e.prompt.full }
+    ctx.ui.notify('ompi-approval:' + JSON.stringify(tag), 'info')
+  })
+
+  // File guard. omp cannot confine an agent to a folder; this asks before a file tool reaches
+  // outside the session's workspace roots, unless the session has full access. It runs before
+  // omp's own approval gate. Shell commands are not covered.
+  pi.on?.('tool_call', async (e, ctx) => {
+    if (!GUARDED_TOOLS.has(e.toolName)) return undefined
+    const s = main()
+    const sm = s?.sessionManager
+    const cwd = sm?.getCwd?.() ?? ctx.cwd
+    if (!cwd || !ctx.ui.select) return undefined
+    const roots = [cwd, ...(sm?.getAdditionalDirectories?.() ?? [])].map(r => pathResolve(r))
+    const outside = callPaths(e.input, cwd).filter(p => !roots.some(r => inside(p, r)))
+    if (outside.length === 0 || (await approvalMode()) === 'yolo') return undefined
+    const target = outside[0]!
+    let folder = target
+    try {
+      if (!statSync(target).isDirectory()) folder = pathDirname(target)
+    }
+    catch {
+      folder = pathDirname(target)
+    }
+    const title = [
+      `Allow tool: ${e.toolName}`,
+      `Outside the workspace: ${outside.join(', ')}`,
+      `Allowing adds ${folder} to this session's workspace.`,
+    ].join('\n')
+    // Tag the dialog with its call, like omp's own approvals, so it shows on the tool call.
+    ctx.ui.notify('ompi-approval:' + JSON.stringify({ approvalId: `guard-${e.toolCallId}`, toolCallId: e.toolCallId, toolName: e.toolName, title }), 'info')
+    const choice = await ctx.ui.select(title, [GUARD_ALLOW, GUARD_FULL, GUARD_DENY])
+    if (choice === GUARD_ALLOW && sm?.addWorkspaceDirectory) {
+      await sm.addWorkspaceDirectory(folder)
+      await s?.refreshBaseSystemPrompt?.()
+      return undefined
+    }
+    if (choice === GUARD_FULL) {
+      // ompi owns the access overlay: ask it to switch, and let this call through.
+      ctx.ui.notify('ompi-access:' + JSON.stringify({ scope: 'yolo' }), 'info')
+      return undefined
+    }
+    return { block: true, reason: `The user did not allow access outside the workspace (${outside.join(', ')}).` }
+  })
 
   pi.registerCommand('ompi', {
     description: 'ompi desktop bridge (internal)',

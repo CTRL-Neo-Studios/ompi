@@ -136,7 +136,23 @@ describe('session reducer', () => {
       { type: 'notice', level: 'info', message: 'MCP server mounted' },
     ])])
     expect(r.effects).toContainEqual({ type: 'bridge-reply', message: 'ompi:{"req":"r1","ok":true}' })
+    const guard = run(frames([{ type: 'extension_ui_request', id: 'g1', method: 'notify', message: 'ompi-access:{"scope":"yolo"}' }]), r.state)
+    expect(guard.effects).toEqual([{ type: 'full-access' }])
+    expect(guard.state.notices).toEqual(r.state.notices)
     expect(r.state.notices.map(n => n.text)).toEqual(['note 3', 'note 4', 'note 5', 'note 6', 'note 7', 'note 8'])
+  })
+
+  test('a prompt shows at once and goes when its entry is synced, omp is done with it, or it failed', () => {
+    const sent = run([...started, { type: 'prompted', text: 'hi' }]).state
+    expect(sent.pendingPrompt).toEqual({ text: 'hi', images: [] })
+    // Still shown while streaming, until the first turn's entries are on disk.
+    const streaming = run(frames([{ type: 'agent_start' }]), sent).state
+    expect(streaming.pendingPrompt?.text).toBe('hi')
+    expect(run(frames([{ type: 'turn_end' }]), streaming).state.pendingPrompt).toBeUndefined()
+    // A slash command never reaches the agent; prompt_result clears it.
+    expect(run(frames([{ type: 'prompt_result', agentInvoked: false }]), sent).state.pendingPrompt).toBeUndefined()
+    expect(run([{ type: 'prompted' }], sent).state.pendingPrompt).toBeUndefined()
+    expect(run([{ type: 'exited' }], sent).state.pendingPrompt).toBeUndefined()
   })
 
   test('a delta never mutates the previous state\'s live turn', () => {

@@ -4,7 +4,7 @@ import { applyFrame, approvalsByCall, emptyLive } from './live'
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
-import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, proposedPlanOnPath, splitMentions } from './transcript'
+import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, splitMentions } from './transcript'
 import type { ToolView } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
@@ -159,5 +159,26 @@ describe('transcript', () => {
       [tool('b0', 'bash', 'done'), tool('b1', 'bash', 'running'), tool('w1', 'write', 'running'), tool('b2', 'bash', 'running')],
     )
     expect([...out].map(([call, d]) => `${call}:${d.id}`)).toEqual(['b2:d1', 'b1:d2'])
+  })
+
+  test('a tagged approval attaches to its own call, not the newest one', () => {
+    const tool = (id: string): ToolView => ({ id, name: 'bash', args: {}, status: 'running' })
+    const tagged: Dialog = { id: 'd1', method: 'select', title: 'Allow tool: bash\nCommand: ls', options: ['Approve', 'Deny'], approval: { approvalId: 'a1', toolCallId: 'b1', toolName: 'bash' } }
+    const untagged: Dialog = { id: 'd2', method: 'select', title: 'Allow tool: bash\nCommand: pwd', options: ['Approve', 'Deny'] }
+    const out = approvalsByCall([untagged, tagged], [tool('b1'), tool('b2')])
+    expect([...out].map(([call, d]) => `${call}:${d.id}`).sort()).toEqual(['b1:d1', 'b2:d2'])
+    // A tag whose call is not running (yet) shows as a loose dialog rather than on another call.
+    expect(approvalsByCall([tagged], [tool('b2')]).size).toBe(0)
+  })
+
+  test('after a reload, a replayed approval finds its call in the persisted entries', () => {
+    // The live turn is empty after a webview reload; the call is on disk with no result yet.
+    const items = buildItems(buildTree(parseEntries([
+      msg('u1', null, 'user', 'run ls'),
+      msg('a1', 'u1', 'assistant', [{ type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'ls' } }]),
+    ])), 'a1')
+    expect(pendingCalls(items).map(c => c.id)).toEqual(['c1'])
+    const replayed: Dialog = { id: 'd1', method: 'select', title: 'Allow tool: bash\nCommand: ls', options: ['Approve', 'Deny'] }
+    expect([...approvalsByCall([replayed], [...pendingCalls(items), ...emptyLive().tools.values()]).keys()]).toEqual(['c1'])
   })
 })

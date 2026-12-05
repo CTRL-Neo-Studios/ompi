@@ -76,13 +76,18 @@ export function applyFrame(live: LiveTurn, f: Frame): boolean {
   }
 }
 
-/** omp's tool approvals are `select` dialogs titled `Allow tool: <name>` and carry no call id.
- *  Each attaches to the newest running call of that tool that has none yet. Keyed by call id. */
+/** omp's tool approvals are `select` dialogs titled `Allow tool: <name>`. The host tags each with
+ *  its call id from the bridge's note; one without a tag (an older bridge) attaches to the newest
+ *  running call of that tool that has none yet. Keyed by call id. */
 export function approvalsByCall(dialogs: readonly Dialog[], tools: Iterable<ToolView>): Map<string, ApprovalDialog> {
   const running = [...tools].filter(t => t.status === 'running').reverse()
   const out = new Map<string, ApprovalDialog>()
-  for (const d of dialogs) {
-    if (d.method !== 'select') continue
+  const selects = dialogs.filter((d): d is ApprovalDialog => d.method === 'select')
+  for (const d of selects) {
+    if (d.approval && running.some(t => t.id === d.approval!.toolCallId)) out.set(d.approval.toolCallId, d)
+  }
+  for (const d of selects) {
+    if (d.approval) continue
     const tool = approvalTool(d)
     const call = tool && running.find(t => t.name === tool && !out.has(t.id))
     if (call) out.set(call.id, d)

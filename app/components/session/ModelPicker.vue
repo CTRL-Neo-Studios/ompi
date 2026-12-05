@@ -2,6 +2,7 @@
 // The catalog is ~1.6 MB (576 models on a typical setup), so it's fetched once per app run.
 import type { Session } from '~/composables/useSession'
 import type { Model } from '~/utils/omp/schema'
+import { formatPrice } from '~/utils/price'
 
 const props = defineProps<{ session: Session }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -41,7 +42,7 @@ const groups = computed(() => {
     items: models.map(m => ({
       label: m.name || m.id,
       suffix: m.id,
-      description: [m.contextWindow && `${fmt(m.contextWindow)} context`, m.cost?.input !== undefined && `$${m.cost.input}/$${m.cost.output ?? '?'} per M`].filter(Boolean).join(' · '),
+      description: [m.contextWindow && `${fmt(m.contextWindow)} context`, m.cost?.input !== undefined && `${formatPrice(m.cost.input)}/${m.cost.output === undefined ? '?' : formatPrice(m.cost.output)} per M`].filter(Boolean).join(' · '),
       icon: m.input?.includes('image') ? 'i-lucide-image' : m.reasoning ? 'i-lucide-brain' : 'i-lucide-cpu',
       active: current.value?.provider === m.provider && current.value.id === m.id,
       onSelect: async () => {

@@ -27,6 +27,8 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Dialog methods that block omp until the host answers.
 /// `form` is how omp 19 asks its questions; `ask` is the older method, kept for older bridges.
 const BLOCKING_METHODS: &[&str] = &["select", "confirm", "input", "editor", "ask", "form"];
+const APPROVAL_NOTE: &str = "ompi-approval:";
+const MAX_APPROVAL_TAGS: usize = 32;
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +82,9 @@ struct Proc {
     stdin: mpsc::UnboundedSender<String>,
     pending: HashMap<String, oneshot::Sender<Box<RawValue>>>,
     dialogs: Vec<(String, String)>,
+    /// The bridge's notes on approvals about to open, `(title, tag)`, oldest first. Each tags the
+    /// next `select` with that title. Capped: a note whose dialog never opens must not pile up.
+    approval_tags: VecDeque<(String, serde_json::Value)>,
     status_frames: HashMap<String, String>,
     channel: Option<Channel<InvokeResponseBody>>,
     phase: Phase,
@@ -170,6 +175,7 @@ impl Host {
                 stdin: tx,
                 pending: HashMap::new(),
                 dialogs: Vec::new(),
+                approval_tags: VecDeque::new(),
                 status_frames: HashMap::new(),
                 channel: None,
                 phase: Phase::Starting,
@@ -443,7 +449,7 @@ impl Host {
         self.on_exit(&*events, handle).await;
     }
 
-    fn route(&self, events: &dyn Events, handle: u64, head: Head, raw: Box<RawValue>) {
+    fn route(&self, events: &dyn Events, handle: u64, head: Head, mut raw: Box<RawValue>) {
         match head.kind.as_str() {
             "agent_start" => self.set_phase(events, handle, Phase::Streaming),
             "agent_end" if head.is_terminal != Some(false) => self.set_phase(events, handle, Phase::Idle),
@@ -468,6 +474,23 @@ impl Host {
                 }
             }
             if head.kind == "extension_ui_request" {
+                match head.method.as_deref() {
+                    Some("notify") => {
+                        if let Some(tag) = approval_note(&raw) {
+                            if p.approval_tags.len() == MAX_APPROVAL_TAGS {
+                                p.approval_tags.pop_front();
+                            }
+                            p.approval_tags.push_back(tag);
+                            return;
+                        }
+                    }
+                    Some("select") if !p.approval_tags.is_empty() => {
+                        if let Some(tagged) = tag_approval(&mut p.approval_tags, &raw) {
+                            raw = tagged;
+                        }
+                    }
+                    _ => {}
+                }
                 let had_dialogs = !p.dialogs.is_empty();
                 match head.method.as_deref().unwrap_or_default() {
                     m if BLOCKING_METHODS.contains(&m) => p.dialogs.push((head.id.clone().unwrap_or_default(), raw.get().to_owned())),
@@ -614,6 +637,32 @@ fn command_type(cmd: &str) -> String {
     serde_json::from_str::<C>(cmd).ok().and_then(|c| c.kind).unwrap_or_else(|| "the request".into())
 }
 
+/// The bridge's note on an approval about to open: `(title, tag)`, or None for any other notify.
+fn approval_note(raw: &RawValue) -> Option<(String, serde_json::Value)> {
+    #[derive(serde::Deserialize)]
+    struct N {
+        message: Option<String>,
+    }
+    let note = serde_json::from_str::<N>(raw.get()).ok()?.message?;
+    let tag: serde_json::Value = serde_json::from_str(note.strip_prefix(APPROVAL_NOTE)?).ok()?;
+    let title = tag.get("title")?.as_str()?.to_owned();
+    Some((title, tag))
+}
+
+/// Add `"approval": {approvalId, toolCallId, toolName}` to a select whose title a note announced,
+/// consuming that note. The tag rides on the stored frame, so a replay carries it too.
+fn tag_approval(tags: &mut VecDeque<(String, serde_json::Value)>, raw: &RawValue) -> Option<Box<RawValue>> {
+    let mut frame: serde_json::Map<String, serde_json::Value> = serde_json::from_str(raw.get()).ok()?;
+    let title = frame.get("title")?.as_str()?;
+    let at = tags.iter().position(|(t, _)| t == title)?;
+    let (_, mut tag) = tags.remove(at)?;
+    if let Some(o) = tag.as_object_mut() {
+        o.remove("title");
+    }
+    frame.insert("approval".into(), tag);
+    RawValue::from_string(serde_json::Value::Object(frame).to_string()).ok()
+}
+
 fn dialog_response_id(frame: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct R {
@@ -628,6 +677,23 @@ fn dialog_response_id(frame: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_notes_tag_the_matching_select_once() {
+        let raw = |s: &str| RawValue::from_string(s.to_owned()).unwrap();
+        let note = raw(r#"{"type":"extension_ui_request","id":"n1","method":"notify","message":"ompi-approval:{\"approvalId\":\"a1\",\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"title\":\"Allow tool: bash\\nCommand: ls\"}"}"#);
+        assert!(approval_note(&raw(r#"{"type":"extension_ui_request","id":"n0","method":"notify","message":"ompi:{}"}"#)).is_none());
+        let mut tags: VecDeque<_> = approval_note(&note).into_iter().collect();
+        assert_eq!(tags.len(), 1);
+        let other = raw(r#"{"type":"extension_ui_request","id":"d0","method":"select","title":"Pick one","options":["a"]}"#);
+        assert!(tag_approval(&mut tags, &other).is_none());
+        let select = raw(r#"{"type":"extension_ui_request","id":"d1","method":"select","title":"Allow tool: bash\nCommand: ls","options":["Approve Once","Deny"]}"#);
+        let tagged: serde_json::Value = serde_json::from_str(tag_approval(&mut tags, &select).unwrap().get()).unwrap();
+        assert_eq!(tagged["approval"], serde_json::json!({"approvalId":"a1","toolCallId":"c1","toolName":"bash"}));
+        assert_eq!(tagged["id"], "d1");
+        assert!(tags.is_empty());
+        assert!(tag_approval(&mut tags, &select).is_none());
+    }
 
     #[test]
     fn splices_ids() {

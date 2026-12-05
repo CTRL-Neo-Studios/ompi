@@ -40,18 +40,18 @@ defineProps<{ blocks: readonly FormBlock[] }>()
     >
       <tbody>
         <tr
-        v-for="(row, r) in b.rows"
-        :key="r"
-        class="border-b border-default"
-      >
-        <component
-          :is="r < b.headerRows ? 'th' : 'td'"
-          v-for="(cell, c) in row"
-          :key="c"
-          class="px-2 py-1 text-start align-top"
+          v-for="(row, r) in b.rows"
+          :key="r"
+          class="border-b border-default"
         >
-          <FormSpans :spans="cell" />
-        </component>
+          <component
+            :is="r < b.headerRows ? 'th' : 'td'"
+            v-for="(cell, c) in row"
+            :key="c"
+            class="px-2 py-1 text-start align-top"
+          >
+            <FormSpans :spans="cell" />
+          </component>
         </tr>
       </tbody>
     </table>

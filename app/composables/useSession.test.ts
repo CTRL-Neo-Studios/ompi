@@ -13,6 +13,8 @@ interface Options {
   hello?: { plan?: { enabled: boolean, planFilePath?: string } } | Error
   entries?: () => Promise<unknown>
   state?: () => Promise<unknown>
+  /** Command types that fail. */
+  fail?: string[]
 }
 
 function fakeHost(o: Options = {}) {
@@ -68,6 +70,7 @@ function fakeHost(o: Options = {}) {
     send: async () => undefined,
     request: (async (_h: number, command: Record<string, unknown>, schema?: z.ZodType) => {
       requests.push(command)
+      if (o.fail?.includes(String(command.type))) throw new Error(`${String(command.type)} failed`)
       const data = await (answer[String(command.type)]?.(command) ?? {})
       return schema ? schema.parse(data) : data
     }) as HostApi['request'],
@@ -121,6 +124,27 @@ describe('session lifecycle', () => {
     await s.ensureRunning()
     expect(s.planning.value).toBe(true)
     expect(h.scopes).toEqual([{ scope: 'yolo', planning: true }])
+  })
+
+  test('approving a plan is all or nothing: a failed compaction leaves the review open in plan mode', async () => {
+    const h = fakeHost({ hello: { plan: { enabled: true, planFilePath: 'local://x-plan.md' } }, fail: ['compact'] })
+    const s = createSession({ ...target, file: '/sessions/s1.jsonl' }, 'yolo', 'k4b', h.api)
+    await s.ensureRunning()
+    h.frame({ type: 'agent_start' })
+    h.frame({ type: 'tool_execution_start', toolCallId: 't1', toolName: 'bash', args: { command: 'propose x' } })
+    h.frame({ type: 'tool_execution_end', toolCallId: 't1', toolName: 'bash', result: { content: [], details: { toolCommands: [{ tool: 'propose', inner: { planFilePath: 'local://x-plan.md', title: 'X' } }] } } })
+    h.frame({ type: 'agent_end' })
+    await settle()
+    expect(s.pendingPlan.value?.title).toBe('X')
+    h.scopes.length = 0
+
+    await expect(s.approvePlan('compact')).rejects.toThrow('compact failed')
+    await settle()
+    expect(h.ops.slice(-2)).toEqual(['plan.approve', 'plan.enter'])
+    expect(h.scopes).toEqual([{ scope: 'yolo', planning: false }, { scope: 'yolo', planning: true }])
+    expect(s.planning.value).toBe(true)
+    expect(s.pendingPlan.value?.title).toBe('X')
+    expect(h.prompts).toEqual([])
   })
 
   test('frames are handled in order: a slow turn_end sync does not wipe the next turn\'s text', async () => {
