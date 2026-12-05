@@ -4,6 +4,8 @@
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { readImage } from '@tauri-apps/plugin-clipboard-manager'
 import type { Session } from '~/composables/useSession'
+import { bytesToBase64 } from '~/utils/base64'
+import { errorText } from '~/utils/background'
 import type { ImageBlock, SlashCommand } from '~/utils/omp/schema'
 
 const props = defineProps<{ session: Session }>()
@@ -106,7 +108,7 @@ function onKeydown(e: KeyboardEvent) {
   }
   else if (e.key === 'Escape' && props.session.streaming.value) {
     e.preventDefault()
-    void props.session.abort()
+    props.session.abort().catch((err: unknown) => toast.add({ title: 'Couldn\'t stop the turn', description: errorText(err), color: 'error' }))
   }
 }
 
@@ -122,7 +124,7 @@ async function onPaste(e: ClipboardEvent) {
   e.preventDefault()
   const file = item.getAsFile()
   if (file) {
-    const data = btoa(String.fromCodePoint(...new Uint8Array(await file.arrayBuffer())))
+    const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()))
     images.value = [...images.value, { type: 'image', data, mimeType: file.type }]
     return
   }
@@ -134,7 +136,7 @@ async function onPaste(e: ClipboardEvent) {
     const canvas = new OffscreenCanvas(width, height)
     canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0)
     const blob = await canvas.convertToBlob({ type: 'image/png' })
-    const data = btoa(String.fromCodePoint(...new Uint8Array(await blob.arrayBuffer())))
+    const data = bytesToBase64(new Uint8Array(await blob.arrayBuffer()))
     images.value = [...images.value, { type: 'image', data, mimeType: 'image/png' }]
   }
   catch {

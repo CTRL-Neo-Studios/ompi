@@ -24,6 +24,7 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_decorum::init())
         .manage(host.clone())
+        .manage(commands::Runs::default())
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
             commands::session_list,
@@ -32,6 +33,7 @@ pub fn run() {
             commands::session_detach,
             commands::session_status,
             commands::session_send,
+            commands::session_visible,
             commands::session_request,
             commands::session_refresh_file,
             commands::session_close,

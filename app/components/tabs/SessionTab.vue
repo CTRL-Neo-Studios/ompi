@@ -5,6 +5,7 @@ import type { Item } from '~/utils/omp/transcript'
 import type { Dialog } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
 import { approvalsByCall } from '~/utils/omp/live'
+import { background } from '~/utils/background'
 
 const props = defineProps<{ tab: Tab }>()
 const tabs = useTabs()
@@ -21,10 +22,11 @@ const modelsOpen = ref(false)
 watch(() => ui.modelPickerRequest.value, () => tabs.activeId.value === props.tab.id && (modelsOpen.value = true))
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
-const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () => tabs.activeId.value === props.tab.id && handler() })
+const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () => tabs.activeId.value === props.tab.id && background(handler, report) })
 defineShortcuts({
   meta_m: ifActive(() => (modelsOpen.value = true)),
-  meta_shift_p: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && void session.value.setPlanning(!session.value.planning.value)),
+  meta_shift_p: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
 })
 
 const approvals = computed(() => approvalsByCall(session.value.dialogs.value, session.value.live.value.tools.values()))

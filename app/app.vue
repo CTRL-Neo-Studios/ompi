@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { background } from '~/utils/background'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -19,7 +20,10 @@ watch(
 )
 
 // App-level shortcuts are all modifier chords, so they must also fire while the composer has focus.
-const always = (handler: () => unknown) => ({ handler, usingInput: true })
+// A failing handler shows a toast instead of an unhandled rejection.
+const toast = useToast()
+const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const always = (handler: () => unknown) => ({ handler: () => background(handler, report), usingInput: true })
 
 defineShortcuts({
   'meta_k': always(() => (ui.paletteOpen.value = !ui.paletteOpen.value)),
@@ -33,8 +37,8 @@ defineShortcuts({
   'meta_,': always(() => tabs.open({ kind: 'settings' })),
   'meta_n': always(() => {
     const w = ws.workspaces.value[0]
-    if (w) void newSessionIn(w)
-    else ui.paletteOpen.value = true
+    if (w) return newSessionIn(w)
+    ui.paletteOpen.value = true
   }),
   ...Object.fromEntries(
     Array.from({ length: 9 }, (_, i) => [

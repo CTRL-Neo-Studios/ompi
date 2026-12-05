@@ -3,6 +3,7 @@
 // tool, selects, confirms, text inputs and editors. Timeouts are enforced here, as RPC asks.
 import type { Session } from '~/composables/useSession'
 import type { Dialog } from '~/utils/omp/schema'
+import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session, dialog: Dialog }>()
 
@@ -19,13 +20,18 @@ watch(
     picked.value = {}
     custom.value = {}
     const timeout = 'timeout' in d ? d.timeout : undefined
-    if (timeout) timer = setTimeout(() => void props.session.answer(d, { cancelled: true, timedOut: true }), timeout)
+    if (timeout) timer = setTimeout(() => void reply(d, { cancelled: true, timedOut: true }), timeout)
   },
   { immediate: true },
 )
 onBeforeUnmount(() => clearTimeout(timer))
 
-const cancel = () => props.session.answer(props.dialog, { cancelled: true })
+const toast = useToast()
+/** Answers to a session that has gone away fail; say so rather than dropping the error. */
+const reply = (d: Dialog, response: object) =>
+  props.session.answer(d, response).catch((e: unknown) => toast.add({ title: 'Couldn\'t send the answer', description: errorText(e), color: 'error' }))
+
+const cancel = () => reply(props.dialog, { cancelled: true })
 
 function toggle(qid: string, label: string, multi: boolean) {
   const cur = picked.value[qid] ?? []
@@ -41,7 +47,7 @@ function submitAsk() {
     selectedOptions: picked.value[q.id] ?? [],
     ...(custom.value[q.id]?.trim() ? { customInput: custom.value[q.id]!.trim() } : {}),
   }))
-  void props.session.answer(props.dialog, { answers })
+  void reply(props.dialog, { answers })
 }
 </script>
 

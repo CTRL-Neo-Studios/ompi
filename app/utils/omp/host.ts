@@ -18,15 +18,30 @@ export interface OpenArgs {
 
 export type Policy = 'allow' | 'prompt' | 'deny'
 
+export interface Opened {
+  handle: number
+  /** The key already had a live process (webview reload); `scope` and `planning` are what it runs with. */
+  reattached: boolean
+  scope: Scope
+  planning: boolean
+}
+
+export interface RequestOptions {
+  /** How long Rust waits for omp's response. Default 60 s; compaction needs longer. */
+  timeoutMs?: number
+}
+
 const Response = z.object({ success: z.boolean(), command: z.string(), data: z.unknown().optional(), error: z.string().optional() })
 
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
   sessionList: () => invoke<SessionMeta[]>('session_list'),
-  open: (args: OpenArgs) => invoke<number>('session_open', { args }),
+  open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
   close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),
   detach: (handle: number) => invoke('session_detach', { handle }),
+  /** Hidden idle sessions are stopped after a while and resumed when shown. */
+  setVisible: (handle: number, visible: boolean) => invoke('session_visible', { handle, visible }),
   refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
   deleteSession: (file: string) => invoke('session_delete', { file }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),
@@ -37,8 +52,8 @@ export const host = {
   send: (handle: number, frame: object) => invoke('session_send', { handle, frame: JSON.stringify(frame) }),
 
   /** Request/response: Rust assigns the id. Resolves with `data`, throws omp's error. */
-  async request<T = unknown>(handle: number, command: object, schema?: z.ZodType<T>): Promise<T> {
-    const raw: unknown = await invoke('session_request', { handle, command: JSON.stringify(command) })
+  async request<T = unknown>(handle: number, command: object, schema?: z.ZodType<T>, opts: RequestOptions = {}): Promise<T> {
+    const raw: unknown = await invoke('session_request', { handle, command: JSON.stringify(command), timeoutMs: opts.timeoutMs })
     const r = Response.parse(raw)
     if (!r.success) throw new Error(r.error ?? `${r.command} failed`)
     return schema ? schema.parse(r.data) : (r.data as T)
@@ -52,3 +67,6 @@ export const host = {
 
   onStatus: (fn: (s: HostStatus) => void): Promise<UnlistenFn> => listen<HostStatus>('omp:status', e => fn(e.payload)),
 }
+
+/** What a session needs from the host; tests pass a fake. */
+export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'setScope' | 'send' | 'request'>

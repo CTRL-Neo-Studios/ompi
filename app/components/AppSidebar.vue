@@ -5,12 +5,14 @@ import type { DropdownMenuItem, NavigationMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Workspace } from '~/composables/useWorkspaces'
 import type { SessionMeta } from '~/utils/omp/types'
+import { background } from '~/utils/background'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
 const drop = useDropRouter()
 const toast = useToast()
+const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
 
 const SHOWN_PER_WORKSPACE = 8
 const expanded = ref<Record<string, boolean>>({})
@@ -82,7 +84,7 @@ function sessionActions(s: SessionMeta, w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'Open in new tab', icon: 'i-lucide-square-plus', onSelect: () => open(s, w, true) },
-      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => void revealItemInDir(s.file) },
+      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(s.file), report) },
     ],
     [{ label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = s) }],
   ]
@@ -91,17 +93,16 @@ function sessionActions(s: SessionMeta, w: Workspace): DropdownMenuItem[][] {
 function workspaceActions(w: Workspace): DropdownMenuItem[][] {
   return [
     [
-      { label: 'New session', icon: 'i-lucide-circle-plus', onSelect: () => void newSessionIn(w) },
-      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => void revealItemInDir(w.path) },
+      { label: 'New session', icon: 'i-lucide-circle-plus', onSelect: () => background(() => newSessionIn(w), report) },
+      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
-    ...(w.added ? [[{ label: 'Remove from sidebar', icon: 'i-lucide-folder-minus', onSelect: () => void ws.removeFolder(w.path) }]] : []),
+    ...(w.added ? [[{ label: 'Remove from sidebar', icon: 'i-lucide-folder-minus', onSelect: () => background(() => ws.removeFolder(w.path), report) }]] : []),
   ]
 }
 
 function newSession() {
   const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
-  if (w) void newSessionIn(w)
-  else void addWorkspaceFolder().then(x => x && newSessionIn(x))
+  background(() => (w ? newSessionIn(w) : addWorkspaceFolder().then(x => x && newSessionIn(x))), report)
 }
 
 const root = useTemplateRef<HTMLElement>('root')
@@ -151,7 +152,7 @@ onBeforeUnmount(() => unregister?.())
           :items="[
             { label: 'New session', icon: 'i-lucide-circle-plus', kbds: ['meta', 'n'], onSelect: newSession },
             { label: 'Search', icon: 'i-lucide-search', kbds: ['meta', 'k'], onSelect: () => (ui.paletteOpen.value = true) },
-            { label: 'Add workspace', icon: 'i-lucide-folder-plus', onSelect: () => void addWorkspaceFolder() },
+            { label: 'Add workspace', icon: 'i-lucide-folder-plus', onSelect: () => background(() => addWorkspaceFolder(), report) },
           ]"
           :collapsed="collapsed"
           orientation="vertical"

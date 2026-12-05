@@ -34,4 +34,24 @@ describe('bridge client', () => {
   test('other notify messages are not bridge replies', () => {
     expect(createBridge(async () => {}).onNotify('MCP server mounted')).toBe(false)
   })
+
+  test('a call settles at its timeout even when sending the prompt never returns', async () => {
+    const bridge = createBridge(() => new Promise(() => {}), { timeoutMs: 50 })
+    await expect(bridge.call('hello', {}, z.object({}))).rejects.toThrow('omp didn\'t answer the hello request.')
+  })
+
+  test('a failed send rejects at once, and a session that is not running throws inside the call', async () => {
+    const failing = createBridge(async () => {
+      throw new Error('session process has exited')
+    }, { timeoutMs: 10_000 })
+    await expect(failing.call('hello', {}, z.object({}))).rejects.toThrow('session process has exited')
+    const throwing = createBridge(() => {
+      throw new Error('This session isn\'t running.')
+    })
+    await expect(throwing.call('hello', {}, z.object({}))).rejects.toThrow('isn\'t running')
+  })
+
+  test('a malformed reply is swallowed, not thrown', () => {
+    expect(createBridge(async () => {}).onNotify('ompi:{not json')).toBe(true)
+  })
 })

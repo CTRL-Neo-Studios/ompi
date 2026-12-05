@@ -21,6 +21,8 @@ const STDERR_TAIL: usize = 200;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const IDLE_REAP_AFTER: Duration = Duration::from_secs(10 * 60);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// How long a request waits for omp's response unless the caller asks for longer.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Dialog methods that block omp until the host answers.
 const BLOCKING_METHODS: &[&str] = &["select", "confirm", "input", "editor", "ask"];
@@ -84,7 +86,8 @@ struct Proc {
     stderr: VecDeque<String>,
     /// Resolves (by being dropped) once stderr is drained, so the exit message has the tail.
     stderr_done: Option<oneshot::Receiver<()>>,
-    attached: bool,
+    /// Shown in the UI. Only hidden, idle sessions are reaped.
+    visible: bool,
     settled_since: Instant,
     exit: Option<String>,
     owned_files: Vec<std::path::PathBuf>,
@@ -95,13 +98,34 @@ pub struct Host {
     next: AtomicU64,
     procs: Mutex<HashMap<u64, Proc>>,
     children: Mutex<HashMap<u64, Child>>,
+    /// One open at a time per key, so concurrent opens of a tab cannot spawn two processes.
+    opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Host {
+    /// The running process opened under `key`, if any.
+    pub fn live_handle(&self, key: &str) -> Option<u64> {
+        self.procs.lock().iter().find(|(_, p)| p.key == key && p.phase != Phase::Exited).map(|(h, _)| *h)
+    }
+
+    #[cfg(test)]
+    pub fn key_of(&self, handle: u64) -> Option<String> {
+        self.procs.lock().get(&handle).map(|p| p.key.clone())
+    }
+
     pub async fn open(self: &Arc<Self>, events: Arc<dyn Events>, args: SpawnArgs) -> Result<u64, String> {
+        let gate = self.opening.lock().entry(args.key.clone()).or_default().clone();
+        let _held = gate.lock().await;
+        let res = self.open_locked(events, args).await;
+        drop(_held);
+        // Forget the gate once nobody else is waiting on it.
+        self.opening.lock().retain(|_, g| Arc::strong_count(g) > 1);
+        res
+    }
+
+    async fn open_locked(self: &Arc<Self>, events: Arc<dyn Events>, args: SpawnArgs) -> Result<u64, String> {
         // A webview reload (dev HMR, crash recovery) re-opens its tabs: hand back the live process.
-        let existing = self.procs.lock().iter().find(|(_, p)| p.key == args.key && p.phase != Phase::Exited).map(|(h, _)| *h);
-        if let Some(handle) = existing {
+        if let Some(handle) = self.live_handle(&args.key) {
             return Ok(handle);
         }
         let mut cmd = Command::new(&args.program);
@@ -148,7 +172,7 @@ impl Host {
                 session_file: args.resume.clone(),
                 stderr: VecDeque::new(),
                 stderr_done: Some(stderr_rx),
-                attached: false,
+                visible: false,
                 settled_since: Instant::now(),
                 exit: None,
                 owned_files: args.owned_files.clone(),
@@ -196,18 +220,32 @@ impl Host {
         if tail.is_empty() { msg } else { format!("{msg}\n\n{tail}") }
     }
 
+    /// Send a command and wait up to [`REQUEST_TIMEOUT`] for its response frame.
+    pub async fn request(&self, handle: u64, cmd: String) -> Result<Box<RawValue>, String> {
+        self.request_within(handle, cmd, REQUEST_TIMEOUT).await
+    }
+
     /// Send a command and wait for its response frame. The host assigns the id.
-    pub async fn request(&self, handle: u64, mut cmd: String) -> Result<Box<RawValue>, String> {
+    pub async fn request_within(&self, handle: u64, mut cmd: String, timeout: Duration) -> Result<Box<RawValue>, String> {
         let id = format!("h{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let kind = command_type(&cmd);
         let (tx, rx) = oneshot::channel();
         {
             let mut procs = self.procs.lock();
             let p = live(&mut procs, handle)?;
             insert_id(&mut cmd, &id)?;
-            p.pending.insert(id, tx);
+            p.pending.insert(id.clone(), tx);
             p.stdin.send(cmd).map_err(|_| "session process stdin is closed")?;
         }
-        rx.await.map_err(|_| "session process exited before replying".to_string())
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(r) => r.map_err(|_| "session process exited before replying".to_string()),
+            Err(_) => {
+                if let Some(p) = self.procs.lock().get_mut(&handle) {
+                    p.pending.remove(&id);
+                }
+                Err(format!("omp did not answer {kind} within {} s", timeout.as_secs()))
+            }
+        }
     }
 
     /// Fire-and-forget write: dialog answers, and commands whose replies the webview correlates.
@@ -228,15 +266,25 @@ impl Host {
             let _ = channel.send(InvokeResponseBody::Json(raw.clone()));
         }
         p.channel = Some(channel);
-        p.attached = true;
+        p.visible = true;
         Ok(())
     }
 
     pub fn detach(&self, handle: u64) {
         if let Some(p) = self.procs.lock().get_mut(&handle) {
             p.channel = None;
-            p.attached = false;
-            p.settled_since = Instant::now();
+        }
+        self.set_visible(handle, false);
+    }
+
+    /// The UI shows or hides a session. Frames keep flowing either way; hidden idle sessions
+    /// are stopped by the reaper and resumed from their file when shown again.
+    pub fn set_visible(&self, handle: u64, visible: bool) {
+        if let Some(p) = self.procs.lock().get_mut(&handle) {
+            if p.visible && !visible {
+                p.settled_since = Instant::now();
+            }
+            p.visible = visible;
         }
     }
 
@@ -297,13 +345,17 @@ impl Host {
         while set.join_next().await.is_some() {}
     }
 
-    /// Stop processes that are settled, dialog-free and unattached for a while.
+    /// Stop processes that are settled, dialog-free and hidden for a while.
     pub async fn reap_idle(&self, events: &dyn Events) {
+        self.reap_idle_after(events, IDLE_REAP_AFTER).await;
+    }
+
+    pub(crate) async fn reap_idle_after(&self, events: &dyn Events, after: Duration) {
         let stale: Vec<u64> = self
             .procs
             .lock()
             .iter()
-            .filter(|(_, p)| !p.attached && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() > IDLE_REAP_AFTER)
+            .filter(|(_, p)| !p.visible && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() >= after)
             .map(|(h, _)| *h)
             .collect();
         for h in stale {
@@ -538,6 +590,15 @@ fn insert_id(cmd: &mut String, id: &str) -> Result<(), String> {
     let field = format!("\"id\":{}{sep}", serde_json::to_string(id).expect("string serializes"));
     cmd.insert_str(off, &field);
     Ok(())
+}
+
+fn command_type(cmd: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct C {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+    }
+    serde_json::from_str::<C>(cmd).ok().and_then(|c| c.kind).unwrap_or_else(|| "the request".into())
 }
 
 fn dialog_response_id(frame: &str) -> Option<String> {

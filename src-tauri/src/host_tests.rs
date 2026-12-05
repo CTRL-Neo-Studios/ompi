@@ -192,3 +192,57 @@ async fn reopening_a_key_reuses_the_process() {
     assert_eq!(a, b);
     host.close(a).await;
 }
+
+#[tokio::test]
+async fn a_request_omp_never_answers_times_out() {
+    let host = Arc::new(Host::default());
+    let h = host.open(Arc::new(Seen::default()), fake("never-answers.jsonl")).await.unwrap();
+    let started = Instant::now();
+    let err = host.request_within(h, r#"{"type":"compact"}"#.into(), Duration::from_millis(300)).await.unwrap_err();
+    assert_eq!(err, "omp did not answer compact within 0 s");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(host.status(h).unwrap().phase, Phase::Idle, "a timeout does not end the session");
+    // The process is killed when the host is dropped at the end of the test.
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_opens_of_one_key_share_a_process() {
+    let host = Arc::new(Host::default());
+    let key = fake("idle.jsonl").key;
+    let opens: Vec<_> = (0..4)
+        .map(|_| {
+            let (host, args) = (host.clone(), SpawnArgs { key: key.clone(), ..fake("idle.jsonl") });
+            tokio::spawn(async move { host.open(Arc::new(Seen::default()), args).await.unwrap() })
+        })
+        .collect();
+    let mut handles = Vec::new();
+    for o in opens {
+        handles.push(o.await.unwrap());
+    }
+    handles.dedup();
+    assert_eq!(handles.len(), 1, "one process for one key: {handles:?}");
+    host.close(handles[0]).await;
+}
+
+#[tokio::test]
+async fn reaper_stops_hidden_idle_sessions_only() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let shown = host.open(seen.clone(), fake("idle.jsonl")).await.unwrap();
+    let hidden = host.open(seen.clone(), fake("idle.jsonl")).await.unwrap();
+    host.attach(shown, seen.channel()).unwrap();
+    host.attach(hidden, seen.channel()).unwrap();
+    host.set_visible(hidden, false);
+    assert_eq!(host.live_handle(&host_key(&host, hidden)), Some(hidden));
+
+    host.reap_idle_after(&*seen, Duration::ZERO).await;
+    assert!(host.status(hidden).is_none(), "the hidden idle session is stopped");
+    assert!(host.status(shown).is_some(), "the visible one keeps running");
+    let last = seen.statuses.lock().last().cloned().unwrap();
+    assert_eq!((last.handle, last.phase, last.exit.as_deref()), (hidden, Phase::Exited, Some("stopped while idle")));
+    host.close(shown).await;
+}
+
+fn host_key(host: &Host, handle: u64) -> String {
+    host.key_of(handle).expect("live process")
+}

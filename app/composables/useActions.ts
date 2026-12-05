@@ -5,11 +5,26 @@ import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces } from './useWorkspaces'
+import { background } from '~/utils/background'
+
+/** Every action's onSelect, with failures reported instead of dropped. */
+function guarded(items: CommandPaletteItem[], report: (message: string) => void): CommandPaletteItem[] {
+  return items.map((item) => {
+    const { onSelect, children } = item
+    return {
+      ...item,
+      ...(onSelect ? { onSelect: (e: Event) => background(() => onSelect(e), report) } : {}),
+      ...(children ? { children: guarded(children, report) } : {}),
+    }
+  })
+}
 
 export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]> } {
   const tabs = useTabs()
   const ws = useWorkspaces()
   const u = useUi()
+  const toast = useToast()
+  const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
 
   const insert = (text: string) => {
     u.composerInsert.value = { text, seq: (u.composerInsert.value?.seq ?? 0) + 1 }
@@ -55,7 +70,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
               },
             })),
           },
-          { label: 'Add workspace folder…', icon: 'i-lucide-folder-plus', onSelect: () => void addWorkspaceFolder() },
+          { label: 'Add workspace folder…', icon: 'i-lucide-folder-plus', onSelect: () => addWorkspaceFolder() },
         ],
       },
     ]
@@ -64,16 +79,16 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         id: 'session',
         label: 'This session',
         items: [
-          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: ['meta', 'shift', 'p'], disabled: !s.caps.value.plan, onSelect: () => void s.setPlanning(!s.planning.value) },
+          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: ['meta', 'shift', 'p'], disabled: !s.caps.value.plan, onSelect: () => s.setPlanning(!s.planning.value) },
           { label: 'Change model…', icon: 'i-lucide-cpu', kbds: ['meta', 'm'], onSelect: () => u.modelPickerRequest.value++ },
           {
             label: 'Access scope',
             icon: 'i-lucide-shield',
-            children: SCOPES.map(sc => ({ label: sc.label, description: sc.description, icon: sc.icon, onSelect: () => void s.setScope(sc.value) })),
+            children: SCOPES.map(sc => ({ label: sc.label, description: sc.description, icon: sc.icon, onSelect: () => s.setScope(sc.value) })),
           },
-          { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => void s.prompt('/compact') },
-          { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => void s.fork() },
-          { label: 'Abort', icon: 'i-lucide-square', kbds: ['escape'], disabled: !s.streaming.value, onSelect: () => void s.abort() },
+          { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
+          { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
+          { label: 'Abort', icon: 'i-lucide-square', kbds: ['escape'], disabled: !s.streaming.value, onSelect: () => s.abort() },
           { label: 'Toggle side panel', icon: 'i-lucide-panel-right', kbds: ['meta', '\\'], onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) },
         ],
       })
@@ -85,8 +100,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           description: c.description,
           icon: 'i-lucide-terminal',
           ...(c.subcommands?.length
-            ? { children: c.subcommands.map(sc => ({ label: `/${c.name} ${sc.name}`, description: sc.description, onSelect: () => (sc.usage ? insert(`/${c.name} ${sc.name} `) : void s.prompt(`/${c.name} ${sc.name}`)) })) }
-            : { onSelect: () => (c.input?.hint ? insert(`/${c.name} `) : void s.prompt(`/${c.name}`)) }),
+            ? { children: c.subcommands.map(sc => ({ label: `/${c.name} ${sc.name}`, description: sc.description, onSelect: () => (sc.usage ? insert(`/${c.name} ${sc.name} `) : s.prompt(`/${c.name} ${sc.name}`)) })) }
+            : { onSelect: () => (c.input?.hint ? insert(`/${c.name} `) : s.prompt(`/${c.name}`)) }),
         }
         const list = bySource.get(c.source) ?? []
         list.push(item)
@@ -101,10 +116,10 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
       items: [
         { label: 'Settings', icon: 'i-lucide-settings', kbds: ['meta', ','], onSelect: () => tabs.open({ kind: 'settings' }) },
         { label: 'Toggle sidebar', icon: 'i-lucide-panel-left', kbds: ['meta', 'b'], onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
-        { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => void ws.refresh() },
+        { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],
     })
-    return out
+    return out.map(g => ({ ...g, items: guarded(g.items ?? [], report) }))
   })
 
   return { groups }

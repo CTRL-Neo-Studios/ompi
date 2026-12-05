@@ -7,6 +7,8 @@ import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
 import type { Frame } from '~/utils/omp/frames'
 import { host } from '~/utils/omp/host'
+import type { HostApi } from '~/utils/omp/host'
+import { errorText } from '~/utils/background'
 import { applyFrame, emptyLive } from '~/utils/omp/live'
 import type { LiveTurn } from '~/utils/omp/live'
 import { EntriesPage, Model, ProposeDetails, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
@@ -48,9 +50,12 @@ const Breakdown = z.object({
 })
 
 const NOTICE_LIMIT = 6
+/** Compaction answers only when it has finished. */
+const COMPACT_TIMEOUT_MS = 10 * 60_000
 
-/** `key` must be stable for the tab across webview reloads: the Rust host reattaches by it. */
-export function createSession(target: SessionTarget, initialScope: Scope, key: string) {
+/** `key` must be stable for the tab across webview reloads: the Rust host reattaches by it.
+ *  `api` is the Rust host; tests pass a fake. */
+export function createSession(target: SessionTarget, initialScope: Scope, key: string, api: HostApi = host) {
   const handle = ref<number>()
   const phase = ref<Phase>('starting')
   const exit = ref<string>()
@@ -77,6 +82,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   let seq = 0
   let startPromise: Promise<void> | undefined
+  let visible = true
 
   const tree = computed(() => buildTree(entries.value))
   const items = computed(() => buildItems(tree.value, leafId.value))
@@ -92,12 +98,12 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     return handle.value
   }
 
-  const bridge = createBridge(message => host.request(need(), { type: 'prompt', message }))
+  const bridge = createBridge(message => api.request(need(), { type: 'prompt', message }))
 
   // ── Entries and state ──────────────────────────────────────────────────────────────────
 
   async function reloadEntries(): Promise<void> {
-    const page = await host.request(need(), { type: 'get_entries' }, EntriesPage)
+    const page = await api.request(need(), { type: 'get_entries' }, EntriesPage)
     entries.value = parseEntries(page.entries)
     leafId.value = page.leafId
   }
@@ -111,7 +117,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       const last = entries.value.at(-1)?.id
       if (!last) return reloadEntries()
       try {
-        const page = await host.request(need(), { type: 'get_entries', since: last }, EntriesPage)
+        const page = await api.request(need(), { type: 'get_entries', since: last }, EntriesPage)
         const known = new Set(entries.value.map(e => e.id))
         const fresh = parseEntries(page.entries).filter(e => !known.has(e.id))
         if (fresh.length) entries.value = [...entries.value, ...fresh]
@@ -125,11 +131,19 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   }
 
   async function refreshState(): Promise<void> {
-    state.value = await host.request(need(), { type: 'get_state' }, SessionState)
+    state.value = await api.request(need(), { type: 'get_state' }, SessionState)
     if (state.value.sessionFile) sessionFile.value = state.value.sessionFile
   }
 
   // ── Frames ─────────────────────────────────────────────────────────────────────────────
+
+  /** Frames are handled one at a time, in arrival order. A turn_end that is still syncing
+   *  must not reset the live view after the next turn's text has started arriving. */
+  let frameChain: Promise<void> = Promise.resolve()
+  function enqueue(raw: unknown): Promise<void> {
+    frameChain = frameChain.then(() => onFrame(raw)).catch((e: unknown) => notify('error', errorText(e)))
+    return frameChain
+  }
 
   async function onFrame(raw: unknown): Promise<void> {
     const f = parseFrame(raw)
@@ -230,7 +244,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
     if (!message.trim() && !images?.length) return
-    await host.request(need(), {
+    await api.request(need(), {
       type: 'prompt',
       message,
       ...(images?.length ? { images } : {}),
@@ -239,7 +253,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   }
 
   async function abort(): Promise<void> {
-    await host.request(need(), { type: 'abort' })
+    await api.request(need(), { type: 'abort' })
   }
 
   // ── Plan mode ──────────────────────────────────────────────────────────────────────────
@@ -254,7 +268,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     const r = on ? await bridge.call('plan.enter', path ? { planFilePath: path } : {}, PlanReply) : await bridge.call('plan.exit', {}, PlanReply)
     applyPlanState(r.plan)
     // omp's plan guard only blocks write/edit, so executable tools are clamped while planning.
-    await host.setScope(runKey, scope.value, r.plan.enabled)
+    await api.setScope(runKey, scope.value, r.plan.enabled)
     await syncEntries()
   }
 
@@ -262,7 +276,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     const p = pendingPlan.value
     const slug = p && planSlug(p.planFilePath)
     if (!slug || !sessionFile.value) throw new Error('No plan is waiting for review.')
-    return host.readPlan(sessionFile.value, slug)
+    return api.readPlan(sessionFile.value, slug)
   }
 
   async function approvePlan(mode: ApproveMode): Promise<void> {
@@ -271,16 +285,16 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     const planText = await readPendingPlan()
     await bridge.call('plan.approve', { planFilePath: p.planFilePath }, PlanReply)
     applyPlanState({ enabled: false })
-    await host.setScope(runKey, scope.value, false)
+    await api.setScope(runKey, scope.value, false)
     if (mode === 'new') {
-      await host.request(need(), { type: 'new_session' })
-      await host.refreshFile(need())
+      await api.request(need(), { type: 'new_session' })
+      await api.refreshFile(need())
       await Promise.all([reloadEntries(), refreshState()])
       return prompt(`Implement this approved plan:\n\n${planText}`)
     }
     if (mode === 'compact') {
       const title = p.title ?? 'the plan'
-      await host.request(need(), { type: 'compact', customInstructions: `Keep what's needed to implement the approved plan "${title}".` })
+      await api.request(need(), { type: 'compact', customInstructions: `Keep what's needed to implement the approved plan "${title}".` }, undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
     }
     await syncEntries()
     await prompt('Implement the approved plan.')
@@ -301,8 +315,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   async function start(): Promise<void> {
     phase.value = 'starting'
     exit.value = undefined
+    let h: number | undefined
     try {
-      const h = await host.open({
+      const opened = await api.open({
         cwd: target.cwd,
         resume: sessionFile.value,
         model: sessionFile.value ? undefined : target.model,
@@ -312,8 +327,12 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         scope: scope.value,
         planning: false,
       })
+      h = opened.handle
       handle.value = h
-      await host.attach(h, raw => void onFrame(raw).catch((e: unknown) => notify('error', String(e))))
+      // A reloaded webview finds its process still running: take the scope it runs with.
+      if (opened.reattached) scope.value = opened.scope
+      await api.attach(h, raw => void enqueue(raw))
+      if (!visible) await api.setVisible(h, false)
       await Promise.all([reloadEntries(), refreshState()])
       const hello = await bridge.call('hello', {}, Hello)
       caps.value = hello.capabilities
@@ -321,12 +340,20 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       const onPath = planModeOnPath(tree.value, leafId.value)
       if (caps.value.plan && onPath.enabled && !hello.plan.enabled) await setPlanning(true, onPath.planFilePath)
       else applyPlanState(hello.plan)
-      commands.value = (await host.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands
-      phase.value = 'idle'
+      // The overlay must match plan mode: planning clamps Full access and gates executable tools.
+      if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
+      commands.value = (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands
+      // Reattached mid-turn, or a turn began while starting: frames have already set the phase.
+      if (phase.value === 'starting') phase.value = (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle'
     }
     catch (e) {
+      // Leave nothing half-open: Restart must be able to start again from scratch.
+      if (h !== undefined) {
+        handle.value = undefined
+        await api.close(h).catch(() => undefined)
+      }
       phase.value = 'exited'
-      exit.value = e instanceof Error ? e.message : String(e)
+      exit.value = errorText(e)
     }
   }
 
@@ -367,8 +394,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       })
       return startPromise
     },
+    /** Shown or hidden in the UI. Hidden idle sessions are stopped after a while, then resumed. */
+    async setVisible(v: boolean): Promise<void> {
+      visible = v
+      if (handle.value !== undefined) await api.setVisible(handle.value, v)
+    },
     async stop(): Promise<void> {
-      if (handle.value !== undefined) await host.close(handle.value)
+      if (handle.value !== undefined) await api.close(handle.value)
       handle.value = undefined
       phase.value = 'exited'
     },
@@ -386,16 +418,16 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     },
     prompt,
     async followUp(message: string): Promise<void> {
-      await host.request(need(), { type: 'follow_up', message })
+      await api.request(need(), { type: 'follow_up', message })
     },
     abort,
     async answer(dialog: Dialog, response: object): Promise<void> {
       dialogs.value = dialogs.value.filter(d => d.id !== dialog.id)
-      await host.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
+      await api.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
     },
     async setScope(next: Scope): Promise<void> {
       scope.value = next
-      await host.setScope(runKey, next, planning.value)
+      await api.setScope(runKey, next, planning.value)
     },
     setPlanning,
     readPendingPlan,
@@ -435,8 +467,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await reloadEntries()
     },
     async fork(entryId?: string): Promise<void> {
-      await host.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) })
-      await host.refreshFile(need())
+      await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) })
+      await api.refreshFile(need())
       await Promise.all([reloadEntries(), refreshState()])
     },
     async setLabel(entryId: string, label?: string): Promise<void> {
@@ -445,25 +477,25 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     },
     contextBreakdown: () => bridge.call('context', {}, Breakdown),
     async setModel(provider: string, modelId: string): Promise<void> {
-      await host.request(need(), { type: 'set_model', provider, modelId })
+      await api.request(need(), { type: 'set_model', provider, modelId })
       await refreshState()
     },
     async setThinking(level: string): Promise<void> {
-      await host.request(need(), { type: 'set_thinking_level', level })
+      await api.request(need(), { type: 'set_thinking_level', level })
       await refreshState()
     },
     async thinkingLevels(): Promise<string[]> {
-      return (await host.request(need(), { type: 'get_available_thinking_levels' }, z.object({ levels: z.array(z.string()) }))).levels
+      return (await api.request(need(), { type: 'get_available_thinking_levels' }, z.object({ levels: z.array(z.string()) }))).levels
     },
     async models(): Promise<Model[]> {
-      const r = await host.request(need(), { type: 'get_available_models' }, z.object({ models: z.array(z.unknown()) }))
+      const r = await api.request(need(), { type: 'get_available_models' }, z.object({ models: z.array(z.unknown()) }))
       return r.models.flatMap((m) => {
         const p = Model.safeParse(m)
         return p.success ? [p.data] : []
       })
     },
     async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<void> {
-      await host.request(need(), { type: 'remove_queued_message', message, queue })
+      await api.request(need(), { type: 'remove_queued_message', message, queue })
       await refreshState()
     },
     reloadEntries,

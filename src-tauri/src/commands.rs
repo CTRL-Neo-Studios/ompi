@@ -3,14 +3,38 @@
 use crate::host::{Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
 use crate::{omp, sessions};
-use serde::Deserialize;
-use std::collections::BTreeMap;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
 type Res<T> = Result<T, String>;
+
+/// The access scope each run overlay was last written with, by run key. A reloaded webview
+/// reads it back instead of resetting a live session to the workspace default.
+#[derive(Default)]
+pub struct Runs(Mutex<HashMap<String, RunScope>>);
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RunScope {
+    pub scope: Scope,
+    pub planning: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    handle: u64,
+    /// True when the key already had a live process; `scope` is then the one it runs with.
+    reattached: bool,
+    #[serde(flatten)]
+    run: RunScope,
+}
 
 fn app_data(app: &AppHandle) -> Res<PathBuf> {
     app.path().app_data_dir().map_err(|e| e.to_string())
@@ -51,7 +75,12 @@ pub struct OpenArgs {
 }
 
 #[tauri::command]
-pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, args: OpenArgs) -> Res<u64> {
+pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, runs: State<'_, Runs>, args: OpenArgs) -> Res<Opened> {
+    // Reattach: leave the live process and its overlay alone, and report the scope it has.
+    if let Some(handle) = host.live_handle(&args.run_key) {
+        let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning });
+        return Ok(Opened { handle, reattached: true, run });
+    }
     let data = app_data(&app)?;
     let ws = overlays::workspace_path(&data, &args.workspace_id)?;
     if !ws.exists() {
@@ -75,7 +104,10 @@ pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, args: Open
         extensions: vec![bridge_path(&app)?],
         owned_files: vec![run],
     };
-    host.inner().open(Arc::new(app), spawn).await
+    let run = RunScope { scope: args.scope, planning: args.planning };
+    let handle = host.inner().open(Arc::new(app), spawn).await?;
+    runs.0.lock().insert(args.run_key, run);
+    Ok(Opened { handle, reattached: false, run })
 }
 
 #[tauri::command]
@@ -99,10 +131,17 @@ pub fn session_send(host: State<'_, Arc<Host>>, handle: u64, frame: String) -> R
     host.send(handle, frame)
 }
 
+#[tauri::command]
+pub fn session_visible(host: State<'_, Arc<Host>>, handle: u64, visible: bool) {
+    host.set_visible(handle, visible);
+}
+
 /// Request/response: the host assigns the id and returns the response frame.
 #[tauri::command]
-pub async fn session_request(host: State<'_, Arc<Host>>, handle: u64, command: String) -> Res<InvokeResponseBody> {
-    let raw = host.request(handle, command).await?;
+pub async fn session_request(host: State<'_, Arc<Host>>, handle: u64, command: String, timeout_ms: Option<u64>) -> Res<InvokeResponseBody> {
+    // Long operations (compaction) pass a longer limit; nothing waits forever.
+    let timeout = timeout_ms.map_or(crate::host::REQUEST_TIMEOUT, |ms| Duration::from_millis(ms.clamp(1_000, 30 * 60_000)));
+    let raw = host.request_within(handle, command, timeout).await?;
     Ok(InvokeResponseBody::Json(raw.get().to_owned()))
 }
 
@@ -131,8 +170,10 @@ pub async fn plan_read(file: String, slug: String) -> Res<String> {
 }
 
 #[tauri::command]
-pub fn scope_set(app: AppHandle, run_key: String, scope: Scope, planning: bool) -> Res<()> {
-    overlays::write_atomic(&overlays::run_path(&app_data(&app)?, &run_key)?, &overlays::run_body(scope, planning))
+pub fn scope_set(app: AppHandle, runs: State<'_, Runs>, run_key: String, scope: Scope, planning: bool) -> Res<()> {
+    overlays::write_atomic(&overlays::run_path(&app_data(&app)?, &run_key)?, &overlays::run_body(scope, planning))?;
+    runs.0.lock().insert(run_key, RunScope { scope, planning });
+    Ok(())
 }
 
 #[tauri::command]

@@ -107,6 +107,8 @@ export function useTabs(): Tabs {
     activeId.value = id
     const tab = tabs.value.find(t => t.id === id)
     if (tab) void ensureSession(tab)?.ensureRunning()
+    // Only the shown session counts as in use; the host stops hidden ones once idle a while.
+    for (const [tid, s] of sessions) void s.setVisible(tid === id).catch(() => undefined)
     void persist()
   }
 
