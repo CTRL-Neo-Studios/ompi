@@ -74,6 +74,18 @@ async function onTuiCommand(name: string, args: string) {
   }
 }
 
+// "Scroll to bottom" sits just above the island. (Nuxt UI's own button is placed at 86% of the
+// transcript's height, which lands behind the composer; UI-POLISH B4.)
+const island = useTemplateRef<HTMLElement>('island')
+const scroller = shallowRef<HTMLElement | null>(null)
+const awayFromEnd = ref(false)
+onMounted(() => (scroller.value = island.value?.closest<HTMLElement>('.overflow-y-auto') ?? null))
+useEventListener(scroller, 'scroll', () => {
+  const el = scroller.value
+  if (el) awayFromEnd.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
+}, { passive: true })
+const scrollToEnd = () => scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
+
 const chatStatus = computed(() => (session.value.streaming.value ? (liveParts.value.length ? 'streaming' : 'submitted') : 'ready'))
 const liveParts = computed(() => session.value.live.value.messages.flatMap(m => m.parts))
 
@@ -186,6 +198,15 @@ watch(
           :on-pick="model => session.resumeWith(model)"
         />
 
+        <!-- Only the newest part of a very large session is loaded (useSession `loadTail`). -->
+        <p
+          v-if="session.partial.value && messages.length && session.phase.value !== 'starting'"
+          class="pt-(--ui-header-height) text-center text-xs text-dimmed"
+        >
+          This session is too large to load in full. Showing the latest
+          <span class="num">{{ session.partial.value.shown.toLocaleString() }}</span> of
+          <span class="num">{{ session.partial.value.total.toLocaleString() }}</span> entries; omp still has all of it.
+        </p>
         <div
           v-if="session.phase.value === 'starting'"
           class="flex flex-col gap-3 pt-(--ui-header-height)"
@@ -208,12 +229,13 @@ watch(
         <UChatMessages
           v-else
           should-auto-scroll
+          :auto-scroll="false"
           :messages="messages"
           :status="chatStatus"
           :spacing-offset="160"
           :user="{ variant: 'naked', ui: { content: 'w-full' } }"
           :assistant="{ variant: 'naked', ui: { content: 'w-full' } }"
-          class="pt-(--ui-header-height) pb-4 sm:pb-6"
+          :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-(--ui-header-height) pb-4 sm:pb-6'"
         >
           <template #indicator>
             <UChatShimmer
@@ -295,7 +317,22 @@ watch(
 
         <!-- The island: the request slot fused to the top of the composer. -->
         <div class="sticky bottom-0 z-10 pb-4">
-          <div class="island">
+          <div
+            ref="island"
+            class="island"
+          >
+            <Transition name="to-end">
+              <UButton
+                v-show="awayFromEnd"
+                icon="i-lucide-arrow-down"
+                color="neutral"
+                variant="outline"
+                size="sm"
+                class="to-end absolute -top-10 left-1/2 rounded-full"
+                aria-label="Scroll to bottom"
+                @click="scrollToEnd"
+              />
+            </Transition>
             <RequestSlot
               ref="slot"
               :session="session"
@@ -317,6 +354,9 @@ watch(
 </template>
 
 <style scoped>
+.to-end { translate: -50% 0; }
+.to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
+.to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
 .rewind-point {
   display: flex;
   align-items: center;

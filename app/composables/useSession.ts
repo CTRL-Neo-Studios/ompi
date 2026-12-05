@@ -11,7 +11,7 @@ import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
-import { EntriesPage, Model, PickerResult, PickerRow, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
+import { EntriesPage, EntriesTail, Model, PickerResult, PickerRow, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
@@ -74,6 +74,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const sessionFile = ref(target.file)
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
+  /** Set when only the newest part of the history is loaded, because all of it is too large. */
+  const partial = ref<{ shown: number, total: number }>()
   const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false })
   const scope = ref<Scope>(initialScope)
 
@@ -142,9 +144,38 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   // ── Entries and state ──────────────────────────────────────────────────────────────────
 
   async function reloadEntries(): Promise<void> {
-    const page = await api.request(need(), { type: 'get_entries' }, EntriesPage)
-    entries.value = parseEntries(page.entries)
-    leafId.value = page.leafId
+    try {
+      const page = await api.request(need(), { type: 'get_entries' }, EntriesPage)
+      entries.value = parseEntries(page.entries)
+      leafId.value = page.leafId
+      partial.value = undefined
+    }
+    catch (e) {
+      if (!sessionFile.value || !/transport limit/.test(errorText(e))) throw e
+      await loadTail(sessionFile.value)
+    }
+  }
+
+  /** omp sends the whole history in one reply and refuses replies over 64 MiB, so a session past
+   *  that can't be loaded over RPC. Its file holds the same records: show the newest ones from
+   *  there, then ask omp for anything after them, which also gives the real leaf. */
+  async function loadTail(file: string): Promise<void> {
+    const tail = EntriesTail.parse(await api.sessionTail(file))
+    const loaded = parseEntries(tail.entries)
+    entries.value = loaded
+    leafId.value = tail.leafId
+    partial.value = { shown: loaded.length, total: tail.total }
+    const last = loaded.at(-1)?.id
+    if (!last) return
+    try {
+      const page = await api.request(need(), { type: 'get_entries', since: last }, EntriesPage)
+      const fresh = parseEntries(page.entries)
+      if (fresh.length) entries.value = [...loaded, ...fresh]
+      leafId.value = page.leafId
+    }
+    catch {
+      // The file's last entry stands in as the leaf.
+    }
   }
 
   /** Append only what's new; fall back to a full reload when the cursor entry is gone.
@@ -439,6 +470,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     entries,
     tree,
     leafId,
+    partial,
     items,
     entryLabels,
     changes,

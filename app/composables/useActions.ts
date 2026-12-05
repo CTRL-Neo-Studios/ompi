@@ -125,7 +125,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         { label: 'Settings', icon: 'i-lucide-settings', kbds: ['meta', ','], onSelect: () => tabs.open({ kind: 'settings' }) },
         { label: 'Usage', icon: 'i-lucide-gauge', onSelect: () => (u.usageOpen.value = true) },
         { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: ['meta', 'b'], onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
-        { label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: ['meta', '\\'], onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) },
+        ...(tabs.active.value?.kind === 'session' ? [{ label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: ['meta', '\\'], onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) }] : []),
         { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],
     })

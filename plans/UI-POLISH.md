@@ -109,6 +109,14 @@ Each phase ends with lint, typecheck, `bun test ./app ./test`, and for Rust chan
 5. Default the right sidebar to closed for new installs (D-1 below).
 6. Raise "Scroll to bottom" above the island; restore focus without a ring after mouse use.
 
+**Done 5 Dec 2026.** Checked in a browser: the document no longer scrolls, the bars are 10 px with
+a 4 px thumb that shows on hover or while scrolling, Settings and the new-session view have no
+details sidebar or toggle and the setting survives the trip, and "Scroll to bottom" sits above
+the island. Not yet seen in the Tauri window: WebKit sometimes fails to repaint a scrollbar when
+its hover state changes, so the show-on-hover part needs a look there. B5 was not a bug: the
+ring shows because the dialog was closed with Esc, and closing by mouse leaves none. A4 was not
+rechecked.
+
 ### Phase 2: soft edges (B1–B3)
 
 1. A `ProgressiveBlur` component: eight stacked layers, blur rising from 0 to about 12 px,

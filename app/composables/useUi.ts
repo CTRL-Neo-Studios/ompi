@@ -10,7 +10,8 @@ export interface UiState {
   paletteOpen: Ref<boolean>
   /** The Usage dialog (UI-OVERHAUL §7), from the sidebar's foot or the header's readout. */
   usageOpen: Ref<boolean>
-  /** The right sidebar (⌘\), as the user last set it. Narrow windows hide it regardless. */
+  /** The right sidebar (⌘\), as the user last set it; closed until they open it. Only session
+   *  views have one, and narrow windows hide it regardless. */
   sidePanelOpen: Ref<boolean>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
@@ -27,7 +28,7 @@ export function useUi(): UiState {
   ui ??= {
     paletteOpen: ref(false),
     usageOpen: ref(false),
-    sidePanelOpen: useLocalStorage('ompi:right-sidebar', true),
+    sidePanelOpen: useLocalStorage('ompi:right-sidebar', false),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
     sideTabRequest: ref(),
     modelPickerRequest: ref(0),

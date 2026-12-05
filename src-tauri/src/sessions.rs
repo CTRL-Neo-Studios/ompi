@@ -133,6 +133,39 @@ pub fn owned_session_file(agent_dir: &str, file: &str) -> Result<PathBuf, String
     Ok(path)
 }
 
+/// The most a tail read returns: the newest entries that fit in this many bytes and this count.
+pub const TAIL_BYTES: usize = 16 * 1024 * 1024;
+pub const TAIL_ENTRIES: usize = 3000;
+
+/// The newest entries of a session, read from its file. omp answers `get_entries` in one reply
+/// and refuses replies over 64 MiB, so a session past that size can't be loaded over RPC at
+/// all; its file holds the same records, one per line. Returns `{ entries, leafId, total }`:
+/// the last entries that fit the limits (always at least one), the id of the last entry, and
+/// how many entries the file holds.
+pub fn read_tail(agent_dir: &str, file: &str, max_bytes: usize, max_entries: usize) -> Result<serde_json::Value, String> {
+    use std::collections::VecDeque;
+    let path = owned_session_file(agent_dir, file)?;
+    let reader = BufReader::new(File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?);
+    let mut kept: VecDeque<Vec<u8>> = VecDeque::new();
+    let (mut bytes, mut total) = (0usize, 0usize);
+    for line in reader.split(b'\n') {
+        let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
+        // The title and header records at the top aren't entries.
+        if line.is_empty() || line.starts_with(br#"{"type":"title""#) || line.starts_with(br#"{"type":"session""#) {
+            continue;
+        }
+        total += 1;
+        bytes += line.len();
+        kept.push_back(line);
+        while kept.len() > 1 && (bytes > max_bytes || kept.len() > max_entries) {
+            bytes -= kept.pop_front().map_or(0, |l| l.len());
+        }
+    }
+    let entries: Vec<serde_json::Value> = kept.iter().filter_map(|l| serde_json::from_slice(l).ok()).collect();
+    let leaf = entries.last().and_then(|e| e.get("id")).cloned().unwrap_or(serde_json::Value::Null);
+    Ok(serde_json::json!({ "entries": entries, "leafId": leaf, "total": total }))
+}
+
 /// Delete a session file and its artifact folder (`<stem>/`).
 pub fn delete(agent_dir: &str, file: &str) -> Result<(), String> {
     let path = owned_session_file(agent_dir, file)?;
@@ -162,6 +195,28 @@ mod tests {
         std::fs::create_dir_all(d.path.join("sessions/-proj")).unwrap();
         let s = d.path.to_string_lossy().into_owned();
         (d, s)
+    }
+
+    #[test]
+    fn a_tail_read_keeps_the_newest_entries_that_fit() {
+        let (_d, agent) = store();
+        let path = format!("{agent}/sessions/-proj/big.jsonl");
+        let mut f = File::create(&path).unwrap();
+        writeln!(f, r#"{{"type":"title","v":1,"title":"t"}}"#).unwrap();
+        writeln!(f, r#"{{"type":"session","id":"s","cwd":"/p"}}"#).unwrap();
+        for i in 0..10 {
+            writeln!(f, r#"{{"type":"message","id":"e{i}","parentId":null,"pad":"{}"}}"#, "x".repeat(100)).unwrap();
+        }
+        let ids = |v: &serde_json::Value| v["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let all = read_tail(&agent, &path, usize::MAX, usize::MAX).unwrap();
+        assert_eq!((ids(&all).len(), &all["leafId"], &all["total"]), (10, &serde_json::json!("e9"), &serde_json::json!(10)));
+        let by_count = read_tail(&agent, &path, usize::MAX, 3).unwrap();
+        assert_eq!(ids(&by_count), ["e7", "e8", "e9"]);
+        // Each line is about 150 bytes: 400 bytes holds two, and one byte still returns the last.
+        assert_eq!(ids(&read_tail(&agent, &path, 400, usize::MAX).unwrap()), ["e8", "e9"]);
+        assert_eq!(ids(&read_tail(&agent, &path, 1, usize::MAX).unwrap()), ["e9"]);
+        assert_eq!(by_count["total"], 10);
+        assert!(read_tail(&agent, "/etc/hosts", 1, 1).is_err());
     }
 
     mod tempdir {

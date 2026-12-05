@@ -43,7 +43,7 @@ defineShortcuts({
   'ctrl_tab': always(() => tabs.cycle(1)),
   'ctrl_shift_tab': always(() => tabs.cycle(-1)),
   'meta_b': always(() => (ui.sidebarCollapsed.value = !ui.sidebarCollapsed.value)),
-  'meta_\\': always(() => (ui.sidePanelOpen.value = !ui.sidePanelOpen.value)),
+  'meta_\\': always(() => hasDetails.value && (ui.sidePanelOpen.value = !ui.sidePanelOpen.value)),
   'meta_,': always(() => tabs.open({ kind: 'settings' })),
   'meta_n': always(() => {
     const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
@@ -67,7 +67,10 @@ defineShortcuts({
 const wideForRight = useMediaQuery('(min-width: 1000px)')
 const wideForLeft = useMediaQuery('(min-width: 720px)')
 const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value)
-const showRight = computed(() => ui.sidePanelOpen.value && wideForRight.value)
+// Only a session has details to show: on Settings and the new-session view the right sidebar
+// is closed and its toggle is gone, whatever the user's setting, which applies again on return.
+const hasDetails = computed(() => tabs.active.value?.kind === 'session')
+const showRight = computed(() => hasDetails.value && ui.sidePanelOpen.value && wideForRight.value)
 
 /** Session views whose side panel has been shown, so it keeps its state across switches. */
 const sideVisited = reactive(new Set<string>())
@@ -136,6 +139,7 @@ onBeforeUnmount(() => unlisten?.())
           <SessionHeader
             :show-left="showLeft"
             :show-right="showRight"
+            :has-details="hasDetails"
           />
           <div class="relative z-[1] min-h-0 flex-1">
             <!-- One pane per recent view, mounted on first visit and hidden (not unmounted) when
@@ -173,12 +177,6 @@ onBeforeUnmount(() => unlisten?.())
               @reveal="reveal"
             />
           </template>
-          <p
-            v-if="!tabs.activeSession.value"
-            class="px-2 pt-2 text-sm text-muted"
-          >
-            Details about a session show here while it's open.
-          </p>
         </aside>
       </div>
       <UsageDialog />

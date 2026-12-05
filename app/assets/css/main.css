@@ -97,11 +97,31 @@ html.dark[data-accent]:not([data-accent="mono"]) {
 html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 
 @layer base {
+  /* The window never scrolls; only containers inside the shell do. */
+  html, body {
+    height: 100%;
+    overflow: hidden;
+  }
   body {
     background: var(--ground);
     transition: background-color .22s var(--ease-out);
   }
 }
+
+/* Scrollbars (UI-POLISH A1): thin, no track, and hidden until the pointer is over the container
+   or it scrolls (`data-scrolling`, set by plugins/scrollbars). Without this, macOS's "always show
+   scroll bars" setting draws the classic 15 px bars. Only the `::-webkit-scrollbar` parts are
+   styled: setting `scrollbar-width` or `scrollbar-color` would make the engine ignore them. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+:is(:hover, [data-scrolling])::-webkit-scrollbar-thumb { background-color: var(--ui-border-accented); }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--ui-text-dimmed); }
 
 @utility num {
   font-family: var(--num);

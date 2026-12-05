@@ -7,7 +7,7 @@ import LabelModal from '~/components/LabelModal.vue'
 import { background } from '~/utils/background'
 import { shortAgo } from '~/utils/sessions'
 
-const props = defineProps<{ showLeft: boolean, showRight: boolean }>()
+const props = defineProps<{ showLeft: boolean, showRight: boolean, hasDetails: boolean }>()
 const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
@@ -200,6 +200,7 @@ const readout = computed(() => {
       </button>
     </UTooltip>
     <UTooltip
+      v-if="props.hasDetails"
       :text="props.showRight ? 'Hide details' : 'Show details'"
       :kbds="['meta', '\\']"
     >

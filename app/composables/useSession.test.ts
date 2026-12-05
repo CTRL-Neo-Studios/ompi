@@ -13,6 +13,8 @@ interface Options {
   hello?: { plan?: { enabled: boolean, planFilePath?: string } } | Error
   entries?: () => Promise<unknown>
   state?: () => Promise<unknown>
+  /** What a tail read of the session file returns. */
+  tail?: unknown
   /** Command types that fail. */
   fail?: string[]
 }
@@ -69,6 +71,7 @@ function fakeHost(o: Options = {}) {
     setVisible: async () => undefined,
     refreshFile: async () => undefined,
     readPlan: async () => '',
+    sessionTail: async () => o.tail ?? { entries: [], leafId: null, total: 0 },
     async setScope(_key, scope, planning) {
       scopes.push({ scope, planning })
     },
@@ -347,5 +350,24 @@ describe('session lifecycle', () => {
     await s.setMode({ id: 'plan', name: 'Plan', plan: true })
     expect(s.planning.value).toBe(true)
     expect(s.currentMode.value.name).toBe('Plan')
+  })
+
+  test('a history too large for omp to send loads its newest part from the file', async () => {
+    const entry = (id: string, parentId: string | null) => ({ type: 'message', id, parentId, timestamp: 't', message: { role: 'user', content: id } })
+    const h = fakeHost({
+      // The whole history is refused; asking for what follows the file's last entry works.
+      entries: async () => {
+        if (!h.requests.at(-1)?.since) throw new Error('RPC response exceeded the transport limit')
+        return { entries: [entry('u4', 'u3')], leafId: 'u4' }
+      },
+      tail: { entries: [entry('u2', 'u1'), entry('u3', 'u2')], leafId: 'u3', total: 3 },
+    })
+    const s = createSession({ ...target, file: '/store/-p/big.jsonl' }, 'write', 'k-big', h.api)
+    await s.ensureRunning()
+    expect(s.phase.value).not.toBe('exited')
+    expect(s.entries.value.map(e => e.id)).toEqual(['u2', 'u3', 'u4'])
+    expect(s.leafId.value).toBe('u4')
+    expect(s.partial.value).toEqual({ shown: 2, total: 3 })
+    expect(h.requests.filter(r => r.type === 'get_entries').map(r => r.since)).toEqual([undefined, 'u3'])
   })
 })

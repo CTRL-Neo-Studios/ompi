@@ -30,6 +30,12 @@ export default defineAppConfig({
         overlay: 'fixed inset-0 bg-[color-mix(in_srgb,var(--ground)_55%,transparent)] backdrop-blur-[6px]',
       },
     },
+    // Thoughts wrap instead of scrolling sideways (UI-POLISH A3).
+    chatReasoning: {
+      slots: {
+        body: 'overflow-x-hidden wrap-anywhere',
+      },
+    },
     input: {
       defaultVariants: {
         variant: 'subtle',

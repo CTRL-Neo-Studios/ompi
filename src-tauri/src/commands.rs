@@ -291,6 +291,15 @@ pub async fn session_delete(file: String) -> Res<()> {
     tokio::task::spawn_blocking(move || sessions::delete(&agent, &file)).await.map_err(|e| e.to_string())?
 }
 
+/// The newest entries of a session too large for omp to send over RPC (`sessions::read_tail`).
+#[tauri::command]
+pub async fn session_tail(file: String) -> Res<serde_json::Value> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || sessions::read_tail(&agent, &file, sessions::TAIL_BYTES, sessions::TAIL_ENTRIES))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn plan_read(file: String, slug: String) -> Res<String> {
     let agent = omp::get().await?.info.agent_dir.clone();
