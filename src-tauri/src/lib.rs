@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(feature = "e2e")]
+pub mod e2e;
 mod frame;
 mod host;
 #[cfg(test)]

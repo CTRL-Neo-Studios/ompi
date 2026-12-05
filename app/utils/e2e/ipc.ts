@@ -1,0 +1,157 @@
+// Dev-only: stand in for Tauri's IPC in a plain browser, so the app can be driven end to end
+// against the real Rust host (`src-tauri/src/e2e.rs`) and a real omp. ompi's own commands go over
+// a WebSocket to that host; plugins it needs are answered here (store in localStorage, dialogs
+// from the host's e2e workspace). Installed by `plugins/e2e.client.ts` when the page has `?e2e=`.
+import { emit } from '@tauri-apps/api/event'
+import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
+
+/** Commands the Rust host serves; the rest are plugin calls handled in the page. */
+const HOST_COMMANDS = new Set([
+  'omp_info', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_send',
+  'session_visible', 'session_request', 'session_refresh_file', 'session_close', 'session_delete', 'plan_read', 'plan_save',
+  'scope_set', 'workspace_rules_set',
+])
+
+type Args = Record<string, unknown>
+interface Reply { id: number, ok: boolean, value?: unknown, error?: string }
+interface ChannelLike { id: number }
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void }
+  }
+}
+
+/** Connect to the e2e host at `url` and route IPC through it. Resolves once connected. */
+export async function installE2eIpc(url: string): Promise<void> {
+  const ws = new WebSocket(url)
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve()
+    ws.onerror = () => reject(new Error(`e2e host not reachable at ${url}`))
+  })
+
+  let nextId = 1
+  const pending = new Map<number, { resolve: (v: unknown) => void, reject: (e: Error) => void }>()
+  // Channel id → index of the next message, which Tauri's Channel uses to keep order.
+  const channels = new Map<number, number>()
+
+  ws.onmessage = (e: MessageEvent<string>) => {
+    const msg = JSON.parse(e.data) as Partial<Reply> & { event?: string, payload?: unknown, channel?: number, message?: unknown }
+    if (msg.channel !== undefined) {
+      const index = channels.get(msg.channel) ?? 0
+      channels.set(msg.channel, index + 1)
+      window.__TAURI_INTERNALS__.runCallback(msg.channel, { index, message: msg.message })
+    }
+    else if (msg.event) {
+      void emit(msg.event, msg.payload)
+    }
+    else if (msg.id !== undefined) {
+      const p = pending.get(msg.id)
+      pending.delete(msg.id)
+      if (msg.ok) p?.resolve(msg.value ?? null)
+      else p?.reject(new Error(msg.error ?? 'e2e host error'))
+    }
+  }
+  ws.onclose = () => {
+    for (const p of pending.values()) p.reject(new Error('e2e host connection closed'))
+    pending.clear()
+    console.error('[e2e] host connection closed')
+  }
+
+  const call = (cmd: string, args: Args = {}): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const id = nextId++
+      pending.set(id, { resolve, reject })
+      ws.send(JSON.stringify({ id, cmd, args }))
+    })
+
+  mockWindows('main')
+  mockIPC(async (cmd, payload) => {
+    const args = (payload ?? {}) as Args
+    if (HOST_COMMANDS.has(cmd)) {
+      if (cmd === 'session_attach') {
+        const channel = args.channel as ChannelLike
+        channels.set(channel.id, 0)
+        return call(cmd, { ...args, channel: channel.id })
+      }
+      return call(cmd, args)
+    }
+    if (cmd.startsWith('plugin:store|')) return store(cmd.slice('plugin:store|'.length), args)
+    return plugin(cmd, args, call)
+  }, { shouldMockEvents: true })
+}
+
+// --- plugin-store, kept in localStorage so a reload restores tabs and workspaces like the app does
+
+const STORE_PREFIX = 'ompi-e2e:store:'
+const stores = new Map<number, { path: string, data: Map<string, unknown> }>()
+let nextRid = 1
+
+function readStore(path: string): Map<string, unknown> {
+  try {
+    return new Map(Object.entries(JSON.parse(localStorage.getItem(STORE_PREFIX + path) ?? '{}') as Record<string, unknown>))
+  }
+  catch {
+    return new Map()
+  }
+}
+
+function store(op: string, args: Args): unknown {
+  if (op === 'load' || op === 'get_store') {
+    const path = String(args.path)
+    for (const [rid, s] of stores) if (s.path === path) return rid
+    if (op === 'get_store') return null
+    const rid = nextRid++
+    stores.set(rid, { path, data: readStore(path) })
+    return rid
+  }
+  const s = stores.get(Number(args.rid))
+  if (!s) throw new Error(`store ${String(args.rid)} is not loaded`)
+  const key = String(args.key)
+  const ops: Record<string, () => unknown> = {
+    set: () => void s.data.set(key, args.value),
+    get: () => [s.data.get(key) ?? null, s.data.has(key)],
+    has: () => s.data.has(key),
+    delete: () => s.data.delete(key),
+    clear: () => s.data.clear(),
+    reset: () => s.data.clear(),
+    keys: () => [...s.data.keys()],
+    values: () => [...s.data.values()],
+    entries: () => [...s.data.entries()],
+    length: () => s.data.size,
+    reload: () => void (s.data = readStore(s.path)),
+    save: () => localStorage.setItem(STORE_PREFIX + s.path, JSON.stringify(Object.fromEntries(s.data))),
+  }
+  return ops[op]?.() ?? null
+}
+
+// --- other plugins: dialogs come from the host's e2e workspace; the rest use browser APIs or do nothing
+
+async function plugin(cmd: string, args: Args, call: (cmd: string, args?: Args) => Promise<unknown>): Promise<unknown> {
+  const options = (args.options ?? {}) as { directory?: boolean, multiple?: boolean }
+  switch (cmd) {
+    case 'plugin:dialog|open': {
+      const path = await call('e2e_pick', { directory: options.directory ?? false })
+      return options.multiple ? [path] : path
+    }
+    case 'plugin:dialog|save':
+      return call('e2e_save_path')
+    case 'plugin:dialog|ask':
+    case 'plugin:dialog|confirm':
+      return window.confirm(String(args.message ?? ''))
+    case 'plugin:dialog|message':
+      return 'Ok'
+    case 'plugin:clipboard-manager|write_text':
+      await navigator.clipboard?.writeText(String(args.text ?? '')).catch(() => {})
+      return null
+    case 'plugin:clipboard-manager|read_text':
+      return navigator.clipboard?.readText().catch(() => '') ?? ''
+    case 'plugin:opener|open_url':
+      window.open(String(args.url), '_blank', 'noopener')
+      return null
+    default:
+      // Window chrome, drag-drop registration, reveal-in-Finder and the like have no browser
+      // counterpart; they succeed and do nothing.
+      return null
+  }
+}

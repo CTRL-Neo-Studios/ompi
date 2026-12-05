@@ -46,3 +46,8 @@ jobs:
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test --locked
+
+      # The browser e2e host (`bun run e2e`) is debug-only; keep it compiling.
+      - name: Check the e2e host
+        working-directory: src-tauri
+        run: cargo check --locked --features e2e --bin ompi-e2e

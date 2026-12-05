@@ -253,6 +253,7 @@ Also from the first real-app run (5 Dec 2026, local gemma4):
 - The user's prompt is not shown while its turn streams; a new tab even keeps its empty state. It appears only once the first `turn_end` syncs entries. Show it optimistically from `prompt` until the entries replace it.
 - Model picker prices show float noise (`$0.0499999999999999996/$0.15 per M`). Round for display.
 - A thick grey horizontal scrollbar sits under the tab strip.
+*Harness, built first (5 Dec 2026).* `bun run e2e` serves the webview's commands from the real `Host` over a token-guarded localhost WebSocket (`src-tauri/src/e2e.rs`, cargo feature `e2e`, binary `ompi-e2e`), and a dev-only Nuxt plugin routes the page's IPC there (`app/utils/e2e/ipc.ts`). `session_open`, `scope_set` and `workspace_rules_set` were split into functions both front ends share. Exercised in a headless browser with gemma4: start, stream, approve, reload mid-approval (replayed, reproducing the loose-dialog finding), finish. This is how F4's exit check runs.
 *Exit:* each request type is exercised end to end against real omp, including cancel, timeout and reload mid-request.
 
 **F5 — Sessions and projects.** Rename and titles, the folder watcher, fork nesting, the session manager that replaces tabs, recoverable resume.

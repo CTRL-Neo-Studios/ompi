@@ -1,12 +1,12 @@
 //! Tauri commands exposed to the webview.
 
-use crate::host::{Host, SpawnArgs, Status};
+use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
 use crate::{omp, sessions};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -74,19 +74,25 @@ pub struct OpenArgs {
     planning: bool,
 }
 
-#[tauri::command]
-pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, runs: State<'_, Runs>, args: OpenArgs) -> Res<Opened> {
+/// What opening a session needs besides the host: where overlays live, the bridge extension,
+/// and where status events go. The Tauri commands and the e2e server each supply their own.
+pub struct OpenCtx {
+    pub data: PathBuf,
+    pub bridge: String,
+    pub events: Arc<dyn Events>,
+}
+
+pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: OpenArgs) -> Res<Opened> {
     // Reattach: leave the live process and its overlay alone, and report the scope it has.
     if let Some(handle) = host.live_handle(&args.run_key) {
         let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning });
         return Ok(Opened { handle, reattached: true, run });
     }
-    let data = app_data(&app)?;
-    let ws = overlays::workspace_path(&data, &args.workspace_id)?;
+    let ws = overlays::workspace_path(&ctx.data, &args.workspace_id)?;
     if !ws.exists() {
         overlays::write_atomic(&ws, &overlays::workspace_body(&BTreeMap::new()))?;
     }
-    let run = overlays::run_path(&data, &args.run_key)?;
+    let run = overlays::run_path(&ctx.data, &args.run_key)?;
     overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning))?;
     let omp = omp::get().await?;
     if !omp.info.supported {
@@ -101,13 +107,19 @@ pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, runs: Stat
         model: args.model,
         extra_dirs: args.extra_dirs,
         configs: vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()],
-        extensions: vec![bridge_path(&app)?],
+        extensions: vec![ctx.bridge],
         owned_files: vec![run],
     };
     let run = RunScope { scope: args.scope, planning: args.planning };
-    let handle = host.inner().open(Arc::new(app), spawn).await?;
+    let handle = host.open(ctx.events, spawn).await?;
     runs.0.lock().insert(args.run_key, run);
     Ok(Opened { handle, reattached: false, run })
+}
+
+#[tauri::command]
+pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, runs: State<'_, Runs>, args: OpenArgs) -> Res<Opened> {
+    let ctx = OpenCtx { data: app_data(&app)?, bridge: bridge_path(&app)?, events: Arc::new(app) };
+    open_session(host.inner(), runs.inner(), ctx, args).await
 }
 
 #[tauri::command]
@@ -169,17 +181,24 @@ pub async fn plan_read(file: String, slug: String) -> Res<String> {
     tokio::task::spawn_blocking(move || sessions::read_plan(&agent, &file, &slug)).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn scope_set(app: AppHandle, runs: State<'_, Runs>, run_key: String, scope: Scope, planning: bool) -> Res<()> {
-    overlays::write_atomic(&overlays::run_path(&app_data(&app)?, &run_key)?, &overlays::run_body(scope, planning))?;
+pub fn set_scope(data: &Path, runs: &Runs, run_key: String, scope: Scope, planning: bool) -> Res<()> {
+    overlays::write_atomic(&overlays::run_path(data, &run_key)?, &overlays::run_body(scope, planning))?;
     runs.0.lock().insert(run_key, RunScope { scope, planning });
     Ok(())
 }
 
 #[tauri::command]
+pub fn scope_set(app: AppHandle, runs: State<'_, Runs>, run_key: String, scope: Scope, planning: bool) -> Res<()> {
+    set_scope(&app_data(&app)?, runs.inner(), run_key, scope, planning)
+}
+
+pub fn set_workspace_rules(data: &Path, workspace_id: &str, rules: &BTreeMap<String, Policy>) -> Res<()> {
+    overlays::write_atomic(&overlays::workspace_path(data, workspace_id)?, &overlays::workspace_body(rules))
+}
+
+#[tauri::command]
 pub fn workspace_rules_set(app: AppHandle, workspace_id: String, rules: BTreeMap<String, Policy>) -> Res<()> {
-    let path = overlays::workspace_path(&app_data(&app)?, &workspace_id)?;
-    overlays::write_atomic(&path, &overlays::workspace_body(&rules))
+    set_workspace_rules(&app_data(&app)?, &workspace_id, &rules)
 }
 
 /// Write a reviewed plan to a path the user picked in the native save dialog.

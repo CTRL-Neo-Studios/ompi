@@ -1,0 +1,260 @@
+//! Debug-only end-to-end host: serves the webview's commands over a localhost WebSocket, so a
+//! browser running the Nuxt dev server can drive the real `Host` and a real omp. Built only with
+//! `--features e2e` (`bun run e2e`); the app never contains it.
+//!
+//! Wire format, one JSON text message each:
+//!   page → host  `{"id": 1, "cmd": "session_open", "args": {…}}`
+//!   host → page  `{"id": 1, "ok": true, "value": …}` or `{"id": 1, "ok": false, "error": "…"}`
+//!   host → page  `{"event": "omp:status", "payload": …}`
+//!   host → page  `{"channel": 7, "message": …}` (frames for a `session_attach` channel)
+//!
+//! The socket is bound to 127.0.0.1 and its path is a random token printed at start.
+
+use crate::commands::{self, OpenArgs, OpenCtx, Runs};
+use crate::host::{Events, Host, Status};
+use crate::overlays::{Policy, Scope};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, mpsc};
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::Message;
+
+pub struct Options {
+    pub port: u16,
+    /// Folder the page's folder picker returns; created with a `notes.txt` if missing.
+    pub workspace: PathBuf,
+    /// Overlays and run files; wiped at start.
+    pub data: PathBuf,
+}
+
+struct Broadcast(broadcast::Sender<String>);
+
+impl Events for Broadcast {
+    fn status(&self, s: Status) {
+        let _ = self.0.send(json!({ "event": "omp:status", "payload": s }).to_string());
+    }
+}
+
+struct Server {
+    host: Arc<Host>,
+    runs: Runs,
+    events: Arc<Broadcast>,
+    data: PathBuf,
+    bridge: String,
+    workspace: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Call {
+    id: u64,
+    cmd: String,
+    #[serde(default)]
+    args: Value,
+}
+
+pub async fn serve(opts: Options) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(&opts.data);
+    std::fs::create_dir_all(&opts.data).map_err(|e| format!("{}: {e}", opts.data.display()))?;
+    std::fs::create_dir_all(&opts.workspace).map_err(|e| format!("{}: {e}", opts.workspace.display()))?;
+    let notes = opts.workspace.join("notes.txt");
+    if !notes.exists() {
+        std::fs::write(&notes, "hello\n").map_err(|e| e.to_string())?;
+    }
+    let workspace = opts.workspace.canonicalize().map_err(|e| e.to_string())?;
+    let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/ompi-bridge.ts");
+
+    let (tx, _) = broadcast::channel(1024);
+    let server = Arc::new(Server {
+        host: Arc::new(Host::default()),
+        runs: Runs::default(),
+        events: Arc::new(Broadcast(tx)),
+        data: opts.data,
+        bridge: bridge.to_string_lossy().into_owned(),
+        workspace,
+    });
+
+    let listener = TcpListener::bind(("127.0.0.1", opts.port)).await.map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let token = token()?;
+    // The launcher waits for this line.
+    println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
+
+    let reaper = server.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            reaper.host.reap_idle(&*reaper.events).await;
+        }
+    });
+
+    loop {
+        let (stream, _) = listener.accept().await.map_err(|e| e.to_string())?;
+        let (server, token) = (server.clone(), token.clone());
+        tokio::spawn(async move {
+            if let Err(e) = connection(server, stream, token).await {
+                eprintln!("e2e connection: {e}");
+            }
+        });
+    }
+}
+
+fn token() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).map_err(|e| format!("token: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+async fn connection(server: Arc<Server>, stream: TcpStream, token: String) -> Result<(), String> {
+    let path = format!("/{token}");
+    let check = |req: &Request, res: Response| -> Result<Response, ErrorResponse> {
+        if req.uri().path() == path {
+            Ok(res)
+        } else {
+            let mut deny = ErrorResponse::new(Some("bad token".into()));
+            *deny.status_mut() = StatusCode::FORBIDDEN;
+            Err(deny)
+        }
+    };
+    let ws = tokio_tungstenite::accept_hdr_async(stream, check).await.map_err(|e| e.to_string())?;
+    let (mut sink, mut source) = ws.split();
+
+    // One writer: replies and channel frames from this page, status events for every page.
+    let (out, mut outbox) = mpsc::unbounded_channel::<String>();
+    let mut statuses = server.events.0.subscribe();
+    let writer = tokio::spawn(async move {
+        loop {
+            let text = tokio::select! {
+                m = outbox.recv() => match m { Some(t) => t, None => break },
+                s = statuses.recv() => match s {
+                    Ok(t) => t,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                },
+            };
+            if sink.send(Message::text(text)).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    while let Some(msg) = source.next().await {
+        let text = match msg {
+            Ok(Message::Text(t)) => t,
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(_) => continue,
+        };
+        let call: Call = match serde_json::from_str(text.as_str()) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("e2e: bad call: {e}");
+                continue;
+            }
+        };
+        let (server, out) = (server.clone(), out.clone());
+        tokio::spawn(async move {
+            let id = call.id;
+            let reply = match dispatch(&server, &out, call.cmd, call.args).await {
+                Ok(value) => json!({ "id": id, "ok": true, "value": value }),
+                Err(error) => json!({ "id": id, "ok": false, "error": error }),
+            };
+            let _ = out.send(reply.to_string());
+        });
+    }
+    // The page is gone (reload or close); its channels fail from now on, like a dropped webview.
+    writer.abort();
+    Ok(())
+}
+
+fn arg<T: serde::de::DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
+    serde_json::from_value(args.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| format!("argument {key}: {e}"))
+}
+
+fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, args: Value) -> Result<Value, String> {
+    let host = &s.host;
+    match cmd.as_str() {
+        "omp_info" => to_value(commands::omp_info().await?),
+        // Only sessions under the e2e workspace: the page never sees the user's real projects.
+        "session_list" => {
+            let all = commands::session_list().await?;
+            to_value(all.into_iter().filter(|m| Path::new(&m.cwd).starts_with(&s.workspace)).collect::<Vec<_>>())
+        }
+        "session_open" => {
+            let ctx = OpenCtx { data: s.data.clone(), bridge: s.bridge.clone(), events: s.events.clone() };
+            to_value(commands::open_session(host, &s.runs, ctx, arg::<OpenArgs>(&args, "args")?).await?)
+        }
+        "session_attach" => {
+            let handle: u64 = arg(&args, "handle")?;
+            let id: u64 = arg(&args, "channel")?;
+            let out = out.clone();
+            let channel = Channel::new(move |body| {
+                if let InvokeResponseBody::Json(frame) = body {
+                    let _ = out.send(format!(r#"{{"channel":{id},"message":{frame}}}"#));
+                }
+                Ok(())
+            });
+            host.attach(handle, channel)?;
+            Ok(Value::Null)
+        }
+        "session_detach" => {
+            host.detach(arg(&args, "handle")?);
+            Ok(Value::Null)
+        }
+        "session_status" => to_value(host.status(arg(&args, "handle")?)),
+        "session_send" => {
+            host.send(arg(&args, "handle")?, arg(&args, "frame")?)?;
+            Ok(Value::Null)
+        }
+        "session_visible" => {
+            host.set_visible(arg(&args, "handle")?, arg(&args, "visible")?);
+            Ok(Value::Null)
+        }
+        "session_request" => {
+            let timeout_ms: Option<u64> = arg(&args, "timeoutMs")?;
+            let timeout = timeout_ms.map_or(crate::host::REQUEST_TIMEOUT, |ms| Duration::from_millis(ms.clamp(1_000, 30 * 60_000)));
+            let raw = host.request_within(arg(&args, "handle")?, arg(&args, "command")?, timeout).await?;
+            serde_json::from_str(raw.get()).map_err(|e| e.to_string())
+        }
+        "session_refresh_file" => {
+            host.refresh_session_file(&*s.events, arg(&args, "handle")?).await;
+            Ok(Value::Null)
+        }
+        "session_close" => {
+            host.close(arg(&args, "handle")?).await;
+            Ok(Value::Null)
+        }
+        "session_delete" => to_value(commands::session_delete(arg(&args, "file")?).await?),
+        "plan_read" => to_value(commands::plan_read(arg(&args, "file")?, arg(&args, "slug")?).await?),
+        "plan_save" => to_value(commands::plan_save(arg(&args, "path")?, arg(&args, "content")?).await?),
+        "scope_set" => {
+            let scope: Scope = arg(&args, "scope")?;
+            to_value(commands::set_scope(&s.data, &s.runs, arg(&args, "runKey")?, scope, arg(&args, "planning")?)?)
+        }
+        "workspace_rules_set" => {
+            let rules: BTreeMap<String, Policy> = arg(&args, "rules")?;
+            to_value(commands::set_workspace_rules(&s.data, &arg::<String>(&args, "workspaceId")?, &rules)?)
+        }
+        // Stand-ins for native dialogs: the folder picker gets the e2e workspace, a file picker
+        // its notes.txt, a save dialog a fresh path inside it.
+        "e2e_pick" => {
+            let directory: bool = arg::<Option<bool>>(&args, "directory")?.unwrap_or(false);
+            let p = if directory { s.workspace.clone() } else { s.workspace.join("notes.txt") };
+            Ok(Value::String(p.to_string_lossy().into_owned()))
+        }
+        "e2e_save_path" => Ok(Value::String(s.workspace.join("saved-plan.md").to_string_lossy().into_owned())),
+        other => Err(format!("e2e host: unknown command {other}")),
+    }
+}

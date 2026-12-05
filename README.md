@@ -25,6 +25,14 @@ bun run test        # bun test app + cargo test
 bun run typecheck
 ```
 
+### In a browser, end to end
+
+```bash
+bun run e2e
+```
+
+This starts a debug-only host (`src-tauri/src/e2e.rs`, built with `--features e2e`) and the Nuxt dev server, then prints a `http://localhost:3000/?e2e=…` URL. Opened in any browser, including a headless one, the app runs against the real Rust host and a real omp: the page's IPC goes over a localhost WebSocket guarded by a random token. Plugins are stood in for in the page (`app/utils/e2e/ipc.ts`): stores live in `localStorage`, and the folder picker returns the e2e workspace (`$TMPDIR/ompi-e2e/workspace`, or `--workspace DIR`). The sidebar only lists sessions in that workspace. The native window, drag and drop, and real dialogs are not covered. Release builds contain none of this.
+
 ## How it works
 
 - **One omp process per open session tab**, run as `omp --mode rpc-ui` and owned by Rust (`src-tauri/src/host.rs`). Processes survive webview reloads; unanswered approvals are replayed when the tab reattaches. Idle background sessions are stopped after 10 minutes and resume on demand.
