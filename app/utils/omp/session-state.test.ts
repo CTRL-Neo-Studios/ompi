@@ -1,0 +1,162 @@
+// bun test app/utils/omp
+// The session reducer, driven by recordings of real omp and by the fake's hand-made scenarios.
+import { describe, expect, test } from 'bun:test'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { loadScenario, outputFrames } from '../../../test/recording'
+import { parseFrame } from './frames'
+import type { Effect, SessionCore, SessionEvent } from './session-state'
+import { initialCore, reduce, statusOf } from './session-state'
+
+const root = join(import.meta.dir, '../../../test')
+const framesOf = (file: string) => outputFrames(loadScenario(readFileSync(join(root, file), 'utf8'))).map(parseFrame)
+const recordings = readdirSync(join(root, 'recordings')).filter(f => f.endsWith('.jsonl')).map(f => `recordings/${f}`)
+
+interface Run {
+  state: SessionCore
+  effects: Effect[]
+  /** Activity after every event, with repeats collapsed. */
+  activities: string[]
+  /** The live assistant text at each `synced`, i.e. what was on screen when the entries replaced it. */
+  liveAtSync: string[]
+}
+
+/** Feed events through the reducer, running `then` effects the way useSession does. */
+function run(events: SessionEvent[], from: SessionCore = initialCore()): Run {
+  const out: Run = { state: from, effects: [], activities: [from.activity], liveAtSync: [] }
+  const dispatch = (e: SessionEvent) => {
+    if (e.type === 'synced') {
+      out.liveAtSync.push(out.state.live.messages.flatMap(m => m.parts).map(p => (p.kind === 'text' ? p.text : '')).join(''))
+    }
+    const r = reduce(out.state, e)
+    out.state = r.state
+    if (out.activities.at(-1) !== r.state.activity) out.activities.push(r.state.activity)
+    for (const eff of r.effects) {
+      if (eff.type === 'then') dispatch(eff.event)
+      else out.effects.push(eff)
+    }
+  }
+  for (const e of events) dispatch(e)
+  return out
+}
+
+const frames = (list: unknown[]): SessionEvent[] => list.map(f => ({ type: 'frame', frame: parseFrame(f) }))
+const started: SessionEvent[] = [{ type: 'starting' }, { type: 'started', activity: 'idle' }]
+
+describe.each(recordings)('replaying %s', (file) => {
+  const recorded = framesOf(file)
+  const r = run([...started, ...recorded.map(frame => ({ type: 'frame', frame }) as SessionEvent)])
+  const finalText = recorded
+    .flatMap(f => (f.type === 'message_end' && f.message.role === 'assistant' ? [f.message] : []))
+    .map(m => (Array.isArray(m.content) ? m.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('') : ''))
+    .at(-1)
+
+  test('goes starting → idle → streaming → idle', () => {
+    expect(r.activities).toEqual(['starting', 'idle', 'streaming', 'idle'])
+  })
+
+  test('the live view held the reply until the entries replaced it', () => {
+    expect(finalText).toBeTruthy()
+    expect(r.liveAtSync).toContain(finalText!)
+    expect(r.state.live.messages).toEqual([])
+  })
+
+  test('ends settled, with one state refresh and entry syncs as effects', () => {
+    expect(r.state.settled).toBe(true)
+    expect(r.effects.filter(e => e.type === 'refresh-state')).toHaveLength(1)
+    expect(r.effects.some(e => e.type === 'sync')).toBe(true)
+    expect(r.effects.some(e => e.type === 'abort')).toBe(false)
+    expect(statusOf(r.state)).toBe('idle')
+  })
+})
+
+describe('session reducer', () => {
+  test('a crash mid-turn ends in exited with nothing live, open or stale', () => {
+    const r = run([
+      ...started,
+      ...framesOf('scenarios/crash-mid-turn.jsonl').map(frame => ({ type: 'frame', frame }) as SessionEvent),
+      ...frames([{ type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: 'overloaded' }, { type: 'auto_compaction_start', reason: 'threshold' }]),
+      { type: 'exited', exit: 'omp exited (exit status: 1)' },
+    ])
+    expect(r.activities).toEqual(['starting', 'idle', 'streaming', 'exited'])
+    expect(r.state).toMatchObject({ exit: 'omp exited (exit status: 1)', dialogs: [], retry: undefined, compacting: false, settled: true })
+    expect(r.state.live.messages).toEqual([])
+  })
+
+  test('an agent that yields with background work is idle but not settled', () => {
+    const scenario = framesOf('scenarios/background-work.jsonl')
+    const settledAt = scenario.findIndex(f => f.type === 'session_settled')
+    const before = run([...started, ...scenario.slice(0, settledAt).map(frame => ({ type: 'frame', frame }) as SessionEvent)])
+    expect(before.state).toMatchObject({ activity: 'idle', settled: false })
+    const after = run(frames([{ type: 'session_settled' }]), before.state)
+    expect(after.state.settled).toBe(true)
+    expect(after.effects).toEqual([{ type: 'refresh-state' }])
+  })
+
+  test('start reports the host\'s activity unless frames already moved it', () => {
+    expect(run([{ type: 'starting' }, { type: 'started', activity: 'streaming' }]).state.activity).toBe('streaming')
+    const midStart = run([{ type: 'starting' }, ...frames([{ type: 'agent_start' }, { type: 'agent_end' }]), { type: 'started', activity: 'streaming' }])
+    expect(midStart.state.activity).toBe('idle')
+    expect(run([{ type: 'starting' }, { type: 'failed', message: 'omp is too old' }]).state).toMatchObject({ activity: 'exited', exit: 'omp is too old' })
+    expect(run([...started, { type: 'exited' }, { type: 'starting' }]).state).toMatchObject({ activity: 'starting', exit: undefined })
+  })
+
+  test('an open dialog means waiting; cancel and answer close it; repeats are ignored', () => {
+    const approval = { type: 'extension_ui_request', id: 'd1', method: 'select', title: 'Allow tool: bash', options: ['Approve', 'Deny'] }
+    const r = run([...started, ...frames([{ type: 'agent_start' }, approval, approval])])
+    expect(statusOf(r.state)).toBe('waiting')
+    expect(r.state.dialogs).toHaveLength(1)
+    expect(statusOf(run([{ type: 'answered', dialogId: 'd1' }], r.state).state)).toBe('streaming')
+    expect(run(frames([{ type: 'extension_ui_request', id: 'c1', method: 'cancel', targetId: 'd1' }]), r.state).state.dialogs).toEqual([])
+  })
+
+  test('a plan proposed while planning is captured and the turn is stopped', () => {
+    const proposed = {
+      type: 'tool_execution_end',
+      toolCallId: 't1',
+      toolName: 'bash',
+      result: { content: [], details: { toolCommands: [{ tool: 'propose', inner: { planFilePath: 'local://PLAN.md', title: 'Add caching' } }] } },
+    }
+    const toolStart = { type: 'tool_execution_start', toolCallId: 't1', toolName: 'bash', args: { command: 'propose add-caching' } }
+    const planning = run([...started, { type: 'plan', enabled: true, planFilePath: 'local://PLAN.md' }, ...frames([{ type: 'agent_start' }, toolStart, proposed])])
+    expect(planning.state.pendingPlan).toEqual({ planFilePath: 'local://PLAN.md', title: 'Add caching' })
+    expect(planning.effects).toContainEqual({ type: 'abort' })
+    expect(run(frames([{ type: 'agent_end' }]), planning.state).effects).toContainEqual({ type: 'find-plan' })
+
+    const notPlanning = run([...started, ...frames([{ type: 'agent_start' }, toolStart, proposed])])
+    expect(notPlanning.state.pendingPlan).toBeUndefined()
+    expect(notPlanning.effects).not.toContainEqual({ type: 'abort' })
+    expect(run([{ type: 'plan', enabled: false }], planning.state).state.pendingPlan).toBeUndefined()
+  })
+
+  test('bridge replies are routed, other notifications become capped notices', () => {
+    const r = run([...started, ...frames([
+      { type: 'extension_ui_request', id: 'n0', method: 'notify', message: 'ompi:{"req":"r1","ok":true}' },
+      ...Array.from({ length: 8 }, (_, i) => ({ type: 'extension_ui_request', id: `n${i + 1}`, method: 'notify', message: `note ${i + 1}`, notifyType: 'warning' })),
+      { type: 'notice', level: 'info', message: 'MCP server mounted' },
+    ])])
+    expect(r.effects).toContainEqual({ type: 'bridge-reply', message: 'ompi:{"req":"r1","ok":true}' })
+    expect(r.state.notices.map(n => n.text)).toEqual(['note 3', 'note 4', 'note 5', 'note 6', 'note 7', 'note 8'])
+  })
+
+  test('a delta never mutates the previous state\'s live turn', () => {
+    const before = run([...started, ...frames([{ type: 'agent_start' }, { type: 'message_update', messageId: 'm1', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Hel' } }])]).state
+    const snapshot = JSON.stringify(before.live.messages)
+    const after = run(frames([{ type: 'message_update', messageId: 'm1', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'lo' } }]), before).state
+    expect(JSON.stringify(before.live.messages)).toBe(snapshot)
+    expect(after.live.messages[0]!.parts).toEqual([{ kind: 'text', text: 'Hello' }])
+  })
+
+  test('status chips, widgets and command output', () => {
+    const r = run([...started, ...frames([
+      { type: 'extension_ui_request', id: 's1', method: 'setStatus', statusKey: 'git', statusText: '\u001B[32mmain\u001B[0m' },
+      { type: 'extension_ui_request', id: 'w1', method: 'setWidget', widgetKey: 'todo', widgetLines: ['1. tests'] },
+      { type: 'extension_ui_request', id: 'w2', method: 'setWidget', widgetKey: 'autoresearch' },
+      { type: 'command_output', text: 'compacted' },
+    ])])
+    expect(r.state.statusChips).toEqual({ git: 'main' })
+    expect(r.state.widgets).toEqual({ todo: ['1. tests'] })
+    expect(r.state.commandOutput.map(c => c.text)).toEqual(['compacted'])
+    expect(run(frames([{ type: 'extension_ui_request', id: 's2', method: 'setStatus', statusKey: 'git' }]), r.state).state.statusChips).toEqual({})
+  })
+})

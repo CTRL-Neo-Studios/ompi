@@ -2,6 +2,7 @@
 // persisted entries arrive (`get_entries {since}`), so it only has to look right, not be durable.
 import type { Frame } from './frames'
 import type { Dialog } from './schema'
+import { approvalTool } from './requests'
 import type { Part, ToolView } from './transcript'
 
 export type ApprovalDialog = Extract<Dialog, { method: 'select' }>
@@ -82,7 +83,7 @@ export function approvalsByCall(dialogs: readonly Dialog[], tools: Iterable<Tool
   const out = new Map<string, ApprovalDialog>()
   for (const d of dialogs) {
     if (d.method !== 'select') continue
-    const tool = /^Allow tool: (\S+)/.exec(d.title)?.[1]
+    const tool = approvalTool(d)
     const call = tool && running.find(t => t.name === tool && !out.has(t.id))
     if (call) out.set(call.id, d)
   }

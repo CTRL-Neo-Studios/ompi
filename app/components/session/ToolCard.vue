@@ -1,45 +1,13 @@
 <script setup lang="ts">
-import type { Dialog } from '~/utils/omp/schema'
+import type { ApprovalDialog, Choice } from '~/utils/omp/requests'
+import { approvalChoices, approvalDetail } from '~/utils/omp/requests'
+import { toolCallView } from '~/utils/omp/tools'
 import type { ToolView } from '~/utils/omp/transcript'
 
-const props = defineProps<{ call: ToolView, approval?: Extract<Dialog, { method: 'select' }>, streaming?: boolean }>()
+const props = defineProps<{ call: ToolView, approval?: ApprovalDialog, streaming?: boolean }>()
 const emit = defineEmits<{ answer: [value: string], alwaysAllow: [] }>()
 
-const ICONS: Record<string, string> = {
-  bash: 'i-lucide-square-terminal',
-  read: 'i-lucide-file-text',
-  write: 'i-lucide-file-plus',
-  edit: 'i-lucide-file-pen',
-  grep: 'i-lucide-text-search',
-  glob: 'i-lucide-folder-search',
-  find: 'i-lucide-search-code',
-  task: 'i-lucide-users',
-  todo: 'i-lucide-list-checks',
-  web_search: 'i-lucide-globe',
-  browser: 'i-lucide-app-window',
-  eval: 'i-lucide-code',
-  ask: 'i-lucide-message-circle-question',
-  lsp: 'i-lucide-braces',
-}
-
-const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
-const args = computed(() => props.call.args)
-
-const subject = computed(() => {
-  const a = args.value
-  return str(a.command) ?? str(a.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? props.call.intent ?? ''
-})
-
-const output = computed(() => {
-  const r = props.call.result
-  if (!r) return ''
-  return r.content.map(b => (b.type === 'text' ? b.text : '')).join('')
-})
-
-const diff = computed(() => str(props.call.result?.details?.diff))
-const diffLines = computed(() =>
-  (diff.value ?? '').split('\n').map(l => ({ text: l, kind: /^\s*-\d+\|/.test(l) ? 'del' : /^\s*\+\d+\|/.test(l) ? 'add' : 'ctx' })),
-)
+const view = computed(() => toolCallView(props.call))
 
 const label = computed(() => {
   const name = props.call.name
@@ -47,15 +15,18 @@ const label = computed(() => {
   return props.call.status === 'error' ? `${name} failed` : name
 })
 
+const STYLE: Record<Choice['kind'], { icon?: string, color: 'primary' | 'neutral', variant?: 'outline' | 'soft' }> = {
+  'approve': { icon: 'i-lucide-check', color: 'primary' },
+  'deny': { icon: 'i-lucide-x', color: 'neutral', variant: 'outline' },
+  'approve-session': { color: 'neutral', variant: 'soft' },
+  'other': { color: 'neutral', variant: 'soft' },
+}
+
 // omp's own options (Approve / Approve bash for this session / Deny), plus ompi's per-workspace rule.
 const actions = computed(() =>
   props.approval
     ? [
-        ...props.approval.options.map(o => ({
-          label: o,
-          ...(o === 'Approve' ? { icon: 'i-lucide-check', color: 'primary' as const } : o === 'Deny' ? { icon: 'i-lucide-x', color: 'neutral' as const, variant: 'outline' as const } : { color: 'neutral' as const, variant: 'soft' as const }),
-          onClick: () => emit('answer', o),
-        })),
+        ...approvalChoices(props.approval).map(c => ({ label: c.value, ...STYLE[c.kind], onClick: () => emit('answer', c.value) })),
         { label: `Always allow ${props.call.name} here`, color: 'neutral' as const, variant: 'ghost' as const, onClick: () => emit('alwaysAllow') },
       ]
     : undefined,
@@ -65,8 +36,8 @@ const actions = computed(() =>
 <template>
   <UChatTool
     :text="label"
-    :suffix="subject"
-    :icon="ICONS[call.name] ?? 'i-lucide-wrench'"
+    :suffix="view.subject"
+    :icon="view.icon"
     :loading="call.status === 'running' && !approval"
     :streaming="streaming && call.status === 'running'"
     :default-open="!!approval || call.status === 'error'"
@@ -78,17 +49,17 @@ const actions = computed(() =>
       <pre
         v-if="approval"
         class="rounded bg-warning/10 p-2 whitespace-pre-wrap text-default"
-      >{{ approval.title.replace(/^Allow tool: \S+\n?/, '') }}</pre>
+      >{{ approvalDetail(approval) }}</pre>
       <pre
-        v-if="call.name === 'bash' && str(args.command)"
+        v-if="view.command"
         class="rounded bg-elevated p-2 font-mono whitespace-pre-wrap"
-      >$ {{ args.command }}</pre>
+      >$ {{ view.command }}</pre>
       <div
-        v-if="diff"
+        v-if="view.diff"
         class="overflow-x-auto rounded border border-default font-mono"
       >
         <div
-          v-for="(l, i) in diffLines"
+          v-for="(l, i) in view.diff"
           :key="i"
           class="px-2 whitespace-pre"
           :class="l.kind === 'add' ? 'bg-success/10 text-success' : l.kind === 'del' ? 'bg-error/10 text-error' : 'text-muted'"
@@ -97,22 +68,22 @@ const actions = computed(() =>
         </div>
       </div>
       <pre
-        v-else-if="call.name === 'write' && str(args.content)"
+        v-else-if="view.content"
         class="rounded bg-elevated p-2 font-mono whitespace-pre-wrap"
-      >{{ args.content }}</pre>
+      >{{ view.content }}</pre>
       <pre
-        v-if="output && !diff"
+        v-if="view.output && !view.diff"
         class="rounded bg-elevated p-2 font-mono whitespace-pre-wrap"
         :class="{ 'text-error': call.status === 'error' }"
-      >{{ output }}</pre>
+      >{{ view.output }}</pre>
       <details
-        v-if="!['bash', 'write', 'edit'].includes(call.name)"
+        v-if="view.rawArgs"
         class="text-muted"
       >
         <summary class="cursor-pointer">
           Arguments
         </summary>
-        <pre class="mt-1 rounded bg-elevated p-2 font-mono whitespace-pre-wrap">{{ JSON.stringify(args, null, 2) }}</pre>
+        <pre class="mt-1 rounded bg-elevated p-2 font-mono whitespace-pre-wrap">{{ JSON.stringify(view.rawArgs, null, 2) }}</pre>
       </details>
     </div>
   </UChatTool>

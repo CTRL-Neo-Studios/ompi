@@ -1,26 +1,30 @@
 <script setup lang="ts">
 // Renders omp's blocking UI requests that aren't tool approvals: questions from the `ask`
-// tool, selects, confirms, text inputs and editors. Timeouts are enforced here, as RPC asks.
+// tool, choices, confirms, text inputs and editors. Timeouts are enforced here, as RPC asks.
 import type { Session } from '~/composables/useSession'
 import type { Dialog } from '~/utils/omp/schema'
+import type { Answer, Picks, Typed } from '~/utils/omp/requests'
+import { askAnswer, askReady, cancel as cancelled, choose, confirm, dialogView, text as typedText, timeoutOf, togglePick } from '~/utils/omp/requests'
 import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session, dialog: Dialog }>()
 
+const view = computed(() => dialogView(props.dialog))
 const text = ref('')
-const picked = ref<Record<string, string[]>>({})
-const custom = ref<Record<string, string>>({})
+const picked = ref<Picks>({})
+const custom = ref<Typed>({})
 let timer: ReturnType<typeof setTimeout> | undefined
 
 watch(
   () => props.dialog,
   (d) => {
     clearTimeout(timer)
-    text.value = d.method === 'editor' ? (d.prefill ?? '') : ''
+    const v = dialogView(d)
+    text.value = v.kind === 'text' ? v.prefill : ''
     picked.value = {}
     custom.value = {}
-    const timeout = 'timeout' in d ? d.timeout : undefined
-    if (timeout) timer = setTimeout(() => void reply(d, { cancelled: true, timedOut: true }), timeout)
+    const timeout = timeoutOf(d)
+    if (timeout) timer = setTimeout(() => void reply(cancelled(true), d), timeout)
   },
   { immediate: true },
 )
@@ -28,26 +32,15 @@ onBeforeUnmount(() => clearTimeout(timer))
 
 const toast = useToast()
 /** Answers to a session that has gone away fail; say so rather than dropping the error. */
-const reply = (d: Dialog, response: object) =>
-  props.session.answer(d, response).catch((e: unknown) => toast.add({ title: 'Couldn\'t send the answer', description: errorText(e), color: 'error' }))
+const reply = (answer: Answer, d: Dialog = props.dialog) =>
+  props.session.answer(d, answer).catch((e: unknown) => toast.add({ title: 'Couldn\'t send the answer', description: errorText(e), color: 'error' }))
 
-const cancel = () => reply(props.dialog, { cancelled: true })
+const cancel = () => reply(cancelled())
+const toggle = (qid: string, label: string, multi: boolean) => (picked.value = togglePick(picked.value, qid, label, multi))
+const ready = computed(() => view.value.kind !== 'questions' || askReady(view.value.questions, picked.value, custom.value))
 
-function toggle(qid: string, label: string, multi: boolean) {
-  const cur = picked.value[qid] ?? []
-  picked.value = { ...picked.value, [qid]: multi ? (cur.includes(label) ? cur.filter(l => l !== label) : [...cur, label]) : [label] }
-}
-
-const askReady = computed(() => props.dialog.method !== 'ask' || props.dialog.questions.every(q => (picked.value[q.id]?.length ?? 0) > 0 || custom.value[q.id]?.trim()))
-
-function submitAsk() {
-  if (props.dialog.method !== 'ask') return
-  const answers = props.dialog.questions.map(q => ({
-    id: q.id,
-    selectedOptions: picked.value[q.id] ?? [],
-    ...(custom.value[q.id]?.trim() ? { customInput: custom.value[q.id]!.trim() } : {}),
-  }))
-  void reply(props.dialog, { answers })
+function submitQuestions() {
+  if (view.value.kind === 'questions') void reply(askAnswer(view.value.questions, picked.value, custom.value))
 }
 </script>
 
@@ -56,9 +49,9 @@ function submitAsk() {
     class="border-warning/50 ring-1 ring-warning/40"
     :ui="{ body: 'flex flex-col gap-3' }"
   >
-    <template v-if="dialog.method === 'ask'">
+    <template v-if="view.kind === 'questions'">
       <div
-        v-for="q in dialog.questions"
+        v-for="q in view.questions"
         :key="q.id"
         class="flex flex-col gap-2"
       >
@@ -93,26 +86,26 @@ function submitAsk() {
         <UButton
           label="Answer"
           icon="i-lucide-send"
-          :disabled="!askReady"
-          @click="submitAsk"
+          :disabled="!ready"
+          @click="submitQuestions"
         />
       </div>
     </template>
 
-    <template v-else-if="dialog.method === 'select'">
+    <template v-else-if="view.kind === 'choice'">
       <p class="font-medium whitespace-pre-wrap text-highlighted">
-        {{ dialog.title }}
+        {{ view.title }}
       </p>
       <div class="flex flex-col gap-1">
         <UButton
-          v-for="(o, i) in dialog.options"
-          :key="o"
-          :label="o"
-          :description="dialog.optionDetails?.[i]?.description"
+          v-for="o in view.options"
+          :key="o.value"
+          :label="o.value"
+          :description="o.description"
           color="neutral"
           variant="outline"
           class="justify-start"
-          @click="session.answer(dialog, { value: o })"
+          @click="reply(choose(o.value))"
         />
       </div>
       <div class="flex justify-end">
@@ -125,33 +118,33 @@ function submitAsk() {
       </div>
     </template>
 
-    <template v-else-if="dialog.method === 'confirm'">
+    <template v-else-if="view.kind === 'confirm'">
       <p class="font-medium text-highlighted">
-        {{ dialog.title }}
+        {{ view.title }}
       </p>
       <p class="text-sm whitespace-pre-wrap text-muted">
-        {{ dialog.message }}
+        {{ view.message }}
       </p>
       <div class="flex justify-end gap-2">
         <UButton
           label="No"
           color="neutral"
           variant="outline"
-          @click="session.answer(dialog, { confirmed: false })"
+          @click="reply(confirm(false))"
         />
         <UButton
           label="Yes"
-          @click="session.answer(dialog, { confirmed: true })"
+          @click="reply(confirm(true))"
         />
       </div>
     </template>
 
     <template v-else>
       <p class="font-medium text-highlighted">
-        {{ dialog.title }}
+        {{ view.title }}
       </p>
       <UTextarea
-        v-if="dialog.method === 'editor'"
+        v-if="view.multiline"
         v-model="text"
         autoresize
         :rows="6"
@@ -160,9 +153,9 @@ function submitAsk() {
       <UInput
         v-else
         v-model="text"
-        :placeholder="dialog.placeholder"
+        :placeholder="view.placeholder"
         autofocus
-        @keydown.enter="session.answer(dialog, { value: text })"
+        @keydown.enter="reply(typedText(text))"
       />
       <div class="flex justify-end gap-2">
         <UButton
@@ -173,7 +166,7 @@ function submitAsk() {
         />
         <UButton
           label="Submit"
-          @click="session.answer(dialog, { value: text })"
+          @click="reply(typedText(text))"
         />
       </div>
     </template>

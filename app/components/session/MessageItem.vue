@@ -4,10 +4,11 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import LabelModal from '~/components/LabelModal.vue'
 import type { Session } from '~/composables/useSession'
 import type { Dialog } from '~/utils/omp/schema'
+import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Item, Part } from '~/utils/omp/transcript'
 
-const props = defineProps<{ session: Session, item: Item, approvals: Map<string, Extract<Dialog, { method: 'select' }>> }>()
-const emit = defineEmits<{ approve: [d: Dialog, value: string], alwaysAllow: [d: Dialog, tool: string] }>()
+const props = defineProps<{ session: Session, item: Item, approvals: Map<string, ApprovalDialog> }>()
+const emit = defineEmits<{ approve: [d: Dialog, value: string], alwaysAllow: [d: ApprovalDialog, tool: string] }>()
 const toast = useToast()
 const overlay = useOverlay()
 

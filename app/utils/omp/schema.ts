@@ -19,6 +19,7 @@ export const ContentBlock = z.union([text, image, thinking, toolCall, otherBlock
 export type ContentBlock = z.infer<typeof ContentBlock>
 export type TextBlock = z.infer<typeof text>
 export type ImageBlock = z.infer<typeof image>
+export const imageBlock = (data: string, mimeType: string): ImageBlock => ({ type: 'image', data, mimeType })
 export type ToolCallBlock = z.infer<typeof toolCall>
 
 const userContent = z.union([z.string(), z.array(z.union([text, image, otherBlock]))])

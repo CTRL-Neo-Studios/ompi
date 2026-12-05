@@ -1,20 +1,21 @@
-// One live omp session: transcript (persisted entries + streaming overlay), dialogs, state,
-// commands, and bridge operations. The tab registry caches one per session tab.
-import { computed, ref, shallowRef, triggerRef } from 'vue'
+// One live omp session: the I/O around the session reducer (utils/omp/session-state.ts).
+// Frames and lifecycle events go into the reducer; its effects (entry syncs, state refreshes,
+// aborts, bridge replies) run here, in order. Persisted entries and the bridge live here too.
+// The tab registry caches one per session tab.
+import { computed, ref, shallowRef } from 'vue'
 import { z } from 'zod'
-import { stripAnsi } from '~/utils/ansi'
 import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
-import type { Frame } from '~/utils/omp/frames'
 import { host } from '~/utils/omp/host'
 import type { HostApi } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
-import { applyFrame, emptyLive } from '~/utils/omp/live'
-import type { LiveTurn } from '~/utils/omp/live'
-import { EntriesPage, Model, ProposeDetails, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
-import type { Dialog, Entry, ImageBlock, ProposedPlan } from '~/utils/omp/schema'
+import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
+import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
+import { EntriesPage, Model, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
+import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
+import type { Answer } from '~/utils/omp/requests'
 import { buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
-import type { BridgeCapabilities, HostStatus, Phase, Scope } from '~/utils/omp/types'
+import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
 
 export interface SessionTarget {
   cwd: string
@@ -26,11 +27,7 @@ export interface SessionTarget {
   extraDirs?: string[]
 }
 
-export interface Notice {
-  id: number
-  level: 'info' | 'warning' | 'error'
-  text: string
-}
+export type { Notice }
 
 export type ApproveMode = 'here' | 'compact' | 'new'
 
@@ -51,7 +48,6 @@ const Breakdown = z.object({
   unavailable: z.string().optional(),
 })
 
-const NOTICE_LIMIT = 6
 /** Compaction answers only when it has finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
 
@@ -59,30 +55,35 @@ const COMPACT_TIMEOUT_MS = 10 * 60_000
  *  `api` is the Rust host; tests pass a fake. */
 export function createSession(target: SessionTarget, initialScope: Scope, key: string, api: HostApi = host) {
   const handle = ref<number>()
-  const phase = ref<Phase>('starting')
-  const exit = ref<string>()
   const sessionFile = ref(target.file)
-  const state = shallowRef<SessionState>()
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
-  const live = shallowRef<LiveTurn>(emptyLive())
-  const dialogs = ref<Dialog[]>([])
-  const statusChips = ref<Record<string, string>>({})
-  const widgets = ref<Record<string, string[]>>({})
-  const notices = ref<Notice[]>([])
-  const commandOutput = ref<{ id: number, text: string }[]>([])
-  const commands = shallowRef<SlashCommand[]>([])
   const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false })
-  const planning = ref(false)
-  const planFilePath = ref<string>()
-  const pendingPlan = ref<ProposedPlan>()
-  const retry = ref<string>()
-  const compacting = ref(false)
   const scope = ref<Scope>(initialScope)
+
+  // Everything the frames drive lives in one reducer state; these are read-only views of it.
+  const core = shallowRef<SessionCore>(initialCore())
+  const view = <K extends keyof SessionCore>(k: K) => computed(() => core.value[k])
+  const phase = view('activity')
+  const exit = view('exit')
+  const state = view('info')
+  const live = view('live')
+  const dialogs = view('dialogs')
+  const statusChips = view('statusChips')
+  const widgets = view('widgets')
+  const notices = view('notices')
+  const commandOutput = view('commandOutput')
+  const commands = view('commands')
+  const planning = view('planning')
+  const planFilePath = view('planFilePath')
+  const pendingPlan = view('pendingPlan')
+  const retry = view('retry')
+  const compacting = view('compacting')
+  const settled = view('settled')
+  const status = computed(() => statusOf(core.value))
   // One overlay file per process (rewriting it changes approval behaviour live), keyed by tab.
   const runKey = key
 
-  let seq = 0
   let startPromise: Promise<void> | undefined
   let visible = true
 
@@ -91,9 +92,14 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const entryLabels = computed(() => labels(entries.value))
   const streaming = computed(() => phase.value === 'streaming')
 
-  const notify = (level: Notice['level'], text: string) => {
-    notices.value = [...notices.value.slice(-(NOTICE_LIMIT - 1)), { id: ++seq, level, text }]
+  /** Apply an event and return the effects it asks for. */
+  function dispatch(e: SessionEvent): Effect[] {
+    const r = reduce(core.value, e)
+    core.value = r.state
+    return r.effects
   }
+
+  const notify = (level: Notice['level'], text: string) => void dispatch({ type: 'notice', level, text })
 
   const need = (): number => {
     if (handle.value === undefined) throw new Error('This session isn\'t running.')
@@ -146,8 +152,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     }
     stateInFlight = (async () => {
       try {
-        state.value = await api.request(need(), { type: 'get_state' }, SessionState)
-        if (state.value.sessionFile) sessionFile.value = state.value.sessionFile
+        const info = await api.request(need(), { type: 'get_state' }, SessionState)
+        dispatch({ type: 'state', info })
+        if (info.sessionFile) sessionFile.value = info.sessionFile
       }
       finally {
         stateInFlight = undefined
@@ -163,108 +170,43 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   // ── Frames ─────────────────────────────────────────────────────────────────────────────
 
-  /** Frames are handled one at a time, in arrival order. A turn_end that is still syncing
-   *  must not reset the live view after the next turn's text has started arriving. */
+  /** Frames are handled one at a time, in arrival order, effects included. A turn_end that
+   *  is still syncing must not reset the live view after the next turn's text has started. */
   let frameChain: Promise<void> = Promise.resolve()
   function enqueue(raw: unknown): Promise<void> {
-    frameChain = frameChain.then(() => onFrame(raw)).catch((e: unknown) => notify('error', errorText(e)))
+    frameChain = frameChain
+      .then(() => runEffects(dispatch({ type: 'frame', frame: parseFrame(raw) })))
+      .catch((e: unknown) => notify('error', errorText(e)))
     return frameChain
   }
 
-  async function onFrame(raw: unknown): Promise<void> {
-    const f = parseFrame(raw)
-    if (applyFrame(live.value, f)) {
-      triggerRef(live)
-      // Like the TUI: a submitted plan ends the turn so the model can't keep going (or
-      // re-propose in a loop) while the review is open.
-      if (f.type === 'tool_execution_end' && planning.value && !f.isError) {
-        const plan = ProposeDetails.safeParse(f.result.details).data
-        if (plan) {
-          pendingPlan.value = plan
+  async function runEffects(effects: Effect[]): Promise<void> {
+    for (const eff of effects) {
+      switch (eff.type) {
+        case 'sync':
+          await syncEntries()
+          break
+        case 'reload':
+          await reloadEntries()
+          break
+        case 'refresh-state':
+          refreshSoon()
+          break
+        case 'abort':
           void abort().catch(() => undefined)
+          break
+        case 'bridge-reply':
+          bridge.onNotify(eff.message)
+          break
+        case 'find-plan': {
+          const plan = proposedPlanOnPath(tree.value, leafId.value)
+          if (plan) dispatch({ type: 'plan-proposed', plan })
+          break
         }
+        case 'then':
+          await runEffects(dispatch(eff.event))
+          break
       }
-      return
-    }
-    switch (f.type) {
-      case 'agent_start':
-        phase.value = 'streaming'
-        live.value = emptyLive()
-        return
-      case 'turn_end':
-        await syncEntries()
-        live.value = emptyLive()
-        return
-      case 'agent_end':
-        if (f.isTerminal === false) return
-        phase.value = 'idle'
-        await syncEntries()
-        live.value = emptyLive()
-        if (planning.value) pendingPlan.value = proposedPlanOnPath(tree.value, leafId.value) ?? pendingPlan.value
-        return
-      case 'session_settled':
-        // Once per stretch of activity, after agent_end and prompt_result: queue, model and
-        // context usage are final now.
-        return refreshSoon()
-      case 'dialog':
-        if (!dialogs.value.some(d => d.id === f.id)) dialogs.value = [...dialogs.value, f]
-        return
-      case 'ui':
-        return onUi(f)
-      case 'command_output':
-        commandOutput.value = [...commandOutput.value, { id: ++seq, text: stripAnsi(f.text) }]
-        return
-      case 'available_commands_update':
-        commands.value = f.commands
-        return
-      case 'session_info_update':
-        if (state.value) state.value = { ...state.value, sessionName: f.title }
-        return
-      case 'config_update':
-      case 'model_changed':
-      case 'thinking_level_changed':
-        return refreshSoon()
-      case 'notice':
-        // omp's info notices are mostly MCP mount chatter; surface our own and real problems.
-        if (f.source === 'ompi' || f.level !== 'info') notify(f.level, f.message)
-        return
-      case 'auto_compaction_start':
-        compacting.value = true
-        return
-      case 'auto_compaction_end':
-        compacting.value = false
-        if (f.errorMessage) notify('error', `Compaction failed: ${f.errorMessage}`)
-        return reloadEntries()
-      case 'auto_retry_start':
-        retry.value = `Retrying (${f.attempt}/${f.maxAttempts}) in ${Math.round(f.delayMs / 1000)} s: ${f.errorMessage}`
-        return
-      case 'auto_retry_end':
-        retry.value = undefined
-        return
-    }
-  }
-
-  function onUi(f: Extract<Frame, { type: 'ui' }>): void {
-    switch (f.method) {
-      case 'cancel':
-        dialogs.value = dialogs.value.filter(d => d.id !== f.targetId)
-        return
-      case 'notify':
-        if (!bridge.onNotify(f.message)) notify(f.notifyType ?? 'info', f.message)
-        return
-      case 'setStatus': {
-        const { [f.statusKey]: _, ...rest } = statusChips.value
-        statusChips.value = f.statusText ? { ...rest, [f.statusKey]: stripAnsi(f.statusText) } : rest
-        return
-      }
-      case 'setWidget': {
-        const { [f.widgetKey]: _, ...rest } = widgets.value
-        widgets.value = f.widgetLines?.length ? { ...rest, [f.widgetKey]: f.widgetLines.map(stripAnsi) } : rest
-        return
-      }
-      case 'open_url':
-        notify('info', f.instructions ?? `Open ${f.launchUrl ?? f.url} to continue.`)
-        return
     }
   }
 
@@ -299,9 +241,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   // ── Plan mode ──────────────────────────────────────────────────────────────────────────
 
   function applyPlanState(p: { enabled: boolean, planFilePath?: string }): void {
-    planning.value = p.enabled
-    planFilePath.value = p.planFilePath
-    if (!p.enabled) pendingPlan.value = undefined
+    dispatch({ type: 'plan', enabled: p.enabled, planFilePath: p.planFilePath })
   }
 
   async function setPlanning(on: boolean, path?: string): Promise<void> {
@@ -354,8 +294,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
 
   async function start(): Promise<void> {
-    phase.value = 'starting'
-    exit.value = undefined
+    dispatch({ type: 'starting' })
     let h: number | undefined
     try {
       const opened = await api.open({
@@ -383,9 +322,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       else applyPlanState(hello.plan)
       // The overlay must match plan mode: planning clamps Full access and gates executable tools.
       if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
-      commands.value = (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands
-      // Reattached mid-turn, or a turn began while starting: frames have already set the phase.
-      if (phase.value === 'starting') phase.value = (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle'
+      dispatch({ type: 'commands', commands: (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands })
+      // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
+      dispatch({ type: 'started', activity: (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle' })
     }
     catch (e) {
       // Leave nothing half-open: Restart must be able to start again from scratch.
@@ -393,8 +332,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         handle.value = undefined
         await api.close(h).catch(() => undefined)
       }
-      phase.value = 'exited'
-      exit.value = errorText(e)
+      dispatch({ type: 'failed', message: errorText(e) })
     }
   }
 
@@ -412,6 +350,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     entryLabels,
     live,
     streaming,
+    status,
+    settled,
     dialogs,
     statusChips,
     widgets,
@@ -443,7 +383,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     async stop(): Promise<void> {
       if (handle.value !== undefined) await api.close(handle.value)
       handle.value = undefined
-      phase.value = 'exited'
+      dispatch({ type: 'exited' })
     },
     onStatus(s: HostStatus): void {
       if (s.handle !== handle.value) return
@@ -451,10 +391,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       if (s.phase === 'exited') {
         // The process is gone either way; a reaped session restarts on the next ensureRunning().
         handle.value = undefined
-        live.value = emptyLive()
-        dialogs.value = []
-        phase.value = 'exited'
-        exit.value = s.exit === 'stopped while idle' ? undefined : (s.exit ?? undefined)
+        dispatch({ type: 'exited', exit: s.exit === 'stopped while idle' ? undefined : (s.exit ?? undefined) })
       }
     },
     prompt,
@@ -462,8 +399,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await api.request(need(), { type: 'follow_up', message })
     },
     abort,
-    async answer(dialog: Dialog, response: object): Promise<void> {
-      dialogs.value = dialogs.value.filter(d => d.id !== dialog.id)
+    /** Answer an open dialog; build `answer` with utils/omp/requests. */
+    async answer(dialog: Dialog, response: Answer): Promise<void> {
+      dispatch({ type: 'answered', dialogId: dialog.id })
       await api.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
     },
     async setScope(next: Scope): Promise<void> {
@@ -475,7 +413,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     approvePlan,
     /** Close the review and send the user's comments; the model revises and proposes again. */
     async refinePlan(note: string): Promise<void> {
-      pendingPlan.value = undefined
+      dispatch({ type: 'plan-dismissed' })
       await prompt(note)
     },
     goto,

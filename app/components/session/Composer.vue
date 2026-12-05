@@ -6,7 +6,9 @@ import { readImage } from '@tauri-apps/plugin-clipboard-manager'
 import type { Session } from '~/composables/useSession'
 import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
-import type { ImageBlock, SlashCommand } from '~/utils/omp/schema'
+import { needsArgs, routeSlash, slashSuggestions } from '~/utils/omp/slash'
+import { imageBlock } from '~/utils/omp/schema'
+import type { ImageBlock } from '~/utils/omp/schema'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ openModels: [], tuiCommand: [name: string, args: string] }>()
@@ -21,27 +23,7 @@ const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
 
-/** TUI-only builtins: these never run over RPC, so ompi handles or refuses them. */
-const TUI_ONLY = new Set([
-  'agents', 'branch', 'rewind', 'btw', 'cleanse', 'clear', 'collab', 'copy', 'debug', 'delete', 'exit', 'extensions', 'fork', 'git', 'goal',
-  'guided-goal', 'hotkeys', 'hub', 'join', 'leave', 'live', 'login', 'logout', 'loop', 'new', 'omfg', 'open', 'pause', 'plan', 'plan-review',
-  'queue', 'quit', 'q', 'record', 'restart', 'resume', 'settings', 'setup', 'providers', 'skills', 'tan', 'tree', 'vibe', 'status',
-])
-
-const slash = computed(() => {
-  const m = /^\/(\S*)$/.exec(text.value)
-  if (!m) return undefined
-  const q = m[1]!.toLowerCase()
-  const native: SlashCommand[] = [
-    { name: 'plan', source: 'ompi', description: 'Toggle plan mode' },
-    { name: 'new', source: 'ompi', description: 'New session in this workspace' },
-    { name: 'fork', source: 'ompi', description: 'Fork this session' },
-    { name: 'tree', source: 'ompi', description: 'Show the context graph' },
-  ]
-  return [...native, ...props.session.commands.value.filter(c => c.name !== 'ompi')]
-    .filter(c => c.name.toLowerCase().startsWith(q) || c.aliases?.some(a => a.startsWith(q)))
-    .slice(0, 12)
-})
+const slash = computed(() => slashSuggestions(text.value, props.session.commands.value))
 watch(slash, () => (selected.value = 0))
 
 const queued = computed(() => {
@@ -60,14 +42,11 @@ function compose(): string {
 async function send(mode: 'send' | 'followUp') {
   const s = props.session
   const raw = text.value.trim()
-  const cmd = /^\/(\S+)\s*([\s\S]*)$/.exec(raw)
-  if (cmd && !files.value.length && !images.value.length) {
-    const [, name, args] = cmd
-    if (name === 'ompi' || TUI_ONLY.has(name!)) {
-      emit('tuiCommand', name!, args!.trim())
-      text.value = ''
-      return
-    }
+  const route = routeSlash(raw, files.value.length > 0 || images.value.length > 0)
+  if (route.kind === 'local') {
+    emit('tuiCommand', route.name, route.args)
+    text.value = ''
+    return
   }
   const message = compose()
   if (!message && !images.value.length) return
@@ -96,9 +75,9 @@ function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey)) {
       e.preventDefault()
       const c = list[selected.value]!
-      const needsArgs = !!c.input?.hint || !!c.subcommands?.length
-      text.value = `/${c.name}${needsArgs || e.key === 'Tab' ? ' ' : ''}`
-      if (!needsArgs && e.key === 'Enter') void send('send')
+      const more = needsArgs(c)
+      text.value = `/${c.name}${more || e.key === 'Tab' ? ' ' : ''}`
+      if (!more && e.key === 'Enter') void send('send')
       return
     }
   }
@@ -125,7 +104,7 @@ async function onPaste(e: ClipboardEvent) {
   const file = item.getAsFile()
   if (file) {
     const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()))
-    images.value = [...images.value, { type: 'image', data, mimeType: file.type }]
+    images.value = [...images.value, imageBlock(data, file.type)]
     return
   }
   // WebKit sometimes exposes pasted screenshots only through the native clipboard.
@@ -137,7 +116,7 @@ async function onPaste(e: ClipboardEvent) {
     canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0)
     const blob = await canvas.convertToBlob({ type: 'image/png' })
     const data = bytesToBase64(new Uint8Array(await blob.arrayBuffer()))
-    images.value = [...images.value, { type: 'image', data, mimeType: 'image/png' }]
+    images.value = [...images.value, imageBlock(data, 'image/png')]
   }
   catch {
     /* not an image after all */

@@ -5,6 +5,8 @@ import type { Item } from '~/utils/omp/transcript'
 import type { Dialog } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
 import { approvalsByCall } from '~/utils/omp/live'
+import { approveOnce, choose } from '~/utils/omp/requests'
+import type { ApprovalDialog } from '~/utils/omp/requests'
 import { background } from '~/utils/background'
 
 const props = defineProps<{ tab: Tab }>()
@@ -35,17 +37,17 @@ const approvalIds = computed(() => new Set([...approvals.value.values()].map(d =
 const looseDialogs = computed(() => session.value.dialogs.value.filter(d => !approvalIds.value.has(d.id)))
 
 async function approve(d: Dialog, value: string) {
-  await session.value.answer(d, { value })
+  await session.value.answer(d, choose(value))
 }
 
-async function alwaysAllow(d: Dialog, tool: string) {
+async function alwaysAllow(d: ApprovalDialog, tool: string) {
   const w = ws.byPath(session.value.target.cwd)
   if (w) {
     const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
     await ws.setPrefs(w.path, { rules })
     await host.setWorkspaceRules(w.id, rules)
   }
-  await session.value.answer(d, { value: 'Approve' })
+  await session.value.answer(d, approveOnce(d))
   toast.add({ title: `${tool} is always allowed in ${w?.name ?? 'this workspace'}`, icon: 'i-lucide-shield-check' })
 }
 
