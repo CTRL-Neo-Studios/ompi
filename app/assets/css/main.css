@@ -2,9 +2,24 @@
 @import "tailwindcss" theme(static);
 @import "@nuxt/ui";
 
+/* Nerd Font icons in session titles and output (UI-POLISH E4) sit in the private-use area, which
+   Geist lacks. This face covers only that range, from a Nerd Font already installed, so other
+   text never falls through to it. No font is bundled yet (UI-POLISH D-2). */
+@font-face {
+  font-family: 'ompi-symbols';
+  src: local('Symbols Nerd Font Mono'), local('SymbolsNerdFontMono-Regular'),
+    local('Symbols Nerd Font'), local('SymbolsNerdFont-Regular'),
+    local('JetBrainsMono Nerd Font Mono'), local('JetBrainsMonoNFM-Regular'),
+    local('Hack Nerd Font Mono Regular'), local('HackNFM-Regular'),
+    local('0xProto Nerd Font Mono'), local('0xProtoNFM-Regular'), local('0xProtoNerdFontMono-Regular'),
+    local('FiraCode Nerd Font Mono'), local('FiraCodeNFM-Reg'),
+    local('MesloLGS Nerd Font Mono'), local('MesloLGSNFM-Regular');
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+
 @theme {
-  --font-sans: 'Geist', sans-serif;
-  --font-mono: 'Geist Mono', monospace;
+  --font-sans: 'Geist', 'ompi-symbols', sans-serif;
+  --font-mono: 'Geist Mono', 'ompi-symbols', monospace;
   --ease-out: cubic-bezier(.2, .8, .2, 1);
 }
 

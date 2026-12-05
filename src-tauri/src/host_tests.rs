@@ -195,6 +195,43 @@ async fn reopening_a_key_reuses_the_process() {
     host.close(a).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reopening_a_file_waits_for_its_closing_process() {
+    // omp writes a copy of a session it resumes while another process still holds the file.
+    // Closing one view and opening the same session in another must not overlap the two.
+    let host = Arc::new(Host::default());
+    let file = "/work/sessions/fake.jsonl".to_string();
+    let mut first = fake("idle.jsonl");
+    first.env.insert("FAKE_OMP_EXIT_DELAY_MS".into(), "800".into());
+    first.resume = Some(file.clone());
+    let a = host.open(Arc::new(Seen::default()), first).await.unwrap();
+
+    let closing = { let host = host.clone(); tokio::spawn(async move { host.close(a).await }) };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = Instant::now();
+    let b = host.open(Arc::new(Seen::default()), SpawnArgs { resume: Some(file), ..fake("idle.jsonl") }).await.unwrap();
+    assert!(closing.is_finished(), "the second omp started before the first had exited");
+    assert!(started.elapsed() >= Duration::from_millis(500), "opened after {:?}", started.elapsed());
+    host.close(b).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_session_is_guarded_by_the_file_omp_names_at_close() {
+    // A session started in this run has no file when it opens; omp names one after the first turn.
+    let host = Arc::new(Host::default());
+    let mut first = fake("new-session.jsonl");
+    first.env.insert("FAKE_OMP_EXIT_DELAY_MS".into(), "800".into());
+    let a = host.open(Arc::new(Seen::default()), first).await.unwrap();
+    assert_eq!(host.status(a).unwrap().session_file, None);
+
+    let closing = { let host = host.clone(); tokio::spawn(async move { host.close(a).await }) };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let resume = Some("/work/sessions/new.jsonl".to_string());
+    let b = host.open(Arc::new(Seen::default()), SpawnArgs { resume, ..fake("idle.jsonl") }).await.unwrap();
+    assert!(closing.is_finished(), "the second omp started before the first had exited");
+    host.close(b).await;
+}
+
 #[tokio::test]
 async fn a_request_omp_never_answers_times_out() {
     let host = Arc::new(Host::default());

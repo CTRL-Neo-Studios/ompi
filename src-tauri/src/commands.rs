@@ -161,7 +161,7 @@ pub async fn session_list() -> Res<Vec<sessions::SessionMeta>> {
 #[serde(rename_all = "camelCase")]
 pub struct OpenArgs {
     cwd: String,
-    resume: Option<String>,
+    pub(crate) resume: Option<String>,
     model: Option<String>,
     #[serde(default)]
     extra_dirs: Vec<String>,

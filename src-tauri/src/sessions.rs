@@ -1,9 +1,10 @@
-//! Index omp's session store by reading the first two lines of each JSONL file:
-//! the fixed-width title record (optional) and the session header.
+//! Index omp's session store by reading the first two lines of each JSONL file (the
+//! fixed-width title record, optional, and the session header) and the end of the file (the
+//! last message's time and the last prompt).
 
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -16,7 +17,15 @@ pub struct SessionMeta {
     pub title: Option<String>,
     pub created: String,
     pub modified_ms: u64,
+    /// When the last message was written, else `modified_ms`. Opening a session touches its
+    /// file without adding a message, so lists sort by this.
+    pub last_activity_ms: u64,
+    /// The last thing the user asked, one line, for telling apart forks with the same title.
+    pub last_prompt: Option<String>,
     pub parent_session: Option<String>,
+    /// The session this file continues: omp moved the conversation here because the original
+    /// file was open in another process. Same history, same title; a copy, not a branch.
+    pub continuation_of: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +39,7 @@ struct Record {
     title: Option<String>,
     timestamp: Option<String>,
     parent_session: Option<String>,
+    continuation_of: Option<String>,
 }
 
 pub fn root(agent_dir: &str) -> PathBuf {
@@ -48,7 +58,7 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
         .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
         .filter_map(|p| read_meta(&p))
         .collect();
-    out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    out.sort_by(|a, b| b.last_activity_ms.cmp(&a.last_activity_ms));
     out
 }
 
@@ -68,15 +78,105 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as u64);
+    let title = title.or(rec.title.filter(|t| !t.trim().is_empty())).or_else(|| first_prompt(lines));
+    let tail = read_end(path);
     Some(SessionMeta {
         file: path.to_string_lossy().into_owned(),
         id: rec.id?,
         cwd: rec.cwd?,
-        title: title.or(rec.title.filter(|t| !t.trim().is_empty())).or_else(|| first_prompt(lines)),
+        title,
         created: rec.timestamp.unwrap_or_default(),
         modified_ms,
+        last_activity_ms: tail.activity_ms.unwrap_or(modified_ms),
+        last_prompt: tail.prompt,
         parent_session: rec.parent_session,
+        continuation_of: rec.continuation_of,
     })
+}
+
+/// How much of a file's end is read for its last message, growing while none is found whole.
+/// One tool result can be megabytes, so the last step is large; past it the file's mtime stands in.
+const END_WINDOWS: [u64; 3] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024];
+
+#[derive(Default)]
+struct End {
+    activity_ms: Option<u64>,
+    prompt: Option<String>,
+}
+
+/// The last message's timestamp and the last user prompt, from the end of the file. Lines are
+/// matched by their start (`{"type":"message"`) so huge tool results are never parsed. The
+/// prompt is looked for only as far as the window that found the last message.
+fn read_end(path: &Path) -> End {
+    let Ok(mut f) = File::open(path) else { return End::default() };
+    let Ok(len) = f.metadata().map(|m| m.len()) else { return End::default() };
+    for window in END_WINDOWS {
+        let start = len.saturating_sub(window);
+        let mut buf = Vec::new();
+        if f.seek(SeekFrom::Start(start)).is_err() || (&mut f).take(window).read_to_end(&mut buf).is_err() {
+            return End::default();
+        }
+        // The first piece is cut unless the window reaches the file's start.
+        let mut lines: Vec<&[u8]> = buf.split(|&b| b == b'\n').collect();
+        if start > 0 && !lines.is_empty() {
+            lines.remove(0);
+        }
+        let messages: Vec<&[u8]> = lines.into_iter().filter(|l| l.starts_with(br#"{"type":"message""#)).collect();
+        let Some(last) = messages.last() else {
+            if start == 0 {
+                return End::default();
+            }
+            continue;
+        };
+        return End {
+            activity_ms: field(last, br#""timestamp":""#).and_then(iso_ms),
+            prompt: messages.iter().rev().find_map(|l| user_prompt(l)),
+        };
+    }
+    End::default()
+}
+
+/// The string value after `key` in the first 400 bytes of `line`, where an entry keeps its
+/// id, parent and timestamp.
+fn field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a str> {
+    let head = &line[..line.len().min(400)];
+    let at = head.windows(key.len()).position(|w| w == key)? + key.len();
+    let end = head[at..].iter().position(|&b| b == b'"')?;
+    std::str::from_utf8(&head[at..at + end]).ok()
+}
+
+/// A user message's text on one line, shortened like a title; `None` for other messages.
+fn user_prompt(line: &[u8]) -> Option<String> {
+    let head = &line[..line.len().min(400)];
+    let key = br#""role":"user""#;
+    if !head.windows(key.len()).any(|w| w == key) {
+        return None;
+    }
+    first_prompt(std::iter::once(Ok(String::from_utf8_lossy(line).into_owned())))
+}
+
+/// Milliseconds since the epoch for an RFC 3339 UTC time as omp writes it
+/// (`2026-12-05T05:33:34.536Z`). Other offsets aren't written by omp and read as `None`.
+fn iso_ms(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || !s.ends_with('Z') {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let frac = s.get(19..s.len() - 1).filter(|f| f.starts_with('.')).map_or(Some(0), |f| {
+        let digits: String = f[1..].chars().chain("000".chars()).take(3).collect();
+        digits.parse::<i64>().ok()
+    })?;
+    // Days from 1970-01-01 to the date (Howard Hinnant's days_from_civil).
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(((days * 24 + h) * 60 + mi) * 60 + sec).ok().map(|t| t * 1000 + frac as u64)
 }
 
 /// Lines scanned for a first prompt before giving up; keeps indexing cheap on huge files.
@@ -195,6 +295,41 @@ mod tests {
         std::fs::create_dir_all(d.path.join("sessions/-proj")).unwrap();
         let s = d.path.to_string_lossy().into_owned();
         (d, s)
+    }
+
+    #[test]
+    fn utc_times_read_as_epoch_milliseconds() {
+        assert_eq!(iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(iso_ms("2026-12-05T05:33:34.536Z"), Some(1_796_448_814_536));
+        assert_eq!(iso_ms("2000-02-29T12:00:00Z"), Some(951_825_600_000));
+        assert_eq!(iso_ms("2026-12-05T05:33:34.5Z"), Some(1_796_448_814_500));
+        assert_eq!(iso_ms("2026-12-05T05:33:34+02:00"), None);
+        assert_eq!(iso_ms("yesterday"), None);
+    }
+
+    #[test]
+    fn the_index_reads_the_last_message_and_prompt_from_the_end() {
+        let (_d, agent) = store();
+        let path = format!("{agent}/sessions/-proj/a.jsonl");
+        let mut f = File::create(&path).unwrap();
+        writeln!(f, r#"{{"type":"session","id":"a","cwd":"/p","timestamp":"t","parentSession":"x","continuationOf":"x"}}"#).unwrap();
+        writeln!(f, r#"{{"type":"message","id":"1","parentId":null,"timestamp":"2026-12-05T05:00:00.000Z","message":{{"role":"user","content":"first ask"}}}}"#).unwrap();
+        writeln!(f, r#"{{"type":"message","id":"2","parentId":"1","timestamp":"2026-12-05T05:01:00.000Z","message":{{"role":"user","content":[{{"type":"text","text":"second   ask"}}]}}}}"#).unwrap();
+        // A tool result bigger than the first window, then a non-message entry written on open.
+        writeln!(f, r#"{{"type":"message","id":"3","parentId":"2","timestamp":"2026-12-05T05:02:00.000Z","message":{{"role":"toolResult","content":"{}"}}}}"#, "x".repeat(100_000)).unwrap();
+        writeln!(f, r#"{{"type":"model_change","id":"4","parentId":"3","timestamp":"2026-12-05T09:00:00.000Z"}}"#).unwrap();
+        drop(f);
+        let m = read_meta(Path::new(&path)).unwrap();
+        assert_eq!(m.title.as_deref(), Some("first ask"));
+        assert_eq!(m.last_prompt.as_deref(), Some("second ask"));
+        assert_eq!(m.last_activity_ms, iso_ms("2026-12-05T05:02:00.000Z").unwrap());
+        assert_eq!(m.continuation_of.as_deref(), Some("x"));
+
+        // No messages at all: the file's mtime stands in.
+        let empty = format!("{agent}/sessions/-proj/b.jsonl");
+        std::fs::write(&empty, "{\"type\":\"session\",\"id\":\"b\",\"cwd\":\"/p\"}\n").unwrap();
+        let m = read_meta(Path::new(&empty)).unwrap();
+        assert_eq!((m.last_activity_ms, m.last_prompt), (m.modified_ms, None));
     }
 
     #[test]

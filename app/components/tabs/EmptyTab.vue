@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The Chat template's home page: a greeting, then quick starts (here: workspaces and recent sessions).
 import type { Tab } from '~/composables/useTabs'
+import { distinctSessions } from '~/utils/sessions'
 
 defineProps<{ tab: Tab }>()
 const tabs = useTabs()
@@ -10,7 +11,7 @@ const greeting = computed(() => {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
-const recent = computed(() => ws.sessions.value.filter(s => ws.byPath(s.cwd)).slice(0, 6))
+const recent = computed(() => distinctSessions(ws.sessions.value).map(n => n.meta).filter(s => ws.byPath(s.cwd)).slice(0, 6))
 </script>
 
 <template>

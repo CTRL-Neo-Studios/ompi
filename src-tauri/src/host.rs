@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter};
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const STDERR_TAIL: usize = 200;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -109,6 +109,10 @@ pub struct Host {
     children: Mutex<HashMap<u64, Child>>,
     /// One open at a time per key, so concurrent opens of a tab cannot spawn two processes.
     opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Session files whose omp is shutting down, set to `true` once it has exited. omp writes a
+    /// copy of a session (a new file whose `parentSession` is the old id) when it resumes a file
+    /// another process still holds, so a reopen waits for the old process first.
+    closing: Mutex<HashMap<String, Arc<watch::Sender<bool>>>>,
 }
 
 impl Host {
@@ -144,6 +148,9 @@ impl Host {
         // A webview reload (dev HMR, crash recovery) re-opens its tabs: hand back the live process.
         if let Some(handle) = self.live_handle(&args.key) {
             return Ok(handle);
+        }
+        if let Some(file) = &args.resume {
+            self.wait_closed(file).await;
         }
         let mut cmd = Command::new(&args.program);
         cmd.args(["--mode", "rpc-ui"]);
@@ -321,16 +328,7 @@ impl Host {
     /// Re-read `get_state.sessionFile`; `new_session` and `fork` move a process to another file.
     pub async fn refresh_session_file(&self, events: &dyn Events, handle: u64) {
         let Ok(raw) = self.request(handle, r#"{"type":"get_state"}"#.into()).await else { return };
-        #[derive(serde::Deserialize)]
-        struct S {
-            data: Option<D>,
-        }
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct D {
-            session_file: Option<String>,
-        }
-        let file = serde_json::from_str::<S>(raw.get()).ok().and_then(|s| s.data).and_then(|d| d.session_file);
+        let file = session_file_of(&raw);
         let status = {
             let mut procs = self.procs.lock();
             let Some(p) = procs.get_mut(&handle) else { return };
@@ -343,15 +341,43 @@ impl Host {
         events.status(status);
     }
 
-    /// Close stdin: omp rejects pending dialogs, drains accepted commands and exits 0.
+    /// Close stdin: omp rejects pending dialogs, drains accepted commands and exits 0. Until it
+    /// has, its session file is marked closing (`wait_closed`).
     pub async fn close(&self, handle: u64) {
-        if let Some(p) = self.procs.lock().remove(&handle) {
+        // omp names a new session's file only once it has written one, after the first turn, so
+        // the file may be unknown here: ask, briefly, so a reopen can wait for this process.
+        let unknown = self.procs.lock().get(&handle).is_some_and(|p| p.session_file.is_none() && p.phase != Phase::Exited);
+        let asked = if unknown {
+            self.request_within(handle, r#"{"type":"get_state"}"#.into(), Duration::from_secs(2)).await.ok().and_then(|raw| session_file_of(&raw))
+        } else {
+            None
+        };
+        let file = self.procs.lock().remove(&handle).and_then(|p| {
             remove_files(&p.owned_files);
-        }
+            p.session_file.or(asked)
+        });
         let child = self.children.lock().remove(&handle);
-        if let Some(child) = child {
-            wait_or_kill(child).await;
+        let Some(child) = child else { return };
+        let mark = file.map(|f| {
+            let tx = Arc::new(watch::Sender::new(false));
+            self.closing.lock().insert(file_key(&f), tx.clone());
+            (file_key(&f), tx)
+        });
+        wait_or_kill(child).await;
+        if let Some((key, tx)) = mark {
+            tx.send_replace(true);
+            let mut closing = self.closing.lock();
+            if closing.get(&key).is_some_and(|t| Arc::ptr_eq(t, &tx)) {
+                closing.remove(&key);
+            }
         }
+    }
+
+    /// Wait for the process closing `file`, if any, to exit. Bounded: `wait_or_kill` ends it
+    /// within the shutdown grace.
+    async fn wait_closed(&self, file: &str) {
+        let Some(mut rx) = self.closing.lock().get(&file_key(file)).map(|tx| tx.subscribe()) else { return };
+        let _ = tokio::time::timeout(SHUTDOWN_GRACE + Duration::from_secs(2), rx.wait_for(|done| *done)).await;
     }
 
     /// App shutdown: drop every stdin at once, then wait for all children concurrently.
@@ -585,6 +611,25 @@ fn live(procs: &mut HashMap<u64, Proc>, handle: u64) -> Result<&mut Proc, String
         return Err("session process has exited".into());
     }
     Ok(p)
+}
+
+/// `get_state`'s `sessionFile`, if the reply has one.
+fn session_file_of(raw: &RawValue) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct S {
+        data: Option<D>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct D {
+        session_file: Option<String>,
+    }
+    serde_json::from_str::<S>(raw.get()).ok().and_then(|s| s.data).and_then(|d| d.session_file)
+}
+
+/// One spelling per session file: omp and the index may name the same file through a symlink.
+fn file_key(file: &str) -> String {
+    std::fs::canonicalize(file).map_or_else(|_| file.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 fn snapshot(handle: u64, p: &Proc) -> Status {

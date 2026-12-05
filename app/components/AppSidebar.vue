@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The left sidebar, directly on the window's ground (UI-OVERHAUL §3): New session and Search,
-// then each project as a folder of its sessions (forks nested under their parent), Settings at
-// the foot. A session shows a spinner while it runs and a dot while it waits for the user.
+// then each project as a folder of its sessions (copies of one conversation folded into one row,
+// forks nested under their parent), Settings at the foot. A session shows a spinner while it runs and a dot while it waits for the user.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Workspace } from '~/composables/useWorkspaces'
@@ -21,6 +21,8 @@ const report = (message: string) => toast.add({ title: 'That didn\'t work', desc
 const SHOWN_PER_WORKSPACE = 8
 const recheckAction = computed(() => [{ label: 'Check again', color: 'neutral' as const, variant: 'outline' as const, size: 'xs' as const, loading: ws.loading.value, onClick: () => void ws.recheck() }])
 const expanded = ref<Record<string, boolean>>({})
+/** Sessions whose copies are listed under them, by the shown file. */
+const showCopies = ref<Record<string, boolean>>({})
 const folded = useLocalStorage<Record<string, boolean>>('ompi:folded-projects', {})
 /** Re-rendered each minute so the "2h" labels stay right. */
 const now = useNow({ interval: 60_000 })
@@ -40,18 +42,34 @@ function open(s: SessionMeta, w: Workspace) {
   tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, extraDirs: w.prefs.extraDirs })
 }
 
-interface Row { meta: SessionMeta, depth: number, active: boolean, running: boolean, waiting: boolean }
+interface Row {
+  meta: SessionMeta
+  label: string | null
+  depth: number
+  /** A fork (nested under its parent) or a copy (listed under the session it copies). */
+  kind: 'root' | 'fork' | 'copy'
+  /** How many other files hold this conversation; 0 on copy rows. */
+  copies: number
+  active: boolean
+  running: boolean
+  waiting: boolean
+}
 
 const projects = computed(() =>
   ws.workspaces.value.map((w) => {
     const roots = nestSessions(w.sessions)
     const shown = expanded.value[w.id] ? roots : roots.slice(0, SHOWN_PER_WORKSPACE)
-    const row = (s: SessionMeta, depth: number): Row => {
-      const viewId = openFiles.value.get(s.file)
-      const st = tabs.liveStatus(s.file) ?? (viewId ? tabs.statusOf(viewId) : undefined)
-      return { meta: s, depth, active: !!viewId && viewId === tabs.activeId.value, running: !!st?.streaming, waiting: !!st?.needsInput }
+    const state = (files: SessionMeta[]) => {
+      const viewIds = files.map(f => openFiles.value.get(f.file)).filter(v => v !== undefined)
+      const st = files.map(f => tabs.liveStatus(f.file)).find(Boolean) ?? viewIds.map(v => tabs.statusOf(v)).find(Boolean)
+      return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming, waiting: !!st?.needsInput }
     }
-    const flatten = (n: SessionNode, depth: number): Row[] => [row(n.meta, depth), ...n.children.flatMap(c => flatten(c, depth + 1))]
+    // A row stands for every copy of its conversation: it is current while any of them is open.
+    const flatten = (n: SessionNode, depth: number): Row[] => [
+      { meta: n.meta, label: n.label, depth, kind: depth ? 'fork' : 'root', copies: n.copies.length, ...state(showCopies.value[n.meta.file] ? [n.meta] : [n.meta, ...n.copies]) },
+      ...(showCopies.value[n.meta.file] ? n.copies.map(c => ({ meta: c, label: c.title, depth: depth + 1, kind: 'copy' as const, copies: 0, ...state([c]) })) : []),
+      ...n.children.flatMap(c => flatten(c, depth + 1)),
+    ]
     return { w, rows: shown.flatMap(n => flatten(n, 0)), more: roots.length - SHOWN_PER_WORKSPACE }
   }),
 )
@@ -83,11 +101,19 @@ async function doDelete() {
   }
 }
 
-function sessionActions(s: SessionMeta): DropdownMenuItem[][] {
+function sessionActions(r: Row): DropdownMenuItem[][] {
+  const s = r.meta
   return [
     [
       { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => void rename(s) },
       { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(s.file), report) },
+      ...(r.copies
+        ? [{
+            label: showCopies.value[s.file] ? 'Hide copies' : `Show ${r.copies === 1 ? '1 copy' : `${r.copies} copies`}`,
+            icon: 'i-lucide-copy',
+            onSelect: () => (showCopies.value[s.file] = !showCopies.value[s.file]),
+          }]
+        : []),
     ],
     [{ label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = s) }],
   ]
@@ -255,20 +281,26 @@ onBeforeUnmount(() => unregister?.())
               <button
                 type="button"
                 class="item"
-                :class="{ 'on': r.active, 'text-dimmed': !r.meta.title }"
+                :class="{ 'on': r.active, 'text-dimmed': !r.label || r.kind === 'copy' }"
                 :style="{ paddingLeft: `${31 + r.depth * 14}px` }"
                 :aria-current="r.active ? 'page' : undefined"
                 @click="open(r.meta, p.w)"
               >
                 <UIcon
-                  v-if="r.depth"
-                  name="i-lucide-git-fork"
+                  v-if="r.kind !== 'root'"
+                  :name="r.kind === 'copy' ? 'i-lucide-copy' : 'i-lucide-git-fork'"
                   class="-ms-5 size-3.5 text-dimmed"
                 />
                 <span
                   class="label"
                   :class="{ 'font-medium text-highlighted': r.waiting }"
-                >{{ r.meta.title ?? 'Untitled' }}</span>
+                >{{ r.label ?? 'Untitled' }}</span>
+                <UTooltip
+                  v-if="r.copies"
+                  :text="`omp kept ${r.copies === 1 ? 'a copy' : `${r.copies} copies`} of this conversation, written when it was open in two places. This row opens the newest.`"
+                >
+                  <span class="copies num">+{{ r.copies }}</span>
+                </UTooltip>
                 <i
                   v-if="r.running"
                   class="spin"
@@ -282,10 +314,10 @@ onBeforeUnmount(() => unregister?.())
                 <small
                   v-else
                   class="num group-hover:invisible group-has-data-[state=open]:invisible"
-                >{{ shortAgo(r.meta.modifiedMs, now.getTime()) }}</small>
+                >{{ shortAgo(r.meta.lastActivityMs, now.getTime()) }}</small>
               </button>
               <UDropdownMenu
-                :items="sessionActions(r.meta)"
+                :items="sessionActions(r)"
                 :content="{ align: 'end' }"
               >
                 <button
@@ -394,6 +426,7 @@ onBeforeUnmount(() => unregister?.())
 .item.on { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
 .item > .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item > small { font-size: 12px; color: var(--ui-text-dimmed); }
+.copies { flex: none; font-size: 11px; color: var(--ui-text-dimmed); }
 /* Rows with a hover menu: the "…" replaces the time on the right. */
 .row { position: relative; }
 .row > .item { padding-right: 30px; }

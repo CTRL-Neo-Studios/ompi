@@ -1,35 +1,83 @@
-// The session index as the sidebar shows it: kept current from the folder watcher, with
-// forks nested under the session they came from.
+// The session index as the sidebar shows it: kept current from the folder watcher, with copies
+// of one conversation folded into one row and forks nested under the session they came from.
 import type { SessionMeta, SessionsChanged } from './omp/types'
 
-/** Apply a watcher report to the index; newest first. */
+/** Apply a watcher report to the index; most recently active first. */
 export function mergeSessions(list: readonly SessionMeta[], change: SessionsChanged): SessionMeta[] {
   const gone = new Set([...change.removed, ...change.upserted.map(s => s.file)])
-  return [...list.filter(s => !gone.has(s.file)), ...change.upserted].sort((a, b) => b.modifiedMs - a.modifiedMs)
+  return [...list.filter(s => !gone.has(s.file)), ...change.upserted].sort((a, b) => b.lastActivityMs - a.lastActivityMs)
 }
 
 export interface SessionNode {
+  /** The copy shown and opened: the one where the conversation went on last. */
   meta: SessionMeta
-  /** Forks of this session, newest first. */
+  /** Other files holding the same conversation, most recently active first. */
+  copies: SessionMeta[]
+  /** What the row says: the title, or for a fork titled like its parent, its last prompt. */
+  label: string | null
+  /** Forks of this session, most recently active first. */
   children: SessionNode[]
-  /** Newest change anywhere in this subtree, so an active fork lifts its parent. */
+  /** Newest activity anywhere in this subtree, so an active fork lifts its parent. */
   latestMs: number
 }
 
-/** Forks under their parent. omp's `parentSession` is the parent's file for a fork, and its
- *  session id for a continuation (a resume while another process held the file). A session
- *  whose parent is not in `list` (deleted, or another project) is a root. Roots and children
- *  are ordered by their subtree's newest change. */
+/** A copy names the session it continues by id; a fork names its parent's file. omp writes a
+ *  copy when it resumes a file another process holds (`continuationOf`); older omp versions and
+ *  `/fork` without an entry left only `parentSession` set to an id. Either way it starts with
+ *  the parent's whole history, so it is the same conversation, not a branch. */
+export function isCopy(s: SessionMeta): boolean {
+  return !!s.continuationOf || (!!s.parentSession && !s.parentSession.includes('/') && !s.parentSession.endsWith('.jsonl'))
+}
+
+/** Copies fold into one node; forks nest under the node holding their parent file. A session
+ *  whose parent is not in `list` (deleted, or another project) is a root. */
 export function nestSessions(list: readonly SessionMeta[]): SessionNode[] {
-  const nodes = new Map(list.map(s => [s.file, { meta: s, children: [], latestMs: s.modifiedMs } as SessionNode]))
-  const byId = new Map([...nodes.values()].map(n => [n.meta.id, n]))
-  const parentOf = (n: SessionNode) => (n.meta.parentSession ? nodes.get(n.meta.parentSession) ?? byId.get(n.meta.parentSession) : undefined)
+  const byFile = new Map(list.map(s => [s.file, s]))
+  const byId = new Map(list.map(s => [s.id, s]))
+
+  // Each copy joins the group of the session it continues, following chains of copies.
+  const groupOf = new Map<string, string>()
+  const rootFile = (s: SessionMeta): string => {
+    const seen = new Set<string>()
+    let cur = s
+    while (isCopy(cur) && !seen.has(cur.file)) {
+      seen.add(cur.file)
+      const up = byId.get(cur.continuationOf ?? cur.parentSession ?? '')
+      if (!up) break
+      cur = up
+    }
+    return cur.file
+  }
+  const groups = new Map<string, SessionMeta[]>()
+  for (const s of list) {
+    const g = rootFile(s)
+    groupOf.set(s.file, g)
+    groups.set(g, [...(groups.get(g) ?? []), s])
+  }
+
+  const nodes = new Map<string, SessionNode>()
+  for (const [g, members] of groups) {
+    const sorted = [...members].sort(newestFirst)
+    nodes.set(g, { meta: sorted[0]!, copies: sorted.slice(1), label: sorted[0]!.title, children: [], latestMs: sorted[0]!.lastActivityMs })
+  }
+
+  // A fork's parent is a file: the node of whichever group holds it.
+  const parentOf = (n: SessionNode): SessionNode | undefined => {
+    const origin = byFile.get(groupOf.get(n.meta.file) ?? '') ?? n.meta
+    const p = !isCopy(origin) && origin.parentSession ? groupOf.get(origin.parentSession) : undefined
+    return p ? nodes.get(p) : undefined
+  }
   const roots: SessionNode[] = []
   for (const node of nodes.values()) {
     const parent = parentOf(node)
     // A cycle (corrupt headers) would hide both sessions: treat the later one as a root.
-    if (parent && !descends(parent, node, parentOf)) parent.children.push(node)
-    else roots.push(node)
+    if (parent && parent !== node && !descends(parent, node, parentOf)) {
+      parent.children.push(node)
+      if (node.meta.lastPrompt && node.label === parent.meta.title) node.label = node.meta.lastPrompt
+    }
+    else {
+      roots.push(node)
+    }
   }
   const settle = (n: SessionNode): number => {
     for (const c of n.children) n.latestMs = Math.max(n.latestMs, settle(c))
@@ -40,14 +88,25 @@ export function nestSessions(list: readonly SessionMeta[]): SessionNode[] {
   return roots.sort(byLatest)
 }
 
+/** Every conversation once (copies folded, forks included), most recently active first: for
+ *  flat lists such as the palette and the header's session menu. */
+export function distinctSessions(list: readonly SessionMeta[]): SessionNode[] {
+  const all = (ns: SessionNode[]): SessionNode[] => ns.flatMap(n => [n, ...all(n.children)])
+  return all(nestSessions(list)).sort((a, b) => b.meta.lastActivityMs - a.meta.lastActivityMs)
+}
+
+/** Most recent activity first; between equal histories, the newest file, which is where omp
+ *  itself resumes a copied session. */
+const newestFirst = (a: SessionMeta, b: SessionMeta) =>
+  b.lastActivityMs - a.lastActivityMs || b.created.localeCompare(a.created) || b.modifiedMs - a.modifiedMs
 const byLatest = (a: SessionNode, b: SessionNode) => b.latestMs - a.latestMs
 
 function descends(node: SessionNode, ancestor: SessionNode, parentOf: (n: SessionNode) => SessionNode | undefined): boolean {
-  const seen = new Set<string>()
+  const seen = new Set<SessionNode>()
   for (let p: SessionNode | undefined = node; p; p = parentOf(p)) {
     if (p === ancestor) return true
-    if (seen.has(p.meta.file)) return false
-    seen.add(p.meta.file)
+    if (seen.has(p)) return false
+    seen.add(p)
   }
   return false
 }

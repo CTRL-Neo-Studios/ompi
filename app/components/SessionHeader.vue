@@ -5,7 +5,7 @@
 import type { CommandPaletteItem, DropdownMenuItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
 import { background } from '~/utils/background'
-import { shortAgo } from '~/utils/sessions'
+import { distinctSessions, shortAgo } from '~/utils/sessions'
 
 const props = defineProps<{ showLeft: boolean, showRight: boolean, hasDetails: boolean }>()
 const tabs = useTabs()
@@ -41,10 +41,10 @@ const sessionsOpen = ref(false)
 const sessionItems = computed<CommandPaletteItem[]>(() => {
   const w = project.value
   if (!w) return []
-  return w.sessions.map(s => ({
-    label: s.title ?? 'Untitled',
-    suffix: shortAgo(s.modifiedMs),
-    active: s.file === file.value,
+  return distinctSessions(w.sessions).map(({ meta: s, label, copies }) => ({
+    label: label ?? 'Untitled',
+    suffix: shortAgo(s.lastActivityMs),
+    active: s.file === file.value || copies.some(c => c.file === file.value),
     onSelect: () => {
       sessionsOpen.value = false
       tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, extraDirs: w.prefs.extraDirs })

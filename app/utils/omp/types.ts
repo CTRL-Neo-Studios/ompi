@@ -19,7 +19,15 @@ export interface SessionMeta {
   title: string | null
   created: string
   modifiedMs: number
+  /** When the last message was written (else `modifiedMs`). Lists sort by this: opening a
+   *  session touches its file without adding to it. */
+  lastActivityMs: number
+  /** The last thing the user asked, one line. */
+  lastPrompt: string | null
+  /** A fork's parent file, or the session id this file was copied from. */
   parentSession: string | null
+  /** Set on a copy omp wrote because the session was open in another process. */
+  continuationOf: string | null
 }
 
 export interface SessionsChanged {

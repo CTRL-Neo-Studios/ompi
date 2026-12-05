@@ -6,6 +6,7 @@ import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { background } from '~/utils/background'
+import { distinctSessions } from '~/utils/sessions'
 
 /** Every action's onSelect, with failures reported instead of dropped. */
 function guarded(items: CommandPaletteItem[], report: (message: string) => void): CommandPaletteItem[] {
@@ -69,8 +70,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           {
             label: 'Open session…',
             icon: 'i-lucide-history',
-            children: ws.sessions.value.slice(0, 300).map(m => ({
-              label: m.title ?? 'Untitled session',
+            children: distinctSessions(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
+              label: label ?? 'Untitled session',
               suffix: m.cwd.split('/').at(-1),
               icon: 'i-lucide-message-square',
               onSelect: () => {

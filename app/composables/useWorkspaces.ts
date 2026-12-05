@@ -98,7 +98,7 @@ export function useWorkspaces(): Workspaces {
       }))
     // Temp dirs omp falls back to outside a project aren't useful workspaces.
       .filter(w => w.added || !/^\/(private\/)?(tmp|var\/folders)\//.test(w.path))
-      .sort((a, b) => (b.sessions[0]?.modifiedMs ?? 0) - (a.sessions[0]?.modifiedMs ?? 0) || a.name.localeCompare(b.name))
+      .sort((a, b) => (b.sessions[0]?.lastActivityMs ?? 0) - (a.sessions[0]?.lastActivityMs ?? 0) || a.name.localeCompare(b.name))
   })
 
   async function persist(): Promise<void> {

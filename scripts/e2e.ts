@@ -3,8 +3,9 @@
 //
 //   bun run e2e [--workspace DIR]
 //
-// The host's workspace defaults to $TMPDIR/ompi-e2e/workspace; sessions it starts are written by
-// omp under ~/.omp/agent/sessions like any other, in that folder's own project.
+// The host's workspace defaults to $TMPDIR/ompi-e2e/workspace. omp runs with its own agent folder,
+// $TMPDIR/ompi-e2e/agent (`--agent DIR`), so test sessions never land in ~/.omp/agent. That folder
+// has no logins: models that need one (cloud providers) aren't available, local ones (Ollama) are.
 import { spawn } from 'bun'
 import { join } from 'node:path'
 

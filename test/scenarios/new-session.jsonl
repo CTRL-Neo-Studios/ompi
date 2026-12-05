@@ -1,0 +1,6 @@
+{"meta": {"description": "a new session: omp names no file until one is written, then reports it", "defaults": {"negotiate_protocol": {"type": "response", "id": "$id", "command": "negotiate_protocol", "success": true, "data": {"protocolVersion": 2}}, "set_event_filter": {"type": "response", "id": "$id", "command": "set_event_filter", "success": true}, "set_ask_dialog": {"type": "response", "id": "$id", "command": "set_ask_dialog", "success": true}}}}
+{"out": {"type": "ready", "protocolVersion": 1, "supportedProtocolVersions": [1, 2], "maxFrameBytes": 1048576, "maxReassembledFrameBytes": 67108864}}
+{"expect": {"type": "get_state"}}
+{"reply": {"type": "response", "id": "$id", "command": "get_state", "success": true, "data": {"sessionFile": null, "isStreaming": false}}}
+{"expect": {"type": "get_state"}}
+{"reply": {"type": "response", "id": "$id", "command": "get_state", "success": true, "data": {"sessionFile": "/work/sessions/new.jsonl", "isStreaming": false}}}

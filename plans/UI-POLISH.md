@@ -159,6 +159,30 @@ rechecked.
 5. e2e isolation: the harness gets its own agent directory, so tests stop writing to your store.
 6. Cleanup of what is already there: see D-3.
 
+**Done 5 Dec 2026.** What changed from the plan, and what was learned:
+
+- omp's source confirms the cause of E2: a session whose file is held by another live omp
+  ("open-elsewhere") moves to a sibling file with `continuationOf` set and the whole history
+  copied. omp's own `--resume` then follows to the copy with the newest turn.
+- The host fix had a second hole: a session started in the same run has no file until omp writes
+  one, so `close()` now asks omp for it before shutting down. Both cases have Rust tests that fail
+  without the fix. In the browser, three close-and-reopen cycles on a fresh session wrote no copy;
+  the same test before this second fix wrote one.
+- Copies are recognised by `continuationOf`, or by `parentSession` holding an id rather than a
+  path: all 16 such sessions in the real store without `continuationOf` hold their parent's full
+  history. The row shows the copy with the latest message and a dimmed `+N`; the row's menu lists
+  the copies. Flat lists (header menu, palette, new-session view) show each conversation once.
+- Last activity and last prompt come from the file's end (64 KiB, growing to 8 MiB while no
+  whole message is found). The real store indexes in about 70 ms. 72 of 114 sessions had a file
+  time more than a minute later than their last message, which is the reordering E1 describes.
+- Nerd Font glyphs: an `ompi-symbols` face limited to the private-use range, pointing at Nerd
+  Fonts already installed (`local()`); nothing downloaded. It works on this Mac, which has Hack
+  and 0xProto Nerd Fonts. Bundling for other machines is still D-2.
+- e2e: the host sets `PI_CODING_AGENT_DIR` to `$TMPDIR/ompi-e2e/agent`, refuses to start if omp
+  reports another folder, and refuses to resume a file outside it (a restored browser tab had
+  resumed one from the real store). Local models still work there; cloud logins don't.
+- Not done: D-3 (deleting existing test data from the real store).
+
 ### Phase 5: transcript, composer and small views (F1–F5, G1–G3)
 
 1. Message actions float over the gap instead of reserving a row; target about 16 px between

@@ -34,6 +34,9 @@ pub struct Options {
     pub workspace: PathBuf,
     /// Overlays and run files; wiped at start.
     pub data: PathBuf,
+    /// omp's agent folder for e2e sessions (`PI_CODING_AGENT_DIR`, set by the binary), kept
+    /// apart from the user's own so test sessions never appear in their app. Kept across runs.
+    pub agent: PathBuf,
     /// The model omp's default and side roles (titles, commit, smol) use in e2e sessions, so a
     /// test run never calls a cloud model unless one is chosen in the page. `provider/id`.
     pub model: String,
@@ -66,6 +69,15 @@ struct Call {
 }
 
 pub async fn serve(opts: Options) -> Result<(), String> {
+    let opts_agent = opts.agent.clone();
+    // Refuse to run against the user's own store: a login shell that sets the variable itself
+    // would otherwise send test sessions there.
+    let agent = crate::omp::get().await?.info.agent_dir.clone();
+    let want = std::fs::canonicalize(&opts_agent).unwrap_or(opts_agent.clone());
+    if std::fs::canonicalize(&agent).unwrap_or_else(|_| PathBuf::from(&agent)) != want {
+        return Err(format!("omp uses {agent}, not the e2e agent folder {}; is PI_CODING_AGENT_DIR set in your shell profile?", want.display()));
+    }
+
     let _ = std::fs::remove_dir_all(&opts.data);
     std::fs::create_dir_all(&opts.data).map_err(|e| format!("{}: {e}", opts.data.display()))?;
     std::fs::create_dir_all(&opts.workspace).map_err(|e| format!("{}: {e}", opts.workspace.display()))?;
@@ -99,8 +111,7 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     // The launcher waits for this line.
     println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
 
-    // The session store is shared with the user's real omp: report only the e2e workspace's files.
-    let agent = crate::omp::get().await?.info.agent_dir.clone();
+    // Report only the e2e workspace's sessions, as the app reports only projects it knows.
     let (sessions_tx, root) = (server.events.0.clone(), server.workspace.clone());
     let sink: crate::watch::Sink = Arc::new(move |mut c: crate::watch::SessionsChanged| {
         c.upserted.retain(|m| Path::new(&m.cwd).starts_with(&root));
@@ -225,8 +236,15 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             to_value(all.into_iter().filter(|m| Path::new(&m.cwd).starts_with(&s.workspace)).collect::<Vec<_>>())
         }
         "session_open" => {
+            let open: OpenArgs = arg(&args, "args")?;
+            // A page restored from an earlier run may name a session in another store, such as
+            // the user's own; resuming it there would write to it.
+            if let Some(file) = &open.resume {
+                let agent = crate::omp::get().await?.info.agent_dir.clone();
+                crate::sessions::owned_session_file(&agent, file)?;
+            }
             let ctx = OpenCtx { data: s.data.clone(), bridge: s.bridge.clone(), events: s.events.clone(), configs: s.configs.clone() };
-            to_value(commands::open_session(host, &s.runs, ctx, arg::<OpenArgs>(&args, "args")?).await?)
+            to_value(commands::open_session(host, &s.runs, ctx, open).await?)
         }
         "session_attach" => {
             let handle: u64 = arg(&args, "handle")?;

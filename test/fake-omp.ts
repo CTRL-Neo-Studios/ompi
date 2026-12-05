@@ -7,6 +7,7 @@
  *   FAKE_OMP_SCENARIO  path to a scenario (.jsonl); required for `--mode rpc-ui`
  *   FAKE_OMP_LOG       optional; appends {"argv"}, {"in"} and {"out"} JSON lines for assertions
  *   FAKE_OMP_VERSION   optional; what `--version` reports (default 19.4.4)
+ *   FAKE_OMP_EXIT_DELAY_MS optional; how long to take to exit once stdin closes
  *
  * The scenario format is described in test/recording.ts.
  */
@@ -185,4 +186,7 @@ while (!closed || hang) {
   })
   await stdout.flush()
 }
+// FAKE_OMP_EXIT_DELAY_MS: take this long to shut down, as omp does while it flushes a session.
+const delay = Number(process.env.FAKE_OMP_EXIT_DELAY_MS ?? 0)
+if (delay > 0) await Bun.sleep(delay)
 await quit(0)
