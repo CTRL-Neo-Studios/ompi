@@ -398,7 +398,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       // The overlay must match plan mode: planning clamps Full access and gates executable tools.
       if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
       // The bridge forgets the mode with its process: give it the instructions again.
-      if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions }, ModeReply)
+      if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
       dispatch({ type: 'commands', commands: (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands })
       // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
       dispatch({ type: 'started', activity: (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle' })

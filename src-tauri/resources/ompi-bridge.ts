@@ -94,7 +94,12 @@ interface ExtensionApi {
   registerCommand(name: string, options: { description: string, handler(args: string, ctx: CommandContext): Promise<void> }): void
   on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
-  on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => { systemPrompt?: string[] } | undefined): void
+  on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => BeforeAgentStart | undefined): void
+}
+
+interface BeforeAgentStart {
+  systemPrompt?: string[]
+  message?: { customType: string, content: string, display: boolean }
 }
 
 interface ToolCall {
@@ -206,12 +211,18 @@ export default function ompiBridge(pi: ExtensionApi): void {
 
   /** ompi's active custom mode. Lives in this process only: ompi sets it again at every start. */
   let mode: { name: string, instructions: string } | undefined
+  /** What the next turn is told about a mode change, once. */
+  let announce: string | undefined
 
-  // A mode's instructions join the system prompt of every request while the mode is active, so
-  // they hold for the whole session and are not one message that compaction can drop.
+  // Two channels, because models differ in what they honour: the instructions join the system
+  // prompt of every request while the mode is active (they outlive compaction), and the first
+  // turn after a change also carries them as a hidden context message (some local models, such
+  // as gemma through Ollama, ignore system-prompt additions but follow context).
   pi.on?.('before_agent_start', (e) => {
-    if (!mode) return undefined
-    return { systemPrompt: [...e.systemPrompt, `# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`] }
+    const message = announce === undefined ? undefined : { customType: 'ompi-mode', content: announce, display: false }
+    announce = undefined
+    const systemPrompt = mode && [...e.systemPrompt, `# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`]
+    return systemPrompt || message ? { ...(systemPrompt ? { systemPrompt } : {}), ...(message ? { message } : {}) } : undefined
   })
 
   const ops: Record<string, Op> = {
@@ -222,7 +233,17 @@ export default function ompiBridge(pi: ExtensionApi): void {
 
     async 'mode.set'(a) {
       const instructions = typeof a.instructions === 'string' ? a.instructions.trim() : ''
+      const previous = mode
       mode = instructions ? { name: typeof a.name === 'string' && a.name ? a.name : 'Custom', instructions } : undefined
+      if (mode && (mode.name !== previous?.name || mode.instructions !== previous.instructions)) {
+        // `restore`: ompi giving a restarted process the mode the session already had.
+        announce = a.restore === true
+          ? `This session is in the ${mode.name} mode. Follow these instructions until the user switches modes:\n\n${mode.instructions}`
+          : `The user switched to the ${mode.name} mode. Follow these instructions until they switch modes:\n\n${mode.instructions}`
+      }
+      else if (!mode && previous) {
+        announce = `The user left the ${previous.name} mode. Its instructions no longer apply.`
+      }
       return { mode: mode?.name ?? null }
     },
 

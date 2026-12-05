@@ -303,14 +303,34 @@ Also from the first real-app run (5 Dec 2026, local gemma4):
   - With five sessions open, the least recently shown quiet one was stopped, and a stopped one resumed with its conversation when shown.
   - A session whose model was set to a missing one recovered through "Choose a model", recorded the new model, and restarted normally afterwards.
 - **Fixed in the harness:** it canonicalised its workspace to `/private/var/…` while omp records `/var/…`, which hid every session.
-- **Not covered:**
-  - Rename inside the TUI itself: print mode does not run `/rename`. The watcher covers any write to the file.
-  - Auto-titling live: omp may pick a cloud title model, so this is unit-tested only.
-  - After a webview reload, hidden sessions are reattached only when their tab is shown, so the cap can't see them until then; the host's idle reaper covers them.
-  - The tab strip is still there. Replacing it is the UI plan's Phase 2; the cap and live status above are what that needs.
+- **Covered afterwards (same day):**
+  - **Rename in the omp TUI.** Driven through a pseudo-terminal, since tmux isn't installed: `omp --resume <file>`, then `/rename Renamed in the TUI`. The sidebar showed the new name without a refresh.
+  - **Auto-titling, live.** The e2e host now gives its sessions a roles overlay (`--model`, default `ollama/gemma4:latest`, for omp's default, `tiny`, `smol` and `commit` roles), so titles use the local model. The first turn titled the session "Explain hash map usage and definition".
+  - **Reload.** A new `session_live` command lists running processes by key. After a reload, ompi reattaches every tab that still has one, so they count toward the cap and show status, and closes processes no tab owns. In the browser, the four tab processes kept their pids and a stray process opened under an unknown key was closed. Showing a fifth tab then stopped a hidden quiet one.
+- **Not covered:** the tab strip is still there. Replacing it is the UI plan's Phase 2; the cap and live status above are what that needs.
 
 **F6 — Composer functions.** Modes (store, apply, custom instructions), `get_model_picker`, fast mode, persisted access level, a live TUI-only command list.
 *Exit:* a custom mode survives restart and visibly changes the model's behaviour in a real session.
+*Done 5 Dec 2026.*
+- **Modes.** A mode is `utils/modes.ts`: name, instructions, an optional `provider/id` model and thinking level, and a plan flag. Build and Plan are built in.
+  - Custom modes and the active mode per session file live in `modes.json` (`useModes`).
+  - They are edited under Settings › Modes, and a Mode menu replaces the composer's Plan button.
+  - Switching mode toggles plan mode to match, sends `mode.set` to the bridge (v4), then applies the model and thinking level.
+  - A session starts in its recorded mode, and the bridge gets it again (`restore: true`) at every process start.
+- **How the instructions reach the model.** Two channels, because models differ:
+  - The bridge's `before_agent_start` hook appends them to the system prompt of every request.
+  - The first turn after a change, and after a restart, also carries them as a hidden `ompi-mode` context message.
+  - Measured: through omp's Ollama path, gemma4 ignores system-prompt additions and even a full replacement ("4"), but follows the context message ("Arr! Four.").
+  - Leaving a mode sends a message that its instructions no longer apply.
+- **Model picker.** Uses omp's `get_model_picker`, so ranking, search, role chips and thinking levels match the TUI ("409 models, ranked by omp"; "sonnet" gave 11). Recovering a session whose model omp can't restore still lists `omp models --json`, which needs no process.
+- **Fast mode.** A checkbox in the thinking menu (`set_fast_mode`). omp refuses it for a model without a fast tier, and the toast shows omp's reason.
+- **Slash commands.** Routed by omp's live command list. ompi's own commands (`/plan`, `/new`, `/fork`…) are handled first. A command omp lists goes to omp, and the 18.8.9 snapshot only catches commands omp doesn't list (finding 31).
+- **Access level.** Persisted per session since F4.
+- **Exercised in the browser against omp 19.4.4 and gemma4:**
+  - Created a Pirate mode ("Begin every reply with Arr!") and switched to it: "Arr! Paris, ye scallywag!"
+  - Closed the tab, which stopped the process, then reloaded and reopened: the session came back in Pirate mode, a second hidden mode entry showed the bridge got it again, and the reply was "Arr! Mercury, ye landlubber!"
+  - The picker and search ran through omp, and fast mode was refused for gemma4.
+- **Found on the way:** Nuxt UI's select can't hold an empty-string value (the thinking "keep" option now uses a sentinel), and a hot reload can drop a half-filled form's state (dev only).
 
 **F7 — Sidebar and usage functions.** Changed files, tree over RPC, artifacts listing, session stats, quota windows, history. Browser steps 1–3 from §4.7, with the live-view spike reported separately.
 *Exit:* each function returns real data from the installed omp.
