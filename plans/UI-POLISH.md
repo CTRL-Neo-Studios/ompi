@@ -1,0 +1,180 @@
+# UI polish: catalog and plan
+
+Written 5 Dec 2026, after the first real-app pass over the UI-OVERHAUL work. Nothing here is
+fixed yet. Part 1 lists every issue found, with its cause where it is known. Part 2 groups the
+fixes into phases. Part 3 lists the decisions that are yours.
+
+How the issues were found: your screenshots and notes, a pass over every view in a browser at
+1320, 1024, 900 and 640 px wide in both themes, measurements of the page's scroll containers,
+a scan of the 114 sessions in `~/.omp/agent/sessions`, and a read of the code involved.
+
+Status words: **confirmed** means I measured or reproduced it; **read** means I found it in the
+code but did not reproduce it; **reported** means it comes from your screenshots only.
+
+## Part 1: catalog
+
+### A. Scrollbars and overflow
+
+| # | Issue | Cause | Status |
+|---|---|---|---|
+| A1 | Scrollbars are thick, grey and always visible. | macOS is set to "Show scroll bars: Always" (`AppleShowScrollBars = Always`), so the webview draws its classic 15 px bars. The app styles no scrollbars at all. | confirmed |
+| A2 | A window-level scrollbar sits at the far right edge, beside the panel or the right sidebar ("weird ambiguous space"). | The document itself scrolls by 24 px. Nuxt DevTools' `<devframes-onboard>` element adds the height, and nothing sets `overflow: hidden` on `html`. It happens in `tauri dev` only, but a release build has the same exposure to any stray element. | confirmed |
+| A3 | Scrollbars appear in small nested boxes: tool output (`max-h-[200px]`), diffs, the composer textarea, thought text. Several of these also scroll sideways. | Each is its own `overflow: auto` box; the thought boxes are 59 px wide with 145–212 px of sideways overflow. | confirmed |
+| A4 | Mouse wheel over the Settings view did nothing in one test. | Unknown; possibly the document (A2) taking the scroll. Recheck after A2. | confirmed once |
+
+### B. Edges, borders and the header
+
+| # | Issue | Cause | Status |
+|---|---|---|---|
+| B1 | Content is cut by hard lines instead of fading: the sidebar list under "Search" and above "Usage", the right sidebar under its tabs, the transcript above the composer. | The scroll containers clip with `overflow` and have no edge fade. | reported, read |
+| B2 | Hard 1 px borders around the panel, composer, cards, inputs and tool output boxes. | `--ui-border` lines everywhere; Settings uses `UCard`. | confirmed |
+| B3 | The header's blur ends in a visible band and blurs the Settings title. | `.glass-bar::before` is one 12 px blur with one mask. A progressive blur (stacked layers with rising blur, as in motion-primitives' `ProgressiveBlur`) fades evenly. It needs no library: eight absolutely positioned layers with `backdrop-filter` and banded masks. | confirmed |
+| B4 | The "Scroll to bottom" button is half hidden behind the composer. | It is positioned above the island but sits under it in the stacking order at some heights (seen at 900 × 700). | confirmed |
+| B5 | Focus returns to the sidebar's "Usage" row with a heavy 2 px ring after the dialog closes by mouse. | Focus is restored as `:focus-visible`. | confirmed |
+
+### C. Right sidebar
+
+| # | Issue | Cause | Status |
+|---|---|---|---|
+| C1 | The right-sidebar toggle shows on Settings and on the new-session view, which have no details to show. | `SessionHeader` renders the toggle for every view. | confirmed |
+| C2 | On those views the right sidebar stays open and shows a placeholder sentence. | `showRight` in `app.vue` ignores the kind of view. | confirmed |
+| C3 | The right sidebar is open by default. | `ompi:right-sidebar` defaults to `true`. | read |
+| C4 | `⌘\` still toggles the hidden state on views without a sidebar. | Same as C1. | read |
+
+### D. Settings
+
+| # | Issue | Cause | Status |
+|---|---|---|---|
+| D1 | Everything is on one long page: omp, Appearance, Notifications, Modes, Workspaces, Keyboard. | One column of sections in `SettingsTab.vue`. | confirmed |
+| D2 | The "Settings" title sits under the header and is blurred; the header also says "Settings", so it appears twice. | The page's top padding equals the header height exactly. | confirmed |
+| D3 | Workspaces are stacked cards, each with two fields. Forty workspaces would be forty cards. The list is also capped at five when none is configured, with no way to reach the rest. | `UCard` per workspace; `slice(0, 5)`. | confirmed |
+| D4 | The Keyboard list is stale: it names "New tab", "Close tab", "Reopen closed tab" and "Next tab", but tabs were removed. `⌘1–9` is missing. | A hand-written list in the template. | confirmed |
+| D5 | The default-model field is free text (`provider/model`). | A plain input; the model list already exists in `useModelList`. | read |
+| D6 | "Technical" is selectable in wording only ("Not ready yet") and borrows Default. | Parked. See Phase 6. | confirmed |
+
+### E. Session list
+
+| # | Issue | Cause | Status |
+|---|---|---|---|
+| E1 | The sidebar order changes when you switch sessions quickly. | Sessions sort by file modification time. Opening a session makes omp touch its file, and the race in E2 writes new files, so each switch reorders the list. | read |
+| E2 | Many sessions with the same name and content under one project. | Of 114 sessions, 44 fall in 10 same-name groups: 18 are *continuations*, 9 are forks, 15 are untitled roots named by their first prompt. A continuation is what omp writes when it resumes a session file that another omp process still holds. `host.rs` `close()` forgets the process before omp has exited, so re-opening the same session during the shutdown grace spawns a second omp, which writes a copy. One session has 14 copies. | confirmed (data), read (race) |
+| E3 | Forks and copies of one session show as separate top-level rows with identical labels. | The sidebar nests children but labels each by title, and untitled ones by first prompt, which is the same for every copy. | confirmed |
+| E4 | Titles with Nerd Font icons show boxes. | The font stack is Geist plus system fallbacks. The glyphs are in the private-use area. 47 Nerd Fonts are installed on this Mac, but none is named in the stack, and "Symbols Nerd Font" is not installed. | confirmed |
+| E5 | Test sessions and an "ompi-e2e" workspace appear in your real app. | My e2e harness runs against your real `~/.omp/agent` store (`e2e.rs:103`), so every test session lands there. | confirmed |
+| E6 | The header's session popover and project order also use modification time. | `useWorkspaces.ts:101`, `SessionHeader.vue:46`, `AppSidebar.vue:285`. | read |
+
+### F. Transcript and composer
+
+| # | Issue | Cause | Status |
+|---|---|---|---|
+| F1 | Large empty gaps between messages: each short message takes about 92 px plus a 36 px gap. | Every message reserves a row for its hover actions (Copy, Rewind, Show in tree, More) even while they are invisible. | confirmed |
+| F2 | "Thought" rows show for empty thoughts, and a denied tool shows its message twice ("Tool call denied by user: bash" in the tool row and again as the reply). | Empty thinking blocks are not filtered; the model repeats the denial. | confirmed |
+| F3 | The transcript column and the composer do not line up: text starts 6 px inside the composer's edge on both sides. | Different horizontal padding. | confirmed |
+| F4 | The status chip from an omp extension ("ponytail: FULL") crowds the control row and is cut at 1024 px. | No width rule for extension status. | confirmed |
+| F5 | In light mode the field's glow sits behind the placeholder text. | The patch is centred on the composer. | confirmed |
+
+### G. Other views
+
+| # | Issue | Cause | Status |
+|---|---|---|---|
+| G1 | The new-session view has no composer; you must pick a workspace first. Recent sessions show no time. | `EmptyTab.vue` design. | confirmed |
+| G2 | Usage: "Claude 7 Day (Fable) · anthro…" and "2.6K reques…" are cut. | Fixed tile widths. | confirmed |
+| G3 | Model name is cut to "g.. · high" in the composer at 1024 px. | No priority order for what shrinks first. | confirmed |
+
+### Not yet checked
+
+- The request cards (approval, questions, plan review) and a streaming turn were not re-run in
+  this pass; they were last checked in Phase 4 and 7.
+- The real app window with your own projects (40+ workspaces, long titles). The browser pass
+  used a test workspace with 16 sessions.
+- Windows and Linux.
+
+## Part 2: plan
+
+Each phase ends with lint, typecheck, `bun test ./app ./test`, and for Rust changes
+`cargo test` and `cargo clippy`, then a look in the running app.
+
+### Phase 1: scrollbars, overflow and the right sidebar (A1–A4, C1–C4, B4, B5)
+
+1. `html, body { height: 100%; overflow: hidden; }` so the document can never scroll.
+2. One scrollbar style for the app: 8 px wide, no track, a rounded thumb in
+   `--ui-border-accented`. The thumb is hidden at rest and shows while the pointer is over the
+   container or while it scrolls (a capture-phase scroll listener sets `data-scrolling` for
+   800 ms). Use `::-webkit-scrollbar` only; setting `scrollbar-width` makes WebKit ignore it.
+3. Nested boxes (A3): wrap long lines instead of scrolling sideways in thoughts and tool
+   output; keep one vertical scroll per box.
+4. Right sidebar: `showRight` is true only for session views. The toggle and `⌘\` exist only
+   there. Your open or closed choice is kept and applies again when you return to a session.
+   Remove the placeholder sentence.
+5. Default the right sidebar to closed for new installs (D-1 below).
+6. Raise "Scroll to bottom" above the island; restore focus without a ring after mouse use.
+
+### Phase 2: soft edges (B1–B3)
+
+1. A `ProgressiveBlur` component: eight stacked layers, blur rising from 0 to about 12 px,
+   each with a banded mask. Use it for the header and above the composer. Remove
+   `.glass-bar::before`.
+2. A `v-fade-edges` directive for scroll containers: a mask gradient at the top and bottom,
+   each shown only when content is scrolled past that edge. Apply to the sidebar list, the right
+   sidebar panes, Settings and popover lists.
+3. Borders: drop the line where a fill or spacing already separates things (cards, tool output,
+   sidebar tab bar). Keep one line on the panel and the composer, and make those a vertical
+   gradient from `--ui-border-accented` to `--ui-border-muted` so they read as lit edges.
+
+### Phase 3: Settings (D1–D5)
+
+1. Two columns inside the panel: a 200 px section list on the left (with a search field),
+   one section's content on the right, 640 px wide at most. Sections: General (omp, startup),
+   Appearance, Notifications, Modes, Projects, Shortcuts, About.
+2. Each setting is a row: label and one-line description on the left, control on the right,
+   as in the opencode reference. No page title under the header; the section name is the
+   heading, with room above it.
+3. Projects: a searchable, sortable list. One row per workspace: name, dimmed path, access
+   scope, model, rule count. Clicking a row opens its editor in place. Rows are virtualised
+   past about 50. The five-row cap goes.
+4. The default model uses the model picker.
+5. Shortcuts are generated from the same table `defineShortcuts` uses, so the list cannot go
+   stale.
+
+### Phase 4: session list (E1–E6)
+
+1. Host: `close()` records the session file as closing until omp has exited; opening that file
+   waits for it (bounded by the shutdown grace plus a margin). A Rust test covers reopen
+   during shutdown.
+2. Index: add `last_activity_ms` (timestamp of the last message, read from the file's tail) and
+   `last_prompt`. Sort the sidebar, the header popover and project order by last activity, so
+   opening a session never reorders anything.
+3. Sidebar: a chain of continuations shows as one row (the newest copy) with a "+N copies"
+   disclosure. Forks stay as children under their parent, labelled by their last prompt when
+   their name matches the parent's.
+4. Nerd Font glyphs: see D-2.
+5. e2e isolation: the harness gets its own agent directory, so tests stop writing to your store.
+6. Cleanup of what is already there: see D-3.
+
+### Phase 5: transcript, composer and small views (F1–F5, G1–G3)
+
+1. Message actions float over the gap instead of reserving a row; target about 16 px between
+   parts of a turn and 28 px between turns.
+2. Hide empty thoughts.
+3. One shared horizontal inset for the transcript and the composer.
+4. Control row priority: access and send never shrink; the extension chip truncates first, then
+   the model name, each with a tooltip.
+5. Move the field's patch off the text line in light mode.
+6. New-session view: a composer with a workspace picker in it; times on recent sessions.
+7. Usage tiles: let labels wrap to two lines.
+
+### Phase 6: the Technical preset (D6)
+
+Not designed yet. It needs its own pass, mockup first, after Phases 1–5 so it inherits correct
+chrome. Scope to settle then: denser rows, more data on screen (token counts per turn, tool
+timings, the tree always visible), mono throughout, and which micrographics it adds.
+
+## Part 3: decisions that are yours
+
+| # | Decision | My recommendation |
+|---|---|---|
+| D-1 | Should the right sidebar be closed by default? | Yes. It matches the reference you sent, and the header readout already shows tokens and cost. |
+| D-2 | Nerd Font glyphs: bundle "Symbols Nerd Font Mono" (about 2.4 MB, MIT licence, limited to the private-use range), or only name the installed Nerd Fonts in the stack? | Bundle it. Naming installed fonts works on this Mac only. Bundling means I download one file, which needs your go-ahead. |
+| D-3 | Delete the test sessions and the "ompi-e2e" workspace my testing left in your store? And merge or delete the 18 continuation copies? | Delete the test data after you see the list. Leave the continuation copies on disk and only group them in the sidebar. |
+| D-4 | Settings layout: section list inside the panel, or replacing the app sidebar while Settings is open? | Inside the panel. The session list stays reachable. |
+| D-5 | Order of work. | Phase 1, then 4, then 2, 3, 5, 6. Phase 4 stops new duplicate sessions from being written, so it should not wait. |
