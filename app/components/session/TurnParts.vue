@@ -12,6 +12,8 @@ const segments = computed(() => {
   const out: Segment[] = []
   for (const p of props.parts) {
     const last = out.at(-1)
+    // A thinking block with no text (models that think silently) would show an empty "Thought".
+    if (p.kind === 'thinking' && !p.text.trim()) continue
     if (p.kind !== 'tool') out.push(p)
     else if (last?.kind === 'tools') last.calls.push(p.call)
     else out.push({ kind: 'tools', calls: [p.call] })

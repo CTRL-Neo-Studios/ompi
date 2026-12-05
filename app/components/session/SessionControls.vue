@@ -120,12 +120,12 @@ const modeItems = computed(() => [
       :disabled="session.handle.value === undefined"
     >
       <UTooltip
-        text="Model and thinking"
+        :text="model ? `${model.name || model.id}${thinking && thinking !== 'off' ? ` · thinking ${thinking}` : ''}` : 'Model and thinking'"
         :kbds="kbds('model')"
       >
         <button
           type="button"
-          class="pick min-w-0"
+          class="pick model"
           :disabled="session.handle.value === undefined"
         >
           <span class="truncate">{{ model ? model.name || model.id : 'Model' }}</span>
@@ -183,7 +183,8 @@ const modeItems = computed(() => [
       size="sm"
       variant="subtle"
       color="neutral"
-      class="max-w-40 truncate"
+      :title="t"
+      class="chip max-w-40 truncate"
     />
 
     <UDropdownMenu
@@ -208,6 +209,12 @@ const modeItems = computed(() => [
 .row { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--ui-text-muted); font-size: 13px; }
 .pick { display: flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; white-space: nowrap; transition: background-color .15s ease-out, color .15s ease-out; }
 .pick.icon { padding: 3px 6px; }
+/* When the row is short of room, extension chips give way first, then the model name; the mode,
+   access and send controls keep their size (UI-POLISH F4). */
+.row > * { flex-shrink: 0; }
+.row > .chip { flex-shrink: 1000; min-width: 28px; }
+.row > .model { flex-shrink: 1; min-width: 72px; }
+.row > .flex-1 { flex-shrink: 1; min-width: 4px; }
 .pick:enabled:hover, .pick[data-state="open"] { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
 .pick:disabled { opacity: .5; }
 .pick:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }

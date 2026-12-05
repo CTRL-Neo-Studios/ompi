@@ -113,7 +113,7 @@ const step = (d: -1 | 1) => {
   <div
     v-else
     :id="`entry-${item.entryId}`"
-    class="msg group flex w-full flex-col transition-opacity duration-200 ease-out"
+    class="msg group relative flex w-full flex-col transition-opacity duration-200 ease-out"
     :class="[item.kind === 'user' ? 'items-end gap-1' : 'items-start gap-2.5', { 'opacity-30': dropped }]"
   >
     <UBadge
@@ -300,17 +300,25 @@ const step = (d: -1 | 1) => {
 </template>
 
 <style scoped>
+/* The actions float in the gap under the message instead of taking a row of their own
+   (UI-POLISH F1): messages sit 20 px apart, turns 28 px, and the row appears on hover. */
 .acts {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 24px;
-  min-width: 0;
+  height: 22px;
+  max-width: 100%;
+  margin-top: -1px;
   color: var(--ui-text-dimmed);
   font-size: 12px;
   opacity: 0;
   transition: opacity .15s ease-out;
 }
+.msg.items-end > .acts { left: auto; right: 0; }
 .msg:is(:hover, :focus-within) .acts, .acts.shown, .acts:has([data-state="open"]) { opacity: 1; }
 .act {
   display: grid;

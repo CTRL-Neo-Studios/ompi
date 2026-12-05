@@ -283,7 +283,7 @@ header b { font-weight: 500; margin-right: 8px; color: var(--ui-text-highlighted
 .stats { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; }
 .stats > div { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 16px; border-left: 1px solid var(--ui-border); }
 .stats > div:first-child { padding-left: 0; border: 0; }
-.stats small { overflow: hidden; font-size: 12px; color: var(--ui-text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.stats small { display: -webkit-box; overflow: hidden; font-size: 12px; color: var(--ui-text-muted); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .stats b { font: 500 24px/1.3 var(--font-mono); letter-spacing: -.03em; color: var(--ui-text-highlighted); }
 .stats b i { font: 400 13px var(--font-sans); letter-spacing: 0; color: var(--ui-text-muted); }
 .spark { position: absolute; top: 22px; right: 16px; display: flex; height: 26px; }

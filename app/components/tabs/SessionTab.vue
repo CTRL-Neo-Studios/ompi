@@ -234,8 +234,9 @@ watch(
           :messages="messages"
           :status="chatStatus"
           :spacing-offset="160"
-          :user="{ variant: 'naked', ui: { content: 'w-full' } }"
-          :assistant="{ variant: 'naked', ui: { content: 'w-full' } }"
+          :user="{ variant: 'naked', ui: { root: 'mt-2', container: 'pb-5', content: 'w-full' } }"
+          :assistant="{ variant: 'naked', ui: { container: 'pb-5', content: 'w-full' } }"
+          :ui="{ root: 'px-[13px]' }"
           :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-(--ui-header-height) pb-4 sm:pb-6'"
         >
           <template #indicator>

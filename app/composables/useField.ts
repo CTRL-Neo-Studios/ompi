@@ -137,7 +137,11 @@ export function useField(): FieldApi {
           ctx!.beginPath()
           ctx!.roundRect(bx + 1, by + 1, b.width - 2, b.height - 2, fused ? [0, 0, 11, 11] : 11)
           ctx!.clip()
-          patch(p, [bx + b.width / 2, by + b.height * 0.56, Math.min(b.width * 0.5, 340), b.height * 0.52], 1.25, 0.4, motion.clock, toWindow, dot)
+          // On a light ground the glow behind the placeholder costs it contrast, so it sits low and
+          // to the right there, under the controls, and a little fainter (UI-POLISH F5).
+          const light = !document.documentElement.classList.contains('dark')
+          const at = light ? [bx + b.width * 0.62, by + b.height * 0.92, Math.min(b.width * 0.42, 300), b.height * 0.45] : [bx + b.width / 2, by + b.height * 0.56, Math.min(b.width * 0.5, 340), b.height * 0.52]
+          patch(p, at as [number, number, number, number], light ? 0.95 : 1.25, 0.4, motion.clock, toWindow, dot)
           ctx!.restore()
 
           // 2 · The rim takes the field's colour along the box, strongest over a crest.

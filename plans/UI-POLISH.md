@@ -235,6 +235,25 @@ column. Every part is now capped at the column width, and the transcript can't s
 6. New-session view: a composer with a workspace picker in it; times on recent sessions.
 7. Usage tiles: let labels wrap to two lines.
 
+**Done 5 Dec 2026.**
+
+- Spacing: messages sit 20 px apart and a new turn (a user message) 28 px from the last. The
+  hover actions float in that gap instead of taking a 24 px row; branch arrows still show there
+  without hover.
+- Empty thinking blocks were already dropped from saved messages; the streaming turn drops them
+  now too. The doubled denial text (F2) is the model repeating the tool error; ompi shows what
+  was sent and leaves it.
+- Inset: transcript text starts 13 px in, where the composer's text does, and user bubbles end
+  13 px from the composer's right edge.
+- Control row: mode, access and send keep their size; extension chips shrink first (to 28 px,
+  full text in a tooltip), then the model name (to 72 px; its tooltip names the model and
+  thinking level).
+- Light mode: the composer glow sits low and to the right, under the controls, and fainter.
+- New-session view: a prompt box with a searchable project picker (latest project by default,
+  "Open a folder…" at the end). Enter starts the session in that project with the prompt, in
+  the same view. Recent sessions show their project and age, copies folded.
+- Usage tiles: labels take up to two lines before truncating.
+
 ### Phase 6: the Technical preset (D6)
 
 Not designed yet. It needs its own pass, mockup first, after Phases 1–5 so it inherits correct
