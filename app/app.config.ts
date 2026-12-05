@@ -9,6 +9,27 @@ export default defineAppConfig({
         color: 'neutral',
       },
     },
+    // Overlays dim the window with the ground colour and a light blur (the mockup's scrim). The
+    // stock `bg-elevated/75` is nearly clear now that elevated is a translucent hover fill.
+    modal: {
+      variants: {
+        overlay: {
+          true: {
+            overlay: 'bg-[color-mix(in_srgb,var(--ground)_55%,transparent)] backdrop-blur-[6px]',
+          },
+        },
+      },
+    },
+    slideover: {
+      slots: {
+        overlay: 'fixed inset-0 bg-[color-mix(in_srgb,var(--ground)_55%,transparent)] backdrop-blur-[6px]',
+      },
+    },
+    drawer: {
+      slots: {
+        overlay: 'fixed inset-0 bg-[color-mix(in_srgb,var(--ground)_55%,transparent)] backdrop-blur-[6px]',
+      },
+    },
     input: {
       defaultVariants: {
         variant: 'subtle',

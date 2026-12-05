@@ -4,11 +4,12 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 
 /** The right sidebar's sections (`ContextPanel`). */
-// Usage leaves for its own dialog in Phase 6.
-export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser' | 'usage'
+export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser'
 
 export interface UiState {
   paletteOpen: Ref<boolean>
+  /** The Usage dialog (UI-OVERHAUL §7), from the sidebar's foot or the header's readout. */
+  usageOpen: Ref<boolean>
   /** The right sidebar (⌘\), as the user last set it. Narrow windows hide it regardless. */
   sidePanelOpen: Ref<boolean>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
@@ -25,6 +26,7 @@ let ui: UiState | undefined
 export function useUi(): UiState {
   ui ??= {
     paletteOpen: ref(false),
+    usageOpen: ref(false),
     sidePanelOpen: useLocalStorage('ompi:right-sidebar', true),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
     sideTabRequest: ref(),

@@ -295,6 +295,35 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 
 **Phase 6 — usage.** The dialog, once the data source is known.
 
+*Done 5 Dec 2026.*
+- **The data source.** `omp stats --json` covers only 24 hours (FUNCTIONAL F7's gap), but omp keeps every assistant message's time, model, tokens and cost in `stats.db` beside its agent folder (`~/.omp/stats.db`, table `messages`). It brings that database up to date whenever `omp stats` runs.
+  - The new `omp_history` command (`src-tauri/src/history.rs`, `rusqlite` with bundled SQLite) runs `omp stats --json` first, then reads the database read-only. It returns totals per local day for a Monday-aligned year, and per model for 30 days.
+  - The table is omp's own and undocumented, so a missing database or column is an error shown in the dialog. Rust tests cover the sums and the missing case.
+  - The real history (30k messages over 57 days) loads in about 1.5 s.
+- **The dialog** (`UsageDialog.vue`, figures in `usage.ts`, tested).
+  - **Overview:**
+    - **Stats:** the tightest quota, the past year, the last 30 days with a sparkline and the busiest day.
+    - **Quotas:** bars labelled by percent used with reset times, warning at 70% and error at 90%.
+    - **Activity:** a year as a GitHub-style heatmap (Monday-first weeks ending today, month labels, four levels by quartile of active days), with "N active days · longest streak M days".
+  - **By model:** the 30 days per model with a share bar, requests and cost.
+  - **Hover readouts:** hovering a sparkline bar or a day reads out that one value. The sparkline bars have full-height hover targets.
+  - **Free models:** when nothing cost anything (local models only), requests stand in for spend throughout.
+  - **Controls:** Refresh (which re-asks for quotas too) and Close or Esc. "Updated Ns ago" shows when the data was read.
+- **Entry points:** Usage at the sidebar's foot, the header's tokens and cost readout, the palette, and Overview's "All usage and quotas".
+  - The temporary Usage section left the right sidebar (`UsagePanel.vue` removed).
+  - This session's own totals (cost, tokens, cache, messages and tool calls) moved into Overview.
+- **Fixed on the way:** modal, slideover and drawer overlays used `bg-elevated/75`, which Phase 1's translucent elevated fill made nearly clear. They now use the mockup's scrim: the ground colour at 55% with a 6 px blur (`app.config.ts`).
+- **Checked** in the e2e harness against the real history, dark and light:
+  - all four stats;
+  - the quota bars;
+  - the heatmap and its day readout;
+  - the sparkline readout;
+  - By model;
+  - opening from the sidebar and from the header;
+  - closing with Esc.
+- **Tests:** lint, typecheck, 138 TS tests and 33 Rust tests pass; clippy is clean.
+- **Still worth raising upstream:** a `--range` flag on `omp stats --json`. That would let ompi drop its read of omp's private database.
+
 **Phase 7 — the field.** `useField`, the composer patch and rim, the context meter colouring and the streaming pulse. Last on purpose: it sits on top of finished surfaces and can be tuned without blocking anything.
 
 **Parked — Technical preset.** Revisit after Phase 7. The mockup's Technical direction is a starting point, not a specification.

@@ -4,6 +4,7 @@
 // grid of 100 dots, one per percent, where hovering a breakdown row picks out its share.
 import type { Session } from '~/composables/useSession'
 import type { ContextBreakdown } from '~/utils/omp/types'
+import type { SessionStats } from '~/utils/omp/usage'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 
 const props = defineProps<{ session: Session }>()
@@ -36,6 +37,15 @@ const pick = ref<number>()
 
 const compactK = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 const k = (n: number) => compactK.format(n).toLowerCase()
+
+// This session's totals (omp's `/session` numbers), after each turn.
+const ui = useUi()
+const stats = ref<SessionStats>()
+watch(() => [props.session.settled.value, props.session.handle.value] as const, async () => {
+  if (props.session.handle.value === undefined) return
+  stats.value = await props.session.stats().catch(() => stats.value)
+}, { immediate: true })
+const money = (n: number) => (n === 0 ? '$0' : n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`)
 
 const compactNote = ref('')
 async function compact() {
@@ -150,16 +160,33 @@ async function compact() {
       />
     </section>
 
-    <button
-      type="button"
-      class="side-note flex items-center gap-1 self-start hover:text-highlighted"
-      @click="showSideTab('usage')"
-    >
-      Usage, quotas and history<UIcon
-        name="i-lucide-chevron-right"
-        class="size-3.5"
-      />
-    </button>
+    <section v-if="stats">
+      <p class="side-sec">
+        This session
+      </p>
+      <div class="kv">
+        <span>Cost</span><span class="num">{{ money(stats.cost) }}</span>
+      </div>
+      <div class="kv">
+        <span>Tokens in · out</span><span class="num">{{ k(stats.tokens.input ?? 0) }} · {{ k(stats.tokens.output ?? 0) }}</span>
+      </div>
+      <div class="kv">
+        <span>Cache read · write</span><span class="num">{{ k(stats.tokens.cacheRead ?? 0) }} · {{ k(stats.tokens.cacheWrite ?? 0) }}</span>
+      </div>
+      <div class="kv">
+        <span>Messages · tool calls</span><span class="num">{{ stats.userMessages + stats.assistantMessages }} · {{ stats.toolCalls }}</span>
+      </div>
+      <button
+        type="button"
+        class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
+        @click="ui.usageOpen.value = true"
+      >
+        All usage and quotas<UIcon
+          name="i-lucide-chevron-right"
+          class="size-3.5"
+        />
+      </button>
+    </section>
   </div>
 </template>
 

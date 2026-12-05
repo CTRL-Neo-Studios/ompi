@@ -165,6 +165,7 @@ onBeforeUnmount(() => unlisten?.())
           </p>
         </aside>
       </div>
+      <UsageDialog />
       <UDashboardSearch
         v-model:open="ui.paletteOpen.value"
         :groups="groups"

@@ -329,6 +329,17 @@ onBeforeUnmount(() => unregister?.())
         <button
           type="button"
           class="item"
+          @click="ui.usageOpen.value = true"
+        >
+          <UIcon
+            name="i-lucide-gauge"
+            class="size-4"
+          />
+          <span class="label">Usage</span>
+        </button>
+        <button
+          type="button"
+          class="item"
           :class="{ on: settingsOpen }"
           @click="tabs.open({ kind: 'settings' })"
         >

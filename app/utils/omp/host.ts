@@ -58,6 +58,8 @@ export const host = {
   ompUsage: () => invoke<unknown>('omp_usage'),
   /** `omp stats --json`: request history for the last 24 hours. */
   ompStats: () => invoke<unknown>('omp_stats'),
+  /** A year by day and 30 days by model from omp's `stats.db` (runs `omp stats` first to update it). */
+  ompHistory: (daysFrom: number, modelsFrom: number) => invoke<unknown>('omp_history', { daysFrom, modelsFrom }),
   artifacts: (file: string) => invoke<Artifact[]>('session_artifacts', { file }),
   readArtifact: (file: string, name: string) => invoke<ArtifactContent>('artifact_read', { file, name }),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),

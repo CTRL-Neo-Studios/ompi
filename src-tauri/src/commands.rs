@@ -105,6 +105,18 @@ pub async fn omp_stats() -> Res<serde_json::Value> {
     omp_json("stats", &["stats", "--json"], 120).await
 }
 
+/// A year of usage by day and 30 days by model, from omp's `stats.db` (see `history.rs`).
+/// `omp stats` runs first: it brings the database up to date with every session file.
+#[tauri::command]
+pub async fn omp_history(days_from: i64, models_from: i64) -> Res<crate::history::History> {
+    omp_stats().await?;
+    let omp = omp::get().await?;
+    let db = crate::history::db_path(&omp.info.agent_dir).ok_or("omp's agent folder has no parent")?;
+    tokio::task::spawn_blocking(move || crate::history::read(&db, days_from, models_from))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Run an omp subcommand that prints JSON, with no session and no stdin.
 async fn omp_json(what: &str, args: &[&str], timeout_secs: u64) -> Res<serde_json::Value> {
     let omp = omp::get().await?;

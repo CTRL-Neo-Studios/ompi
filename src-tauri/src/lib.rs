@@ -3,6 +3,7 @@ mod commands;
 #[cfg(feature = "e2e")]
 pub mod e2e;
 mod frame;
+mod history;
 mod host;
 #[cfg(test)]
 mod host_tests;
@@ -63,6 +64,7 @@ pub fn run() {
             commands::omp_models,
             commands::omp_usage,
             commands::omp_stats,
+            commands::omp_history,
             commands::session_artifacts,
             commands::artifact_read,
             commands::session_list,

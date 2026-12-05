@@ -142,3 +142,113 @@ export function costByDayAndModel(s: StatsReport): DayModelCost[] {
   }
   return [...rows.values()].sort((a, b) => b.day.localeCompare(a.day) || b.cost - a.cost)
 }
+
+// --- the Usage dialog (UI-OVERHAUL §7, Usage): a year by day and 30 days by model, from omp's
+// `stats.db` through the host (`omp_history`)
+
+const DayRow = z.object({ day: z.string(), requests: num, tokens: num, cost: num })
+const ModelRow = z.object({ provider: z.string().catch(''), model: z.string(), requests: num, tokens: num, cost: num })
+export const History = z.object({ days: list(DayRow), models: list(ModelRow) })
+export type History = z.infer<typeof History>
+export type HistoryDay = z.infer<typeof DayRow>
+
+const DAY_MS = 86_400_000
+
+/** Local `YYYY-MM-DD` for a date, as the host sums days. */
+export const localDay = dayOf
+
+/** The local date `n` days before `d`, at midnight. */
+const daysBefore = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - n)
+
+/** Where the dialog's two ranges start: a year of days, 30 days of models (ms). */
+export function historyRange(now: Date): { daysFrom: number, modelsFrom: number } {
+  return { daysFrom: daysBefore(now, 364 + mondayOffset(daysBefore(now, 364))).getTime(), modelsFrom: daysBefore(now, 29).getTime() }
+}
+
+/** Days from Monday: Monday 0 … Sunday 6. */
+const mondayOffset = (d: Date) => (d.getDay() + 6) % 7
+
+export interface UsageSummary {
+  year: { cost: number, requests: number }
+  month: { cost: number, requests: number }
+  /** The last 30 days, oldest first, one entry per day (zero when idle). */
+  series: HistoryDay[]
+  busiest?: HistoryDay
+  activeDays: number
+  longestStreak: number
+  /** Spend says nothing when every model was free (local models): requests stand in. */
+  measure: 'cost' | 'requests'
+}
+
+export function usageSummary(days: readonly HistoryDay[], now: Date): UsageSummary {
+  const byDay = new Map(days.map(d => [d.day, d]))
+  const sum = (list: readonly HistoryDay[]) => list.reduce((t, d) => ({ cost: t.cost + d.cost, requests: t.requests + d.requests }), { cost: 0, requests: 0 })
+  const series = Array.from({ length: 30 }, (_, i) => {
+    const day = dayOf(daysBefore(now, 29 - i).getTime())
+    return byDay.get(day) ?? { day, requests: 0, tokens: 0, cost: 0 }
+  })
+  const measure = days.some(d => d.cost > 0) ? 'cost' : 'requests'
+  const active = days.filter(d => d.requests > 0).sort((a, b) => a.day.localeCompare(b.day))
+  let longest = 0
+  let run = 0
+  let prev: number | undefined
+  for (const d of active) {
+    const t = Date.parse(`${d.day}T12:00:00`)
+    run = prev !== undefined && Math.round((t - prev) / DAY_MS) === 1 ? run + 1 : 1
+    longest = Math.max(longest, run)
+    prev = t
+  }
+  return {
+    year: sum(days),
+    month: sum(series),
+    series,
+    busiest: [...active].sort((a, b) => b[measure] - a[measure])[0],
+    activeDays: active.length,
+    longestStreak: longest,
+    measure,
+  }
+}
+
+export interface HeatCell {
+  day: string
+  requests: number
+  cost: number
+  /** 0 (idle) to 4, by quartile of the active days. */
+  level: number
+  /** Week column, from 0. */
+  col: number
+}
+
+/** A year of days as a GitHub-style grid: weeks in columns, Monday at the top, ending today. */
+export function heatmap(days: readonly HistoryDay[], now: Date, measure: 'cost' | 'requests'): { cells: HeatCell[], months: { label: string, col: number }[] } {
+  const byDay = new Map(days.map(d => [d.day, d]))
+  const start = daysBefore(now, 364 + mondayOffset(daysBefore(now, 364)))
+  const values = days.filter(d => d.requests > 0).map(d => d[measure]).sort((a, b) => a - b)
+  const quartile = (q: number) => values[Math.floor(q * (values.length - 1))] ?? 0
+  const cuts = [quartile(0.25), quartile(0.5), quartile(0.75)]
+  const cells: HeatCell[] = []
+  const months: { label: string, col: number }[] = []
+  let lastMonth = -1
+  for (let i = 0; ; i++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)
+    if (d > now) break
+    const day = dayOf(d.getTime())
+    const v = byDay.get(day)
+    const amount = v?.[measure] ?? 0
+    const level = !v?.requests ? 0 : 1 + cuts.filter(c => amount > c).length
+    const col = Math.floor(i / 7)
+    cells.push({ day, requests: v?.requests ?? 0, cost: v?.cost ?? 0, level, col })
+    if (mondayOffset(d) === 0 && d.getMonth() !== lastMonth && d.getDate() <= 7) {
+      lastMonth = d.getMonth()
+      months.push({ label: d.toLocaleString(undefined, { month: 'short' }), col })
+    }
+  }
+  return { cells, months }
+}
+
+/** Each model's share of the 30 days' spend (or of its requests, when nothing cost anything). */
+export function modelShares(models: History['models']): (History['models'][number] & { share: number })[] {
+  const measure = models.some(m => m.cost > 0) ? 'cost' : 'requests'
+  const total = models.reduce((n, m) => n + m[measure], 0)
+  return models.map(m => ({ ...m, share: total ? m[measure] / total : 0 }))
+}

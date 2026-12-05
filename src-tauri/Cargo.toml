@@ -36,6 +36,8 @@ tauri-plugin-store = "2.5.1"
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt"] }
 base64 = "0.22"
 notify = "9"
+# omp's usage history (`stats.db`), read-only. Bundled so it never depends on a system SQLite.
+rusqlite = { version = "0.37", features = ["bundled"] }
 parking_lot = "0.12"
 tauri-plugin-decorum = "1.1.1"
 tokio-tungstenite = { version = "0.28", optional = true }

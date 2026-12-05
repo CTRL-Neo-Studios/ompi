@@ -1,8 +1,7 @@
 <script setup lang="ts">
 // The right sidebar for one session (UI-OVERHAUL §7): Overview, Artifacts, Tree and Browser, on
-// the ground beside the panel. Usage stays here as a section without a tab (Overview links to it,
-// as does the header's cost readout) until it becomes its own dialog in Phase 6. `showSideTab`
-// opens a section; with an entry it picks out that turn in the tree.
+// the ground beside the panel. `showSideTab` opens a section; with an entry it picks out that turn
+// in the tree. Usage is its own dialog (`UsageDialog.vue`).
 import type { Session } from '~/composables/useSession'
 import type { SideTab } from '~/composables/useUi'
 
@@ -65,23 +64,10 @@ watch(() => ui.sideTabRequest.value?.seq, () => {
         @reveal="emit('reveal', $event)"
       />
       <BrowserPanel
-        v-else-if="tab === 'browser'"
+        v-else
         :session="session"
         @reveal="emit('reveal', $event)"
       />
-      <template v-else>
-        <button
-          type="button"
-          class="side-sec mb-3 flex items-center gap-1 hover:text-highlighted"
-          @click="tab = 'overview'"
-        >
-          <UIcon
-            name="i-lucide-chevron-left"
-            class="size-3.5"
-          />Usage
-        </button>
-        <UsagePanel :session="session" />
-      </template>
     </div>
   </div>
 </template>
