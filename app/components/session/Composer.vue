@@ -163,7 +163,7 @@ const placeholder = computed(() =>
 <template>
   <div
     ref="root"
-    class="composer"
+    class="composer soft-edge"
     :class="{ fused, dropping: drop.hovered.value?.priority === 10 }"
   >
     <div
@@ -301,7 +301,8 @@ const placeholder = computed(() =>
   position: relative;
   padding: 12px 12px 8px;
   background: var(--ui-bg);
-  border: 1px solid var(--ui-border);
+  /* The edge is drawn by `.soft-edge` (main.css). */
+  border: 1px solid transparent;
   border-radius: 12px;
   transition: border-radius .22s var(--ease-out), box-shadow .22s var(--ease-out);
 }

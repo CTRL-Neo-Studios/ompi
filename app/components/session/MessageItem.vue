@@ -101,13 +101,13 @@ const step = (d: -1 | 1) => {
     class="flex items-center gap-2 py-1 text-xs text-dimmed transition-opacity duration-200 ease-out"
     :class="{ 'opacity-30': dropped }"
   >
-    <div class="h-px flex-1 bg-border" />
+    <div class="fade-rule from-left flex-1" />
     <UIcon
       :name="item.icon"
       class="size-3.5"
     />
     <span>{{ item.text }}</span>
-    <div class="h-px flex-1 bg-border" />
+    <div class="fade-rule to-right flex-1" />
   </div>
 
   <div

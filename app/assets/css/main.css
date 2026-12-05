@@ -181,13 +181,41 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
   min-height: 0;
   overflow: hidden;
   background: var(--ui-bg);
-  border: 1px solid var(--ui-border);
+  border: 1px solid transparent;
   border-radius: 10px;
-  transition: border-color .22s var(--ease-out);
 }
+/* The panel's edge is a soft gradient (`.soft-edge`), drawn over its content. */
+.shell > .panel::before { z-index: 30; transition: opacity .22s var(--ease-out); }
 /* Both sidebars hidden: the ground takes the panel's colour and the panel loses its edge. */
 body:has(.shell > .panel.bare) { background: var(--ui-bg); }
-.shell > .panel.bare { border-color: transparent; }
+.shell > .panel.bare::before { opacity: 0; }
+
+/* Transcript parts are laid out from the start of the column, which sizes each to its content: a
+   one-line command or a diff line would set the part's width and push the transcript sideways.
+   Each part is capped at the column; long lines wrap, truncate or scroll inside it. */
+.msg > *, [data-live-turn] > * { max-width: 100%; min-width: 0; }
+
+/* A soft edge instead of a hard line (UI-POLISH B2): a 1 px ring that is strongest at the top and
+   fades toward the bottom, like light catching an edge. The element keeps a transparent 1 px
+   border for layout; the ring is drawn on it. Works on translucent backgrounds. */
+.soft-edge, .shell > .panel { position: relative; }
+.soft-edge::before, .shell > .panel::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--ui-border-accented), var(--ui-border-muted) 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+/* A rule that fades out at both ends, for dividers with a label in the middle. */
+.fade-rule { height: 1px; background: linear-gradient(to right, transparent, var(--ui-border-accented) 40%, var(--ui-border-accented) 60%, transparent); }
+.fade-rule.from-left { background: linear-gradient(to right, transparent, var(--ui-border-accented)); }
+.fade-rule.to-right { background: linear-gradient(to right, var(--ui-border-accented), transparent); }
 
 /* The field's canvas (UI-OVERHAUL §5): under the panel's content, shown in Default only. */
 .field-under { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
@@ -209,19 +237,19 @@ html[data-preset="default"] .island::after {
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 
-/* The panel header: the transcript scrolls under it and dissolves into a blurred fade. */
-.glass-bar::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 -28px;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(var(--ui-bg) 30%, color-mix(in srgb, var(--ui-bg) 70%, transparent) 62%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  -webkit-mask-image: linear-gradient(#000 58%, transparent);
-  mask-image: linear-gradient(#000 58%, transparent);
+/* Scroll containers with `v-fade-edges` (plugins/fade-edges): content fades out over 28 px at an
+   edge it continues past. The sizes are registered so the fade eases in and out with scrolling. */
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+[data-fade-edges] {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+  transition: --fade-top .2s var(--ease-out), --fade-bottom .2s var(--ease-out);
 }
+[data-fade-edges][data-fade~="top"] { --fade-top: 28px; }
+[data-fade-edges][data-fade~="bottom"] { --fade-bottom: 28px; }
 
 /* Right sidebar sections (UI-OVERHAUL §7): a small grey heading over plain rows, no boxes. */
 .side-pane { display: flex; flex-direction: column; gap: 18px; animation: side-in .16s var(--ease-out); }

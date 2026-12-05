@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The panel's header (UI-OVERHAUL §7): sidebar toggles, `project / Title`, and the session's
 // tokens and cost. The project crumb switches projects; the title renames on click, and its
-// chevron lists the project's other sessions. The transcript scrolls under it (`.glass-bar`).
+// chevron lists the project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
 import type { CommandPaletteItem, DropdownMenuItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
 import { background } from '~/utils/background'
@@ -95,9 +95,15 @@ const readout = computed(() => {
 <template>
   <header
     data-tauri-drag-region
-    class="glass-bar absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm transition-[padding] duration-200 ease-out"
+    class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm transition-[padding] duration-200 ease-out"
     :class="{ 'pl-[68px]': !props.showLeft }"
   >
+    <!-- The transcript scrolls under the header and dissolves into a blur that grows upward. -->
+    <ProgressiveBlur
+      edge="top"
+      class="-z-10"
+      :style="{ bottom: '-28px' }"
+    />
     <UTooltip
       :text="props.showLeft ? 'Hide sessions' : 'Show sessions'"
       :kbds="['meta', 'b']"

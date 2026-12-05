@@ -166,7 +166,7 @@ watch(
   <UDashboardPanel
     :id="`chat-${tab.id}`"
     class="relative min-h-0"
-    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none' }"
+    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden' }"
   >
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
@@ -317,6 +317,15 @@ watch(
 
         <!-- The island: the request slot fused to the top of the composer. -->
         <div class="sticky bottom-0 z-10 pb-4">
+          <!-- The transcript fades into a blur that grows toward the composer. -->
+          <ProgressiveBlur
+            edge="bottom"
+            :layers="6"
+            :step="2"
+            :tint="0.3"
+            class="-z-10"
+            :style="{ top: '-36px' }"
+          />
           <div
             ref="island"
             class="island"
@@ -365,5 +374,6 @@ watch(
   font-size: 12px;
   color: var(--ui-text-dimmed);
 }
-.rewind-point::before, .rewind-point::after { content: ''; flex: 1; height: 1px; background: var(--ui-border); }
+.rewind-point::before, .rewind-point::after { content: ''; flex: 1; height: 1px; background: linear-gradient(to right, transparent, var(--ui-border-accented)); }
+.rewind-point::after { background: linear-gradient(to right, var(--ui-border-accented), transparent); }
 </style>

@@ -214,7 +214,10 @@ onBeforeUnmount(() => unregister?.())
         class="mb-2"
       />
 
-      <div class="-mx-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div
+        v-fade-edges
+        class="-mx-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2"
+      >
         <div
           v-if="ws.loading.value && !ws.sessions.value.length"
           class="flex flex-col gap-2 px-2"

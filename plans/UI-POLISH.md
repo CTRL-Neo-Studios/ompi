@@ -129,6 +129,24 @@ rechecked.
    sidebar tab bar). Keep one line on the panel and the composer, and make those a vertical
    gradient from `--ui-border-accented` to `--ui-border-muted` so they read as lit edges.
 
+**Done 5 Dec 2026.** Before it, a fix found in the real app: the transcript scrolled sideways
+without end. Assistant parts sit in a column aligned to the start, which sizes each part to its
+content, so a one-line command or diff line made its part (measured: 26,258 px) wider than the
+column. Every part is now capped at the column width, and the transcript can't scroll sideways.
+
+- `ProgressiveBlur.vue`: 8 layers, 1.5 px more blur each, in the header (replacing
+  `.glass-bar::before`); 6 layers, 2 px each, in the 36 px above the composer. A tint in the panel
+  colour runs with the blur.
+- `v-fade-edges` (plugins/fade-edges): a 28 px fade at whichever edge has more to scroll, eased
+  with registered custom properties. On the session list and the right sidebar. Settings gets it
+  in Phase 3, when its layout changes.
+- Borders: the panel and composer edges are a 1 px ring that fades from top to bottom
+  (`.soft-edge`). Tool output, inline code and code blocks are set on a fill with no line.
+  Dividers with a label fade out at their ends.
+- Not measured: the cost of 14 backdrop-filter layers over a scrolling transcript in the Tauri
+  window. If scrolling gets heavier, lower the layer counts first.
+- Left as they were: the Usage dialog's dividers, the tree guide line, table rules in questions.
+
 ### Phase 3: Settings (D1–D5)
 
 1. Two columns inside the panel: a 200 px section list on the left (with a search field),

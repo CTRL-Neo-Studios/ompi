@@ -122,7 +122,7 @@ function onRow() {
   max-height: 20rem;
   overflow: auto;
   margin: 4px 0 6px;
-  border: 1px solid var(--ui-border);
+  background: var(--ui-bg-elevated);
   border-radius: 8px;
   font-family: var(--font-mono);
   font-size: 12.5px;

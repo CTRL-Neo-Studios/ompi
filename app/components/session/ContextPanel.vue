@@ -47,7 +47,10 @@ watch(() => ui.sideTabRequest.value?.seq, () => {
       </button>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-y-auto pe-3.5 ps-3.5 pb-4">
+    <div
+      v-fade-edges
+      class="min-h-0 flex-1 overflow-y-auto pe-3.5 ps-3.5 pb-4"
+    >
       <OverviewPanel
         v-if="tab === 'overview'"
         :session="session"

@@ -30,6 +30,22 @@ export default defineAppConfig({
         overlay: 'fixed inset-0 bg-[color-mix(in_srgb,var(--ground)_55%,transparent)] backdrop-blur-[6px]',
       },
     },
+    // Code is set on a fill, not in a box (UI-POLISH B2).
+    prose: {
+      code: {
+        variants: {
+          color: {
+            neutral: 'border-0 bg-elevated',
+          },
+        },
+      },
+      pre: {
+        slots: {
+          base: 'border-0 bg-elevated',
+          header: 'border-0 bg-elevated',
+        },
+      },
+    },
     // Thoughts wrap instead of scrolling sideways (UI-POLISH A3).
     chatReasoning: {
       slots: {
