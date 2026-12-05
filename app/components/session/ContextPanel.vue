@@ -24,9 +24,20 @@ const tab = ref<Tab>('graph')
 // Only the active session's panel is visible; the others ignore requests.
 const ui = useUi()
 const tabs = useTabs()
-watch(() => ui.sideTabRequest.value?.seq, () => {
+/** A tree row picked out by "Show in tree", briefly. */
+const highlighted = ref<string>()
+watch(() => ui.sideTabRequest.value?.seq, async () => {
   const r = ui.sideTabRequest.value
-  if (r && tabs.activeSession.value === props.session) tab.value = r.tab
+  if (!r || tabs.activeSession.value !== props.session) return
+  tab.value = r.tab
+  if (!r.entryId) return
+  query.value = ''
+  await nextTick()
+  const i = rows.value.findIndex(x => x.id === r.entryId)
+  if (i < 0) return
+  scrollTo(Math.max(0, i - 8))
+  highlighted.value = r.entryId
+  setTimeout(() => highlighted.value === r.entryId && (highlighted.value = undefined), 1600)
 })
 const TABS: { value: Tab, label: string, icon: string }[] = [
   { value: 'graph', label: 'Graph', icon: 'i-lucide-git-graph' },
@@ -293,8 +304,8 @@ async function compact() {
         >
           <button
             type="button"
-            class="flex h-7 w-full items-center gap-1.5 pe-2 text-left text-xs hover:bg-elevated"
-            :class="r.onPath ? 'text-default' : 'text-dimmed'"
+            class="flex h-7 w-full items-center gap-1.5 pe-2 text-left text-xs transition-colors duration-200 ease-out hover:bg-elevated"
+            :class="[r.onPath ? 'text-default' : 'text-dimmed', { 'bg-accented': r.id === highlighted }]"
             :style="{ paddingInlineStart: `${8 + r.depth * 14}px` }"
             @click="select(r)"
           >

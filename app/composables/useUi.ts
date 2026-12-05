@@ -13,7 +13,7 @@ export interface UiState {
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
   /** Set to show a section of the right sidebar; the active session's panel follows it. */
-  sideTabRequest: Ref<{ tab: SideTab, seq: number } | undefined>
+  sideTabRequest: Ref<{ tab: SideTab, entryId?: string, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** Text to place in the active composer (e.g. a slash command with a hint to fill in). */
@@ -33,9 +33,9 @@ export function useUi(): UiState {
   return ui
 }
 
-/** Open the right sidebar on one of its sections. */
-export function showSideTab(tab: SideTab): void {
+/** Open the right sidebar on one of its sections; with `entryId`, pick out that tree row. */
+export function showSideTab(tab: SideTab, entryId?: string): void {
   const u = useUi()
   u.sidePanelOpen.value = true
-  u.sideTabRequest.value = { tab, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
+  u.sideTabRequest.value = { tab, entryId, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
 }

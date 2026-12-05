@@ -26,8 +26,8 @@ export interface Siblings {
 }
 
 export type Item
-  = | { kind: 'user', entryId: string, text: string, images: ImageBlock[], files: string[], siblings: Siblings }
-    | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings }
+  = | { kind: 'user', entryId: string, text: string, images: ImageBlock[], files: string[], siblings: Siblings, time: string }
+    | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
     | { kind: 'event', entryId: string, icon: string, text: string }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
@@ -225,7 +225,7 @@ export function buildItems(tree: Tree, leafId: string | null): Item[] {
       if (m.role === 'user') {
         seenMessage = true
         const { text, files } = splitMentions(textOf(m.content))
-        items.push({ kind: 'user', entryId: e.id, text, images: imagesOf(m.content), files, siblings: siblingsOf(tree, e) })
+        items.push({ kind: 'user', entryId: e.id, text, images: imagesOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp })
       }
       else if (m.role === 'assistant') {
         seenMessage = true
@@ -237,6 +237,7 @@ export function buildItems(tree: Tree, leafId: string | null): Item[] {
           error: m.stopReason === 'error' ? (m.errorMessage ?? 'The model returned an error.') : undefined,
           aborted: m.stopReason === 'aborted',
           siblings: siblingsOf(tree, e),
+          time: e.timestamp,
         })
       }
       continue
@@ -246,6 +247,28 @@ export function buildItems(tree: Tree, leafId: string | null): Item[] {
     if (ev) items.push({ kind: 'event', entryId: e.id, ...ev })
   }
   return items
+}
+
+export interface RewindPlan {
+  /** Where `navigate_tree` goes. */
+  target: string
+  /** Messages that leave the active branch (they stay in the tree). */
+  drops: number
+  /** The target is a user message: omp moves to just before it and hands its text back. */
+  draft: boolean
+}
+
+/** What "Rewind to here" on `items[index]` does. On a user message, that message goes too and
+ *  its text returns to the composer. On a reply, the conversation keeps the reply and ends
+ *  there: the target is the entry just before the next item. Undefined when nothing would go. */
+export function rewindPlan(tree: Tree, items: readonly Item[], index: number): RewindPlan | undefined {
+  const item = items[index]
+  if (!item || item.kind === 'event') return undefined
+  const after = items.slice(index + 1).filter(i => i.kind !== 'event').length
+  if (item.kind === 'user') return { target: item.entryId, drops: after + 1, draft: true }
+  const next = items[index + 1]
+  const target = next && tree.byId.get(next.entryId)?.parentId
+  return after > 0 && target ? { target, drops: after, draft: false } : undefined
 }
 
 /** Labels by target entry id; later label entries win, an absent label removes it. */

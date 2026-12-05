@@ -198,6 +198,33 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 
 **Phase 3 — transcript.** Message and tool-row restyle, inline diff, message actions, rewind flow, streaming motion.
 
+*Done 5 Dec 2026.*
+- **Messages** (`MessageItem.vue`): user turns are right-aligned bubbles and replies are unboxed. `UChatMessages` keeps scrolling but its own wrappers are `naked`.
+- **Actions row:** under each message on hover or focus. It holds copy (a tick confirms), edit and resend, rewind to here, show in tree, a `…` menu (retry, fork from here, label) and the time; replies also show their model. The branch arrows (`1/2`) stay visible whenever a message has siblings. "Continue from here" left the message menu; rewind covers it.
+- **Tool rows** (`ToolCard.vue`, wording in `toolCallView`): one row per call, e.g. `Read path`, `Edited notes.md +1 −1`, `Ran command`, with a running/finished verb per tool. An edit's diff sits inline under its row. Other output opens from the row and starts open on a failure. `Opened … in the browser` switches the right sidebar to Browser.
+  - Consecutive calls form one block (`TurnParts.vue`, shared by saved messages and the live turn).
+  - omp 19's `edit` takes a patch, not a `path`, so the row reads the file from the patch's `[path#hash]` header, falling back to the result's `details.path`.
+  - Approvals still show under their row until Phase 4.
+- **Rewind** (`rewindPlan` in `transcript.ts`, `session.rewind`): checked against omp 19.4.4's `navigateTree`. A user message as target moves to just before it and hands its text back; any other entry becomes the leaf.
+  - **On a user message:** it and everything after it go, and its text returns to the composer.
+  - **On a reply:** the conversation ends at that reply.
+  - **The preview:** the turns that would go are dimmed under a "Rewind point" marker, and a card above the composer asks first. The card says how many go, that they stay in the tree, and that files aren't changed back. Enter rewinds, Esc cancels. The preview is dropped if the branch moves or a turn starts.
+  - The card moves into the request slot in Phase 4.
+- **Show in tree:** opens the Tree section and picks out that row for a moment.
+- **Streaming:** comark's own stream effects, now a direct dependency (`comark` 0.10.0, already installed under `@comark/vue`). `fade()` fades each word in over 160 ms and leaves code blocks whole; comark's stylesheet turns it off for reduced motion. `caret()` draws a still 2 px bar that goes when the reply ends.
+- **Fixed on the way:**
+  - Text placed in "the" composer (palette commands, rewind) went into every mounted session's composer. Now only the session in front takes it.
+  - The ring spinner is one global `.spin` rule.
+- **Checked** in the e2e harness with gemma4, dark and light:
+  - a live turn with an edit: 68 fade spans and the caret appeared, and the caret went at the end;
+  - the edit row and its diff;
+  - a failed `eval` row opening its output;
+  - rewind on a user message: three turns left the branch, they show hollow in the tree, and the text was back in the composer;
+  - Esc cancelling a preview;
+  - show in tree.
+- **Tests:** lint, typecheck and 124 TS tests pass (new ones cover `rewindPlan`, tool verbs and edit-patch paths).
+- **Not done:** Default's dot-matrix caret waits on D3, like the spinner.
+
 **Phase 4 — island.** Composer, mode dropdown, model popover with thinking slider, access indicator, the request slot and its four cards. Plan review moves into the slot. This is the largest phase; the questions state (answers, notes, navigation) and the deck are pure logic and get unit tests in the style of `app/utils/omp/*.test.ts`.
 
 **Phase 5 — right sidebar.** Overview with the context meter, Tree (ported from `ContextPanel.vue`), Artifacts, Browser (scope depends on its spike).

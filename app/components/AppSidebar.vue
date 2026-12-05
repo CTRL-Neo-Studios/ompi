@@ -402,16 +402,4 @@ onBeforeUnmount(() => unregister?.())
 }
 .row:hover > .more, .more:focus-visible, .more[data-state="open"] { opacity: 1; }
 .more:hover, .more[data-state="open"] { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
-/* Running: a ring, tinted with the accent. (Default's dot-matrix spinner waits on D3.) */
-.spin {
-  width: 12px;
-  height: 12px;
-  flex: none;
-  border: 1.5px solid var(--ui-bg-accented);
-  border-top-color: var(--ui-primary);
-  border-radius: 50%;
-  animation: spin .8s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
-@keyframes spin { to { transform: rotate(360deg); } }
 </style>

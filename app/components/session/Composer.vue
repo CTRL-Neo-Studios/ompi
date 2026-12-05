@@ -123,10 +123,12 @@ async function onPaste(e: ClipboardEvent) {
   }
 }
 
+// Every open session keeps its composer mounted: only the one in front takes the text.
+const tabs = useTabs()
 watch(
   () => ui.composerInsert.value,
   (v) => {
-    if (!v) return
+    if (!v || tabs.activeSession.value !== props.session) return
     text.value = v.text
     prompt.value?.textareaRef?.focus()
   },

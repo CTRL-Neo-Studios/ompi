@@ -549,6 +549,14 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       const r = await goto(id, summary)
       if (r.cancelled) throw new Error(r.aborted ? 'The branch summary was stopped.' : 'Moving there was cancelled.')
     },
+    /** Move the conversation back to `entryId` (see `rewindPlan`). The turns after it stay in
+     *  the tree; files are not restored. Resolves with the text omp hands back when the target
+     *  is a user message. */
+    async rewind(entryId: string): Promise<string | undefined> {
+      const r = await goto(entryId)
+      if (r.cancelled) throw new Error('Rewinding was cancelled.')
+      return r.editorText
+    },
     /** Stop a branch summary in progress; the move is cancelled. */
     async abortSummary(): Promise<void> {
       await api.request(need(), { type: 'abort_branch_summary' })

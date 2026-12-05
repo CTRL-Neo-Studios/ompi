@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { UIMessage } from 'ai'
 import type { Tab } from '~/composables/useTabs'
-import type { Item } from '~/utils/omp/transcript'
-import { pendingCalls } from '~/utils/omp/transcript'
+import type { Item, RewindPlan } from '~/utils/omp/transcript'
+import { pendingCalls, rewindPlan } from '~/utils/omp/transcript'
 import type { Dialog } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
 import { approvalsByCall } from '~/utils/omp/live'
@@ -113,6 +113,45 @@ const messages = computed(() => {
   return out
 })
 
+// Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
+// and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
+const rewinding = ref<{ index: number, plan: RewindPlan }>()
+/** A message's position among the items, by id (items come first, in order). */
+const indexById = computed(() => new Map(messages.value.map((m, i) => [m.id, i])))
+const at = (id: string) => indexById.value.get(id) ?? -1
+const canRewind = (i: number) => !session.value.streaming.value && !!rewindPlan(session.value.tree.value, session.value.items.value, i)
+function askRewind(i: number) {
+  const plan = rewindPlan(session.value.tree.value, session.value.items.value, i)
+  if (plan) rewinding.value = { index: i, plan }
+}
+/** The first item that would go. */
+const cutFrom = computed(() => (rewinding.value ? rewinding.value.index + (rewinding.value.plan.draft ? 0 : 1) : Infinity))
+// The branch moving under a pending rewind (a new turn, a switch) makes the preview wrong.
+watch(() => [session.value.leafId.value, session.value.streaming.value], () => (rewinding.value = undefined))
+async function confirmRewind() {
+  const r = rewinding.value
+  if (!r) return
+  rewinding.value = undefined
+  try {
+    const text = await session.value.rewind(r.plan.target)
+    if (r.plan.draft && text) ui.composerInsert.value = { text, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
+  }
+  catch (e) {
+    report(e instanceof Error ? e.message : String(e))
+  }
+}
+const rewindText = computed(() => {
+  const p = rewinding.value?.plan
+  if (!p) return ''
+  const n = p.draft ? p.drops - 1 : p.drops
+  const what = p.draft
+    ? `This message${n ? ` and the ${n === 1 ? 'one' : `${n}`} after it` : ''} leave this branch, and its text goes back into the composer.`
+    : `The ${n === 1 ? 'message' : `${n} messages`} below leave this branch.`
+  return `${what} They stay in the tree. Files aren't changed back.`
+})
+const rewindButton = useTemplateRef<{ $el: HTMLElement }>('rewindButton')
+watch(rewinding, r => r && nextTick(() => rewindButton.value?.$el.focus()))
+
 watch(
   () => session.value.notices.value.at(-1),
   n => n && toast.add({
@@ -194,7 +233,8 @@ watch(
           :messages="messages"
           :status="chatStatus"
           :spacing-offset="160"
-          :user="{ ui: { content: 'w-full' } }"
+          :user="{ variant: 'naked', ui: { content: 'w-full' } }"
+          :assistant="{ variant: 'naked', ui: { content: 'w-full' } }"
           class="pt-(--ui-header-height) pb-4 sm:pb-6"
         >
           <template #indicator>
@@ -204,53 +244,40 @@ watch(
             />
           </template>
           <template #content="{ message }">
+            <div
+              v-if="message.metadata && at(message.id) === cutFrom"
+              class="rewind-point"
+            >
+              Rewind point
+            </div>
             <MessageItem
               v-if="message.metadata"
               :session="session"
               :item="message.metadata"
               :approvals="approvals"
+              :can-rewind="canRewind(at(message.id))"
+              :dropped="at(message.id) >= cutFrom"
               @approve="approve"
               @always-allow="alwaysAllow"
+              @rewind="askRewind(at(message.id))"
             />
             <p
               v-else-if="message.id === 'pending'"
-              class="whitespace-pre-wrap"
+              class="ms-auto max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
             >
               {{ session.pendingPrompt.value?.text }}
             </p>
             <div
               v-else
-              class="flex flex-col gap-2"
+              class="flex flex-col items-start gap-2.5"
             >
-              <template
-                v-for="(p, i) in liveParts"
-                :key="i"
-              >
-                <UChatReasoning
-                  v-if="p.kind === 'thinking'"
-                  :text="p.text"
-                  streaming
-                  chevron="leading"
-                >
-                  <OmpMarkdown
-                    :value="p.text"
-                    streaming
-                  />
-                </UChatReasoning>
-                <OmpMarkdown
-                  v-else-if="p.kind === 'text'"
-                  :value="p.text"
-                  streaming
-                />
-                <ToolCard
-                  v-else-if="p.kind === 'tool'"
-                  :call="p.call"
-                  :approval="approvals.get(p.call.id)"
-                  streaming
-                  @answer="v => approve(approvals.get(p.call.id)!, v)"
-                  @always-allow="alwaysAllow(approvals.get(p.call.id)!, p.call.name)"
-                />
-              </template>
+              <TurnParts
+                :parts="liveParts"
+                :approvals="approvals"
+                streaming
+                @approve="approve"
+                @always-allow="(d, t) => alwaysAllow(d, t)"
+              />
             </div>
           </template>
         </UChatMessages>
@@ -283,6 +310,52 @@ watch(
           :session="session"
           :dialog="d"
         />
+        <div
+          v-if="rewinding"
+          class="flex flex-col gap-2 rounded-xl border border-default bg-default p-3 text-sm shadow-sm"
+          role="dialog"
+          aria-label="Rewind to here?"
+          @keydown.esc.stop="rewinding = undefined"
+        >
+          <p class="font-medium text-highlighted">
+            Rewind to here?
+          </p>
+          <p class="text-muted">
+            {{ rewindText }}
+          </p>
+          <div class="flex gap-1.5">
+            <UButton
+              ref="rewindButton"
+              label="Rewind"
+              size="sm"
+              @click="confirmRewind"
+            >
+              <template #trailing>
+                <!-- On the solid button the kbd takes the button's own text colour. -->
+                <UKbd
+                  value="enter"
+                  size="sm"
+                  variant="outline"
+                  class="bg-transparent text-inherit opacity-70 ring-current/40"
+                />
+              </template>
+            </UButton>
+            <UButton
+              label="Cancel"
+              size="sm"
+              variant="ghost"
+              @click="rewinding = undefined"
+            >
+              <template #trailing>
+                <UKbd
+                  value="escape"
+                  size="sm"
+                  variant="subtle"
+                />
+              </template>
+            </UButton>
+          </div>
+        </div>
         <PlanReview
           v-if="session.pendingPlan.value"
           :session="session"
@@ -315,3 +388,15 @@ watch(
     :session="session"
   />
 </template>
+
+<style scoped>
+.rewind-point {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 8px;
+  font-size: 12px;
+  color: var(--ui-text-dimmed);
+}
+.rewind-point::before, .rewind-point::after { content: ''; flex: 1; height: 1px; background: var(--ui-border); }
+</style>

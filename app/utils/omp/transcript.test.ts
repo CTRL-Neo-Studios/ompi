@@ -4,7 +4,7 @@ import { applyFrame, approvalsByCall, emptyLive } from './live'
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
-import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, splitMentions } from './transcript'
+import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindPlan, splitMentions } from './transcript'
 import type { ToolView } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
@@ -180,5 +180,25 @@ describe('transcript', () => {
     expect(pendingCalls(items).map(c => c.id)).toEqual(['c1'])
     const replayed: Dialog = { id: 'd1', method: 'select', title: 'Allow tool: bash\nCommand: ls', options: ['Approve', 'Deny'] }
     expect([...approvalsByCall([replayed], [...pendingCalls(items), ...emptyLive().tools.values()]).keys()]).toEqual(['c1'])
+  })
+
+  test('rewind keeps a reply and drops what follows; on a user message it hands the text back', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', 'first'),
+      msg('a1', 'u1', 'assistant', [{ type: 'toolCall', id: 'c1', name: 'read', arguments: { path: 'x' } }]),
+      msg('r1', 'a1', 'toolResult', [{ type: 'text', text: 'ok' }], { toolCallId: 'c1', toolName: 'read', isError: false }),
+      msg('a2', 'r1', 'assistant', [{ type: 'text', text: 'read it' }]),
+      msg('u2', 'a2', 'user', 'second'),
+      msg('a3', 'u2', 'assistant', [{ type: 'text', text: 'done' }]),
+    ])
+    const tree = buildTree(entries)
+    const items = buildItems(tree, 'a3')
+    expect(items.map(i => i.entryId)).toEqual(['u1', 'a1', 'a2', 'u2', 'a3'])
+    // After a tool call, the reply ends at its tool result.
+    expect(rewindPlan(tree, items, 1)).toEqual({ target: 'r1', drops: 3, draft: false })
+    expect(rewindPlan(tree, items, 2)).toEqual({ target: 'a2', drops: 2, draft: false })
+    expect(rewindPlan(tree, items, 3)).toEqual({ target: 'u2', drops: 2, draft: true })
+    expect(rewindPlan(tree, items, 4)).toBeUndefined()
+    expect(items[0]!.kind !== 'event' && items[0]!.time).toBe('t')
   })
 })

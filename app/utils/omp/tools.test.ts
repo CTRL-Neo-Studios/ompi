@@ -18,4 +18,19 @@ describe('tool call views', () => {
     expect(v.diff?.map(l => l.kind)).toEqual(['ctx', 'del', 'add'])
     expect(parseDiff('')).toEqual([{ text: '', kind: 'ctx' }])
   })
+
+  test('rows read as a sentence with a running and a finished verb', () => {
+    expect(toolCallView(call('read', { path: 'a.ts' }, { status: 'running' }))).toMatchObject({ verb: 'Reading', subject: 'a.ts' })
+    expect(toolCallView(call('bash', { command: 'ls' }))).toMatchObject({ verb: 'Ran', subject: 'ls' })
+    expect(toolCallView(call('browser', { url: 'http://localhost:3000' }))).toMatchObject({ verb: 'Opened', after: 'in the browser' })
+    expect(toolCallView(call('mcp_thing', {}, { status: 'running' })).verb).toBe('Running mcp_thing')
+    const edit = toolCallView(call('edit', { path: 'a.ts' }, { result: { content: [], details: { diff: ' 1|a\n-2|b\n+2|c\n+3|d' } } }))
+    expect([edit.verb, edit.added, edit.removed]).toEqual(['Edited', 2, 1])
+  })
+
+  test('an edit patch names its file in a [path#hash] header', () => {
+    expect(toolCallView(call('edit', { input: '[notes.md#B07E]\nPUT 2.:\n+gamma' })).subject).toBe('notes.md')
+    expect(toolCallView(call('edit', { input: '[a.ts#1]\nX\n[b.ts#2]\nY\n[c.ts#3]\nZ' })).subject).toBe('a.ts and 2 more')
+    expect(toolCallView(call('edit', { input: 'no header' }, { result: { content: [], details: { path: '/w/x.ts' } } })).subject).toBe('/w/x.ts')
+  })
 })

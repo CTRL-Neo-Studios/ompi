@@ -6,11 +6,17 @@ import alert from '@comark/vue/plugins/alert'
 import security from '@comark/vue/plugins/security'
 import shiki from '@comark/plugin-shiki'
 import taskList from '@comark/vue/plugins/task-list'
+import { caret, fade } from 'comark/effects'
 
-defineProps<{ value: string, streaming?: boolean }>()
+const props = defineProps<{ value: string, streaming?: boolean }>()
 
 const plugins = [alert(), taskList(), shiki(), security()]
 const options = { registerDefaultPlugins: false } as const
+// While a reply streams, each word fades in over 160 ms and a caret marks where text is landing
+// (UI-OVERHAUL §7). Code blocks never fade (comark's default exclusions); reduced motion turns
+// the fade off in comark's own stylesheet.
+const streamEffects = [fade({ duration: 160, easing: 'ease-out' }), caret({ class: 'stream-caret' })]
+const effects = computed(() => (props.streaming ? streamEffects : undefined))
 </script>
 
 <template>
@@ -19,6 +25,20 @@ const options = { registerDefaultPlugins: false } as const
     :streaming="streaming"
     :plugins="plugins"
     :options="options"
+    :effects="effects"
     class="max-w-none *:first:mt-0 *:last:mb-0"
   />
 </template>
+
+<style>
+/* The caret: a still 2 px bar in the text colour; the accent's dot-matrix version waits on D3. */
+.stream-caret {
+  display: inline-block;
+  width: 2px !important;
+  height: 1.05em;
+  margin: 0 0 0 2px !important;
+  vertical-align: -0.2em;
+  background-color: var(--ui-text-highlighted) !important;
+  animation: none !important;
+}
+</style>

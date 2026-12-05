@@ -35,6 +35,30 @@ export interface ToolCallView {
   output: string
   /** Raw arguments, for tools with no dedicated view. */
   rawArgs?: Record<string, unknown>
+  /** The row's sentence: `verb subject after`, e.g. "Edited app.vue" or "Opened x in the browser". */
+  verb: string
+  after?: string
+  /** Lines an edit added and removed. */
+  added?: number
+  removed?: number
+}
+
+/** [while running, once done] per tool. Unknown tools read as their name. */
+const VERBS: Record<string, [string, string, string?]> = {
+  read: ['Reading', 'Read'],
+  write: ['Writing', 'Wrote'],
+  edit: ['Editing', 'Edited'],
+  bash: ['Running', 'Ran'],
+  grep: ['Searching for', 'Searched for'],
+  glob: ['Finding', 'Found'],
+  find: ['Finding', 'Found'],
+  web_search: ['Searching the web for', 'Searched the web for'],
+  browser: ['Opening', 'Opened', 'in the browser'],
+  task: ['Running a task:', 'Ran a task:'],
+  todo: ['Updating the to-do list', 'Updated the to-do list'],
+  ask: ['Asking', 'Asked'],
+  eval: ['Running code', 'Ran code'],
+  lsp: ['Asking the language server', 'Asked the language server'],
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
@@ -44,15 +68,30 @@ export function parseDiff(diff: string): DiffLine[] {
   return diff.split('\n').map(l => ({ text: l, kind: /^\s*-\d+\|/.test(l) ? 'del' : /^\s*\+\d+\|/.test(l) ? 'add' : 'ctx' }))
 }
 
+/** omp's edit tool takes a patch whose sections open with `[path#hash]`: the first path, or
+ *  "a.ts and 2 more" when it touches several files. */
+function patchPath(input: string | undefined): string | undefined {
+  const paths = [...new Set([...(input ?? '').matchAll(/^\[([^\]#\n]+)#[^\]\n]*\]$/gm)].map(m => m[1]!))]
+  if (!paths.length) return undefined
+  return paths.length === 1 ? paths[0] : `${paths[0]} and ${paths.length - 1} more`
+}
+
 export function toolCallView(call: ToolView): ToolCallView {
   const a = call.args
   const diff = str(call.result?.details?.diff)
+  const lines = diff ? parseDiff(diff) : undefined
+  const verbs = VERBS[call.name]
+  const running = call.status === 'running'
   return {
+    verb: verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name,
+    after: verbs?.[2],
+    added: lines?.filter(l => l.kind === 'add').length,
+    removed: lines?.filter(l => l.kind === 'del').length,
     icon: ICONS[call.name] ?? 'i-lucide-wrench',
-    subject: str(a.command) ?? str(a.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
+    subject: str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
     content: call.name === 'write' ? str(a.content) : undefined,
-    diff: diff ? parseDiff(diff) : undefined,
+    diff: lines,
     output: call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? '',
     rawArgs: ['bash', 'write', 'edit'].includes(call.name) ? undefined : a,
   }

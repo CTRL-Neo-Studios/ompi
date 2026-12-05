@@ -7,8 +7,10 @@ import type { Dialog } from '~/utils/omp/schema'
 import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Item, Part } from '~/utils/omp/transcript'
 
-const props = defineProps<{ session: Session, item: Item, approvals: Map<string, ApprovalDialog> }>()
-const emit = defineEmits<{ approve: [d: Dialog, value: string], alwaysAllow: [d: ApprovalDialog, tool: string] }>()
+// One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
+// each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
+const props = defineProps<{ session: Session, item: Item, approvals: Map<string, ApprovalDialog>, canRewind?: boolean, dropped?: boolean }>()
+const emit = defineEmits<{ approve: [d: Dialog, value: string], alwaysAllow: [d: ApprovalDialog, tool: string], rewind: [] }>()
 const toast = useToast()
 const overlay = useOverlay()
 
@@ -50,6 +52,17 @@ async function saveEdit() {
   }
 }
 
+const copied = ref(false)
+async function copy() {
+  await run('copy', () => writeText(copyText.value))
+  copied.value = true
+  setTimeout(() => (copied.value = false), 1200)
+}
+const time = computed(() => {
+  const t = props.item.kind === 'event' ? undefined : Date.parse(props.item.time)
+  return t ? new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''
+})
+
 const copyText = computed(() => (props.item.kind === 'user' ? props.item.text : textParts.value.map(p => p.text).join('\n\n')))
 
 const menu = computed<DropdownMenuItem[][]>(() => {
@@ -58,12 +71,7 @@ const menu = computed<DropdownMenuItem[][]>(() => {
   const s = props.session
   return [
     [
-      { label: 'Copy', icon: 'i-lucide-copy', onSelect: () => void writeText(copyText.value) },
-      ...(canEdit.value ? [{ label: item.kind === 'user' ? 'Edit & resend' : 'Edit', icon: 'i-lucide-pencil', onSelect: () => void startEdit() }] : []),
-      ...(item.kind === 'user' ? [{ label: 'Retry', icon: 'i-lucide-rotate-ccw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images)) }] : []),
-    ],
-    [
-      { label: 'Continue from here', icon: 'i-lucide-corner-down-right', onSelect: () => void run('move here', () => s.continueFrom(item.entryId)) },
+      ...(item.kind === 'user' ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images)) }] : []),
       { label: 'Fork from here', icon: 'i-lucide-git-fork', onSelect: () => void run('fork', () => s.fork(item.entryId)) },
       ...(s.caps.value.label
         ? [{
@@ -91,7 +99,8 @@ const step = (d: -1 | 1) => {
 <template>
   <div
     v-if="item.kind === 'event'"
-    class="flex items-center gap-2 py-1 text-xs text-dimmed"
+    class="flex items-center gap-2 py-1 text-xs text-dimmed transition-opacity duration-200 ease-out"
+    :class="{ 'opacity-30': dropped }"
   >
     <div class="h-px flex-1 bg-border" />
     <UIcon
@@ -105,8 +114,8 @@ const step = (d: -1 | 1) => {
   <div
     v-else
     :id="`entry-${item.entryId}`"
-    class="group flex w-full flex-col gap-1"
-    :class="item.kind === 'user' ? 'items-end' : 'items-start'"
+    class="msg group flex w-full flex-col transition-opacity duration-200 ease-out"
+    :class="[item.kind === 'user' ? 'items-end gap-1' : 'items-start gap-2.5', { 'opacity-30': dropped }]"
   >
     <UBadge
       v-if="label"
@@ -118,7 +127,7 @@ const step = (d: -1 | 1) => {
 
     <div
       v-if="editing"
-      class="flex w-full flex-col gap-2 rounded-lg border border-primary/50 p-2"
+      class="flex w-full flex-col gap-2 rounded-[10px] border border-default p-2"
     >
       <UTextarea
         v-for="(_, i) in draft"
@@ -132,26 +141,22 @@ const step = (d: -1 | 1) => {
         @keydown.esc="editing = false"
       />
       <div class="flex items-center justify-end gap-2">
-        <span class="me-auto text-xs text-muted">{{ item.kind === "user" ? "Resending creates a new branch; the old answer stays." : "Later messages stay on the old branch." }}</span>
+        <span class="me-auto text-xs text-muted">{{ item.kind === "user" ? "Resending starts a new branch; the old answer stays in the tree." : "Later messages stay on the old branch." }}</span>
         <UButton
           label="Cancel"
           size="sm"
-          color="neutral"
           variant="ghost"
           @click="editing = false"
         />
         <UButton
-          :label="item.kind === 'user' ? (session.streaming.value ? 'Stop & resend' : 'Resend') : 'Save'"
+          :label="item.kind === 'user' ? (session.streaming.value ? 'Stop and resend' : 'Resend') : 'Save'"
           size="sm"
           @click="saveEdit"
         />
       </div>
     </div>
 
-    <div
-      v-else-if="item.kind === 'user'"
-      class="flex flex-col items-end gap-1.5"
-    >
+    <template v-else-if="item.kind === 'user'">
       <div
         v-if="item.files.length"
         class="flex flex-wrap justify-end gap-1"
@@ -165,6 +170,7 @@ const step = (d: -1 | 1) => {
           color="neutral"
           variant="outline"
           size="sm"
+          class="font-mono"
         />
       </div>
       <img
@@ -176,46 +182,19 @@ const step = (d: -1 | 1) => {
       >
       <p
         v-if="item.text"
-        class="whitespace-pre-wrap"
+        class="max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
       >
         {{ item.text }}
       </p>
-    </div>
+    </template>
 
-    <div
-      v-else
-      class="flex w-full flex-col gap-2"
-    >
-      <template
-        v-for="(p, i) in item.parts"
-        :key="i"
-      >
-        <UChatReasoning
-          v-if="p.kind === 'thinking'"
-          :text="p.text"
-        >
-          <p class="text-sm whitespace-pre-wrap text-muted">
-            {{ p.text }}
-          </p>
-        </UChatReasoning>
-        <OmpMarkdown
-          v-else-if="p.kind === 'text'"
-          :value="p.text"
-        />
-        <img
-          v-else-if="p.kind === 'image'"
-          :src="`data:${p.mimeType};base64,${p.data}`"
-          class="max-h-72 rounded-md"
-          alt="Image from the model"
-        >
-        <ToolCard
-          v-else-if="p.kind === 'tool'"
-          :call="p.call"
-          :approval="approvals.get(p.call.id)"
-          @answer="v => emit('approve', approvals.get(p.call.id)!, v)"
-          @always-allow="emit('alwaysAllow', approvals.get(p.call.id)!, p.call.name)"
-        />
-      </template>
+    <template v-else>
+      <TurnParts
+        :parts="item.parts"
+        :approvals="approvals"
+        @approve="(d, v) => emit('approve', d, v)"
+        @always-allow="(d, t) => emit('alwaysAllow', d, t)"
+      />
       <UAlert
         v-if="item.error"
         color="error"
@@ -229,64 +208,123 @@ const step = (d: -1 | 1) => {
       >
         Stopped.
       </p>
-    </div>
+    </template>
 
     <div
       v-if="!editing"
-      class="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
-      :class="{ 'opacity-100': (siblings?.count ?? 0) > 1 }"
+      class="acts"
+      :class="{ shown: (siblings?.count ?? 0) > 1 }"
     >
       <template v-if="siblings && siblings.count > 1">
-        <UButton
-          icon="i-lucide-chevron-left"
-          size="xs"
-          color="neutral"
-          variant="ghost"
+        <button
+          type="button"
+          class="act"
           :disabled="siblings.index === 0"
           aria-label="Previous branch"
+          title="Previous branch"
           @click="step(-1)"
-        />
-        <span class="text-xs text-muted num">{{ siblings.index + 1 }}/{{ siblings.count }}</span>
-        <UButton
-          icon="i-lucide-chevron-right"
-          size="xs"
-          color="neutral"
-          variant="ghost"
+        >
+          <UIcon name="i-lucide-chevron-left" />
+        </button>
+        <span class="num px-0.5">{{ siblings.index + 1 }}/{{ siblings.count }}</span>
+        <button
+          type="button"
+          class="act"
           :disabled="siblings.index === siblings.count - 1"
           aria-label="Next branch"
+          title="Next branch"
           @click="step(1)"
-        />
+        >
+          <UIcon name="i-lucide-chevron-right" />
+        </button>
       </template>
-      <UButton
+      <button
+        type="button"
+        class="act"
+        :aria-label="copied ? 'Copied' : 'Copy'"
+        :title="copied ? 'Copied' : 'Copy'"
+        @click="copy"
+      >
+        <UIcon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" />
+      </button>
+      <button
         v-if="canEdit"
-        icon="i-lucide-pencil"
-        size="xs"
-        color="neutral"
-        variant="ghost"
-        aria-label="Edit"
+        type="button"
+        class="act"
+        :aria-label="item.kind === 'user' ? 'Edit and resend' : 'Edit'"
+        :title="item.kind === 'user' ? 'Edit and resend' : 'Edit'"
         @click="startEdit"
-      />
-      <UButton
-        icon="i-lucide-copy"
-        size="xs"
-        color="neutral"
-        variant="ghost"
-        aria-label="Copy"
-        @click="writeText(copyText)"
-      />
-      <UDropdownMenu :items="menu">
-        <UButton
-          icon="i-lucide-ellipsis"
-          size="xs"
-          color="neutral"
-          variant="ghost"
+      >
+        <UIcon name="i-lucide-pencil" />
+      </button>
+      <button
+        v-if="canRewind"
+        type="button"
+        class="act"
+        aria-label="Rewind to here"
+        title="Rewind to here"
+        @click="emit('rewind')"
+      >
+        <UIcon name="i-lucide-history" />
+      </button>
+      <button
+        type="button"
+        class="act"
+        aria-label="Show in tree"
+        title="Show in tree"
+        @click="showSideTab('graph', item.entryId)"
+      >
+        <UIcon name="i-lucide-git-branch" />
+      </button>
+      <UDropdownMenu
+        v-if="menu.flat().length"
+        :items="menu"
+      >
+        <button
+          type="button"
+          class="act"
           aria-label="More"
-        />
+          title="More"
+        >
+          <UIcon name="i-lucide-ellipsis" />
+        </button>
       </UDropdownMenu>
+      <time
+        v-if="time"
+        class="num px-1.5"
+        :datetime="item.time"
+      >{{ time }}</time>
       <span
         v-if="item.kind === 'assistant' && item.model"
-        class="ms-1 text-xs text-dimmed"
+        class="truncate"
       >{{ item.model }}</span>
     </div>
   </div>
 </template>
+
+<style scoped>
+.acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  min-width: 0;
+  color: var(--ui-text-dimmed);
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity .15s ease-out;
+}
+.msg:is(:hover, :focus-within) .acts, .acts.shown, .acts:has([data-state="open"]) { opacity: 1; }
+.act {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  flex: none;
+  border-radius: 5px;
+}
+.act:enabled:hover, .act[data-state="open"] { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+.act:disabled { opacity: .4; }
+.act:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+.act :deep(svg), .act > span { width: 14px; height: 14px; }
+</style>

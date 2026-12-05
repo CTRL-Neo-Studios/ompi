@@ -161,6 +161,19 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
   mask-image: linear-gradient(#000 58%, transparent);
 }
 
+/* Something running: a ring tinted with the accent. (Default's dot-matrix spinner waits on D3.) */
+.spin {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1.5px solid var(--ui-bg-accented);
+  border-top-color: var(--ui-primary);
+  border-radius: 50%;
+  animation: ompi-spin .8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+@keyframes ompi-spin { to { transform: rotate(360deg); } }
+
 div[data-tauri-decorum-tb] {
   pointer-events: none;
   div[data-tauri-drag-region] {
