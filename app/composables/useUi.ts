@@ -5,6 +5,8 @@ import type { Ref } from 'vue'
 
 /** The right sidebar's sections (`ContextPanel`). */
 export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser'
+/** Settings' sections (`SettingsTab`). */
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'shortcuts' | 'about'
 
 export interface UiState {
   paletteOpen: Ref<boolean>
@@ -19,6 +21,8 @@ export interface UiState {
   sideTabRequest: Ref<{ tab: SideTab, entryId?: string, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
+  /** The section Settings shows; set it before opening Settings to land on one. */
+  settingsSection: Ref<SettingsSection>
   /** Text to place in the active composer (e.g. a slash command with a hint to fill in). */
   composerInsert: Ref<{ text: string, seq: number } | undefined>
 }
@@ -33,6 +37,7 @@ export function useUi(): UiState {
     sideTabRequest: ref(),
     modelPickerRequest: ref(0),
     composerInsert: ref(),
+    settingsSection: ref('appearance'),
   }
   return ui
 }

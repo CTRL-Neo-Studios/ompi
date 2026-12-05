@@ -162,6 +162,28 @@ column. Every part is now capped at the column width, and the transcript can't s
 5. Shortcuts are generated from the same table `defineShortcuts` uses, so the list cannot go
    stale.
 
+**Done 5 Dec 2026.**
+
+- Sections: Appearance, Notifications, Modes, Projects, Shortcuts, About (`components/settings/`,
+  `ModesSettings.vue`). omp's details moved to About; there was no "General" content to keep.
+  `AppSettings.vue` is gone. `useUi().settingsSection` picks the section; `/hotkeys` opens
+  Shortcuts.
+- Layout: section list on the left (a scrolling row of tabs when the panel is narrower than
+  42 rem, by container query), one section on the right, 42 rem wide at most, with the edge fade.
+- Rows: `SettingRow` (label and description left, control right; `stacked` for wide controls) in
+  `.set-card` groups. The preset is three tiles; the theme a segmented control.
+- Search: through every setting, project and shortcut by name and keywords; Enter or a click
+  opens the section and scrolls to the row, which glows once.
+- Projects: one row per project (name, folder, model, rule count, access), search and sort
+  (recent or name), a row opens its editor in place: access, model, rules, and "Remove from the
+  sidebar" for folders added by hand. Checked with 43 projects. Not virtualized.
+- Model choice: `ModelSelect`, a searchable, virtualized list from `omp models --json`, in
+  Projects and in the mode editor. A model omp no longer lists is kept and labelled so.
+- Shortcuts: `utils/shortcuts.ts` is the one table. App and session chords are bound from it
+  (`chordMap` requires a handler for every entry in a group), and Settings, the palette and
+  tooltips read their keys from it. Composer keys are listed from it but handled in
+  `Composer.vue`. The stale "tab" entries are gone.
+
 ### Phase 4: session list (E1–E6)
 
 1. Host: `close()` records the session file as closing until omp has exited; opening that file

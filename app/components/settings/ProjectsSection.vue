@@ -1,0 +1,220 @@
+<script setup lang="ts">
+// Settings › Projects (UI-POLISH D3): every project as one compact row (name, folder, access,
+// model, rules), searchable and sortable, so forty read as easily as four. A row opens its
+// settings in place. Not virtualized: a few hundred rows render fine.
+import type { Workspace } from '~/composables/useWorkspaces'
+import { background } from '~/utils/background'
+import { host } from '~/utils/omp/host'
+import type { Scope } from '~/utils/omp/types'
+
+const ws = useWorkspaces()
+const toast = useToast()
+const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+
+const query = ref('')
+const sort = ref<'recent' | 'name'>('recent')
+const openId = ref<string>()
+
+const shown = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  const list = ws.workspaces.value.filter(w => !q || w.name.toLowerCase().includes(q) || w.path.toLowerCase().includes(q))
+  // `workspaces` is already ordered by recent activity.
+  return sort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list
+})
+
+const scopeOf = (s: Scope) => SCOPES.find(x => x.value === s)
+const rulesOf = (w: Workspace) => Object.entries(w.prefs.rules ?? {})
+/** Home folder as `~`, so paths fit. */
+const home = computed(() => /^(\/Users\/[^/]+|\/home\/[^/]+)/.exec(ws.omp.value?.agentDir ?? '')?.[1])
+const short = (p: string) => (home.value && p.startsWith(home.value) ? `~${p.slice(home.value.length)}` : p)
+
+async function setScope(w: Workspace, scope: Scope) {
+  await ws.setPrefs(w.path, { scope })
+}
+
+async function setModel(w: Workspace, model: string | undefined) {
+  await ws.setPrefs(w.path, { model })
+}
+
+async function removeRule(w: Workspace, tool: string) {
+  const { [tool]: _, ...rules } = w.prefs.rules ?? {}
+  await ws.setPrefs(w.path, { rules })
+  try {
+    await host.setWorkspaceRules(w.id, rules)
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t update the rule', description: String(e), color: 'error' })
+  }
+}
+</script>
+
+<template>
+  <SettingsSection
+    title="Projects"
+    description="Defaults for new sessions in each project. Always-allow rules apply to every session in it."
+  >
+    <template #actions>
+      <UButton
+        label="Open a folder…"
+        icon="i-lucide-folder-plus"
+        size="sm"
+        variant="soft"
+        @click="background(() => addWorkspaceFolder(), report)"
+      />
+    </template>
+
+    <div class="flex items-center gap-2">
+      <UInput
+        v-model="query"
+        icon="i-lucide-search"
+        :placeholder="`Search ${ws.workspaces.value.length} projects`"
+        class="flex-1"
+      />
+      <USelect
+        v-model="sort"
+        :items="[{ label: 'Recent first', value: 'recent' }, { label: 'By name', value: 'name' }]"
+        class="w-36"
+        aria-label="Sort projects"
+      />
+    </div>
+
+    <p
+      v-if="!shown.length"
+      class="text-sm text-dimmed"
+    >
+      {{ query ? `No project matches "${query}".` : 'No projects yet. Open a folder to add one.' }}
+    </p>
+    <div
+      v-else
+      class="set-card"
+    >
+      <div
+        v-for="w in shown"
+        :id="`setting-project-${w.id}`"
+        :key="w.id"
+      >
+        <button
+          type="button"
+          class="proj"
+          :aria-expanded="openId === w.id"
+          @click="openId = openId === w.id ? undefined : w.id"
+        >
+          <UIcon
+            name="i-lucide-folder"
+            class="size-4 shrink-0 text-dimmed"
+          />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-medium text-highlighted">{{ w.name }}</span>
+            <span class="block truncate font-mono text-xs text-dimmed">{{ short(w.path) }}</span>
+          </span>
+          <span class="facts">
+            <span
+              v-if="w.prefs.model"
+              class="max-w-40 truncate font-mono"
+              :title="w.prefs.model"
+            >{{ w.prefs.model.split('/').at(-1) }}</span>
+            <span v-if="rulesOf(w).length">{{ rulesOf(w).length === 1 ? '1 rule' : `${rulesOf(w).length} rules` }}</span>
+            <span class="inline-flex items-center gap-1">
+              <UIcon
+                :name="scopeOf(w.prefs.scope)?.icon ?? 'i-lucide-shield'"
+                class="size-3.5"
+              />{{ scopeOf(w.prefs.scope)?.label }}
+            </span>
+          </span>
+          <UIcon
+            name="i-lucide-chevron-right"
+            class="size-4 shrink-0 text-dimmed transition-transform duration-150 ease-out"
+            :class="{ 'rotate-90': openId === w.id }"
+          />
+        </button>
+
+        <div
+          v-if="openId === w.id"
+          class="editor"
+        >
+          <SettingRow
+            label="Access for new sessions"
+            description="What a new session here may do without asking."
+          >
+            <USelect
+              :model-value="w.prefs.scope"
+              :items="SCOPES.map(s => ({ label: s.label, value: s.value, description: s.description, icon: s.icon }))"
+              class="w-48"
+              @update:model-value="v => background(() => setScope(w, v as Scope), report)"
+            />
+          </SettingRow>
+          <SettingRow
+            label="Model for new sessions"
+            description="Sessions you resume keep their own."
+          >
+            <ModelSelect
+              :model-value="w.prefs.model"
+              @update:model-value="v => background(() => setModel(w, v), report)"
+            />
+          </SettingRow>
+          <SettingRow
+            label="Always-allow rules"
+            :description="rulesOf(w).length ? 'Added from approvals with “Always allow here”.' : 'None yet. Choose “Always allow here” on an approval to add one.'"
+            :stacked="rulesOf(w).length > 0"
+          >
+            <div
+              v-if="rulesOf(w).length"
+              class="flex flex-wrap gap-1.5"
+            >
+              <span
+                v-for="[tool, policy] in rulesOf(w)"
+                :key="tool"
+                class="rule"
+              >
+                <code>{{ tool }}</code>
+                <span class="text-dimmed">{{ policy }}</span>
+                <button
+                  type="button"
+                  class="text-dimmed hover:text-highlighted"
+                  :aria-label="`Remove the rule for ${tool}`"
+                  @click="background(() => removeRule(w, tool), report)"
+                >
+                  <UIcon
+                    name="i-lucide-x"
+                    class="size-3.5"
+                  />
+                </button>
+              </span>
+            </div>
+          </SettingRow>
+          <div
+            v-if="w.added"
+            class="flex justify-end pb-3"
+          >
+            <UButton
+              label="Remove from the sidebar"
+              icon="i-lucide-folder-minus"
+              size="sm"
+              variant="ghost"
+              @click="background(() => ws.removeFolder(w.path), report)"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  </SettingsSection>
+</template>
+
+<style scoped>
+.proj {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  text-align: left;
+  border-radius: 8px;
+  transition: background-color .15s ease-out;
+}
+.proj:hover { background: var(--ui-bg-elevated); }
+.proj:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+.facts { display: flex; flex: none; align-items: center; gap: 12px; font-size: 12px; color: var(--ui-text-muted); }
+.editor { margin: 0 0 4px 28px; }
+.rule { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 8px; font-size: 12px; border-radius: 6px; background: var(--ui-bg-elevated); }
+</style>

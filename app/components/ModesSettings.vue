@@ -34,33 +34,36 @@ async function remove() {
 </script>
 
 <template>
-  <section class="flex flex-col gap-3">
-    <div class="flex items-center justify-between">
-      <h2 class="font-semibold text-highlighted">
-        Modes
-      </h2>
+  <SettingsSection
+    title="Modes"
+    description="Instructions that join the system prompt of every request while the mode is on, with an optional model and thinking level to switch to. Build and Plan are built in."
+  >
+    <template #actions>
       <UButton
         v-if="!draft"
         label="New mode"
         icon="i-lucide-plus"
         size="sm"
-        color="neutral"
         variant="soft"
         @click="edit()"
       />
-    </div>
-    <p class="text-sm text-muted">
-      A mode is instructions that join the system prompt of every request while it's active, with an optional model and thinking level to switch to. Build and Plan are built in.
-    </p>
+    </template>
 
+    <p
+      v-if="!modes.custom.value.length && !draft"
+      class="text-sm text-dimmed"
+    >
+      No modes of your own yet.
+    </p>
     <ul
       v-if="modes.custom.value.length"
-      class="flex flex-col divide-y divide-default rounded-md border border-default"
+      class="set-card"
     >
       <li
         v-for="m in modes.custom.value"
+        :id="`setting-mode-${m.id}`"
         :key="m.id"
-        class="flex items-start gap-3 px-3 py-2"
+        class="flex items-start gap-3 py-3"
       >
         <UIcon
           :name="m.icon ?? 'i-lucide-sparkles'"
@@ -95,7 +98,7 @@ async function remove() {
 
     <form
       v-if="draft"
-      class="flex flex-col gap-3 rounded-md border border-default p-3"
+      class="set-card flex flex-col gap-3 py-4"
       @submit.prevent="save"
     >
       <UFormField label="Name">
@@ -121,11 +124,12 @@ async function remove() {
       <div class="grid grid-cols-2 gap-3">
         <UFormField
           label="Model"
-          help="Optional, provider/id"
+          help="Optional; empty keeps the session's."
         >
-          <UInput
+          <ModelSelect
             v-model="draft.model"
-            placeholder="keep the session's"
+            empty-label="The session's model"
+            empty-description="Don't switch models"
             class="w-full"
           />
         </UFormField>
@@ -177,5 +181,5 @@ async function remove() {
         />
       </template>
     </UModal>
-  </section>
+  </SettingsSection>
 </template>

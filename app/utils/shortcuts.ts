@@ -1,0 +1,59 @@
+// Every keyboard shortcut in one table (UI-POLISH D4). App and session chords are bound from it
+// (`chordMap`), and Settings › Shortcuts, the palette and tooltips read their keys from it, so a
+// listed shortcut is always the one that works. Composer keys are handled by the composer's own
+// key handler (Composer.vue); they are listed here so Settings can show them.
+
+export type ShortcutGroup = 'App' | 'Session' | 'Composer'
+
+export interface Shortcut {
+  /** `defineShortcuts` form: modifiers and key joined with `_`, e.g. `meta_shift_t`. */
+  chord: string
+  label: string
+  group: ShortcutGroup
+  /** Keys to show instead of the chord's, for a family of chords such as ⌘1–9. */
+  show?: string[]
+}
+
+export const SHORTCUTS = {
+  palette: { chord: 'meta_k', label: 'Search and commands', group: 'App' },
+  newSession: { chord: 'meta_n', label: 'New session in this project', group: 'App' },
+  newView: { chord: 'meta_t', label: 'New session in…', group: 'App' },
+  closeView: { chord: 'meta_w', label: 'Close this view', group: 'App' },
+  reopenView: { chord: 'meta_shift_t', label: 'Reopen the closed view', group: 'App' },
+  recentView: { chord: 'meta_1', label: 'Go back to a recent view', group: 'App', show: ['meta', '1–9'] },
+  nextView: { chord: 'ctrl_tab', label: 'Previous view', group: 'App' },
+  prevView: { chord: 'ctrl_shift_tab', label: 'Oldest recent view', group: 'App' },
+  sidebar: { chord: 'meta_b', label: 'Show or hide sessions', group: 'App' },
+  details: { chord: 'meta_\\', label: 'Show or hide details', group: 'App' },
+  settings: { chord: 'meta_,', label: 'Settings', group: 'App' },
+  model: { chord: 'meta_m', label: 'Change model', group: 'Session' },
+  plan: { chord: 'meta_shift_p', label: 'Plan mode', group: 'Session' },
+  send: { chord: 'enter', label: 'Send', group: 'Composer' },
+  newline: { chord: 'shift_enter', label: 'New line', group: 'Composer' },
+  queue: { chord: 'meta_enter', label: 'Queue a follow-up while a turn runs', group: 'Composer' },
+  stop: { chord: 'escape', label: 'Stop the turn', group: 'Composer' },
+} as const satisfies Record<string, Shortcut>
+
+export type ShortcutId = keyof typeof SHORTCUTS
+type IdsOf<G extends ShortcutGroup> = { [K in ShortcutId]: (typeof SHORTCUTS)[K]['group'] extends G ? K : never }[ShortcutId]
+
+/** The keys of a shortcut, for `UKbd` and `kbds` props. */
+export function kbds(id: ShortcutId): string[] {
+  const s: Shortcut = SHORTCUTS[id]
+  return s.show ?? s.chord.split('_')
+}
+
+/** `defineShortcuts` input for one group: every shortcut in it needs a handler, so none can be
+ *  listed without working. */
+export function chordMap<G extends ShortcutGroup, H>(_group: G, handlers: Record<IdsOf<G>, H>): Record<string, H> {
+  return Object.fromEntries(Object.entries(handlers).map(([id, h]) => [SHORTCUTS[id as ShortcutId].chord, h as H]))
+}
+
+/** The table by group, in display order. */
+export function shortcutGroups(): { group: ShortcutGroup, items: { id: ShortcutId, label: string, keys: string[] }[] }[] {
+  const groups: ShortcutGroup[] = ['App', 'Session', 'Composer']
+  return groups.map(group => ({
+    group,
+    items: (Object.keys(SHORTCUTS) as ShortcutId[]).filter(id => SHORTCUTS[id].group === group).map(id => ({ id, label: SHORTCUTS[id].label, keys: kbds(id) })),
+  }))
+}

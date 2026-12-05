@@ -7,6 +7,7 @@ import { useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { background } from '~/utils/background'
 import { distinctSessions } from '~/utils/sessions'
+import { kbds } from '~/utils/shortcuts'
 
 /** Every action's onSelect, with failures reported instead of dropped. */
 function guarded(items: CommandPaletteItem[], report: (message: string) => void): CommandPaletteItem[] {
@@ -38,8 +39,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         id: 'views',
         label: 'Recent',
         items: [
-          { label: 'Close this view', icon: 'i-lucide-x', kbds: ['meta', 'w'], onSelect: () => tabs.activeId.value && tabs.close(tabs.activeId.value) },
-          { label: 'Reopen closed view', icon: 'i-lucide-rotate-ccw', kbds: ['meta', 'shift', 't'], onSelect: () => tabs.reopenClosed() },
+          { label: 'Close this view', icon: 'i-lucide-x', kbds: kbds('closeView'), onSelect: () => tabs.activeId.value && tabs.close(tabs.activeId.value) },
+          { label: 'Reopen closed view', icon: 'i-lucide-rotate-ccw', kbds: kbds('reopenView'), onSelect: () => tabs.reopenClosed() },
           ...tabs.recent.value.slice(1).map((t, i) => ({
             label: `Go to: ${useTabTitle(t.id)}`,
             icon: 'i-lucide-arrow-right',
@@ -55,7 +56,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           {
             label: 'New session',
             icon: 'i-lucide-plus',
-            kbds: ['meta', 'n'],
+            kbds: kbds('newSession'),
             onSelect: () => {
               const w = ws.byPath(s?.target.cwd ?? '') ?? ws.workspaces.value[0]
               return w ? newSessionIn(w) : tabs.open({ kind: 'empty' })
@@ -64,7 +65,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           {
             label: 'New session in…',
             icon: 'i-lucide-folder-plus',
-            kbds: ['meta', 't'],
+            kbds: kbds('newView'),
             children: ws.workspaces.value.map(w => ({ label: w.name, suffix: w.path, icon: 'i-lucide-folder', onSelect: () => newSessionIn(w) })),
           },
           {
@@ -89,8 +90,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         id: 'session',
         label: 'This session',
         items: [
-          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: ['meta', 'shift', 'p'], disabled: !s.caps.value.plan, onSelect: () => s.setPlanning(!s.planning.value) },
-          { label: 'Change model…', icon: 'i-lucide-cpu', kbds: ['meta', 'm'], onSelect: () => u.modelPickerRequest.value++ },
+          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: kbds('plan'), disabled: !s.caps.value.plan, onSelect: () => s.setPlanning(!s.planning.value) },
+          { label: 'Change model…', icon: 'i-lucide-cpu', kbds: kbds('model'), onSelect: () => u.modelPickerRequest.value++ },
           {
             label: 'Access scope',
             icon: 'i-lucide-shield',
@@ -98,7 +99,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           },
           { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
-          { label: 'Abort', icon: 'i-lucide-square', kbds: ['escape'], disabled: !s.streaming.value, onSelect: () => s.abort() },
+          { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },
         ],
       })
       const bySource = new Map<string, CommandPaletteItem[]>()
@@ -123,10 +124,10 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
       id: 'app',
       label: 'App',
       items: [
-        { label: 'Settings', icon: 'i-lucide-settings', kbds: ['meta', ','], onSelect: () => tabs.open({ kind: 'settings' }) },
+        { label: 'Settings', icon: 'i-lucide-settings', kbds: kbds('settings'), onSelect: () => tabs.open({ kind: 'settings' }) },
         { label: 'Usage', icon: 'i-lucide-gauge', onSelect: () => (u.usageOpen.value = true) },
-        { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: ['meta', 'b'], onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
-        ...(tabs.active.value?.kind === 'session' ? [{ label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: ['meta', '\\'], onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) }] : []),
+        { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: kbds('sidebar'), onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
+        ...(tabs.active.value?.kind === 'session' ? [{ label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: kbds('details'), onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) }] : []),
         { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],
     })

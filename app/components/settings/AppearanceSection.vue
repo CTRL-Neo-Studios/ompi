@@ -1,0 +1,126 @@
+<script setup lang="ts">
+// Settings › Appearance: preset, theme and accent (`useSettings`).
+import { errorText } from '~/utils/background'
+import { ACCENTS, PRESETS, THEMES } from '~/utils/settings'
+import type { Accent, Preset, Theme } from '~/utils/settings'
+
+const { settings, update } = useSettings()
+const toast = useToast()
+const save = (p: Promise<void>) => p.catch((e: unknown) => toast.add({ title: 'Couldn\'t save the setting', description: errorText(e), color: 'error' }))
+const appearance = computed(() => settings.value.appearance)
+
+/** The 500 shade of each accent, for the swatches. */
+const swatch = (a: Accent) => (a === 'mono' ? 'var(--ui-text-highlighted)' : `var(--color-${a}-500)`)
+const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUpperCase() + a.slice(1))
+</script>
+
+<template>
+  <SettingsSection
+    title="Appearance"
+    description="How ompi looks. omp's own theme in a terminal isn't affected."
+  >
+    <div class="set-card">
+      <SettingRow
+        id="preset"
+        label="Preset"
+        description="How much decoration the interface shows."
+        stacked
+      >
+        <div
+          class="grid w-full grid-cols-3 gap-2"
+          role="radiogroup"
+          aria-label="Preset"
+        >
+          <button
+            v-for="p in PRESETS"
+            :key="p.value"
+            type="button"
+            role="radio"
+            class="tile"
+            :class="{ on: appearance.preset === p.value }"
+            :aria-checked="appearance.preset === p.value"
+            :disabled="p.parked && appearance.preset !== p.value"
+            @click="save(update('appearance', { preset: p.value as Preset }))"
+          >
+            <span class="text-sm font-medium text-highlighted">{{ p.label }}</span>
+            <span class="text-xs text-muted">{{ p.description }}</span>
+          </button>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="theme"
+        label="Theme"
+        description="Light, dark, or whichever macOS is using."
+      >
+        <div
+          class="seg"
+          role="radiogroup"
+          aria-label="Theme"
+        >
+          <button
+            v-for="t in THEMES"
+            :key="t.value"
+            type="button"
+            role="radio"
+            :aria-checked="appearance.theme === t.value"
+            :class="{ on: appearance.theme === t.value }"
+            @click="save(update('appearance', { theme: t.value as Theme }))"
+          >
+            <UIcon
+              :name="t.icon"
+              class="size-3.5"
+            />
+            {{ t.label }}
+          </button>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="accent"
+        label="Accent"
+        description="Marks status, the current item and slider heads."
+        stacked
+      >
+        <div class="flex flex-wrap gap-2">
+          <UTooltip
+            v-for="a in ACCENTS"
+            :key="a"
+            :text="accentName(a)"
+          >
+            <button
+              type="button"
+              class="size-6 rounded-full ring-offset-2 ring-offset-(--ui-bg)"
+              :class="appearance.accent === a ? 'ring-2 ring-(--ui-border-inverted)' : ''"
+              :style="{ background: swatch(a) }"
+              :aria-label="`Accent: ${accentName(a)}`"
+              :aria-pressed="appearance.accent === a"
+              @click="save(update('appearance', { accent: a }))"
+            />
+          </UTooltip>
+        </div>
+      </SettingRow>
+    </div>
+  </SettingsSection>
+</template>
+
+<style scoped>
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: 10px;
+  background: var(--ui-bg);
+  box-shadow: 0 0 0 1px var(--ui-border-muted);
+  transition: box-shadow .15s ease-out, background-color .15s ease-out;
+}
+.tile:hover:enabled { box-shadow: 0 0 0 1px var(--ui-border-accented); }
+.tile.on { box-shadow: 0 0 0 1.5px var(--ui-primary); }
+.tile:disabled { opacity: .5; cursor: default; }
+.tile:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
+.seg { display: flex; padding: 2px; border-radius: 8px; background: var(--ui-bg-elevated); }
+.seg button { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
+.seg button:hover { color: var(--ui-text-highlighted); }
+.seg button.on { background: var(--ui-bg); color: var(--ui-text-highlighted); box-shadow: 0 1px 2px #0000001a; }
+.seg button:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+</style>

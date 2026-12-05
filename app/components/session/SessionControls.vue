@@ -100,7 +100,7 @@ const modeItems = computed(() => [
     >
       <UTooltip
         text="Mode"
-        :kbds="['meta', 'shift', 'p']"
+        :kbds="kbds('plan')"
       >
         <button
           type="button"
@@ -121,7 +121,7 @@ const modeItems = computed(() => [
     >
       <UTooltip
         text="Model and thinking"
-        :kbds="['meta', 'm']"
+        :kbds="kbds('model')"
       >
         <button
           type="button"

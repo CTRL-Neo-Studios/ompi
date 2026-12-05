@@ -106,7 +106,7 @@ const readout = computed(() => {
     />
     <UTooltip
       :text="props.showLeft ? 'Hide sessions' : 'Show sessions'"
-      :kbds="['meta', 'b']"
+      :kbds="kbds('sidebar')"
     >
       <UButton
         icon="i-lucide-panel-left"
@@ -208,7 +208,7 @@ const readout = computed(() => {
     <UTooltip
       v-if="props.hasDetails"
       :text="props.showRight ? 'Hide details' : 'Show details'"
-      :kbds="['meta', '\\']"
+      :kbds="kbds('details')"
     >
       <UButton
         icon="i-lucide-panel-right"

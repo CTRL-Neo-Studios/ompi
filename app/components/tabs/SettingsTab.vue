@@ -1,203 +1,172 @@
 <script setup lang="ts">
+// Settings (UI-POLISH Phase 3): a list of sections on the left, one section at a time on the
+// right. Search looks through every setting's name and description and lands on the row.
+import type { Component } from 'vue'
 import type { Tab } from '~/composables/useTabs'
-import type { Workspace } from '~/composables/useWorkspaces'
-import { host } from '~/utils/omp/host'
-import type { Scope } from '~/utils/omp/types'
+import type { SettingsSection } from '~/composables/useUi'
+import AboutSection from '~/components/settings/AboutSection.vue'
+import AppearanceSection from '~/components/settings/AppearanceSection.vue'
+import NotificationsSection from '~/components/settings/NotificationsSection.vue'
+import ProjectsSection from '~/components/settings/ProjectsSection.vue'
+import ShortcutsSection from '~/components/settings/ShortcutsSection.vue'
+import ModesSettings from '~/components/ModesSettings.vue'
+import { shortcutGroups } from '~/utils/shortcuts'
 
 const { tab } = defineProps<{ tab: Tab }>()
+const ui = useUi()
 const ws = useWorkspaces()
-const toast = useToast()
 
-const configured = computed(() => ws.workspaces.value.filter(w => w.added || Object.keys(w.prefs.rules ?? {}).length || w.prefs.model))
+const SECTIONS: { id: SettingsSection, label: string, icon: string, component: Component }[] = [
+  { id: 'appearance', label: 'Appearance', icon: 'i-lucide-palette', component: AppearanceSection },
+  { id: 'notifications', label: 'Notifications', icon: 'i-lucide-bell', component: NotificationsSection },
+  { id: 'modes', label: 'Modes', icon: 'i-lucide-sparkles', component: ModesSettings },
+  { id: 'projects', label: 'Projects', icon: 'i-lucide-folder', component: ProjectsSection },
+  { id: 'shortcuts', label: 'Shortcuts', icon: 'i-lucide-keyboard', component: ShortcutsSection },
+  { id: 'about', label: 'About', icon: 'i-lucide-info', component: AboutSection },
+]
+const current = computed(() => SECTIONS.find(s => s.id === ui.settingsSection.value) ?? SECTIONS[0]!)
 
-async function setScope(w: Workspace, scope: Scope) {
-  await ws.setPrefs(w.path, { scope })
+/** What search looks through: each setting's name and the words someone might type for it. */
+interface Entry { section: SettingsSection, row: string, label: string, words: string }
+const INDEX = computed<Entry[]>(() => [
+  { section: 'appearance', row: 'preset', label: 'Preset', words: 'minimal default technical decoration density' },
+  { section: 'appearance', row: 'theme', label: 'Theme', words: 'dark light system mode colour color' },
+  { section: 'appearance', row: 'accent', label: 'Accent', words: 'colour color highlight' },
+  { section: 'notifications', row: 'needs-input', label: 'When a session needs your answer', words: 'notify alert question approval' },
+  { section: 'notifications', row: 'finished', label: 'When a session finishes its turn', words: 'notify alert done' },
+  { section: 'modes', row: '', label: 'Modes', words: 'instructions system prompt custom mode build plan' },
+  { section: 'projects', row: '', label: 'Projects', words: 'workspace folder access scope model rules always allow' },
+  ...ws.workspaces.value.map(w => ({ section: 'projects' as const, row: `project-${w.id}`, label: w.name, words: `project ${w.path}` })),
+  ...shortcutGroups().flatMap(g => g.items.map(s => ({ section: 'shortcuts' as const, row: `shortcut-${s.id}`, label: s.label, words: `shortcut key ${s.keys.join(' ')}` }))),
+  { section: 'about', row: 'omp-version', label: 'omp version', words: 'about update binary' },
+  { section: 'about', row: 'omp-binary', label: 'omp binary', words: 'path OMPI_OMP_PATH' },
+  { section: 'about', row: 'omp-data', label: 'Data folder', words: 'agent sessions store' },
+])
+const query = ref('')
+const results = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return []
+  return INDEX.value.filter(e => `${e.label} ${e.words}`.toLowerCase().includes(q)).slice(0, 30)
+})
+
+const content = useTemplateRef<HTMLElement>('content')
+async function go(section: SettingsSection, row?: string) {
+  ui.settingsSection.value = section
+  query.value = ''
+  await nextTick()
+  if (!row) return content.value?.scrollTo({ top: 0 })
+  const el = document.getElementById(`setting-${row}`)
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el.classList.remove('flash')
+  void el.offsetWidth
+  el.classList.add('flash')
 }
-
-async function setModel(w: Workspace, model: string) {
-  await ws.setPrefs(w.path, { model: model.trim() || undefined })
-}
-
-async function removeRule(w: Workspace, tool: string) {
-  const { [tool]: _, ...rules } = w.prefs.rules ?? {}
-  await ws.setPrefs(w.path, { rules })
-  try {
-    await host.setWorkspaceRules(w.id, rules)
-  }
-  catch (e) {
-    toast.add({ title: 'Couldn\'t update the rule', description: String(e), color: 'error' })
-  }
-}
+watch(() => ui.settingsSection.value, () => content.value?.scrollTo({ top: 0 }))
 </script>
 
 <template>
   <UDashboardPanel
     :id="`settings-${tab.id}`"
     class="min-h-0"
-    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0' }"
+    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overflow-hidden' }"
   >
     <template #body>
-      <div class="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-8 p-8 pt-(--ui-header-height)">
-        <header>
-          <h1 class="text-2xl font-semibold text-highlighted">
-            Settings
-          </h1>
-        </header>
-
-        <section class="flex flex-col gap-3">
-          <div class="flex items-center justify-between">
-            <h2 class="font-semibold text-highlighted">
-              omp
-            </h2>
-            <UButton
-              label="Check again"
-              icon="i-lucide-refresh-cw"
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              :loading="ws.loading.value"
-              @click="ws.recheck()"
+      <div class="@container flex h-full min-h-0 w-full">
+        <div class="flex min-h-0 w-full flex-col @2xl:flex-row">
+          <nav
+            aria-label="Settings sections"
+            class="flex shrink-0 flex-col gap-3 px-4 pt-[calc(var(--ui-header-height)+16px)] @2xl:w-56 @2xl:ps-6"
+          >
+            <UInput
+              v-model="query"
+              icon="i-lucide-search"
+              placeholder="Search settings"
+              size="sm"
+              @keydown.enter="results[0] && go(results[0].section, results[0].row || undefined)"
+              @keydown.esc="query = ''"
             />
-          </div>
-          <UAlert
-            v-if="ws.ompError.value"
-            color="error"
-            variant="subtle"
-            icon="i-lucide-circle-alert"
-            :description="ws.ompError.value"
-          />
-          <dl
-            v-else-if="ws.omp.value"
-            class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm"
-          >
-            <dt class="text-muted">
-              Version
-            </dt>
-            <dd>
-              {{ ws.omp.value.version }}
-              <UBadge
-                v-if="!ws.omp.value.supported"
-                :label="`too old — needs ${ws.omp.value.minVersion}+`"
-                color="warning"
-                variant="subtle"
-                size="sm"
-              />
-            </dd>
-            <dt class="text-muted">
-              Binary
-            </dt>
-            <dd class="font-mono text-xs">
-              {{ ws.omp.value.path }}
-            </dd>
-            <dt class="text-muted">
-              Data folder
-            </dt>
-            <dd class="font-mono text-xs">
-              {{ ws.omp.value.agentDir }}
-            </dd>
-          </dl>
-          <p class="text-sm text-muted">
-            ompi runs your installed omp, so it uses your logins, config, MCP servers and sessions. To use a different binary, start ompi with
-            <code>OMPI_OMP_PATH=/path/to/omp</code>.
-          </p>
-        </section>
-
-        <AppSettings />
-
-        <ModesSettings />
-
-        <section class="flex flex-col gap-3">
-          <h2 class="font-semibold text-highlighted">
-            Workspaces
-          </h2>
-          <p class="text-sm text-muted">
-            The default access scope and model apply to new sessions. "Always allow" rules apply to every session in the workspace.
-          </p>
-          <UCard
-            v-for="w in configured.length ? configured : ws.workspaces.value.slice(0, 5)"
-            :key="w.id"
-            :ui="{ body: 'flex flex-col gap-3' }"
-          >
-            <div class="flex items-center gap-2">
-              <UIcon
-                name="i-lucide-folder"
-                class="size-4 text-muted"
-              />
-              <span class="font-medium text-highlighted">{{ w.name }}</span>
-              <span class="truncate font-mono text-xs text-dimmed">{{ w.path }}</span>
-            </div>
-            <UFormField label="Default access scope">
-              <USelect
-                :model-value="w.prefs.scope"
-                :items="SCOPES.map(s => ({ label: s.label, value: s.value, description: s.description }))"
-                class="w-56"
-                @update:model-value="v => setScope(w, v as Scope)"
-              />
-            </UFormField>
-            <UFormField
-              label="Default model for new sessions"
-              help="provider/model, e.g. anthropic/claude-sonnet-4-6. Empty uses omp's default."
+            <ul
+              v-if="query"
+              class="flex flex-col gap-0.5"
             >
-              <UInput
-                :model-value="w.prefs.model ?? ''"
-                placeholder="omp default"
-                class="w-80 font-mono"
-                @change="(e: Event) => setModel(w, (e.target as HTMLInputElement).value)"
-              />
-            </UFormField>
-            <div
-              v-if="Object.keys(w.prefs.rules ?? {}).length"
-              class="flex flex-col gap-1"
-            >
-              <span class="text-sm font-medium">Tool rules</span>
-              <div
-                v-for="(policy, tool) in w.prefs.rules"
-                :key="tool"
-                class="flex items-center gap-2 text-sm"
+              <li v-if="!results.length">
+                <p class="px-2 py-1 text-sm text-dimmed">
+                  Nothing matches.
+                </p>
+              </li>
+              <li
+                v-for="r in results"
+                :key="`${r.section}:${r.row}:${r.label}`"
               >
-                <code>{{ tool }}</code>
-                <UBadge
-                  :label="policy"
-                  size="sm"
-                  variant="subtle"
-                />
-                <UButton
-                  icon="i-lucide-x"
-                  size="xs"
-                  color="neutral"
-                  variant="ghost"
-                  :aria-label="`Remove rule for ${tool}`"
-                  @click="removeRule(w, String(tool))"
-                />
-              </div>
-            </div>
-          </UCard>
-        </section>
-
-        <section class="flex flex-col gap-2">
-          <h2 class="font-semibold text-highlighted">
-            Keyboard
-          </h2>
-          <ul class="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
-            <li
-              v-for="[k, d] in [
-                [['meta', 'k'], 'Command palette'], [['meta', 't'], 'New tab'], [['meta', 'w'], 'Close tab'], [['meta', 'shift', 't'], 'Reopen closed tab'],
-                [['meta', 'n'], 'New session'], [['meta', 'm'], 'Change model'], [['meta', 'shift', 'p'], 'Plan mode'], [['meta', '\\'], 'Side panel'],
-                [['meta', 'b'], 'Sidebar'], [['meta', 'enter'], 'Queue follow-up'], [['escape'], 'Stop the turn'], [['ctrl', 'tab'], 'Next tab'],
-              ] as [string[], string][]"
-              :key="d"
-              class="flex items-center justify-between gap-2"
+                <button
+                  type="button"
+                  class="navi"
+                  @click="go(r.section, r.row || undefined)"
+                >
+                  <span class="truncate">{{ r.label }}</span>
+                  <small class="ms-auto shrink-0 text-dimmed">{{ SECTIONS.find(s => s.id === r.section)?.label }}</small>
+                </button>
+              </li>
+            </ul>
+            <ul
+              v-else
+              class="flex gap-0.5 overflow-x-auto @2xl:flex-col @2xl:overflow-visible"
             >
-              <span class="text-muted">{{ d }}</span>
-              <span class="flex gap-0.5"><UKbd
-                v-for="x in k"
-                :key="x"
-                :value="x"
-              /></span>
-            </li>
-          </ul>
-        </section>
+              <li
+                v-for="s in SECTIONS"
+                :key="s.id"
+              >
+                <button
+                  type="button"
+                  class="navi"
+                  :class="{ on: s.id === current.id }"
+                  :aria-current="s.id === current.id ? 'page' : undefined"
+                  @click="go(s.id)"
+                >
+                  <UIcon
+                    :name="s.icon"
+                    class="size-4 shrink-0"
+                  />
+                  {{ s.label }}
+                </button>
+              </li>
+            </ul>
+          </nav>
+
+          <div
+            ref="content"
+            v-fade-edges
+            class="min-h-0 min-w-0 flex-1 overflow-y-auto"
+          >
+            <div class="mx-auto w-full max-w-2xl px-6 pt-6 pb-16 @2xl:pt-[calc(var(--ui-header-height)+16px)]">
+              <component
+                :is="current.component"
+                :key="current.id"
+              />
+            </div>
+          </div>
+        </div>
       </div>
     </template>
   </UDashboardPanel>
 </template>
+
+<style scoped>
+.navi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 14px;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--ui-text-muted);
+  border-radius: 7px;
+  transition: background-color .15s ease-out, color .15s ease-out;
+}
+.navi:hover { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+.navi.on { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
+.navi:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+</style>

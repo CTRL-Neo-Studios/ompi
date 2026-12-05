@@ -251,6 +251,10 @@ html[data-preset="default"] .island::after {
 [data-fade-edges][data-fade~="top"] { --fade-top: 28px; }
 [data-fade-edges][data-fade~="bottom"] { --fade-bottom: 28px; }
 
+/* Settings: rows of one section sit together on a fill, split by faint rules (settings/). */
+.set-card { padding: 0 16px; border-radius: 12px; background: var(--ui-bg-muted); }
+.set-card > * + * { border-top: 1px solid var(--ui-border-muted); }
+
 /* Right sidebar sections (UI-OVERHAUL §7): a small grey heading over plain rows, no boxes. */
 .side-pane { display: flex; flex-direction: column; gap: 18px; animation: side-in .16s var(--ease-out); }
 .side-sec { margin-bottom: 6px; font-size: 12px; color: var(--ui-text-dimmed); }

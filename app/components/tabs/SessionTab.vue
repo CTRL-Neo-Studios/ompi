@@ -23,10 +23,10 @@ const resumePicker = ref(false)
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
 const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
 const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () => tabs.activeId.value === props.tab.id && background(handler, report) })
-defineShortcuts({
-  meta_m: ifActive(() => ui.modelPickerRequest.value++),
-  meta_shift_p: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
-})
+defineShortcuts(chordMap('Session', {
+  model: ifActive(() => ui.modelPickerRequest.value++),
+  plan: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
+}))
 
 // Which tool calls wait on an approval, so their rows can say so; the cards are in the slot.
 // Persisted calls first: after a reload the call an approval is for is only in the entries.
@@ -63,6 +63,7 @@ async function onTuiCommand(name: string, args: string) {
       return
     case 'settings':
     case 'hotkeys':
+      ui.settingsSection.value = name === 'hotkeys' ? 'shortcuts' : 'appearance'
       tabs.open({ kind: 'settings' })
       return
     case 'quit':

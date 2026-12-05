@@ -35,31 +35,31 @@ const always = (handler: () => unknown) => ({ handler: () => background(handler,
 
 // Without a tab strip (UI-OVERHAUL D1) the tab chords act on views: ⌘T opens the new-session
 // view, ⌘W closes the current view, ⌘1–9 and Ctrl-Tab go back through recent views.
+// ⌘1 is the view before this one, ⌘2 the one before that, and so on.
+const recentView = (i: number) => always(() => {
+  const t = tabs.recent.value[i + 1]
+  if (t) tabs.activate(t.id)
+})
+// The chords come from the shortcut table (utils/shortcuts), which Settings lists.
 defineShortcuts({
-  'meta_k': always(() => (ui.paletteOpen.value = !ui.paletteOpen.value)),
-  'meta_t': always(() => tabs.open({ kind: 'empty' })),
-  'meta_w': always(() => tabs.activeId.value && tabs.close(tabs.activeId.value)),
-  'meta_shift_t': always(() => tabs.reopenClosed()),
-  'ctrl_tab': always(() => tabs.cycle(1)),
-  'ctrl_shift_tab': always(() => tabs.cycle(-1)),
-  'meta_b': always(() => (ui.sidebarCollapsed.value = !ui.sidebarCollapsed.value)),
-  'meta_\\': always(() => hasDetails.value && (ui.sidePanelOpen.value = !ui.sidePanelOpen.value)),
-  'meta_,': always(() => tabs.open({ kind: 'settings' })),
-  'meta_n': always(() => {
-    const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
-    if (w) return newSessionIn(w)
-    tabs.open({ kind: 'empty' })
+  ...chordMap('App', {
+    palette: always(() => (ui.paletteOpen.value = !ui.paletteOpen.value)),
+    newView: always(() => tabs.open({ kind: 'empty' })),
+    closeView: always(() => tabs.activeId.value && tabs.close(tabs.activeId.value)),
+    reopenView: always(() => tabs.reopenClosed()),
+    nextView: always(() => tabs.cycle(1)),
+    prevView: always(() => tabs.cycle(-1)),
+    sidebar: always(() => (ui.sidebarCollapsed.value = !ui.sidebarCollapsed.value)),
+    details: always(() => hasDetails.value && (ui.sidePanelOpen.value = !ui.sidePanelOpen.value)),
+    settings: always(() => tabs.open({ kind: 'settings' })),
+    newSession: always(() => {
+      const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
+      if (w) return newSessionIn(w)
+      tabs.open({ kind: 'empty' })
+    }),
+    recentView: recentView(0),
   }),
-  // ⌘1 is the view before this one, ⌘2 the one before that, and so on.
-  ...Object.fromEntries(
-    Array.from({ length: 9 }, (_, i) => [
-      `meta_${i + 1}`,
-      always(() => {
-        const t = tabs.recent.value[i + 1]
-        if (t) tabs.activate(t.id)
-      }),
-    ]),
-  ),
+  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`meta_${i + 2}`, recentView(i + 1)])),
 })
 
 // Sidebars: as the user set them, but a narrow window hides the right one below 1000 px and
