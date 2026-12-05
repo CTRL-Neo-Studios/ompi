@@ -277,6 +277,37 @@ Also from the first real-app run (5 Dec 2026, local gemma4):
 
 **F5 — Sessions and projects.** Rename and titles, the folder watcher, fork nesting, the session manager that replaces tabs, recoverable resume.
 *Exit:* sessions created or renamed in the omp TUI appear in ompi without a manual refresh; idle sessions are stopped and resume cleanly.
+*Done 5 Dec 2026, with gaps noted below.*
+- **Folder watcher.** `src-tauri/src/watch.rs` watches omp's session store with `notify`. It collects changes for 400 ms, rereads each touched session file's head, and emits `omp:sessions {upserted, removed}`. Only `.jsonl` files directly inside a project folder count. `useWorkspaces` merges the report (`utils/sessions.ts`, `mergeSessions`).
+- **Titles.** omp only auto-titles in its TUI, so after the first settled turn of a prompt sent in ompi, an unnamed session is sent `/rename`. The new name comes back as `session_info_update`, and omp's one-line report is not shown as command output. Sessions that are only opened are never titled, so no model call is spent on them.
+- **Rename.** Available from the sidebar menu (`set_session_name`). A session that isn't running is renamed through a short-lived omp process, since omp owns the file format.
+- **Forks.** Nested under their parent with `nestSessions`. omp's `parentSession` is the parent's file for a fork and its session id for a continuation; continuations happen when omp resumes a file another process holds. An active fork lifts its parent.
+- **Live status.** Sidebar rows show running and needs-input state from `omp:status`, by session file.
+- **Session cap.** Beyond the 4 most recently shown sessions, a hidden session that is settled and waiting on nothing is stopped. The check runs when a tab is shown, when its session finishes starting, and on every status change. Showing the tab again resumes it.
+- **Unrestorable model.** When omp can't restore a session's model, the error card names the model and offers "Choose a model".
+  - The list comes from `omp models --json` (`omp_models` command), so it needs no running session.
+  - The session reopens with `--resume` and `--model`.
+  - ompi then calls `set_model`, because `--model` alone isn't written to the file and the next restart would fail again.
+- **Findings fixed:**
+  - 9: the palette passes a real workspace id.
+  - 15: a replaced tab gets a new process key.
+  - 17: a `cancelled` reply from `fork` or `new_session` is an error.
+  - 21: tabs opened while the store loads are kept.
+  - 22: overlay temp files have unique names.
+  - 23: the workspace overlay is rebuilt from stored rules on every open.
+  - 24: workspace ids are two 32-bit hashes.
+- **Access level.** Saved per session file (since F4).
+- **Exercised in the browser against omp 19.4.4 and gemma4:**
+  - Sessions created with the omp CLI appeared within about two seconds, and so did a rename of a closed session.
+  - A fork nested under its parent.
+  - With five sessions open, the least recently shown quiet one was stopped, and a stopped one resumed with its conversation when shown.
+  - A session whose model was set to a missing one recovered through "Choose a model", recorded the new model, and restarted normally afterwards.
+- **Fixed in the harness:** it canonicalised its workspace to `/private/var/…` while omp records `/var/…`, which hid every session.
+- **Not covered:**
+  - Rename inside the TUI itself: print mode does not run `/rename`. The watcher covers any write to the file.
+  - Auto-titling live: omp may pick a cloud title model, so this is unit-tested only.
+  - After a webview reload, hidden sessions are reattached only when their tab is shown, so the cap can't see them until then; the host's idle reaper covers them.
+  - The tab strip is still there. Replacing it is the UI plan's Phase 2; the cap and live status above are what that needs.
 
 **F6 — Composer functions.** Modes (store, apply, custom instructions), `get_model_picker`, fast mode, persisted access level, a live TUI-only command list.
 *Exit:* a custom mode survives restart and visibly changes the model's behaviour in a real session.

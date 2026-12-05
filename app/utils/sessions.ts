@@ -16,15 +16,19 @@ export interface SessionNode {
   latestMs: number
 }
 
-/** Forks under their parent. A fork whose parent is not in `list` (deleted, or another
- *  project) is a root. Roots and children are ordered by their subtree's newest change. */
+/** Forks under their parent. omp's `parentSession` is the parent's file for a fork, and its
+ *  session id for a continuation (a resume while another process held the file). A session
+ *  whose parent is not in `list` (deleted, or another project) is a root. Roots and children
+ *  are ordered by their subtree's newest change. */
 export function nestSessions(list: readonly SessionMeta[]): SessionNode[] {
   const nodes = new Map(list.map(s => [s.file, { meta: s, children: [], latestMs: s.modifiedMs } as SessionNode]))
+  const byId = new Map([...nodes.values()].map(n => [n.meta.id, n]))
+  const parentOf = (n: SessionNode) => (n.meta.parentSession ? nodes.get(n.meta.parentSession) ?? byId.get(n.meta.parentSession) : undefined)
   const roots: SessionNode[] = []
   for (const node of nodes.values()) {
-    const parent = node.meta.parentSession ? nodes.get(node.meta.parentSession) : undefined
+    const parent = parentOf(node)
     // A cycle (corrupt headers) would hide both sessions: treat the later one as a root.
-    if (parent && !descends(parent, node, nodes)) parent.children.push(node)
+    if (parent && !descends(parent, node, parentOf)) parent.children.push(node)
     else roots.push(node)
   }
   const settle = (n: SessionNode): number => {
@@ -38,9 +42,9 @@ export function nestSessions(list: readonly SessionMeta[]): SessionNode[] {
 
 const byLatest = (a: SessionNode, b: SessionNode) => b.latestMs - a.latestMs
 
-function descends(node: SessionNode, ancestor: SessionNode, nodes: Map<string, SessionNode>): boolean {
+function descends(node: SessionNode, ancestor: SessionNode, parentOf: (n: SessionNode) => SessionNode | undefined): boolean {
   const seen = new Set<string>()
-  for (let p: SessionNode | undefined = node; p; p = p.meta.parentSession ? nodes.get(p.meta.parentSession) : undefined) {
+  for (let p: SessionNode | undefined = node; p; p = parentOf(p)) {
     if (p === ancestor) return true
     if (seen.has(p.meta.file)) return false
     seen.add(p.meta.file)

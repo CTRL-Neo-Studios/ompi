@@ -32,6 +32,7 @@ function fakeHost(o: Options = {}) {
     navigate_tree: cmd => ({ cancelled: false, ...(cmd.entryId === 'u1' ? { editorText: 'first question' } : {}) }),
     set_label: () => undefined,
     set_session_name: () => undefined,
+    set_model: () => undefined,
     fork: () => ({ cancelled: o.fail?.includes('fork-cancel') ?? false }),
     get_available_commands: () => ({ commands: [] }),
     prompt(cmd) {
@@ -281,6 +282,7 @@ describe('session lifecycle', () => {
 
     await s.resumeWith('ollama/gemma4:latest')
     expect(opened.at(-1)).toMatchObject({ resume: '/sessions/s.jsonl', model: 'ollama/gemma4:latest' })
+    expect(h.requests).toContainEqual({ type: 'set_model', provider: 'ollama', modelId: 'gemma4:latest' })
     // Once running, the session file records the model: a later restart uses it, not the override.
     await s.stop()
     await s.ensureRunning()

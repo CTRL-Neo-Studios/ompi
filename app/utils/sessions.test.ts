@@ -21,6 +21,13 @@ test('forks nest under their parent; an active fork lifts its parent', () => {
   expect(tree[2]!.children.map(n => n.meta.file)).toEqual(['a1'])
 })
 
+test('a continuation names its parent by session id, a fork by file', () => {
+  const parent = { ...meta('/s/a.jsonl', 1), id: 'id-a' }
+  const tree = nestSessions([parent, meta('/s/b.jsonl', 3, 'id-a'), meta('/s/c.jsonl', 2, '/s/a.jsonl')])
+  expect(tree.map(n => n.meta.file)).toEqual(['/s/a.jsonl'])
+  expect(tree[0]!.children.map(n => n.meta.file)).toEqual(['/s/b.jsonl', '/s/c.jsonl'])
+})
+
 test('a parent cycle does not hide sessions', () => {
   const tree = nestSessions([meta('a', 1, 'b'), meta('b', 2, 'a')])
   const all = (ns: ReturnType<typeof nestSessions>): string[] => ns.flatMap(n => [n.meta.file, ...all(n.children)])

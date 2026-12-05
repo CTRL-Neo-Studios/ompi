@@ -428,6 +428,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       if (handle.value !== undefined) await api.close(handle.value).catch(() => undefined)
       handle.value = undefined
       await start()
+      // `--model` alone is not written to the session file: record it, or the next restart
+      // (after the idle reaper, say) fails on the old model again.
+      const at = model.indexOf('/')
+      if (handle.value !== undefined && at > 0) {
+        await api.request(handle.value, { type: 'set_model', provider: model.slice(0, at), modelId: model.slice(at + 1) })
+        await refreshState()
+      }
     },
     /** Set the session's name; omp saves it in the session file. */
     async rename(name: string): Promise<void> {

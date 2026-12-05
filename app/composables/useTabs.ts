@@ -128,7 +128,7 @@ export function useTabs(): Tabs {
     activeId.value = id
     lastShown.set(id, Date.now())
     const tab = tabs.value.find(t => t.id === id)
-    if (tab) void ensureSession(tab)?.ensureRunning()
+    if (tab) void ensureSession(tab)?.ensureRunning().then(stopBeyondCap)
     // Only the shown session counts as in use; the host stops hidden ones once idle a while.
     for (const [tid, s] of sessions) void s.setVisible(tid === id).catch(() => undefined)
     stopBeyondCap()
@@ -177,6 +177,8 @@ export function useTabs(): Tabs {
       if (s.phase === 'exited') statusByFile.delete(s.sessionFile)
       else statusByFile.set(s.sessionFile, s)
     }
+    // A process that just started counts toward the cap too (showing its tab came first).
+    if (s.phase !== 'exited') stopBeyondCap()
     void persist()
   })
 
