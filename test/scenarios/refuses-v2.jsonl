@@ -1,0 +1,4 @@
+{"meta":{"description":"omp is ready but refuses protocol v2"}}
+{"out":{"type":"ready","protocolVersion":1,"supportedProtocolVersions":[1,2],"maxFrameBytes":1048576,"maxReassembledFrameBytes":67108864}}
+{"expect":{"type":"negotiate_protocol","protocolVersion":2}}
+{"reply":{"type":"response","id":"$id","command":"negotiate_protocol","success":false,"error":"unsupported protocol version 2"}}

@@ -2,7 +2,6 @@
 //! survive webview reloads; unanswered dialogs are kept and replayed when a tab attaches.
 
 use crate::frame::{Head, Reassembler, Step, MAX_REASSEMBLED};
-use crate::omp;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -13,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
+use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
@@ -44,7 +44,21 @@ pub struct Status {
     pub exit: Option<String>,
 }
 
+/// Where status changes go. The app emits `omp:status`; tests collect them.
+pub trait Events: Send + Sync {
+    fn status(&self, s: Status);
+}
+
+impl Events for AppHandle {
+    fn status(&self, s: Status) {
+        let _ = self.emit("omp:status", s);
+    }
+}
+
 pub struct SpawnArgs {
+    /// The omp executable and the environment it runs in (from discovery, or a fake in tests).
+    pub program: PathBuf,
+    pub env: HashMap<String, String>,
     /// Stable per-tab key from the webview. A reloaded webview reattaches to the process it
     /// already owns instead of spawning a duplicate omp for the same tab.
     pub key: String,
@@ -55,7 +69,7 @@ pub struct SpawnArgs {
     pub configs: Vec<String>,
     pub extensions: Vec<String>,
     /// Per-process files the host deletes when the process is gone (the session's run overlay).
-    pub owned_files: Vec<std::path::PathBuf>,
+    pub owned_files: Vec<PathBuf>,
 }
 
 struct Proc {
@@ -68,6 +82,8 @@ struct Proc {
     phase: Phase,
     session_file: Option<String>,
     stderr: VecDeque<String>,
+    /// Resolves (by being dropped) once stderr is drained, so the exit message has the tail.
+    stderr_done: Option<oneshot::Receiver<()>>,
     attached: bool,
     settled_since: Instant,
     exit: Option<String>,
@@ -82,17 +98,13 @@ pub struct Host {
 }
 
 impl Host {
-    pub async fn open(self: &Arc<Self>, app: AppHandle, args: SpawnArgs) -> Result<u64, String> {
+    pub async fn open(self: &Arc<Self>, events: Arc<dyn Events>, args: SpawnArgs) -> Result<u64, String> {
         // A webview reload (dev HMR, crash recovery) re-opens its tabs: hand back the live process.
         let existing = self.procs.lock().iter().find(|(_, p)| p.key == args.key && p.phase != Phase::Exited).map(|(h, _)| *h);
         if let Some(handle) = existing {
             return Ok(handle);
         }
-        let omp = omp::get().await?;
-        if !omp.info.supported {
-            return Err(format!("omp {} is too old; ompi needs {} or later", omp.info.version, omp.info.min_version));
-        }
-        let mut cmd = Command::new(&omp.info.path);
+        let mut cmd = Command::new(&args.program);
         cmd.args(["--mode", "rpc-ui"]);
         if let Some(f) = &args.resume {
             cmd.args(["--resume", f]);
@@ -110,7 +122,7 @@ impl Host {
         }
         cmd.current_dir(&args.cwd)
             .env_clear()
-            .envs(&omp.env)
+            .envs(&args.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -122,6 +134,7 @@ impl Host {
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let stdin = child.stdin.take().expect("piped stdin");
+        let (stderr_tx, stderr_rx) = oneshot::channel::<()>();
         self.procs.lock().insert(
             handle,
             Proc {
@@ -134,6 +147,7 @@ impl Host {
                 phase: Phase::Starting,
                 session_file: args.resume.clone(),
                 stderr: VecDeque::new(),
+                stderr_done: Some(stderr_rx),
                 attached: false,
                 settled_since: Instant::now(),
                 exit: None,
@@ -144,8 +158,8 @@ impl Host {
 
         let (ready_tx, ready_rx) = oneshot::channel();
         tokio::spawn(write_loop(stdin, rx));
-        tokio::spawn(self.clone().read_loop(app.clone(), handle, stdout, ready_tx));
-        tokio::spawn(self.clone().stderr_loop(handle, stderr));
+        tokio::spawn(self.clone().read_loop(events.clone(), handle, stdout, ready_tx));
+        tokio::spawn(self.clone().stderr_loop(handle, stderr, stderr_tx));
 
         let ready = match tokio::time::timeout(STARTUP_TIMEOUT, ready_rx).await {
             Ok(Ok(())) => Ok(()),
@@ -165,8 +179,8 @@ impl Host {
                 return Err(self.fail(handle, format!("omp refused to {what}: {}", reply.get())));
             }
         }
-        self.refresh_session_file(&app, handle).await;
-        self.set_phase(&app, handle, Phase::Idle);
+        self.refresh_session_file(&*events, handle).await;
+        self.set_phase(&*events, handle, Phase::Idle);
         Ok(handle)
     }
 
@@ -188,7 +202,7 @@ impl Host {
         let (tx, rx) = oneshot::channel();
         {
             let mut procs = self.procs.lock();
-            let p = procs.get_mut(&handle).ok_or("session process is gone")?;
+            let p = live(&mut procs, handle)?;
             insert_id(&mut cmd, &id)?;
             p.pending.insert(id, tx);
             p.stdin.send(cmd).map_err(|_| "session process stdin is closed")?;
@@ -199,7 +213,7 @@ impl Host {
     /// Fire-and-forget write: dialog answers, and commands whose replies the webview correlates.
     pub fn send(&self, handle: u64, frame: String) -> Result<(), String> {
         let mut procs = self.procs.lock();
-        let p = procs.get_mut(&handle).ok_or("session process is gone")?;
+        let p = live(&mut procs, handle)?;
         if let Some(id) = dialog_response_id(&frame) {
             p.dialogs.retain(|(d, _)| d != &id);
         }
@@ -235,7 +249,7 @@ impl Host {
     }
 
     /// Re-read `get_state.sessionFile`; `new_session` and `fork` move a process to another file.
-    pub async fn refresh_session_file(&self, app: &AppHandle, handle: u64) {
+    pub async fn refresh_session_file(&self, events: &dyn Events, handle: u64) {
         let Ok(raw) = self.request(handle, r#"{"type":"get_state"}"#.into()).await else { return };
         #[derive(serde::Deserialize)]
         struct S {
@@ -256,7 +270,7 @@ impl Host {
             p.session_file = file;
             snapshot(handle, p)
         };
-        let _ = app.emit("omp:status", status);
+        events.status(status);
     }
 
     /// Close stdin: omp rejects pending dialogs, drains accepted commands and exits 0.
@@ -284,7 +298,7 @@ impl Host {
     }
 
     /// Stop processes that are settled, dialog-free and unattached for a while.
-    pub async fn reap_idle(&self, app: &AppHandle) {
+    pub async fn reap_idle(&self, events: &dyn Events) {
         let stale: Vec<u64> = self
             .procs
             .lock()
@@ -295,11 +309,11 @@ impl Host {
         for h in stale {
             self.close(h).await;
             let status = Status { handle: h, phase: Phase::Exited, needs_input: false, session_file: None, exit: Some("stopped while idle".into()) };
-            let _ = app.emit("omp:status", status);
+            events.status(status);
         }
     }
 
-    fn set_phase(&self, app: &AppHandle, handle: u64, phase: Phase) {
+    fn set_phase(&self, events: &dyn Events, handle: u64, phase: Phase) {
         let status = {
             let mut procs = self.procs.lock();
             let Some(p) = procs.get_mut(&handle) else { return };
@@ -312,10 +326,10 @@ impl Host {
             }
             snapshot(handle, p)
         };
-        let _ = app.emit("omp:status", status);
+        events.status(status);
     }
 
-    async fn stderr_loop(self: Arc<Self>, handle: u64, stderr: tokio::process::ChildStderr) {
+    async fn stderr_loop(self: Arc<Self>, handle: u64, stderr: tokio::process::ChildStderr, _done: oneshot::Sender<()>) {
         let mut lines = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             let mut procs = self.procs.lock();
@@ -327,7 +341,7 @@ impl Host {
         }
     }
 
-    async fn read_loop(self: Arc<Self>, app: AppHandle, handle: u64, stdout: tokio::process::ChildStdout, ready: oneshot::Sender<()>) {
+    async fn read_loop(self: Arc<Self>, events: Arc<dyn Events>, handle: u64, stdout: tokio::process::ChildStdout, ready: oneshot::Sender<()>) {
         let mut ready = Some(ready);
         let mut reader = BufReader::with_capacity(1 << 20, stdout);
         let mut chunks = Reassembler::new(MAX_REASSEMBLED);
@@ -367,15 +381,15 @@ impl Host {
                 }
                 continue;
             }
-            self.route(&app, handle, head, raw);
+            self.route(&*events, handle, head, raw);
         }
-        self.on_exit(&app, handle).await;
+        self.on_exit(&*events, handle).await;
     }
 
-    fn route(&self, app: &AppHandle, handle: u64, head: Head, raw: Box<RawValue>) {
+    fn route(&self, events: &dyn Events, handle: u64, head: Head, raw: Box<RawValue>) {
         match head.kind.as_str() {
-            "agent_start" => self.set_phase(app, handle, Phase::Streaming),
-            "agent_end" if head.is_terminal != Some(false) => self.set_phase(app, handle, Phase::Idle),
+            "agent_start" => self.set_phase(events, handle, Phase::Streaming),
+            "agent_end" if head.is_terminal != Some(false) => self.set_phase(events, handle, Phase::Idle),
             _ => {}
         }
         let mut status_change = None;
@@ -422,7 +436,7 @@ impl Host {
             p.channel.clone()
         };
         if let Some(s) = status_change {
-            let _ = app.emit("omp:status", s);
+            events.status(s);
         }
         if let Some(ch) = channel {
             let _ = ch.send(InvokeResponseBody::Json(raw.get().to_owned()));
@@ -437,12 +451,16 @@ impl Host {
         }
     }
 
-    async fn on_exit(&self, app: &AppHandle, handle: u64) {
+    async fn on_exit(&self, events: &dyn Events, handle: u64) {
         let child = self.children.lock().remove(&handle);
         let code = match child {
             Some(mut c) => c.wait().await.ok().map(|s| s.to_string()),
             None => None,
         };
+        let drained = self.procs.lock().get_mut(&handle).and_then(|p| p.stderr_done.take());
+        if let Some(rx) = drained {
+            let _ = tokio::time::timeout(Duration::from_secs(1), rx).await;
+        }
         let status = {
             let mut procs = self.procs.lock();
             let Some(p) = procs.get_mut(&handle) else { return };
@@ -456,15 +474,25 @@ impl Host {
             p.exit = Some(if tail.is_empty() { format!("omp exited ({code})") } else { format!("omp exited ({code})\n\n{tail}") });
             snapshot(handle, p)
         };
-        let _ = app.emit("omp:status", status);
+        events.status(status);
     }
+}
+
+/// A process that can still take input. An exited one stays listed for its status, but its
+/// stdin queue would accept writes and drop them.
+fn live(procs: &mut HashMap<u64, Proc>, handle: u64) -> Result<&mut Proc, String> {
+    let p = procs.get_mut(&handle).ok_or("session process is gone")?;
+    if p.phase == Phase::Exited {
+        return Err("session process has exited".into());
+    }
+    Ok(p)
 }
 
 fn snapshot(handle: u64, p: &Proc) -> Status {
     Status { handle, phase: p.phase, needs_input: !p.dialogs.is_empty(), session_file: p.session_file.clone(), exit: p.exit.clone() }
 }
 
-fn remove_files(files: &[std::path::PathBuf]) {
+fn remove_files(files: &[PathBuf]) {
     for f in files {
         let _ = std::fs::remove_file(f);
     }

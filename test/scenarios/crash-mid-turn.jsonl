@@ -1,0 +1,9 @@
+{"meta":{"description":"omp starts a turn, streams one delta, then dies with a message on stderr while a request is in flight","defaults":{"negotiate_protocol":{"type":"response","id":"$id","command":"negotiate_protocol","success":true,"data":{"protocolVersion":2}},"set_event_filter":{"type":"response","id":"$id","command":"set_event_filter","success":true},"set_ask_dialog":{"type":"response","id":"$id","command":"set_ask_dialog","success":true},"get_state":{"type":"response","id":"$id","command":"get_state","success":true,"data":{"sessionFile":"/work/sessions/fake.jsonl","isStreaming":false}}}}}
+{"out":{"type":"ready","protocolVersion":1,"supportedProtocolVersions":[1,2],"maxFrameBytes":1048576,"maxReassembledFrameBytes":67108864}}
+{"expect":{"type":"prompt"}}
+{"reply":{"type":"response","id":"$id","command":"prompt","success":true}}
+{"out":{"type":"agent_start"}}
+{"out":{"type":"message_update","messageId":"m1","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"half a"}}}
+{"expect":{"type":"get_entries"}}
+{"stderr":"fake-omp: boom (simulated crash)"}
+{"exit":1}

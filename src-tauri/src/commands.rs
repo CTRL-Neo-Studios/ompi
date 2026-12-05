@@ -59,7 +59,13 @@ pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, args: Open
     }
     let run = overlays::run_path(&data, &args.run_key)?;
     overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning))?;
+    let omp = omp::get().await?;
+    if !omp.info.supported {
+        return Err(format!("omp {} is too old; ompi needs {} or later", omp.info.version, omp.info.min_version));
+    }
     let spawn = SpawnArgs {
+        program: omp.info.path.clone().into(),
+        env: omp.env.clone(),
         key: args.run_key.clone(),
         cwd: args.cwd,
         resume: args.resume,
@@ -69,7 +75,7 @@ pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, args: Open
         extensions: vec![bridge_path(&app)?],
         owned_files: vec![run],
     };
-    host.inner().open(app, spawn).await
+    host.inner().open(Arc::new(app), spawn).await
 }
 
 #[tauri::command]

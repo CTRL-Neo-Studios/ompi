@@ -233,6 +233,7 @@ Each phase is mergeable on its own and ends with lint, typecheck, all tests gree
 
 **F0 — Test harness and CI.** Build the fake omp and the recording format, wire Rust and TypeScript tests to it, add CI. Record a baseline session from real omp 19.4.4.
 *Exit:* a test can start a session, stream a turn and observe a crash, all against the fake.
+*Done 5 Dec 2026.* Fake omp `test/fake-omp.ts`, format `test/recording.ts`, recorder `test/record.ts` (`bun run test:record`), baseline `test/recordings/omp-19.4.4-turn.jsonl`, scenarios in `test/scenarios/`, host tests in `src-tauri/src/host_tests.rs`, CI in `.github/workflows/ci.yml`. The host now takes an `Events` seam instead of `AppHandle`, and `SpawnArgs` carries the program and environment. Fixed on the way: writes to an exited session were accepted and dropped; the crash message could miss the stderr tail.
 
 **F1 — Stop the bleeding.** Fix what is broken today: request timeouts in Rust and TypeScript; the stuck session after a failed start; frame ordering; reattach state; scope reset on reload; the reaper; the bridge timeout; the double spawn; the large-image paste; uncaught fire-and-forget calls. Each fix lands with a test that fails without it.
 *Exit:* every "Reliability" item in §3 has a regression test.

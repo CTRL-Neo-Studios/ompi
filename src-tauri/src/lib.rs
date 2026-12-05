@@ -1,6 +1,8 @@
 mod commands;
 mod frame;
 mod host;
+#[cfg(test)]
+mod host_tests;
 mod omp;
 mod overlays;
 mod sessions;

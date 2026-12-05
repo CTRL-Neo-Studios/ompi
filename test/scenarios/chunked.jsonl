@@ -1,0 +1,5 @@
+{"meta":{"description":"after v2 is negotiated, a large frame arrives as an rpc_chunk sequence","defaults":{"negotiate_protocol":{"type":"response","id":"$id","command":"negotiate_protocol","success":true,"data":{"protocolVersion":2}},"set_event_filter":{"type":"response","id":"$id","command":"set_event_filter","success":true},"set_ask_dialog":{"type":"response","id":"$id","command":"set_ask_dialog","success":true},"get_state":{"type":"response","id":"$id","command":"get_state","success":true,"data":{"sessionFile":"/work/sessions/fake.jsonl","isStreaming":false}}}}}
+{"out":{"type":"ready","protocolVersion":1,"supportedProtocolVersions":[1,2],"maxFrameBytes":1048576,"maxReassembledFrameBytes":67108864}}
+{"expect":{"type":"get_available_models"}}
+{"reply":{"type":"response","id":"$id","command":"get_available_models","success":true,"data":{"models":[{"id":"a","name":"Alpha model with a long name to make the frame bigger"},{"id":"b","name":"Beta model with a long name to make the frame bigger"},{"id":"c","name":"Gamma"}]}}}
+{"out":{"type":"notice","level":"info","message":"a frame split into four chunks"},"chunks":4}

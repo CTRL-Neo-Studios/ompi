@@ -1,0 +1,194 @@
+//! The session host against the fake omp (`test/fake-omp.ts`), which plays scenario files.
+//! Needs `bun` on PATH.
+
+use crate::host::{is_success, Events, Host, Phase, SpawnArgs, Status};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+const WAIT: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+struct Seen {
+    statuses: Mutex<Vec<Status>>,
+    frames: Mutex<Vec<serde_json::Value>>,
+}
+
+impl Events for Seen {
+    fn status(&self, s: Status) {
+        self.statuses.lock().push(s);
+    }
+}
+
+impl Seen {
+    fn phases(&self) -> Vec<Phase> {
+        self.statuses.lock().iter().map(|s| s.phase).collect()
+    }
+
+    fn channel(self: &Arc<Self>) -> Channel<InvokeResponseBody> {
+        let me = self.clone();
+        Channel::new(move |body| {
+            if let InvokeResponseBody::Json(s) = body {
+                me.frames.lock().push(serde_json::from_str(&s).expect("channel frames are JSON"));
+            }
+            Ok(())
+        })
+    }
+
+    fn frames_of(&self, kind: &str) -> Vec<serde_json::Value> {
+        self.frames.lock().iter().filter(|f| f["type"] == kind).cloned().collect()
+    }
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn fake(scenario: &str) -> SpawnArgs {
+    static KEY: AtomicU64 = AtomicU64::new(0);
+    let mut env: HashMap<String, String> =
+        std::env::vars().filter(|(k, _)| matches!(k.as_str(), "PATH" | "HOME" | "TMPDIR" | "BUN_INSTALL")).collect();
+    let path = if scenario.contains('/') { root().join("test").join(scenario) } else { root().join("test/scenarios").join(scenario) };
+    assert!(path.is_file(), "missing scenario {}", path.display());
+    env.insert("FAKE_OMP_SCENARIO".into(), path.to_string_lossy().into_owned());
+    SpawnArgs {
+        program: root().join("test/fake-omp.ts"),
+        env,
+        key: format!("test-{}", KEY.fetch_add(1, Ordering::Relaxed)),
+        cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+        resume: None,
+        model: None,
+        extra_dirs: vec![],
+        configs: vec![],
+        extensions: vec![],
+        owned_files: vec![],
+    }
+}
+
+async fn until(what: &str, mut cond: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !cond() {
+        assert!(start.elapsed() < WAIT, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn data(raw: &serde_json::value::RawValue) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(raw.get()).unwrap()["data"].clone()
+}
+
+#[tokio::test]
+async fn opens_and_negotiates() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let h = host.open(seen.clone(), fake("chunked.jsonl")).await.expect("session opens");
+    let s = host.status(h).unwrap();
+    assert_eq!(s.phase, Phase::Idle);
+    assert_eq!(s.session_file.as_deref(), Some("/work/sessions/fake.jsonl"), "get_state's sessionFile is picked up");
+    assert_eq!(seen.phases().last(), Some(&Phase::Idle));
+    host.close(h).await;
+    assert!(host.status(h).is_none());
+}
+
+#[tokio::test]
+async fn streams_a_recorded_turn() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let h = host.open(seen.clone(), fake("recordings/omp-19.4.4-turn.jsonl")).await.expect("session opens");
+    host.attach(h, seen.channel()).unwrap();
+
+    let prompt = r#"{"type":"prompt","message":"Reply with exactly these words and nothing else: hello from omp"}"#;
+    let reply = host.request(h, prompt.into()).await.unwrap();
+    assert!(is_success(&reply));
+
+    until("the turn to settle", || seen.phases().ends_with(&[Phase::Streaming, Phase::Idle])).await;
+    until("agent_end on the channel", || !seen.frames_of("agent_end").is_empty()).await;
+    let text: String = seen
+        .frames_of("message_update")
+        .iter()
+        .filter(|f| f["assistantMessageEvent"]["type"] == "text_delta")
+        .map(|f| f["assistantMessageEvent"]["delta"].as_str().unwrap().to_owned())
+        .collect();
+    let end = seen.frames_of("message_end");
+    let last = end.last().expect("message_end");
+    assert_eq!(last["message"]["role"], "assistant");
+    let final_text: String = last["message"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["type"] == "text")
+        .map(|b| b["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!text.is_empty());
+    assert_eq!(text, final_text, "deltas add up to the final text");
+    assert!(seen.frames_of("response").is_empty(), "the host keeps its own responses off the channel");
+
+    let entries = host.request(h, r#"{"type":"get_entries"}"#.into()).await.unwrap();
+    assert!(is_success(&entries));
+    assert!(data(&entries)["entries"].as_array().is_some_and(|e| !e.is_empty()));
+
+    host.close(h).await;
+}
+
+#[tokio::test]
+async fn reports_a_crash_mid_turn() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let h = host.open(seen.clone(), fake("crash-mid-turn.jsonl")).await.expect("session opens");
+    host.attach(h, seen.channel()).unwrap();
+    assert!(is_success(&host.request(h, r#"{"type":"prompt","message":"go"}"#.into()).await.unwrap()));
+
+    let pending = host.request(h, r#"{"type":"get_entries"}"#.into()).await;
+    assert_eq!(pending.unwrap_err(), "session process exited before replying");
+
+    until("the exit status", || seen.phases().last() == Some(&Phase::Exited)).await;
+    let s = host.status(h).unwrap();
+    assert_eq!(s.phase, Phase::Exited);
+    assert!(!s.needs_input);
+    let exit = s.exit.expect("exit message");
+    assert!(exit.contains("exit status: 1"), "{exit}");
+    assert!(exit.contains("boom (simulated crash)"), "stderr tail is part of the exit message: {exit}");
+    assert_eq!(seen.frames_of("message_update").len(), 1, "the delta before the crash reached the channel");
+    assert_eq!(host.send(h, r#"{"type":"abort"}"#.into()).unwrap_err(), "session process has exited");
+    assert!(host.request(h, r#"{"type":"get_state"}"#.into()).await.is_err());
+    host.close(h).await;
+}
+
+#[tokio::test]
+async fn reassembles_chunked_frames() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let h = host.open(seen.clone(), fake("chunked.jsonl")).await.expect("session opens");
+    host.attach(h, seen.channel()).unwrap();
+    let models = host.request(h, r#"{"type":"get_available_models"}"#.into()).await.unwrap();
+    assert_eq!(data(&models)["models"].as_array().map(Vec::len), Some(3));
+    until("the chunked notice", || !seen.frames_of("notice").is_empty()).await;
+    assert_eq!(seen.frames_of("notice")[0]["message"], "a frame split into four chunks");
+    host.close(h).await;
+}
+
+#[tokio::test]
+async fn startup_failure_carries_stderr() {
+    let host = Arc::new(Host::default());
+    let err = host.open(Arc::new(Seen::default()), fake("dies-before-ready.jsonl")).await.unwrap_err();
+    assert!(err.starts_with("omp exited before it was ready"), "{err}");
+    assert!(err.contains("config.yml: unexpected token"), "{err}");
+
+    let err = host.open(Arc::new(Seen::default()), fake("refuses-v2.jsonl")).await.unwrap_err();
+    assert!(err.starts_with("omp refused to negotiate protocol v2"), "{err}");
+}
+
+#[tokio::test]
+async fn reopening_a_key_reuses_the_process() {
+    let host = Arc::new(Host::default());
+    let args = fake("chunked.jsonl");
+    let again = SpawnArgs { key: args.key.clone(), ..fake("chunked.jsonl") };
+    let a = host.open(Arc::new(Seen::default()), args).await.unwrap();
+    let b = host.open(Arc::new(Seen::default()), again).await.unwrap();
+    assert_eq!(a, b);
+    host.close(a).await;
+}
