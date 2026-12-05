@@ -45,6 +45,8 @@ export interface BridgeCapabilities {
   context: boolean
   /** The bridge can join a mode's instructions to the system prompt. */
   modes: boolean
+  /** The bridge can list the browser tabs omp manages. */
+  browser: boolean
 }
 
 export interface ContextBreakdown {

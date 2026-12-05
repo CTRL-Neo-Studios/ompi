@@ -17,6 +17,19 @@ export interface OpenArgs {
   rules?: Record<string, Policy>
 }
 
+/** A file in a session's artifact folder. `name` is relative to it. */
+export interface Artifact {
+  name: string
+  path: string
+  size: number
+  modified: number
+}
+
+export type ArtifactContent
+  = | { kind: 'text', text: string, truncated: boolean }
+    | { kind: 'image', mime: string, base64: string }
+    | { kind: 'binary', size: number }
+
 export type Policy = 'allow' | 'prompt' | 'deny'
 
 export interface Opened {
@@ -39,6 +52,12 @@ export const host = {
   sessionList: () => invoke<SessionMeta[]>('session_list'),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
+  /** `omp usage --json`: quota windows for every signed-in account. */
+  ompUsage: () => invoke<unknown>('omp_usage'),
+  /** `omp stats --json`: request history for the last 24 hours. */
+  ompStats: () => invoke<unknown>('omp_stats'),
+  artifacts: (file: string) => invoke<Artifact[]>('session_artifacts', { file }),
+  readArtifact: (file: string, name: string) => invoke<ArtifactContent>('artifact_read', { file, name }),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
   close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),

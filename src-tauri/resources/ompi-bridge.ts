@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 4
+const VERSION = 5
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 interface ContentBlock {
@@ -113,6 +113,13 @@ interface ToolCallResult {
   reason?: string
 }
 
+interface BrowserTab {
+  name: string
+  url?: string
+  title?: string
+  kind?: unknown
+}
+
 interface ContextBreakdown {
   contextWindow: number
   usedTokens: number
@@ -184,12 +191,17 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // the whole bridge from loading if a future omp moves it. omp only resolves literal specifiers.
   let contextModule: Promise<{ computeSessionContextBreakdown?(s: AgentSession, o: object): ContextBreakdown }> | undefined
   const loadContext = () => (contextModule ??= import('@oh-my-pi/pi-coding-agent/session/context-usage-runtime'))
+  // omp's registry of the browser tabs its `eval` prelude manages. Module state: this import
+  // resolves to the instance omp itself uses.
+  let tabsModule: Promise<{ listTabs?(): BrowserTab[] }> | undefined
+  const loadTabs = () => (tabsModule ??= import('@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor'))
 
   /** Every capability is probed, never assumed: ompi hides what a newer omp no longer has. */
   const capabilities = async (s: AgentSession | undefined) => ({
     plan: !!(s?.setPlanModeState && s.setPlanProposalHandler && s.preparePlanForReview && s.getPlanModeState),
     editAssistant: !!(s?.sessionManager?.appendMessageToBranch && s.sessionManager.getEntry && s.sessionManager.getEntries),
     context: await loadContext().then(m => typeof m.computeSessionContextBreakdown === 'function', () => false),
+    browser: await loadTabs().then(m => typeof m.listTabs === 'function', () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -313,6 +325,19 @@ export default function ompiBridge(pi: ExtensionApi): void {
       }
       const r = await ctx.navigateTree(leaf, { summarize: false })
       return { entryId: leaf, cancelled: r.cancelled }
+    },
+
+    async 'browser.tabs'() {
+      const m = await loadTabs()
+      if (!m.listTabs) throw new Error('the browser tab list is unavailable in this omp version')
+      return {
+        tabs: m.listTabs().map(t => ({
+          name: String(t.name),
+          url: String(t.url ?? ''),
+          title: String(t.title ?? ''),
+          kind: typeof t.kind === 'string' ? t.kind : String((t.kind as { kind?: unknown } | undefined)?.kind ?? ''),
+        })),
+      }
     },
 
     async context() {

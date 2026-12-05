@@ -178,7 +178,7 @@ describe('session lifecycle', () => {
     const h = fakeHost()
     const s = createSession(target, 'write', 'k6', h.api)
     await s.ensureRunning()
-    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, modes: true, goto: true, label: true })
+    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, modes: true, browser: false, goto: true, label: true })
   })
 
   test('moving in the tree and labelling use native RPC, not the bridge', async () => {
@@ -194,6 +194,26 @@ describe('session lifecycle', () => {
       { type: 'set_label', entryId: 'a1' },
     ])
     expect(h.ops).toEqual(['hello'])
+  })
+
+  test('switching with a summary asks omp to summarise the branch it leaves', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'k7s', h.api)
+    await s.ensureRunning()
+    await s.goto('a2', { instructions: 'Keep the decisions.' })
+    await s.goto('a3', {})
+    expect(h.requests.filter(r => r.type === 'navigate_tree')).toEqual([
+      { type: 'navigate_tree', entryId: 'a2', summarize: true, customInstructions: 'Keep the decisions.' },
+      { type: 'navigate_tree', entryId: 'a3', summarize: true },
+    ])
+  })
+
+  test('session stats are parsed leniently', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'k7t', h.api)
+    await s.ensureRunning()
+    const stats = await s.stats()
+    expect([stats.cost, stats.toolCalls, stats.tokens]).toEqual([0, 0, {}])
   })
 
   test('state is fetched once per settled stretch, and overlapping refreshes are merged', async () => {

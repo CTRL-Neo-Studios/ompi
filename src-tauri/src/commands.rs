@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{omp, sessions};
+use crate::{artifacts, omp, sessions};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -57,19 +57,56 @@ pub async fn omp_info() -> Res<omp::OmpInfo> {
 /// session can't be opened with its own.
 #[tauri::command]
 pub async fn omp_models() -> Res<serde_json::Value> {
+    let v = omp_json("models", &["models", "--json"], 30).await?;
+    Ok(v.get("models").cloned().unwrap_or(v))
+}
+
+/// Provider quota windows and resets for every signed-in account (`omp usage --json`).
+/// omp asks each provider live, so this takes a second or so.
+#[tauri::command]
+pub async fn omp_usage() -> Res<serde_json::Value> {
+    omp_json("usage", &["usage", "--json"], 60).await
+}
+
+/// Request history by model, folder and time (`omp stats --json`). omp first indexes session
+/// files it hasn't seen, which can take a while after heavy use.
+#[tauri::command]
+pub async fn omp_stats() -> Res<serde_json::Value> {
+    omp_json("stats", &["stats", "--json"], 120).await
+}
+
+/// Run an omp subcommand that prints JSON, with no session and no stdin.
+async fn omp_json(what: &str, args: &[&str], timeout_secs: u64) -> Res<serde_json::Value> {
     let omp = omp::get().await?;
     let out = tokio::time::timeout(
-        Duration::from_secs(30),
-        tokio::process::Command::new(&omp.info.path).args(["models", "--json"]).env_clear().envs(&omp.env).kill_on_drop(true).output(),
+        Duration::from_secs(timeout_secs),
+        tokio::process::Command::new(&omp.info.path)
+            .args(args)
+            .env_clear()
+            .envs(&omp.env)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
     )
     .await
-    .map_err(|_| "omp models timed out".to_string())?
-    .map_err(|e| format!("omp models: {e}"))?;
+    .map_err(|_| format!("omp {what} timed out"))?
+    .map_err(|e| format!("omp {what}: {e}"))?;
     if !out.status.success() {
-        return Err(format!("omp models failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!("omp {what} failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("omp models: {e}"))?;
-    Ok(v.get("models").cloned().unwrap_or(v))
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("omp {what}: {e}"))
+}
+
+#[tauri::command]
+pub async fn session_artifacts(file: String) -> Res<Vec<artifacts::Artifact>> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::list(&agent, &file)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn artifact_read(file: String, name: String) -> Res<artifacts::Content> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::read(&agent, &file, &name)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -1,0 +1,194 @@
+// What the side panel derives from a session's entries: files the agent changed, the browser's
+// activity, and search over the tree. All pure, over the parsed entries.
+import type { Entry, ImageBlock } from './schema'
+import { parseDiff } from './tools'
+import type { Tree } from './transcript'
+import { textOf } from './transcript'
+
+type Rec = Record<string, unknown>
+const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
+
+// ── Changed files ────────────────────────────────────────────────────────────────────────
+
+export type ChangeKind = 'modified' | 'created' | 'deleted' | 'moved'
+
+export interface ChangedFile {
+  path: string
+  kind: ChangeKind
+  /** For a move: where the file was before. */
+  from?: string
+  adds: number
+  dels: number
+  /** Successful tool calls that touched it. */
+  changes: number
+  /** The assistant message that made the latest change, to reveal it in the transcript. */
+  entryId: string
+}
+
+interface Change { path: string, kind: ChangeKind, from?: string, adds: number, dels: number }
+
+function countDiff(diff: string | undefined): { adds: number, dels: number } {
+  let adds = 0
+  let dels = 0
+  if (diff) {
+    for (const l of parseDiff(diff)) {
+      if (l.kind === 'add') adds++
+      else if (l.kind === 'del') dels++
+    }
+  }
+  return { adds, dels }
+}
+
+/** One `edit` result's file (omp puts several under `perFileResults`). */
+function editChange(d: Rec): Change | undefined {
+  const path = str(d.move) ?? str(d.path)
+  if (!path || d.errorKind !== undefined) return undefined
+  const op = str(d.op)
+  const from = str(d.sourcePath)
+  const kind: ChangeKind = op === 'delete' ? 'deleted' : op === 'create' ? 'created' : from && from !== path ? 'moved' : 'modified'
+  return { path, kind, ...(kind === 'moved' ? { from } : {}), ...countDiff(str(d.diff)) }
+}
+
+/** Changes one tool result made. `args` are its call's arguments. */
+export function changesOf(toolName: string, details: Rec | undefined, args: Rec | undefined, isError: boolean): Change[] {
+  if (isError || !details || details.__synthetic) return []
+  if (toolName === 'edit' || toolName === 'ast_edit') {
+    const per = Array.isArray(details.perFileResults) ? details.perFileResults.filter(isRec) : [details]
+    return per.flatMap(d => editChange(d) ?? [])
+  }
+  if (toolName === 'write') {
+    // `write` also drives omp's internal URLs (plans, messages, processes); those touch no file.
+    const path = str(details.resolvedPath)
+    const raw = str(args?.path) ?? ''
+    if (!path || details.touchesNoFiles || details.xdev || raw.includes('://')) return []
+    const content = str(args?.content) ?? ''
+    return [{ path, kind: 'created', adds: content ? content.split('\n').length : 0, dels: 0 }]
+  }
+  return []
+}
+
+/** Files changed along `path` (the active branch), most recently changed first. A file written
+ *  after earlier edits counts as modified; one created and then edited stays created. */
+export function changedFiles(path: Entry[]): ChangedFile[] {
+  const calls = new Map<string, { args: Rec, entryId: string }>()
+  const byPath = new Map<string, ChangedFile>()
+  let order = 0
+  const seen = new Map<string, number>()
+  for (const e of path) {
+    if (e.type !== 'message') continue
+    const m = e.message
+    if (m.role === 'assistant') {
+      for (const b of m.content) if (b.type === 'toolCall') calls.set(b.id, { args: b.arguments, entryId: e.id })
+      continue
+    }
+    if (m.role !== 'toolResult') continue
+    const callOf = calls.get(m.toolCallId)
+    for (const c of changesOf(m.toolName, m.details, callOf?.args, m.isError)) {
+      const prev = byPath.get(c.path) ?? (c.from ? byPath.get(c.from) : undefined)
+      if (prev && c.from && prev.path === c.from) byPath.delete(c.from)
+      // A file this session created and then deleted is no change at all.
+      if (prev?.kind === 'created' && c.kind === 'deleted') {
+        byPath.delete(c.path)
+        continue
+      }
+      const kind: ChangeKind = !prev
+        ? c.kind
+        : c.kind === 'deleted'
+          ? 'deleted'
+          : prev.kind === 'created' || prev.kind === 'moved'
+            ? prev.kind
+            : 'modified'
+      byPath.set(c.path, {
+        path: c.path,
+        kind,
+        ...((prev?.from ?? c.from) && kind === 'moved' ? { from: prev?.from ?? c.from } : {}),
+        adds: (prev?.adds ?? 0) + c.adds,
+        dels: (prev?.dels ?? 0) + c.dels,
+        changes: (prev?.changes ?? 0) + 1,
+        entryId: callOf?.entryId ?? e.id,
+      })
+      seen.set(c.path, order++)
+    }
+  }
+  return [...byPath.values()].sort((a, b) => (seen.get(b.path) ?? 0) - (seen.get(a.path) ?? 0))
+}
+
+// ── Browser ──────────────────────────────────────────────────────────────────────────────
+
+export interface BrowserActivity {
+  /** URLs the agent opened or navigated to, oldest first, without repeats. */
+  urls: string[]
+  /** The newest screenshot a browser call returned, and the assistant message that asked for it. */
+  screenshot?: { image: ImageBlock, entryId: string }
+}
+
+/** `statusEvents` of an eval result's cells that came from the browser prelude. */
+function browserEvents(details: Rec | undefined): string[] {
+  const cells = Array.isArray(details?.cells) ? details.cells.filter(isRec) : []
+  return cells.flatMap(c => (Array.isArray(c.statusEvents) ? c.statusEvents.filter(isRec) : []))
+    .filter(ev => ev.op === 'browser')
+    .map(ev => str(ev.detail) ?? '')
+}
+
+const URL_IN = /\bhttps?:\/\/\S+/
+
+/** Browser use is code in omp's `eval` tool; each browser call leaves a status event, and a
+ *  screenshot comes back as an image in the result. */
+export function browserActivity(path: Entry[]): BrowserActivity {
+  const urls: string[] = []
+  let screenshot: BrowserActivity['screenshot']
+  let caller = ''
+  for (const e of path) {
+    if (e.type !== 'message') continue
+    if (e.message.role === 'assistant') caller = e.id
+    if (e.message.role !== 'toolResult') continue
+    const m = e.message
+    const events = m.toolName === 'browser' ? ['browser'] : browserEvents(m.details)
+    if (!events.length) continue
+    for (const ev of events) {
+      const url = URL_IN.exec(ev)?.[0]
+      if (url && !urls.includes(url)) urls.push(url)
+    }
+    const shot = m.content.filter(b => b.type === 'image').at(-1)
+    if (shot?.type === 'image') screenshot = { image: shot, entryId: caller || e.id }
+  }
+  return { urls, screenshot }
+}
+
+// ── Tree search ──────────────────────────────────────────────────────────────────────────
+
+export interface TreeHit {
+  entryId: string
+  role: 'user' | 'assistant'
+  /** The matching line, trimmed around the match. */
+  snippet: string
+}
+
+function snippet(text: string, at: number, len: number, width = 80): string {
+  const start = Math.max(0, at - Math.floor((width - len) / 2))
+  const s = text.slice(start, start + width).replace(/\s+/g, ' ').trim()
+  return `${start > 0 ? '…' : ''}${s}${start + width < text.length ? '…' : ''}`
+}
+
+/** User and assistant messages anywhere in the tree whose text or label contains `query`,
+ *  case-insensitively, in file order. */
+export function searchTree(tree: Tree, labels: Map<string, string>, query: string, limit = 200): TreeHit[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return []
+  const hits: TreeHit[] = []
+  const ids = [...tree.byId.keys()].sort((a, b) => (tree.order.get(a) ?? 0) - (tree.order.get(b) ?? 0))
+  for (const id of ids) {
+    const e = tree.byId.get(id)
+    if (e?.type !== 'message') continue
+    const role = e.message.role
+    if (role !== 'user' && role !== 'assistant') continue
+    const text = textOf(e.message.content)
+    const label = labels.get(id) ?? ''
+    const at = text.toLowerCase().indexOf(q)
+    if (at >= 0) hits.push({ entryId: id, role, snippet: snippet(text, at, q.length) })
+    else if (label.toLowerCase().includes(q)) hits.push({ entryId: id, role, snippet: `Label: ${label}` })
+    if (hits.length >= limit) break
+  }
+  return hits
+}

@@ -211,6 +211,10 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
     match cmd.as_str() {
         "omp_info" => to_value(commands::omp_info().await?),
         "omp_models" => to_value(commands::omp_models().await?),
+        "omp_usage" => to_value(commands::omp_usage().await?),
+        "omp_stats" => to_value(commands::omp_stats().await?),
+        "session_artifacts" => to_value(commands::session_artifacts(arg(&args, "file")?).await?),
+        "artifact_read" => to_value(commands::artifact_read(arg(&args, "file")?, arg(&args, "name")?).await?),
         "session_live" => to_value(commands::live_sessions(host)),
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {

@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { parseFrame } from '../app/utils/omp/frames'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
+import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
 const enabled = !!process.env.OMPI_CONTRACT
@@ -68,12 +69,23 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 2, capabilities: { plan: true, editAssistant: true, context: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 5, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
     expect(breakdown).not.toHaveProperty('unavailable')
   })
+
+  test('sidebar and usage sources answer with the shapes ompi parses', async () => {
+    const stats = SessionStats.parse(await data({ type: 'get_session_stats' }))
+    expect(stats.tokens).toMatchObject({ input: expect.any(Number), output: expect.any(Number) })
+    expect(await data({ type: 'get_tree' })).toMatchObject({ tree: expect.any(Array) })
+    expect(await omp.bridge('browser.tabs')).toMatchObject({ ok: true, tabs: expect.any(Array) })
+    const history = StatsReport.parse(JSON.parse(await Bun.$`${process.env.OMPI_OMP ?? 'omp'} stats --json < /dev/null`.quiet().text()))
+    expect(history.overall.totalRequests).toBeNumber()
+    const usage = UsageReport.parse(JSON.parse(await Bun.$`${process.env.OMPI_OMP ?? 'omp'} usage --json < /dev/null`.text()))
+    expect(usage.reports).toBeArray()
+  }, 60_000)
 
   test('the bridge\'s plan mode round-trips', async () => {
     expect(await omp.bridge('plan.enter')).toMatchObject({ ok: true, plan: { enabled: true } })

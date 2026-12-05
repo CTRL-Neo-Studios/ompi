@@ -1,8 +1,14 @@
 <script setup lang="ts">
 // Side panel: the session's entry tree laid out like `git log` (a straight chain stays in one
-// column, each sibling branch indents one level), plus a context-usage breakdown.
+// column, each sibling branch indents one level), a context-usage breakdown, changed files,
+// artifacts, the browser and usage.
 import type { Session } from '~/composables/useSession'
 import LabelModal from '~/components/LabelModal.vue'
+import ArtifactsPanel from '~/components/session/side/ArtifactsPanel.vue'
+import BrowserPanel from '~/components/session/side/BrowserPanel.vue'
+import ChangedFiles from '~/components/session/side/ChangedFiles.vue'
+import UsagePanel from '~/components/session/side/UsagePanel.vue'
+import { searchTree } from '~/utils/omp/insights'
 import type { Entry } from '~/utils/omp/schema'
 import { activePath, textOf } from '~/utils/omp/transcript'
 import type { ContextBreakdown } from '~/utils/omp/types'
@@ -12,8 +18,20 @@ const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
 const overlay = useOverlay()
 
-const tab = ref<'graph' | 'context'>('graph')
+type Tab = 'graph' | 'context' | 'files' | 'artifacts' | 'browser' | 'usage'
+const tab = ref<Tab>('graph')
+const TABS: { value: Tab, label: string, icon: string }[] = [
+  { value: 'graph', label: 'Graph', icon: 'i-lucide-git-graph' },
+  { value: 'context', label: 'Context', icon: 'i-lucide-gauge' },
+  { value: 'files', label: 'Changed files', icon: 'i-lucide-file-diff' },
+  { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-archive' },
+  { value: 'browser', label: 'Browser', icon: 'i-lucide-app-window' },
+  { value: 'usage', label: 'Usage', icon: 'i-lucide-chart-column' },
+]
 const filter = ref<'conversation' | 'all'>('conversation')
+const query = ref('')
+const onPathIds = computed(() => new Set(activePath(props.session.tree.value, props.session.leafId.value).map(e => e.id)))
+const hits = computed(() => searchTree(props.session.tree.value, props.session.entryLabels.value, query.value))
 
 interface Row {
   id: string
@@ -101,6 +119,9 @@ function menu(r: Row) {
   return [
     [
       { label: 'Continue from here', icon: 'i-lucide-corner-down-right', onSelect: () => void run('move here', () => s.continueFrom(r.id)) },
+      ...(r.onPath
+        ? []
+        : [{ label: 'Continue here with a summary', icon: 'i-lucide-scroll-text', onSelect: () => void summarizeTo(r.id) }]),
       { label: 'Fork from here', icon: 'i-lucide-git-fork', onSelect: () => void run('fork', () => s.fork(r.id)) },
     ],
     ...(s.caps.value.label
@@ -117,9 +138,21 @@ function menu(r: Row) {
   ]
 }
 
-function select(r: Row) {
+function select(r: { id: string, onPath: boolean }) {
   if (r.onPath) emit('reveal', r.id)
   else void run('switch branch', () => props.session.continueFrom(r.id))
+}
+
+/** Switch to another branch, carrying a summary of the one being left (omp writes it with the
+ *  session's model, so this can take a while). */
+async function summarizeTo(id: string) {
+  const t = toast.add({ title: 'Summarising the current branch…', icon: 'i-lucide-loader-circle', color: 'neutral', duration: 0, actions: [{ label: 'Stop', onClick: () => void props.session.abortSummary().catch(() => undefined) }] })
+  try {
+    await run('switch with a summary', () => props.session.continueFrom(id, {}))
+  }
+  finally {
+    toast.remove(t.id)
+  }
 }
 
 const breakdown = ref<ContextBreakdown>()
@@ -159,16 +192,24 @@ async function compact() {
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <div class="flex items-center gap-2 border-b border-default px-3 py-2">
-      <UTabs
-        v-model="tab"
-        :items="[{ label: 'Graph', value: 'graph', icon: 'i-lucide-git-graph' }, { label: 'Context', value: 'context', icon: 'i-lucide-gauge' }]"
-        :content="false"
-        size="xs"
-        variant="link"
-      />
+    <div class="flex items-center gap-0.5 border-b border-default px-2 py-1.5">
+      <UTooltip
+        v-for="t in TABS"
+        :key="t.value"
+        :text="t.label"
+      >
+        <UButton
+          :icon="t.icon"
+          :aria-label="t.label"
+          :aria-pressed="tab === t.value"
+          size="xs"
+          color="neutral"
+          :variant="tab === t.value ? 'soft' : 'ghost'"
+          @click="tab = t.value"
+        />
+      </UTooltip>
       <USelect
-        v-if="tab === 'graph'"
+        v-if="tab === 'graph' && !query"
         v-model="filter"
         :items="[{ label: 'Conversation', value: 'conversation' }, { label: 'All', value: 'all' }]"
         size="xs"
@@ -178,6 +219,61 @@ async function compact() {
 
     <div
       v-if="tab === 'graph'"
+      class="border-b border-default px-2 py-1.5"
+    >
+      <UInput
+        v-model="query"
+        icon="i-lucide-search"
+        placeholder="Search all branches"
+        size="xs"
+        class="w-full"
+        :ui="{ trailing: 'pe-1' }"
+      >
+        <template
+          v-if="query"
+          #trailing
+        >
+          <UButton
+            icon="i-lucide-x"
+            size="xs"
+            color="neutral"
+            variant="link"
+            aria-label="Clear search"
+            @click="query = ''"
+          />
+        </template>
+      </UInput>
+    </div>
+
+    <div
+      v-if="tab === 'graph' && query"
+      class="min-h-0 flex-1 overflow-y-auto py-1"
+    >
+      <button
+        v-for="h in hits"
+        :key="h.entryId"
+        type="button"
+        class="flex w-full items-start gap-1.5 px-3 py-1 text-left text-xs hover:bg-elevated"
+        :class="onPathIds.has(h.entryId) ? 'text-default' : 'text-dimmed'"
+        :title="onPathIds.has(h.entryId) ? 'Show it' : 'Switch to its branch'"
+        @click="select({ id: h.entryId, onPath: onPathIds.has(h.entryId) })"
+      >
+        <UIcon
+          :name="h.role === 'user' ? 'i-lucide-user' : 'i-lucide-sparkles'"
+          class="mt-0.5 size-3.5 shrink-0"
+        />
+        <span class="min-w-0 flex-1">{{ h.snippet }}</span>
+      </button>
+      <p
+        v-if="!hits.length"
+        class="px-3 py-6 text-center text-sm text-muted"
+      >
+        Nothing matches.
+      </p>
+    </div>
+
+    <div
+      v-else-if="tab === 'graph'"
       v-bind="containerProps"
       class="min-h-0 flex-1 overflow-y-auto py-1"
     >
@@ -231,6 +327,25 @@ async function compact() {
         No messages yet.
       </p>
     </div>
+
+    <ChangedFiles
+      v-else-if="tab === 'files'"
+      :session="session"
+      @reveal="emit('reveal', $event)"
+    />
+    <ArtifactsPanel
+      v-else-if="tab === 'artifacts'"
+      :session="session"
+    />
+    <BrowserPanel
+      v-else-if="tab === 'browser'"
+      :session="session"
+      @reveal="emit('reveal', $event)"
+    />
+    <UsagePanel
+      v-else-if="tab === 'usage'"
+      :session="session"
+    />
 
     <div
       v-else

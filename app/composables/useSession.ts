@@ -14,7 +14,9 @@ import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/sess
 import { EntriesPage, Model, PickerResult, PickerRow, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import type { Answer } from '~/utils/omp/requests'
-import { buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
+import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
+import { browserActivity, changedFiles } from '~/utils/omp/insights'
+import { SessionStats } from '~/utils/omp/usage'
 import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
 import { BUILD, PLAN } from '~/utils/modes'
@@ -41,7 +43,7 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false) }),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 /** `new_session` and `fork` answer `{cancelled: true}` when an extension vetoes the switch. */
@@ -50,6 +52,8 @@ function notCancelled(r: { cancelled: boolean }, what: string): void {
   if (r.cancelled) throw new Error(`${what} was cancelled by an omp extension.`)
 }
 const Navigated = z.object({ cancelled: z.boolean(), aborted: z.boolean().optional(), editorText: z.string().optional() })
+const BrowserTabs = z.object({ tabs: z.array(z.object({ name: z.string(), url: z.string(), title: z.string(), kind: z.string() })) })
+export type BrowserTab = z.infer<typeof BrowserTabs>['tabs'][number]
 export type Navigated = z.infer<typeof Navigated>
 const Breakdown = z.object({
   contextWindow: z.number().catch(0),
@@ -60,7 +64,7 @@ const Breakdown = z.object({
   unavailable: z.string().optional(),
 })
 
-/** Compaction answers only when it has finished. */
+/** Compaction and branch summaries answer only when they have finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
 
 /** `key` must be stable for the tab across webview reloads: the Rust host reattaches by it.
@@ -70,7 +74,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const sessionFile = ref(target.file)
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false })
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -112,6 +116,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const tree = computed(() => buildTree(entries.value))
   const items = computed(() => buildItems(tree.value, leafId.value))
   const entryLabels = computed(() => labels(entries.value))
+  const path = computed(() => activePath(tree.value, leafId.value))
+  /** Files the agent changed on the current branch. */
+  const changes = computed(() => changedFiles(path.value))
+  /** URLs the agent's browser visited on the current branch, and its newest screenshot. */
+  const browser = computed(() => browserActivity(path.value))
   const streaming = computed(() => phase.value === 'streaming')
 
   /** Apply an event and return the effects it asks for. */
@@ -358,8 +367,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   /** Move the session's current position within this file (omp `navigateTree`).
    *  Targeting a user message rewinds to just before it, ready for a resend; any other entry
    *  lands on the newest point of its subtree. */
-  async function goto(entryId: string): Promise<Navigated> {
-    const r = await api.request(need(), { type: 'navigate_tree', entryId }, Navigated)
+  async function goto(entryId: string, summary?: { instructions?: string }): Promise<Navigated> {
+    const r = await api.request(
+      need(),
+      { type: 'navigate_tree', entryId, ...(summary ? { summarize: true, ...(summary.instructions ? { customInstructions: summary.instructions } : {}) } : {}) },
+      Navigated,
+      summary ? { timeoutMs: COMPACT_TIMEOUT_MS } : undefined,
+    )
     await reloadEntries()
     return r
   }
@@ -427,6 +441,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     leafId,
     items,
     entryLabels,
+    changes,
+    browser,
     live,
     streaming,
     status,
@@ -524,13 +540,28 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await prompt(note)
     },
     goto,
-    /** Continue the conversation right after `entryId` (after a user message, its reply branch is dropped). */
-    async continueFrom(entryId: string): Promise<void> {
+    /** Continue the conversation right after `entryId` (after a user message, its reply branch is dropped).
+     *  With `summary`, omp first summarises the branch being left and attaches the summary here. */
+    async continueFrom(entryId: string, summary?: { instructions?: string }): Promise<void> {
       if (!tree.value.byId.has(entryId)) return
       const id = continueTarget(tree.value, entryId)
       if (!id) throw new Error('This message has no reply to continue from yet.')
-      await goto(id)
+      const r = await goto(id, summary)
+      if (r.cancelled) throw new Error(r.aborted ? 'The branch summary was stopped.' : 'Moving there was cancelled.')
     },
+    /** Stop a branch summary in progress; the move is cancelled. */
+    async abortSummary(): Promise<void> {
+      await api.request(need(), { type: 'abort_branch_summary' })
+    },
+    /** Message, token and cost totals for this session (omp's `/session` numbers). */
+    stats: async (): Promise<SessionStats> => SessionStats.parse(await api.request(need(), { type: 'get_session_stats' })),
+    /** Browser tabs omp manages for this session's process. */
+    browserTabs: async (): Promise<BrowserTab[]> => (await bridge.call('browser.tabs', {}, BrowserTabs)).tabs,
+    /** Show omp's browser in a real window (it then stays visible for later sessions too), or hide it again. */
+    async showBrowser(visible: boolean): Promise<void> {
+      await api.request(need(), { type: 'prompt', message: `/browser ${visible ? 'visible' : 'headless'}` })
+    },
+
     /** Switch to sibling `id`'s branch, landing at the newest entry in it. */
     async switchBranch(id: string): Promise<void> {
       const e = tree.value.byId.get(id)

@@ -1,3 +1,4 @@
+mod artifacts;
 mod commands;
 #[cfg(feature = "e2e")]
 pub mod e2e;
@@ -31,6 +32,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
             commands::omp_models,
+            commands::omp_usage,
+            commands::omp_stats,
+            commands::session_artifacts,
+            commands::artifact_read,
             commands::session_list,
             commands::session_open,
             commands::session_attach,

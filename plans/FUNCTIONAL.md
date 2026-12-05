@@ -334,6 +334,37 @@ Also from the first real-app run (5 Dec 2026, local gemma4):
 
 **F7 — Sidebar and usage functions.** Changed files, tree over RPC, artifacts listing, session stats, quota windows, history. Browser steps 1–3 from §4.7, with the live-view spike reported separately.
 *Exit:* each function returns real data from the installed omp.
+*Done 5 Dec 2026, with one gap from omp and the spike left open.*
+- **Changed files.** `utils/omp/insights.ts` (`changedFiles`) reads `edit` results (`path`, `op`, `diff`, `move`/`sourcePath`, `perFileResults`) and `write` results (`resolvedPath` plus the call's content) along the active branch. It skips failed calls, `errorKind`, synthetic results and omp's internal URLs (`local://`, `proc://`, messages). A file created and then deleted drops out. Each row reveals the message that made its latest change.
+- **Tree.** It was already read from `get_entries`; switching and labels have been native since F2. New in F7:
+  - Search across all branches (`searchTree`, by text or label).
+  - "Continue here with a summary": `navigate_tree` with `summarize`, a 10-minute timeout, and a Stop action (`abort_branch_summary`).
+  - `get_tree` is covered by the contract test.
+- **Artifacts.** `src-tauri/src/artifacts.rs` lists the session's `<stem>/` folder (three levels deep, hidden files skipped, newest first) and reads one file: text up to 512 kB, images as base64, everything else reported as binary. Names must stay inside the folder (unit-tested with `..` and absolute paths). Files open in place or reveal in Finder.
+- **Session stats.** RPC `get_session_stats`, parsed leniently (`utils/omp/usage.ts`).
+- **Quotas.** `omp usage --json` (`omp_usage` command): every limit window of every signed-in account, with its reset time.
+- **History.** `omp stats --json` (`omp_stats` command), by model and by local day, with cost per model within each day.
+  - **Gap:** in omp 19.4.4 this report always covers the last 24 hours.
+    - Longer ranges exist only in omp's stats dashboard server, which always opens a browser.
+    - Its `@oh-my-pi/omp-stats` package can't be imported by an extension: omp maps only its core `pi-*` packages for extensions.
+    - Worth raising upstream: a `--range` flag on `omp stats --json`.
+- **Browser (§4.7 steps 1–3).**
+  - Bridge v5 imports omp's tab supervisor and answers `browser.tabs` (`listTabs`); its `hello` probes this as `browser`.
+  - The visited URLs and the last screenshot come from `eval` results: browser calls leave `statusEvents` with `op: 'browser'`, and a screenshot comes back as an image block.
+  - "Show in a window" and "Run headless" send `/browser visible|headless`. This is omp's global setting, and the toast says so.
+- **Side panel.** Graph, Context, Changed files, Artifacts, Browser and Usage, as icon tabs. These are function surfaces; the UI plan restyles them.
+- **Exercised in the browser against omp 19.4.4 and gemma4.** One turn wrote `notes.md` and used the browser on example.com. Each panel then showed real data:
+  - Changed files: `A notes.md +2`.
+  - Artifacts: omp's `changes.jsonl`, opened in place.
+  - Browser: the live tab ("Example Domain", webkit), the screenshot and the visited URL.
+  - Usage: this session's tokens and tool calls, three live quota windows, and the last 24 hours by model and by day.
+  - Graph: search found a message, and switching to another branch with a summary added gemma's branch summary.
+  - The browser switch toggled `browser.headless` to false and back to true.
+- **Contract tests:** `get_session_stats`, `get_tree`, `browser.tabs`, and the `omp usage` and `omp stats` JSON shapes (8 tests, all pass).
+- **Found on the way:**
+  - Each `browser` call inside `eval` asks for its own approval. It shows as a loose dialog, because it isn't a top-level tool call.
+  - omp's per-day token totals include cache reads but its overall totals don't, so day rows show requests and cost only.
+- **Not done:** the live-view spike (§4.7 step 4). It is open as its own task. omp's `browser.cdpUrl` setting exists, and omp's default engine is headless WebKit, so pointing omp at an ompi-owned Chromium changes the engine it uses.
 
 **F8 — App functions.** Appearance store, URL opening, notifications, re-detecting omp.
 
