@@ -1,0 +1,210 @@
+# ompi — UI overhaul plan
+
+Written 5 December 2026. Status: plan only; no app code has changed. `plans/FUNCTIONAL.md` runs first: it makes the functions this plan calls exist and work.
+
+The design this plan implements is the static mockup at `plans/mockups/ui-direction.html`. Serve the repo root and open it (`?preset=minimal|default|technical`). Where this document and the mockup disagree, the mockup wins for how something looks and this document wins for scope and order. Reference images are in `references/`.
+
+## 1. What we are building
+
+ompi today is a tab strip over a session pane, with a sidebar and a context panel, built from stock Nuxt UI dashboard parts. The overhaul replaces the shell and every session surface with the mockup's design:
+
+- **One panel on top, everything else on the ground.** The session is the only raised surface. Both sidebars sit directly on the window background and can be hidden; with both hidden the window becomes one borderless sheet.
+- **A composer "island"** that also carries anything blocking the model: approvals, questions and plan review appear as a card fused to the top of the composer, not as transcript messages.
+- **Harness features as UI, not typed commands**: rewind, the session tree, the browser omp is driving, usage.
+- **Appearance presets** the user can switch: Minimal, Default and Technical, plus a light/dark theme and an accent colour.
+
+## 2. Rules the design follows
+
+These came out of the mockup rounds and apply to every component below.
+
+1. **Topology first.** Layout and priority are settled before decoration. Presets change material (tokens, optional graphics), never layout.
+2. **One-idea rule.** A graphic is added only where it communicates faster than text: status, progress, trend, direction. No decorative bullets, rulers or ambient art.
+3. **Invisible motion.** Animate on state change only, 150–250 ms, ease-out, no overshoot, no linear. Charts draw once on entry; hover may pick out one value. Always honour `prefers-reduced-motion`.
+4. **Two textures.** Geist for anything read as prose or labels; Geist Mono only for data (paths, numbers, timestamps).
+5. **Readable greys.** Three tiers of text. Secondary text (tool rows, file names, labels) must meet 4.5:1 against its background; the muted tier is for timestamps and shortcuts only.
+6. **The field is a subsurface signal.** The dithered wave field never sits behind text as wallpaper. In Default it appears in four places only (§5).
+
+The one standing exception to rule 3 is the field's slow drift at idle, which the user chose deliberately.
+
+## 3. Target layout
+
+```
+┌──────────────┬─────────────────────────────────────┬──────────────┐
+│ left sidebar │  panel                              │ right sidebar│
+│ (on ground)  │  ┌ header: ☰  project / title ⌄  $ ┐│ (on ground)  │
+│              │  │ transcript (scrolls under the   ││ Overview     │
+│ New session  │  │ header's glass fade)            ││ Artifacts    │
+│ Search       │  │                                 ││ Tree         │
+│ ▸ project    │  │ ┌ request card (when blocked) ┐ ││ Browser      │
+│   sessions   │  │ ├ composer ───────────────────┤ ││              │
+│ Usage        │  │ │ mode ⌄  model ⌄    access ↑ │ ││              │
+│ Settings     │  └─┴─────────────────────────────┴─┘│              │
+└──────────────┴─────────────────────────────────────┴──────────────┘
+```
+
+- Left sidebar 248 px, right 272 px. ⌘B and ⌘\ toggle them, as today. The right one hides below 1000 px of window width and the left below 720 px.
+- The transcript and island share a 720 px column.
+
+## 4. Appearance system
+
+### Presets
+
+| Preset | What it is |
+|---|---|
+| **Default** | Starting preset. Clean, with micrographics only where they carry status: dot-matrix spinner and caret, tick-row thinking slider, context dot grid, and the field (§5). |
+| **Minimal** | The bare skeleton. Plain ring spinner, gradient thinking slider, a bar for context. No field. |
+| **Technical** | Parked. The mockup holds a first direction (seamless dark canvas, glass only on active elements, log-style turn headers, cut-corner request card). It is not scheduled; see §9. |
+
+### Implementation
+
+- `data-preset` and the theme class on `<html>`. Preset differences live in CSS custom properties and a small number of preset-scoped rules.
+- Map the mockup's tokens onto Nuxt UI's variables in `app/assets/css/main.css` rather than introducing a parallel set:
+
+  | Mockup token | Nuxt UI variable |
+  |---|---|
+  | `--ground` | body background |
+  | `--panel` | `--ui-bg` |
+  | `--text`, `--text-2`, `--text-3` | `--ui-text-highlighted`, `--ui-text-muted`, `--ui-text-dimmed` |
+  | `--line` | `--ui-border` |
+  | `--hover`, `--active` | `--ui-bg-elevated`, `--ui-bg-accented` |
+  | `--signal` (accent) | `--ui-primary` |
+
+- **Accent.** The user picks from Nuxt UI's colour names (the mockup offers ompi orange, amber, emerald, sky, violet, rose). It is applied at runtime through `useAppConfig().ui.colors.primary` and persisted. This changes what `primary` means in the app: today `--ui-primary` is black/white and drives solid buttons. After the change `primary` is the accent, and solid buttons use `color="neutral"`. See decision D2.
+- Dark values for Default: ground `#0d0d0f`, panel `#111113`, panel hairline `#222226`.
+- Settings gains an Appearance section: preset, theme, accent.
+
+### Motion
+
+Add `motion-v` for enter/leave and layout transitions that CSS handles poorly (the request card growing out of the composer, question slides, the card deck). Simple hover and colour transitions stay in CSS. One shared easing, `cubic-bezier(.2, .8, .2, 1)`.
+
+## 5. The field (Default only)
+
+A warped value-noise wave field, quantised into 14 bands and coloured from near-black through a burnt version of the accent to the accent itself. It drifts slowly at idle and runs about five times faster, slightly brighter, while a reply streams.
+
+It surfaces in four places and nowhere else:
+
+1. **Inside the composer.** A patch of dots clipped to the composer's outline, under a 24 px backdrop blur, so it reads as a diffused glow. It fades out before the edges; nothing is drawn outside the box.
+2. **The composer's rim.** The border is lit dimly by whatever part of the field is beneath each point along it (the "breathing light").
+3. **The context meter.** Each filled dot of the 100-dot grid takes the field's colour where it sits; the most recent dots run hottest.
+4. **Behind a streaming reply.** A faint radial patch rises behind the message while it streams and fades when it ends.
+
+Borders stay plain hairlines. There are no dotted seams and nothing on the window's outer edges.
+
+**Rendering.** Canvas 2D is enough: the regions are small (one composer-sized patch, 100 DOM dots, one pulse), drawn at about 24 fps and paused when the window is hidden. Build it as one composable (`useField`) that owns the clock and energy and exposes `sample(x, y)`, with one canvas inside the panel. A shader (`shaders` or `vgpu`, both allowed) is only worth adding if Technical's full-window field comes back. With reduced motion it draws a single still frame.
+
+## 6. Component map
+
+| Today | After |
+|---|---|
+| `app.vue` (`UDashboardGroup`, raised pane, `TabStrip`) | New shell: three-column grid, ground and panel, borderless state |
+| `TabStrip.vue` | Removed (decision D1). Session switching moves to the sidebar and the header's title dropdown |
+| `AppSidebar.vue` | Rewritten: flat list on the ground, folders with sessions, running indicator, Usage and Settings at the foot |
+| `tabs/SessionTab.vue` | Becomes the panel body: header, transcript, island |
+| — | `SessionHeader.vue`: sidebar toggles, project switcher, title with session dropdown and search, cost readout (opens Usage), glass fade |
+| `session/MessageItem.vue`, `ToolCard.vue` | Restyled: user bubble, flat tool rows, inline diff, message actions row |
+| `session/Composer.vue`, `SessionControls.vue`, `ModelPicker.vue` | Island: composer with mode dropdown, model popover containing the thinking slider, access indicator, send |
+| `session/SessionDialogs.vue`, `PlanReview.vue`, tool approvals in the transcript | `RequestSlot.vue` hosting `ApprovalCard`, `QuestionsCard`, `CardDeck`, `PlanReviewCard` |
+| `session/ContextPanel.vue` | Right sidebar with four tabs: Overview, Artifacts, Tree, Browser |
+| `tabs/SettingsTab.vue` | Settings view in the panel (no longer a tab), with the new Appearance section |
+| — | `UsageDialog.vue` |
+| `tabs/EmptyTab.vue` | New-session empty state in the panel |
+| `UDashboardSearch` palette | Kept as is (⌘K) |
+
+`useTabs` currently keeps one pane mounted per open tab so scroll and drafts survive switching. Keep that mechanism under a new name (recently visited sessions stay mounted, with a cap); only the strip goes away.
+
+## 7. Feature specifications
+
+### Header
+
+- `project / Title`. The project crumb is a dropdown that switches projects (with "Open a folder"). The title is plain text at rest; on hover it becomes `[Title | ⌄]`, where clicking the title renames and the chevron opens a searchable list of that project's other sessions.
+- The token and cost readout on the right opens Usage.
+- The transcript scrolls under the header and dissolves into a blurred gradient; no hard edge.
+
+### Transcript
+
+- User turns are right-aligned bubbles; assistant text is unboxed.
+- Tool calls are single rows (`Read path`, `Edited path +2 −1`, `Ran command`), with the diff inline under an edit. `Opened … in the browser` switches the right sidebar to Browser.
+- Under each message, on hover or focus: Copy, Edit and resend (user turns), Rewind to here, Show in tree, and the time.
+- **Rewind** dims the turns after the chosen one, inserts a "Rewind point" marker and asks for confirmation in the request slot before anything changes. The abandoned turns stay reachable in the tree.
+- Streaming: words fade in over 160 ms; a caret marks where text is landing and disappears at the end.
+
+### Island
+
+- **Request slot.** A blocking request grows out of the top of the composer (rounded top, flat bottom, fused). The composer stays usable beneath it. Enter and Esc map to the primary and dismiss actions.
+- **Approval card.** Title, one-line reason, the command or path, then `Allow once`, `Always allow here`, `Deny`. Used for commands and for access outside the workspace (`Allow this folder`, `Switch to full access`, `Deny`).
+- **Questions card.**
+  - One question at a time, with clickable pips to jump to any question, Back / Next, and an "N of M answered" tally.
+  - Nothing is sent until Submit.
+  - Supports single choice, pick-any and free text.
+  - A chosen option can carry a note ("Add a note").
+  - Keys: digits choose, ←/→ move, Enter advances.
+- **Card deck.** A quick round of statements, one card each: No / Skip / Yes by button, arrow keys or dragging the card; Undo takes back the last answer.
+- **Mode** is a dropdown left of the model (Plan, Build, plus user-defined modes such as Writing or Discuss, and "New mode").
+- **Model** opens a searchable popover; the thinking slider lives inside it, as in omp.
+- **Access** is always visible on the right of the composer row and shows what omp may do without asking. Three levels: Ask first, Edits allowed (default), Full access (shown in the warning colour). The mockup's "Workspace only" label is dropped; see §8.
+
+### Right sidebar
+
+- **Overview**: context (percentage, the dot grid, breakdown rows that highlight their share on hover) and changed files.
+- **Artifacts**: pages, tables and files omp made in the session. Placeholder list until omp artifacts exist.
+- **Tree**: turns only, one connector per level, the current path solid and other branches hollow; search; `Switch here`, `Summarize and switch`, `Label`.
+- **Browser**: a live view of the headless browser tab omp is driving, with the URL, `Open in a window` and `Take over`.
+
+### Usage
+
+A dialog opened from the sidebar or the header readout. Overview: four stats (tightest quota, past year, last 30 days with a sparkline, busiest day), quota bars labelled by percent used, and a year of activity as a heatmap. A second tab breaks the last 30 days down by model. Hovering a sparkline bar or a day reads out that one value.
+
+## 8. What depends on omp and the bridge
+
+This is now settled in `plans/FUNCTIONAL.md`, which checked each feature against omp 19.4.4's source. Its function catalogue (§6 there) is what this plan may call. Four findings change what the mockup shows:
+
+| Mockup | What omp allows | What the UI does instead |
+|---|---|---|
+| "Workspace only" access | omp has no sandbox or path allowlist; shell commands cannot be confined. | Three honest access levels, plus the outside-workspace card for file tools only. The default is named for what it does, not "Workspace only". |
+| A note attached to a chosen option | omp drops notes over RPC. | The note field stays; notes are sent as a follow-up message right after the answers. |
+| Rewind | Conversation only; omp has no file restore. | The confirmation card says files are not restored. |
+| Live browser preview | Not observable over RPC with omp's default engine. | URL, tab list and the last screenshot, plus "Open in a window". A live view depends on a separate spike. |
+
+Questions, the card deck, the tree, labels, usage and the model picker all exist in omp and are buildable as designed.
+
+## 9. Order of work
+
+Each phase leaves the app working and can be merged on its own. Every phase ends with `bun run typecheck`, lint, the existing tests, and a pass in the running app in both themes.
+
+**Phase 0 — the functional plan.** Phases F0–F4 of `plans/FUNCTIONAL.md` must be done before Phase 3 here. Phases 1 and 2 need only F1–F3 and the session manager from F5.
+
+**Phase 1 — foundations.** Tokens, presets, theme and accent in `main.css` and app config; the Appearance settings; Geist Mono for data. No layout change. The existing UI should look close to the mockup's palette afterwards.
+
+**Phase 2 — shell.** New three-column layout, sidebars on the ground, hide/show and the borderless state, the header with project and session switchers and the glass fade. Remove the tab strip and move Settings into the panel. Keyboard shortcuts that referred to tabs are re-pointed (decision D1).
+
+**Phase 3 — transcript.** Message and tool-row restyle, inline diff, message actions, rewind flow, streaming motion.
+
+**Phase 4 — island.** Composer, mode dropdown, model popover with thinking slider, access indicator, the request slot and its four cards. Plan review moves into the slot. This is the largest phase; the questions state (answers, notes, navigation) and the deck are pure logic and get unit tests in the style of `app/utils/omp/*.test.ts`.
+
+**Phase 5 — right sidebar.** Overview with the context meter, Tree (ported from `ContextPanel.vue`), Artifacts, Browser (scope depends on its spike).
+
+**Phase 6 — usage.** The dialog, once the data source is known.
+
+**Phase 7 — the field.** `useField`, the composer patch and rim, the context meter colouring and the streaming pulse. Last on purpose: it sits on top of finished surfaces and can be tuned without blocking anything.
+
+**Parked — Technical preset.** Revisit after Phase 7. The mockup's Technical direction is a starting point, not a specification.
+
+## 10. Decisions
+
+The user ruled on 5 December 2026 that open questions follow the mockup:
+
+- **D1. Tab strip: removed.** Sessions are chosen in the sidebar or the title dropdown. Recently visited sessions stay mounted. ⌘T, ⌘W, ⌘1–9 and Ctrl-Tab are re-pointed to new session, close the session view, and recent sessions.
+- **D2. Solid buttons stay neutral.** The accent marks status only (spinner, caret, current item, slider head, the field).
+- **D4. The Artifacts tab ships from the start**, listing the session's own files.
+
+Still open:
+
+- **D3. Micrographics pack licence.** The mockup's dot-matrix spinner frames come from the Fox Rockett "Micrographics Vol.1" pack in `new-outside-items/`, which is untracked. The mockup cannot settle this. Either confirm the licence allows shipping them in an open repository, or redraw the eight frames ourselves. Recommended: redraw; they are simple 3×3 dot glyphs.
+
+
+## 11. Out of scope
+
+- The Technical preset beyond what the mockup already holds.
+- A provider rail in the model popover.
+- Changes to the Rust host, the RPC layer or the bridge. Those are `plans/FUNCTIONAL.md`.
+- Windows- and Linux-specific window chrome.

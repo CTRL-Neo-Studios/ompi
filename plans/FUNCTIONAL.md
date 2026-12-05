@@ -1,0 +1,328 @@
+# ompi — functional plan
+
+Written 5 December 2026. Status: plan only; no app code has changed. This plan runs **before** `plans/UI-OVERHAUL.md`.
+
+## 1. Purpose
+
+The UI overhaul can only be as good as the functions under it. This plan makes sure that every function the new UI calls:
+
+1. **works** against the omp that is actually installed (19.4.4),
+2. **is as free of bugs as we can make it**, starting with the ones already found,
+3. **is reliable** under reloads, crashes, slow replies and concurrent use,
+4. **actually exists**, either in omp or built here, with a tested contract the UI can call.
+
+Each phase in §7 ends with an exit check for these four points. The catalogue in §6 is the contract the UI plan builds on.
+
+### Where the facts come from
+
+- **ompi**: a full read of the Rust host, the bridge, `app/utils/omp/*`, the composables and the components' script blocks. `bun test app` was run (14 pass); `cargo test` was not.
+- **omp**: a read of omp's source at tag v19.4.4, the installed version.
+
+Nothing about omp in this document has been exercised against a running omp yet. Statements about omp are "read in source" unless marked otherwise, and each phase starts by exercising what it depends on. `plans/PLAN.md` was tested on omp 18.8.9 and several of its findings are now stale (§2).
+
+## 2. What omp 19.4.4 actually provides
+
+This is the "actually exists" check for each designed feature.
+
+| UI feature | Exists in omp? | How ompi reaches it | Consequence |
+|---|---|---|---|
+| Questions (single, pick-any, free text, number) | Yes | The `ask` tool now sends one `extension_ui_request` with `method: "form"` and an HTML `<form>`. Reply is `{data}` or `{cancelled}`. | ompi must parse, render and validate the HTML form itself. Today's `ask`/`questions` handling is dead code for the tool, and an unanswered `form` hangs the turn. |
+| Card deck | Yes, since 19.4.0 | Same `form` frame, using `<booldeck>` with `<card>` children. Reply is `true`/`false` per card; skipped cards are omitted. | Buildable as designed. |
+| Note on a chosen option | **TUI only** | omp drops notes over RPC; the reply carries `data` only, and unknown fields fail the whole call. | Cannot be sent as part of the answer. Workaround in §4.4. |
+| Approvals | Yes | Over RPC as a plain `select` with English option labels and no call id. Through the extension API as `tool_approval_requested` with `approvalId` and `toolCallId`, answered by `ctx.resolveToolApproval`. | Move approvals to the extension route. Fixes the label-matching bug and the guess about which call an approval belongs to. |
+| "Workspace only" access | **No** | omp has no sandbox or path allowlist. Its own docs say approval policy "is not process or filesystem containment". The default mode is `yolo`. | The mockup's promise cannot be kept for shell commands. See §4.3 and decision F1. |
+| Plan mode | Internals only | Not exposed over RPC. The bridge keeps calling `setPlanModeState`, `setPlanProposalHandler` and friends; all still exist under the same names. | Keep the bridge route; it stays the most fragile dependency. omp does not block `bash` while planning. |
+| Custom modes | **No** | omp has model roles and model presets, switchable over RPC, but no user-defined mode. | ompi owns the definition and storage of modes (§4.5). |
+| Session tree, switch branch, labels | Yes, native RPC | `get_tree`, `navigate_tree`, `set_label`, `branch`, `fork`. | Replace the bridge's `goto` and `label` with RPC and shrink the bridge. |
+| Rewind | Conversation only | `navigate_tree` moves the leaf inside the file. omp's own `/rewind` creates a new session file. **No file or checkpoint restore exists.** | The rewind UI must say plainly that files are not restored. |
+| Browser view | **Not observable over RPC** | No command or event reports tabs, URL or frames. The browser is now driven from `eval` cells, and the default engine is omp's own headless WebKit, which has no debugging endpoint. | A live view only works if ompi owns the browser. Reduced scope in §4.7. |
+| Usage | Yes, outside RPC | `get_session_stats` over RPC for the current session. `omp usage --json` for quota windows and `omp stats --json` for history, as separate processes. | Buildable; Rust runs the two CLI commands. |
+| Artifacts | No concept | A session's files are in the directory next to its `.jsonl`; `local/` holds plan files and tool-output spills. | Rust lists the directory and filters out spill logs. |
+| Session rename and title | Yes | `set_session_name`; RPC modes do not auto-title, so ompi must ask for one. | New function; nothing exists in ompi today. |
+| Model picker, thinking, fast mode | Yes, native RPC | `get_model_picker` (the TUI's ranking), `set_model`, `set_thinking_level`, `set_fast_mode`. | Use `get_model_picker` instead of fetching and grouping the 1.6 MB catalogue. |
+| Turn completion | Changed | `agent_end` can now be non-terminal. `prompt_result` and `session_settled` are the reliable signals. | The session state machine must switch to them. |
+
+## 3. What is wrong in ompi today
+
+The audit produced 38 concrete findings. The ones that would break the new UI or lose user work:
+
+**Broken on omp 19 right now**
+- "Always allow here" answers the literal `Approve`; omp 19 labels the once-option `Approve Once` when grants exist, and any unknown value is a deny (`SessionTab.vue:46`).
+- `form` dialogs are not recognised by Rust or the frontend, so an `ask` call blocks omp with nothing on screen (`host.rs:26`, `schema.ts:133`).
+- An ask answer that has both a picked option and typed text is rejected by omp (`SessionDialogs.vue:39`).
+
+**Reliability**
+- The idle reaper never fires: `session_detach` has no caller, so every opened session keeps its omp process (about 360 MiB each) until its tab closes (`host.rs:292`).
+- RPC requests have no timeout, in Rust or TypeScript. A hung omp or a dropped chunked reply leaves the UI waiting forever (`host.rs:186`, `host.ts:40`).
+- A failed `start()` leaves the session stuck: the handle stays set, Restart does nothing and the process leaks (`useSession.ts:315`).
+- Frames are handled without ordering. Text from the next turn can be wiped while the previous turn's sync is awaited (`useSession.ts:155`).
+- Reattaching mid-turn shows idle and sends the next prompt as a fresh one instead of a steer (`useSession.ts:325`).
+- A webview reload resets a live session's access scope to the workspace default, and can turn a planning session into full access (`commands.rs:60`).
+- A bridge call can outlive its own 30 s timeout and never settle (`bridge.ts:26`).
+- `Host::open` can spawn two processes for one key under concurrent opens (`host.rs:87`).
+
+**Missing functions the README or old plan imply exist**
+- Rename, auto-title, a session-folder watcher, forks nested under their parent, cost and stats, opening URLs (`open_url` is only a toast), native notifications.
+
+**Structure**
+- Real logic lives in `.vue` files where it cannot be tested: approval answers, ask assembly, slash-command routing, image encoding, tree layout, diff parsing.
+- `goto` and `context` capabilities are hard-coded true; goto-based actions are never gated.
+- No integration test drives an omp process, real or fake, and there is no CI.
+
+The full list with file and line references is in §8.
+
+## 4. Design decisions
+
+### 4.1 Minimum omp version: 19.4.0
+
+Raise `MIN_VERSION` from 18.8.9. The `form` ask (19.1.0), the card deck (19.4.0) and native tree RPC are all required. Supporting both protocol eras would double the test matrix for no user benefit. ompi refuses older versions with a clear message.
+
+### 4.2 Where each responsibility lives
+
+- **Rust host**: process lifecycle, framing, request correlation and timeouts, overlays, file I/O, running `omp usage` and `omp stats`.
+- **Bridge (omp extension)**: only what RPC cannot do — plan mode, assistant-message edits, context breakdown, approval events, the browser tab list, mode instructions. Everything else moves to native RPC.
+- **`app/utils/omp/*`**: pure, tested logic — parsing, the session reducer, form parsing and validation, tree building.
+- **Composables**: thin reactive wrappers over the above.
+- **Components**: no protocol knowledge.
+
+### 4.3 Access
+
+omp cannot confine an agent to a folder, so ompi will not claim it does. Three levels, set explicitly on every session because omp's own default is full access:
+
+| Level | omp mode | What it means, stated honestly |
+|---|---|---|
+| Ask first | `always-ask` | Asks before every edit and command. |
+| Edits allowed (default) | `write` | Edits files freely; asks before commands. |
+| Full access | `yolo` | Never asks. Shown in the warning colour. |
+
+On top of the mode, the bridge adds a **file guard**: a `tool_call` hook that intercepts file tools targeting a path outside the session's workspace roots and raises an approval ("Allow this folder", which runs `/add-dir`; "Switch to full access"; "Deny"). This is the mockup's outside-workspace card.
+
+The guard covers file tools only. A shell command can still touch anything once approved, and the UI copy has to say so (decision F1).
+
+Access state is persisted per session and re-applied on reattach, including the plan-mode clamp.
+
+### 4.4 Questions
+
+- A pure module turns the form HTML into a typed model (fields, options, required, min/max/pattern, decks) and validates answers before sending, because omp fails the whole call on one bad value with no retry.
+- The HTML is model output: parse it with `DOMParser` into the typed model and render from the model. Never insert it into the page.
+- The host adds "Other" to option groups, as omp's TUI does.
+- Rich content inside questions (lists, tables, images, SVG, mermaid) is supported in stages: text, lists and code first; images, SVG and mermaid later.
+- **Notes.** Since omp drops notes over RPC, ompi sends them as a steer message immediately after the form reply ("Notes on my answers: …"). The model sees them in the same turn, but they are not attached to the tool result. This is an approximation of the mockup, and worth raising upstream.
+- Timeouts are honoured, and re-answering a past ask from the tree is disabled because omp refuses it over RPC.
+
+### 4.5 Modes
+
+A mode is an ompi-side record: `{id, name, plan: boolean, instructions?, modelRole?, thinking?}`.
+
+- **Build** and **Plan** are built in. Plan uses the bridge's plan-mode route.
+- A custom mode (Writing, Discuss) is instructions plus an optional model role and thinking level. Switching applies the model with `set_model`/`set_thinking_level`, and the bridge injects the instructions as context on the next turn.
+- Modes are stored in ompi's store, not in omp's config, and the active mode is recorded per session.
+
+### 4.6 Rewind
+
+Rewind is `navigate_tree` to the chosen turn: the conversation moves, the abandoned turns stay in the tree, and the user message's text comes back as a draft. Files are not restored. Building file undo from the before/after data in tool results is possible but is out of scope here.
+
+### 4.7 Browser
+
+In order of certainty:
+
+1. **Tab list and current URL** — the bridge imports omp's tab supervisor and reports `listTabs()`. This uses internals and needs exercising.
+2. **Last screenshot** — taken from `eval` tool results when the agent captures one.
+3. **Open in a window / take over** — send `/browser visible`; omp shows a real window the user can use.
+4. **Live view** — only possible if ompi launches its own Chromium and points omp at it with `browser.cdpUrl`. This is a spike, not a commitment, and it changes which engine omp uses.
+
+The mockup's live preview is therefore reduced to "URL, tabs and last screenshot" unless the spike in step 4 succeeds.
+
+### 4.8 Session runtime without tabs
+
+The tab strip goes away, so "one process per open tab" becomes "one process per live session":
+
+- A session manager keeps the current session and recently used ones attached, up to a cap. Others are detached and stopped by the idle reaper, which this plan makes work.
+- A session with a pending request or a running turn is never stopped.
+- Sidebar rows show running and needs-input state from `omp:status`, whether or not the session is on screen.
+
+## 5. Test strategy
+
+Reliability claims need tests that can fail. Three layers:
+
+1. **Unit tests** for everything pure: the session reducer, form parsing and validation, tree and transcript building, overlay bodies, version gating. Logic moves out of `.vue` files so it can be covered.
+2. **A fake omp.** A small script that speaks the RPC protocol from recorded transcripts: `ready`, negotiation, chunked replies, events, dialogs, crashes, hangs and slow replies. Rust integration tests drive the real `Host` against it, and TypeScript tests drive the session reducer with the same recordings. This is what makes timeouts, reattach, crash recovery and frame ordering testable.
+3. **Contract tests against real omp**, opt-in and local, using a local model so they cost nothing. They assert that the commands and shapes in §6 exist on the installed omp. Run them whenever omp is upgraded.
+
+Add CI that runs lint, typecheck, `bun test` and `cargo test` on every push. Contract tests stay local.
+
+## 6. The function catalogue
+
+This is what the UI plan may call once this plan is done. "Today" is the state before any work.
+
+### Sessions and projects
+
+| Function | Source | Today |
+|---|---|---|
+| List projects and their sessions, kept current | Rust index plus a folder watcher | Exists; no watcher, refresh is manual |
+| Open, resume, close, delete a session | Rust host | Exists; resume can fail hard on an unrestorable model |
+| Rename a session; generate a title after the first turn | RPC `set_session_name`, `/rename` | Missing |
+| Fork a session; show forks under their parent | RPC `fork`; index `parentSession` | Fork exists; nesting missing |
+| Running / needs-input state for any session | `omp:status` | Exists |
+| Search sessions in a project | Frontend over the index | Missing |
+| Add a project folder | Workspace store | Exists |
+
+### Turn and transcript
+
+| Function | Source | Today |
+|---|---|---|
+| Send a prompt with files and images | RPC `prompt` | Exists; large pasted images throw |
+| Steer or queue while streaming; remove or promote queued | RPC `steer`, `follow_up`, queue commands, `queue_update` | Partly |
+| Abort | RPC `abort` | Exists |
+| Streaming text, thinking and tool progress, in order | Session reducer | Exists; ordering bug |
+| Know when a turn has really finished | `prompt_result`, `session_settled` | Uses `agent_end` |
+| Edit and resend a user turn | RPC `navigate_tree` then `prompt` | Exists through the bridge; races with abort |
+| Edit an assistant message | Bridge | Exists |
+| Copy a message | Frontend | Exists |
+| Retry, compact | RPC | Exists |
+
+### Requests
+
+| Function | Source | Today |
+|---|---|---|
+| Tool approval with a stable id and its tool call | Bridge approval events | Guessed from an English title |
+| Answer once / for the session / always here / deny | `resolveToolApproval`, workspace overlay | "Always" is broken on omp 19 |
+| Outside-workspace file approval | Bridge file guard | Missing |
+| Questions: parse, validate, answer, cancel, time out | Form module | Missing for the `form` frame |
+| Card deck | Form module | Missing |
+| Notes on answers | Steer after reply | Missing |
+| Plan review: read, approve, refine, approve in a new session | Bridge plus Rust file read | Exists; not transactional |
+| Requests survive reload and are replayed | Rust dialog tracking | Exists for five methods; not `form` |
+
+### Composer controls
+
+| Function | Source | Today |
+|---|---|---|
+| List, apply, create, edit and delete modes | ompi store, bridge, RPC | Plan toggle only |
+| Model list with ranking and search | RPC `get_model_picker` | Uses the full catalogue |
+| Set model, thinking level, fast mode | RPC | Model and thinking exist |
+| Read and set the access level; survives reload | Overlays plus persisted state | Exists; reset on reload |
+| Slash commands and file mentions | RPC `get_available_commands` | Exists; TUI-only list is a stale snapshot |
+
+### Right sidebar and usage
+
+| Function | Source | Today |
+|---|---|---|
+| Context percentage and breakdown | `get_state`, bridge | Exists |
+| Changed files in the session | Derived from tool results | Missing |
+| Tree: read, switch, summarise and switch, label, search | RPC `get_tree`, `navigate_tree`, `set_label` | Exists through the bridge |
+| Rewind to a turn | RPC `navigate_tree` | Exists as "continue from" |
+| Artifacts: list, open | Rust directory listing | Missing |
+| Browser: tabs, URL, last screenshot, show window | Bridge, tool results, `/browser visible` | Missing |
+| Session cost and tokens | RPC `get_session_stats` | Missing |
+| Quota windows and resets | `omp usage --json` | Missing |
+| History by day and by model | `omp stats --json` | Missing |
+
+### App
+
+| Function | Source | Today |
+|---|---|---|
+| Appearance settings: preset, theme, accent, persisted | ompi store | Theme only |
+| Open a URL from omp | Tauri opener | Toast only |
+| Notify when a background session needs input | Tauri notification | Plugin loaded, unused |
+| Detect omp, its version, and re-check without restarting | Rust | Result cached for the app's lifetime |
+
+## 7. Order of work
+
+Each phase is mergeable on its own and ends with lint, typecheck, all tests green, and its exit check.
+
+**F0 — Test harness and CI.** Build the fake omp and the recording format, wire Rust and TypeScript tests to it, add CI. Record a baseline session from real omp 19.4.4.
+*Exit:* a test can start a session, stream a turn and observe a crash, all against the fake.
+
+**F1 — Stop the bleeding.** Fix what is broken today: request timeouts in Rust and TypeScript; the stuck session after a failed start; frame ordering; reattach state; scope reset on reload; the reaper; the bridge timeout; the double spawn; the large-image paste; uncaught fire-and-forget calls. Each fix lands with a test that fails without it.
+*Exit:* every "Reliability" item in §3 has a regression test.
+
+**F2 — Align with omp 19.4.** Raise the minimum version. Move turn completion to `prompt_result` and `session_settled`. Replace the bridge's `goto` and `label` with native RPC. Recognise the `form` method in Rust so it is tracked and replayed. Probe commands and capabilities at start instead of assuming; gate every optional feature on a real probe. Stop calling `get_state` after every event if it proves heavy.
+*Exit:* contract tests pass against the installed omp; the bridge has two fewer internal dependencies.
+
+**F3 — Session reducer.** Move the session state machine out of `useSession.ts` into a pure reducer with explicit states (starting, idle, streaming, waiting on a request, exited) and typed events. Move protocol logic out of components.
+*Exit:* the reducer is covered by tests replaying recordings; components contain no protocol strings.
+
+**F4 — Requests.** Approvals through bridge events with ids. The form module: parse, model, validate, answer, deck, "Other", timeouts. Notes as a steer. The file guard and access levels. Plan review made transactional.
+*Exit:* each request type is exercised end to end against real omp, including cancel, timeout and reload mid-request.
+
+**F5 — Sessions and projects.** Rename and titles, the folder watcher, fork nesting, the session manager that replaces tabs, recoverable resume.
+*Exit:* sessions created or renamed in the omp TUI appear in ompi without a manual refresh; idle sessions are stopped and resume cleanly.
+
+**F6 — Composer functions.** Modes (store, apply, custom instructions), `get_model_picker`, fast mode, persisted access level, a live TUI-only command list.
+*Exit:* a custom mode survives restart and visibly changes the model's behaviour in a real session.
+
+**F7 — Sidebar and usage functions.** Changed files, tree over RPC, artifacts listing, session stats, quota windows, history. Browser steps 1–3 from §4.7, with the live-view spike reported separately.
+*Exit:* each function returns real data from the installed omp.
+
+**F8 — App functions.** Appearance store, URL opening, notifications, re-detecting omp.
+
+The UI plan can begin once F4 is done; F5–F8 can overlap with its early phases, since Phase 1 (tokens) and Phase 2 (shell) of the UI plan need only F1–F3 and the session manager from F5.
+
+## 8. Full findings list
+
+Kept here so nothing from the audit is lost. References are to the code as of commit `fb91baf`.
+
+**Highest impact**
+1. Idle reaper never fires — `host.rs:217`, `:292`; `host.ts:29`.
+2. "Always allow here" denies on omp 19 — `SessionTab.vue:46`; `ToolCard.vue:56`.
+3. Failed `start()` is unrecoverable — `useSession.ts:315`, `:327-330`, `:364`.
+4. No RPC request timeout — `host.rs:186-197`; `host.ts:40`.
+5. Bridge call can hang past its timeout — `bridge.ts:26-43`.
+6. Reload resets scope; plan clamp not re-applied — `commands.rs:60-61`; `useSession.ts:305-314`, `:323`.
+7. Reattach mid-turn shows idle — `useSession.ts:325`.
+8. Frame handling not serialised — `useSession.ts:155-162`, `:316`.
+9. Opening a temp-dir session from the palette fails — `useActions.ts:54`; `overlays.rs:53`.
+10. Large pasted image throws — `Composer.vue:125`, `:137`.
+11. `form` dialog blocks with nothing shown — `host.rs:26`; `schema.ts:133`.
+12. Ask answer with option plus text is rejected — `SessionDialogs.vue:39-43`.
+13. If the bridge fails to load, `/ompi …` probably reaches the model as a prompt — `useSession.ts:318`.
+
+**Races and lifecycle**
+14. Concurrent `open` for one key can double-spawn — `host.rs:87-91`.
+15. Reusing a key while the old session closes — `useTabs.ts:119`; `host.rs:265`, `:448`.
+16. `editUser` does not wait for the abort to finish — `useSession.ts:425-431`.
+17. `fork` and `new_session` can return `cancelled`; ignored — `useSession.ts:276`, `:438`.
+18. `approvePlan` is not transactional — `useSession.ts:268-287`.
+19. One failed sync skips the next — `useSession.ts:110-123`.
+20. Flags not reset on exit — `useSession.ts:375-386`.
+21. Tab restore is asynchronous and can overwrite — `useTabs.ts:206-213`.
+22. Overlay temp file name is fixed — `overlays.rs:82`.
+23. Workspace overlay never rebuilt from stored rules — `commands.rs:57-59`; `SessionTab.vue:43-44`.
+24. Workspace ids are a 32-bit hash of the path — `useWorkspaces.ts:54`.
+
+**Swallowed errors**
+25. `answer` removes the dialog before sending — `useSession.ts:393`.
+26. Fire-and-forget calls without a catch — `useActions.ts:67-76`; `app.vue:27`; `Composer.vue:109`.
+27. `refresh_session_file` always returns Ok; unparsed frames dropped silently — `commands.rs:104`; `host.rs:345`, `:359`.
+28. omp discovery cached for the app's lifetime; login shell has no timeout — `omp.rs:28-32`, `:57`.
+29. A failed send loses attachments — `Composer.vue:72-83`.
+
+**Version and internals coupling**
+30. Minimum version is the only gate — `omp.rs:9`.
+31. TUI-only command list is an 18.8.9 snapshot — `Composer.vue:23-27`.
+32. Approvals matched by English title — `live.ts:85`.
+33. Timeouts enforced only for loose dialogs — `SessionDialogs.vue:22`.
+34. Bridge `goto` lacks omp's busy guard.
+35. Native RPC now covers `goto`, `label`, rename, stats and more.
+36. `get_state` now returns the system prompt and tool dump, and is called after every turn — `useSession.ts:127`, `:163`, `:183`; `host.rs:239`.
+37. `Promise.withResolvers` needs a recent WebKit — `bridge.ts:25`.
+38. The chunk reassembler rejects a frame arriving mid-sequence — `host.rs:356`.
+
+**Security note.** The webview can send any RPC frame, and omp 19.4.4 has a `bash` RPC command, so the webview's authority is wider than the README implies. F2 adds an allowlist of RPC commands in Rust.
+
+## 9. Decisions
+
+All four were settled by the user on 5 December 2026.
+
+- **F1. The access label.** "Workspace only" is dropped, because omp cannot enforce it for shell commands. The default level is named for what it does ("Edits allowed", final wording in the UI work), and the outside-workspace card covers file tools only.
+- **F2. Notes.** Sent as a follow-up message right after the answers. Raise the gap with omp upstream.
+- **F3. Browser.** Ship URL, tab list and last screenshot. The live view through an ompi-owned Chromium is a separate spike.
+- **F4. Minimum omp version is 19.4.0.**
+
+## 10. Not in this plan
+
+- File undo for rewind.
+- A provider login flow (`login`, `logout` exist over RPC but no UI is designed for them).
+- Subagent views, goals, todos, dictation, live voice: omp exposes them; the mockup does not use them.
+- Anything visual. That is `plans/UI-OVERHAUL.md`.
