@@ -1,12 +1,10 @@
 <script setup lang="ts">
 // The parts of one assistant message: thinking, text, images and tool calls. Consecutive tool
 // calls form one block of rows. Used for saved messages and for the turn that is streaming.
-import type { Dialog } from '~/utils/omp/schema'
 import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Part, ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ parts: Part[], approvals: Map<string, ApprovalDialog>, streaming?: boolean }>()
-const emit = defineEmits<{ approve: [d: Dialog, value: string], alwaysAllow: [d: ApprovalDialog, tool: string] }>()
 
 type Segment = { kind: 'tools', calls: ToolView[] } | Exclude<Part, { kind: 'tool' }>
 
@@ -62,8 +60,6 @@ const live = (i: number) => props.streaming && i === segments.value.length - 1
         :call="c"
         :approval="approvals.get(c.id)"
         :streaming="streaming"
-        @answer="v => emit('approve', approvals.get(c.id)!, v)"
-        @always-allow="emit('alwaysAllow', approvals.get(c.id)!, c.name)"
       />
     </div>
   </template>

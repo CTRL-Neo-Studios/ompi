@@ -3,11 +3,7 @@ import type { UIMessage } from 'ai'
 import type { Tab } from '~/composables/useTabs'
 import type { Item, RewindPlan } from '~/utils/omp/transcript'
 import { pendingCalls, rewindPlan } from '~/utils/omp/transcript'
-import type { Dialog } from '~/utils/omp/schema'
-import { host } from '~/utils/omp/host'
 import { approvalsByCall } from '~/utils/omp/live'
-import { approveOnce, choose } from '~/utils/omp/requests'
-import type { ApprovalDialog } from '~/utils/omp/requests'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background } from '~/utils/background'
 
@@ -22,38 +18,22 @@ const toast = useToast()
 const resolved = tabs.sessionOf(props.tab.id)
 if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
 const session = computed(() => resolved)
-const modelsOpen = ref(false)
 const resumePicker = ref(false)
-watch(() => ui.modelPickerRequest.value, () => tabs.activeId.value === props.tab.id && (modelsOpen.value = true))
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
 const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
 const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () => tabs.activeId.value === props.tab.id && background(handler, report) })
 defineShortcuts({
-  meta_m: ifActive(() => (modelsOpen.value = true)),
+  meta_m: ifActive(() => ui.modelPickerRequest.value++),
   meta_shift_p: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
 })
 
+// Which tool calls wait on an approval, so their rows can say so; the cards are in the slot.
 // Persisted calls first: after a reload the call an approval is for is only in the entries.
 const approvals = computed(() => approvalsByCall(session.value.dialogs.value, [...pendingCalls(session.value.items.value), ...session.value.live.value.tools.values()]))
-
-const approvalIds = computed(() => new Set([...approvals.value.values()].map(d => d.id)))
-const looseDialogs = computed(() => session.value.dialogs.value.filter(d => !approvalIds.value.has(d.id)))
-
-async function approve(d: Dialog, value: string) {
-  await session.value.answer(d, choose(value))
-}
-
-async function alwaysAllow(d: ApprovalDialog, tool: string) {
-  const w = ws.byPath(session.value.target.cwd)
-  if (w) {
-    const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
-    await ws.setPrefs(w.path, { rules })
-    await host.setWorkspaceRules(w.id, rules)
-  }
-  await session.value.answer(d, approveOnce(d))
-  toast.add({ title: `${tool} is always allowed in ${w?.name ?? 'this workspace'}`, icon: 'i-lucide-shield-check' })
-}
+const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>('slot')
+const requests = { primary: () => slot.value?.primary() ?? false, dismiss: () => slot.value?.dismiss() ?? false }
+const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
 
 async function onTuiCommand(name: string, args: string) {
   const s = session.value
@@ -149,8 +129,6 @@ const rewindText = computed(() => {
     : `The ${n === 1 ? 'message' : `${n} messages`} below leave this branch.`
   return `${what} They stay in the tree. Files aren't changed back.`
 })
-const rewindButton = useTemplateRef<{ $el: HTMLElement }>('rewindButton')
-watch(rewinding, r => r && nextTick(() => rewindButton.value?.$el.focus()))
 
 watch(
   () => session.value.notices.value.at(-1),
@@ -257,8 +235,6 @@ watch(
               :approvals="approvals"
               :can-rewind="canRewind(at(message.id))"
               :dropped="at(message.id) >= cutFrom"
-              @approve="approve"
-              @always-allow="alwaysAllow"
               @rewind="askRewind(at(message.id))"
             />
             <p
@@ -275,8 +251,6 @@ watch(
                 :parts="liveParts"
                 :approvals="approvals"
                 streaming
-                @approve="approve"
-                @always-allow="(d, t) => alwaysAllow(d, t)"
               />
             </div>
           </template>
@@ -304,62 +278,6 @@ watch(
           icon="i-lucide-shrink"
           description="Compacting context…"
         />
-        <SessionDialogs
-          v-for="d in looseDialogs"
-          :key="d.id"
-          :session="session"
-          :dialog="d"
-        />
-        <div
-          v-if="rewinding"
-          class="flex flex-col gap-2 rounded-xl border border-default bg-default p-3 text-sm shadow-sm"
-          role="dialog"
-          aria-label="Rewind to here?"
-          @keydown.esc.stop="rewinding = undefined"
-        >
-          <p class="font-medium text-highlighted">
-            Rewind to here?
-          </p>
-          <p class="text-muted">
-            {{ rewindText }}
-          </p>
-          <div class="flex gap-1.5">
-            <UButton
-              ref="rewindButton"
-              label="Rewind"
-              size="sm"
-              @click="confirmRewind"
-            >
-              <template #trailing>
-                <!-- On the solid button the kbd takes the button's own text colour. -->
-                <UKbd
-                  value="enter"
-                  size="sm"
-                  variant="outline"
-                  class="bg-transparent text-inherit opacity-70 ring-current/40"
-                />
-              </template>
-            </UButton>
-            <UButton
-              label="Cancel"
-              size="sm"
-              variant="ghost"
-              @click="rewinding = undefined"
-            >
-              <template #trailing>
-                <UKbd
-                  value="escape"
-                  size="sm"
-                  variant="subtle"
-                />
-              </template>
-            </UButton>
-          </div>
-        </div>
-        <PlanReview
-          v-if="session.pendingPlan.value"
-          :session="session"
-        />
         <div
           v-for="(lines, k) in session.widgets.value"
           :key="k"
@@ -373,20 +291,25 @@ watch(
           </div>
         </div>
 
-        <Composer
-          :session="session"
-          class="sticky bottom-0 z-10 [&_form]:rounded-b-none"
-          @open-models="modelsOpen = true"
-          @tui-command="onTuiCommand"
-        />
+        <!-- The island: the request slot fused to the top of the composer. -->
+        <div class="sticky bottom-0 z-10 pb-4">
+          <RequestSlot
+            ref="slot"
+            :session="session"
+            :rewind="rewinding ? { text: rewindText } : undefined"
+            @rewind-confirm="confirmRewind"
+            @rewind-cancel="rewinding = undefined"
+          />
+          <Composer
+            :session="session"
+            :fused="blocked"
+            :requests="requests"
+            @tui-command="onTuiCommand"
+          />
+        </div>
       </UContainer>
     </template>
   </UDashboardPanel>
-
-  <ModelPicker
-    v-model:open="modelsOpen"
-    :session="session"
-  />
 </template>
 
 <style scoped>

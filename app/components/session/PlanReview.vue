@@ -61,78 +61,74 @@ async function saveAs() {
 </script>
 
 <template>
-  <UCard :ui="{ root: 'ring-1 ring-info/50', header: 'flex items-center gap-2', body: 'max-h-[55vh] overflow-y-auto' }">
-    <template #header>
+  <!-- In the request slot: the plan, comments for a revision, and what to do with it. -->
+  <div class="flex flex-col gap-2.5">
+    <div class="flex items-center gap-2 font-medium text-highlighted">
       <UIcon
         name="i-lucide-map"
-        class="size-5 text-info"
+        class="size-4 text-muted"
       />
-      <h3 class="font-semibold text-highlighted">
-        Review plan: {{ session.pendingPlan.value?.title ?? "plan" }}
-      </h3>
-    </template>
+      Review the plan: {{ session.pendingPlan.value?.title ?? "plan" }}
+    </div>
     <UAlert
       v-if="error"
       color="error"
       variant="subtle"
       :description="error"
     />
-    <OmpMarkdown
+    <div
       v-else-if="plan"
-      :value="plan"
-    />
+      class="max-h-[40vh] overflow-y-auto rounded-lg border border-default px-3 py-2 text-sm"
+    >
+      <OmpMarkdown :value="plan" />
+    </div>
     <USkeleton
       v-else
       class="h-32 w-full"
     />
-    <template #footer>
-      <div class="flex flex-col gap-2">
-        <UTextarea
-          v-model="comments"
-          placeholder="Comments for a revised plan (optional)"
-          :rows="2"
-          autoresize
+    <UTextarea
+      v-model="comments"
+      placeholder="Comments for a revised plan (optional)"
+      :rows="1"
+      autoresize
+      class="w-full"
+    />
+    <div class="flex flex-wrap items-center gap-1.5">
+      <UButton
+        label="Approve"
+        size="sm"
+        :loading="working"
+        :disabled="!plan"
+        @click="approve('here')"
+      />
+      <UDropdownMenu
+        :items="[
+          { label: 'Approve in a new session', description: 'Fresh context with only the plan', icon: 'i-lucide-square-plus', onSelect: () => approve('new') },
+          { label: 'Approve and compact', description: 'Summarise this discussion, then implement', icon: 'i-lucide-shrink', onSelect: () => approve('compact') },
+        ]"
+      >
+        <UButton
+          icon="i-lucide-chevron-down"
+          size="sm"
+          variant="outline"
+          :disabled="!plan || working"
+          aria-label="More ways to approve"
         />
-        <div class="flex flex-wrap items-center gap-2">
-          <UButton
-            label="Approve"
-            icon="i-lucide-check"
-            :loading="working"
-            :disabled="!plan"
-            @click="approve('here')"
-          />
-          <UDropdownMenu
-            :items="[
-              { label: 'Approve in new session', description: 'Fresh context with only the plan', icon: 'i-lucide-square-plus', onSelect: () => approve('new') },
-              { label: 'Approve & compact', description: 'Summarise this discussion, then implement', icon: 'i-lucide-shrink', onSelect: () => approve('compact') },
-            ]"
-          >
-            <UButton
-              icon="i-lucide-chevron-down"
-              color="primary"
-              variant="soft"
-              :disabled="!plan || working"
-              aria-label="More approval options"
-            />
-          </UDropdownMenu>
-          <UButton
-            label="Refine"
-            icon="i-lucide-message-square-reply"
-            color="neutral"
-            variant="outline"
-            :disabled="working"
-            @click="refine"
-          />
-          <UButton
-            label="Save plan…"
-            icon="i-lucide-save"
-            color="neutral"
-            variant="ghost"
-            :disabled="!plan || working"
-            @click="saveAs"
-          />
-        </div>
-      </div>
-    </template>
-  </UCard>
+      </UDropdownMenu>
+      <UButton
+        label="Revise"
+        size="sm"
+        variant="outline"
+        :disabled="working"
+        @click="refine"
+      />
+      <UButton
+        label="Save plan…"
+        size="sm"
+        variant="ghost"
+        :disabled="!plan || working"
+        @click="saveAs"
+      />
+    </div>
+  </div>
 </template>

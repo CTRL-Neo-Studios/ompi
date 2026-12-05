@@ -19,6 +19,8 @@ export interface ChoiceOption {
   label: FormSpan[]
   checked: boolean
   disabled: boolean
+  /** A line under the option (the older `ask` questions have one). */
+  description?: string
 }
 
 /** A radio group (`multi: false`), checkbox group (`multi: true`) or `<select>` (`select: true`). */

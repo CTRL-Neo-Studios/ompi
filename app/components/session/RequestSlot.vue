@@ -1,0 +1,421 @@
+<script setup lang="ts">
+// The request slot (UI-OVERHAUL §7, Island): anything blocking the model waits in one card that
+// grows out of the top of the composer, rounded on top and fused to it below. In order: a rewind
+// waiting for confirmation, omp's dialogs as they arrived (approvals, questions, choices), then
+// plan review. Enter picks the primary action and Esc the dismissing one, from inside the card or
+// from an empty composer (`primary`, `dismiss`). Dialog time limits are enforced here.
+import type { Session } from '~/composables/useSession'
+import type { FormInput } from '~/utils/omp/form'
+import { parseHtmlForm } from '~/utils/omp/form'
+import { approvalsByCall } from '~/utils/omp/live'
+import { askForm, askReply } from '~/utils/omp/questions'
+import type { Answer, ApprovalAction, ApprovalDialog } from '~/utils/omp/requests'
+import { approvalView, approveOnce, cancel as cancelled, choose, confirm, dialogView, formAnswer, isApproval, notesMessage, text as typedText, timeoutOf } from '~/utils/omp/requests'
+import type { Dialog } from '~/utils/omp/schema'
+import { toolCallView } from '~/utils/omp/tools'
+import { pendingCalls } from '~/utils/omp/transcript'
+import { host } from '~/utils/omp/host'
+import { errorText } from '~/utils/background'
+
+const props = defineProps<{ session: Session, rewind?: { text: string } }>()
+const emit = defineEmits<{ rewindConfirm: [], rewindCancel: [] }>()
+const ws = useWorkspaces()
+const toast = useToast()
+
+type Request
+  = | { key: string, kind: 'rewind', text: string }
+    | { key: string, kind: 'approval', dialog: ApprovalDialog }
+    | { key: string, kind: 'questions', dialog: Dialog }
+    | { key: string, kind: 'dialog', dialog: Dialog }
+    | { key: string, kind: 'plan' }
+
+const queue = computed<Request[]>(() => {
+  const out: Request[] = []
+  if (props.rewind) out.push({ key: 'rewind', kind: 'rewind', text: props.rewind.text })
+  for (const d of props.session.dialogs.value) {
+    if (isApproval(d)) out.push({ key: d.id, kind: 'approval', dialog: d })
+    else if (d.method === 'ask' || d.method === 'form') out.push({ key: d.id, kind: 'questions', dialog: d })
+    else out.push({ key: d.id, kind: 'dialog', dialog: d })
+  }
+  if (props.session.pendingPlan.value) out.push({ key: `plan:${props.session.pendingPlan.value.planFilePath}`, kind: 'plan' })
+  return out
+})
+const current = computed(() => queue.value[0])
+/** The last card stays drawn while the slot folds shut. */
+const shown = shallowRef<Request>()
+watch(current, r => r && (shown.value = r), { immediate: true })
+const open = computed(() => !!current.value)
+
+// --- answers
+
+const reply = (d: Dialog, answer: Answer) =>
+  props.session.answer(d, answer).catch((e: unknown) => toast.add({ title: 'Couldn\'t send the answer', description: errorText(e), color: 'error' }))
+
+/** Calls by the approval that waits on them, for the command or path the card shows. */
+const callByDialog = computed(() => {
+  const s = props.session
+  const byCall = approvalsByCall(s.dialogs.value, [...pendingCalls(s.items.value), ...s.live.value.tools.values()])
+  const calls = new Map([...pendingCalls(s.items.value), ...s.live.value.tools.values()].map(c => [c.id, c]))
+  return new Map([...byCall].map(([callId, d]) => [d.id, calls.get(callId)]))
+})
+const approval = computed(() => {
+  const r = shown.value
+  if (r?.kind !== 'approval') return undefined
+  const call = callByDialog.value.get(r.dialog.id)
+  return approvalView(r.dialog, call ? toolCallView(call).subject : undefined)
+})
+
+/** "Always allow <tool> here": a workspace rule, then this call approved once. */
+async function alwaysAllow(d: ApprovalDialog) {
+  const tool = d.approval?.toolName ?? /^Allow tool: (\S+)/.exec(d.title)?.[1]
+  const w = ws.byPath(props.session.target.cwd)
+  if (tool && w) {
+    const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
+    await ws.setPrefs(w.path, { rules })
+    await host.setWorkspaceRules(w.id, rules)
+  }
+  await props.session.answer(d, approveOnce(d))
+  if (tool) toast.add({ title: `${tool} is always allowed in ${w?.name ?? 'this workspace'}`, icon: 'i-lucide-shield-check' })
+}
+
+function act(d: ApprovalDialog, a: ApprovalAction) {
+  if (a.always) void alwaysAllow(d).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
+  else if (a.answer) void reply(d, choose(a.answer))
+}
+
+/** The form's reply, then any notes as a follow-up message: omp drops notes over RPC. */
+async function submitQuestions(d: Dialog, input: FormInput, notes: Record<number, string | undefined>) {
+  if (d.method === 'ask') return void reply(d, askReply(d.questions, input))
+  if (d.method !== 'form') return
+  const form = parseHtmlForm(d.html)
+  const sent = await props.session.answer(d, formAnswer(form, input)).then(() => true, (e: unknown) => {
+    toast.add({ title: 'Couldn\'t send the answers', description: errorText(e), color: 'error' })
+    return false
+  })
+  const message = notesMessage(form, notes)
+  if (sent && message) await props.session.prompt(message).catch((e: unknown) => toast.add({ title: 'Couldn\'t send your notes', description: errorText(e), color: 'error' }))
+}
+const formOf = (d: Dialog) => (d.method === 'ask' ? askForm(d.questions) : d.method === 'form' ? parseHtmlForm(d.html) : undefined)
+const questionsForm = computed(() => (shown.value?.kind === 'questions' ? formOf(shown.value.dialog) : undefined))
+
+const typed = ref('')
+const view = computed(() => (shown.value?.kind === 'dialog' ? dialogView(shown.value.dialog) : undefined))
+watch(view, v => (typed.value = v?.kind === 'text' ? v.prefill : ''))
+
+// --- time limits: a dialog omp limits answers itself as cancelled when time runs out
+
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+watch(() => props.session.dialogs.value, (list) => {
+  const ids = new Set(list.map(d => d.id))
+  for (const [id, t] of timers) {
+    if (!ids.has(id)) {
+      clearTimeout(t)
+      timers.delete(id)
+    }
+  }
+  for (const d of list) {
+    const limit = timeoutOf(d)
+    if (limit && !timers.has(d.id)) timers.set(d.id, setTimeout(() => void reply(d, cancelled(true)), limit))
+  }
+}, { immediate: true })
+onBeforeUnmount(() => timers.forEach(t => clearTimeout(t)))
+
+// --- keys
+
+/** Enter: the card's primary action. */
+function primary(): boolean {
+  const r = current.value
+  if (!r) return false
+  if (r.kind === 'rewind') emit('rewindConfirm')
+  else if (r.kind === 'approval') {
+    const a = approval.value?.actions.find(x => x.primary)
+    if (!a) return false
+    act(r.dialog, a)
+  }
+  else if (r.kind === 'dialog' && view.value?.kind === 'confirm') void reply(r.dialog, confirm(true))
+  else if (r.kind === 'dialog' && view.value?.kind === 'text') void reply(r.dialog, typedText(typed.value))
+  else return false
+  return true
+}
+/** Esc: deny, cancel or close. Plan review has no dismissing action. */
+function dismiss(): boolean {
+  const r = current.value
+  if (!r) return false
+  if (r.kind === 'rewind') emit('rewindCancel')
+  else if (r.kind === 'approval') {
+    const a = approval.value?.actions.find(x => x.dismiss)
+    if (!a) return false
+    act(r.dialog, a)
+  }
+  else if (r.kind === 'dialog') void reply(r.dialog, cancelled())
+  else return false
+  return true
+}
+defineExpose({ primary, dismiss, open })
+
+const questions = useTemplateRef<{ onKey: (e: KeyboardEvent) => void }>('questions')
+function onKey(e: KeyboardEvent) {
+  const r = current.value
+  if (r?.kind === 'questions') return questions.value?.onKey(e)
+  if (!r || r.kind === 'plan') return
+  const inField = e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && r.kind !== 'dialog')
+  if (e.key === 'Escape' && dismiss()) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  else if (e.key === 'Enter' && !e.shiftKey && !inField && !(e.target instanceof HTMLButtonElement) && primary()) {
+    e.preventDefault()
+  }
+}
+
+// A new card takes the keyboard, unless the user is in the middle of typing a message.
+const card = useTemplateRef<HTMLElement>('card')
+const ping = ref(false)
+watch(() => current.value?.key, async (k) => {
+  if (!k) return
+  ping.value = false
+  await nextTick()
+  ping.value = true
+  const active = document.activeElement
+  const typing = active instanceof HTMLTextAreaElement && !!active.value.trim()
+  if (!typing && card.value && !card.value.contains(active)) card.value.focus({ preventScroll: true })
+})
+</script>
+
+<template>
+  <div
+    class="slot"
+    :class="{ open }"
+    :inert="!open"
+  >
+    <div>
+      <div
+        v-if="shown"
+        ref="card"
+        tabindex="-1"
+        class="ask"
+        :class="{ calm: shown.kind !== 'approval', ping }"
+        role="dialog"
+        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : 'Question from omp'"
+        @keydown="onKey"
+      >
+        <p
+          v-if="queue.length > 1"
+          class="num mb-1 text-xs text-dimmed"
+        >
+          1 of {{ queue.length }} waiting
+        </p>
+
+        <template v-if="shown.kind === 'rewind'">
+          <div class="what">
+            Rewind to here?
+          </div>
+          <p class="why">
+            {{ shown.text }}
+          </p>
+          <div class="btns mt-3">
+            <UButton
+              label="Rewind"
+              size="sm"
+              @click="emit('rewindConfirm')"
+            >
+              <template #trailing>
+                <kbd class="opacity-60">↵</kbd>
+              </template>
+            </UButton>
+            <UButton
+              label="Cancel"
+              size="sm"
+              variant="outline"
+              @click="emit('rewindCancel')"
+            >
+              <template #trailing>
+                <kbd class="text-xs opacity-60">esc</kbd>
+              </template>
+            </UButton>
+          </div>
+        </template>
+
+        <template v-else-if="shown.kind === 'approval' && approval">
+          <div class="what">
+            <i aria-hidden="true" />{{ approval.what }}
+          </div>
+          <p
+            v-if="approval.why"
+            class="why"
+          >
+            {{ approval.why }}
+          </p>
+          <pre
+            v-if="approval.detail"
+            class="detail"
+          >{{ approval.detail }}</pre>
+          <div class="btns">
+            <UButton
+              v-for="a in approval.actions"
+              :key="a.label"
+              :label="a.label"
+              size="sm"
+              :variant="a.primary ? 'solid' : 'outline'"
+              @click="act(shown.dialog, a)"
+            >
+              <template
+                v-if="a.primary || a.dismiss"
+                #trailing
+              >
+                <kbd :class="a.primary ? 'opacity-60' : 'text-xs opacity-60'">{{ a.primary ? '↵' : 'esc' }}</kbd>
+              </template>
+            </UButton>
+          </div>
+        </template>
+
+        <QuestionsCard
+          v-else-if="shown.kind === 'questions' && questionsForm"
+          ref="questions"
+          :key="shown.key"
+          :form="questionsForm"
+          @submit="(input, notes) => submitQuestions((shown as { dialog: Dialog }).dialog, input, notes)"
+          @cancel="reply((shown as { dialog: Dialog }).dialog, cancelled())"
+        />
+
+        <template v-else-if="shown.kind === 'dialog' && view">
+          <div
+            v-if="'title' in view"
+            class="what whitespace-pre-wrap"
+          >
+            {{ view.title }}
+          </div>
+          <template v-if="view.kind === 'choice'">
+            <div class="mt-2.5 flex flex-col gap-1">
+              <button
+                v-for="o in view.options"
+                :key="o.value"
+                type="button"
+                class="choice"
+                @click="reply(shown.dialog, choose(o.value))"
+              >
+                <span class="text-highlighted">{{ o.value }}</span>
+                <span
+                  v-if="o.description"
+                  class="block text-xs text-muted"
+                >{{ o.description }}</span>
+              </button>
+            </div>
+            <div class="btns mt-2.5">
+              <UButton
+                label="Cancel"
+                size="sm"
+                variant="ghost"
+                @click="reply(shown.dialog, cancelled())"
+              >
+                <template #trailing>
+                  <kbd class="text-xs opacity-60">esc</kbd>
+                </template>
+              </UButton>
+            </div>
+          </template>
+          <template v-else-if="view.kind === 'confirm'">
+            <p class="why whitespace-pre-wrap">
+              {{ view.message }}
+            </p>
+            <div class="btns mt-3">
+              <UButton
+                label="Yes"
+                size="sm"
+                @click="reply(shown.dialog, confirm(true))"
+              >
+                <template #trailing>
+                  <kbd class="opacity-60">↵</kbd>
+                </template>
+              </UButton>
+              <UButton
+                label="No"
+                size="sm"
+                variant="outline"
+                @click="reply(shown.dialog, confirm(false))"
+              />
+            </div>
+          </template>
+          <template v-else-if="view.kind === 'text'">
+            <UTextarea
+              v-if="view.multiline"
+              v-model="typed"
+              autoresize
+              :rows="6"
+              class="mt-2.5 w-full font-mono"
+            />
+            <UInput
+              v-else
+              v-model="typed"
+              :placeholder="view.placeholder"
+              class="mt-2.5 w-full"
+            />
+            <div class="btns mt-2.5">
+              <UButton
+                label="Submit"
+                size="sm"
+                @click="reply(shown.dialog, typedText(typed))"
+              >
+                <template
+                  v-if="!view.multiline"
+                  #trailing
+                >
+                  <kbd class="opacity-60">↵</kbd>
+                </template>
+              </UButton>
+              <UButton
+                label="Cancel"
+                size="sm"
+                variant="ghost"
+                @click="reply(shown.dialog, cancelled())"
+              >
+                <template #trailing>
+                  <kbd class="text-xs opacity-60">esc</kbd>
+                </template>
+              </UButton>
+            </div>
+          </template>
+        </template>
+
+        <PlanReview
+          v-else-if="shown.kind === 'plan' && session.pendingPlan.value"
+          :session="session"
+        />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* Grows out of the composer when a request arrives and folds back when it is answered. */
+.slot { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .22s var(--ease-out); }
+.slot.open { grid-template-rows: 1fr; }
+.slot > div { overflow: hidden; min-height: 0; }
+.ask {
+  max-height: min(60vh, 34rem);
+  overflow-y: auto;
+  background: var(--ask);
+  border: 1px solid var(--ask-line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  padding: 12px;
+  font-size: 14px;
+  opacity: 0;
+  outline: none;
+  transition: opacity .18s ease-out, background-color .18s, border-color .18s;
+}
+.slot.open .ask { opacity: 1; }
+.ask.calm { background: var(--ui-bg); border-color: var(--ui-border); }
+.what { display: flex; align-items: center; gap: 8px; font-weight: 500; color: var(--ui-text-highlighted); }
+.what i { position: relative; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--ui-warning); }
+/* The marker rings once when the request lands. */
+.ask.ping .what i::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 1px var(--ui-warning); animation: ping .25s ease-out .1s both; }
+@keyframes ping { from { opacity: .9; } to { opacity: 0; transform: scale(2.6); } }
+.why { margin-top: 2px; font-size: 13px; color: var(--ui-text-muted); }
+.detail { margin: 8px 0 12px; max-height: 12rem; overflow: auto; font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; color: var(--ui-text); }
+.why + .btns { margin-top: 12px; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.choice { padding: 6px 10px; border: 1px solid var(--ui-border); border-radius: 8px; text-align: left; transition: background-color .15s ease-out; }
+.choice:hover { background: var(--ui-bg-elevated); }
+@media (prefers-reduced-motion: reduce) { .slot { transition: none; } .ask.ping .what i::after { animation: none; } }
+</style>

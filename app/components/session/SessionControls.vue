@@ -1,11 +1,15 @@
 <script setup lang="ts">
+// The composer's row (UI-OVERHAUL §7, Island): attach, mode, model (a searchable popover with
+// the thinking slider and fast mode inside, as in omp), extension status, and on the right the
+// access level, always visible. Full access shows in the warning colour.
 import type { Session } from '~/composables/useSession'
 
 const props = defineProps<{ session: Session }>()
-const emit = defineEmits<{ openModels: [], attach: [] }>()
+const emit = defineEmits<{ attach: [] }>()
 const toast = useToast()
 const modes = useModes()
 const tabs = useTabs()
+const ui = useUi()
 
 const levels = ref<string[]>([])
 watch(
@@ -20,7 +24,7 @@ watch(
 const model = computed(() => props.session.state.value?.model)
 const thinking = computed(() => props.session.state.value?.thinkingLevel)
 const scope = computed(() => SCOPES.find(s => s.value === props.session.scope.value) ?? SCOPES[1]!)
-const usage = computed(() => props.session.state.value?.contextUsage)
+const fast = computed(() => !!props.session.state.value?.fastModeEnabled)
 
 async function run(what: string, fn: () => Promise<void>) {
   try {
@@ -31,36 +35,34 @@ async function run(what: string, fn: () => Promise<void>) {
   }
 }
 
-const scopeItems = computed(() =>
+// --- model popover
+
+const modelsOpen = ref(false)
+const { search, loading, picker, groups } = useModelList(props.session, modelsOpen)
+// ⌘M and the palette's "Change model…" open it on the session in front.
+watch(() => ui.modelPickerRequest.value, () => {
+  if (tabs.activeSession.value === props.session && props.session.handle.value !== undefined) modelsOpen.value = true
+})
+
+async function toggleFast() {
+  await run('change fast mode', async () => {
+    const active = await props.session.setFastMode(!fast.value)
+    if (fast.value && !active) toast.add({ title: 'Fast mode is on, but this model has no fast tier', color: 'neutral', icon: 'i-lucide-zap' })
+  })
+}
+
+// --- access and mode
+
+const scopeItems = computed(() => [
   SCOPES.map(s => ({
     label: s.label,
     description: s.description,
     icon: s.icon,
     type: 'checkbox' as const,
     checked: s.value === props.session.scope.value,
-    onSelect: () => void run('change the access scope', () => props.session.setScope(s.value)),
+    color: s.value === 'yolo' ? 'warning' as const : undefined,
+    onSelect: () => void run('change access', () => props.session.setScope(s.value)),
   })),
-)
-
-const fast = computed(() => !!props.session.state.value?.fastModeEnabled)
-const thinkingItems = computed(() => [
-  levels.value.map(l => ({
-    label: l,
-    type: 'checkbox' as const,
-    checked: l === thinking.value,
-    onSelect: (): void => void run('change thinking', () => props.session.setThinking(l)),
-  })),
-  [{
-    label: 'Fast mode',
-    description: fast.value && !props.session.state.value?.fastModeActive ? 'This model has no fast tier' : 'Priority service tier, where the provider offers one',
-    icon: 'i-lucide-zap',
-    type: 'checkbox' as const,
-    checked: fast.value,
-    onSelect: (): void => void run('change fast mode', async () => {
-      const active = await props.session.setFastMode(!fast.value)
-      if (!fast.value && !active) toast.add({ title: 'Fast mode is on, but this model has no fast tier', color: 'neutral', icon: 'i-lucide-zap' })
-    }),
-  }],
 ])
 
 const mode = computed(() => props.session.currentMode.value)
@@ -74,101 +76,141 @@ const modeItems = computed(() => [
     disabled: (m.plan && !props.session.caps.value.plan) || (!!m.instructions && !props.session.caps.value.modes),
     onSelect: () => void run('switch mode', () => props.session.setMode(m)),
   })),
-  [{ label: 'Manage modes…', icon: 'i-lucide-settings-2', onSelect: () => tabs.open({ kind: 'settings' }) }],
+  [{ label: 'New mode…', icon: 'i-lucide-plus', onSelect: () => tabs.open({ kind: 'settings' }) }],
 ])
 </script>
 
 <template>
-  <div class="flex w-full flex-wrap items-center gap-1">
+  <div class="row">
     <UTooltip text="Attach files (or drop them here)">
-      <UButton
-        icon="i-lucide-paperclip"
-        size="sm"
-        color="neutral"
-        variant="ghost"
+      <button
+        type="button"
+        class="pick icon"
         aria-label="Attach files"
         @click="emit('attach')"
-      />
+      >
+        <UIcon name="i-lucide-paperclip" />
+      </button>
     </UTooltip>
-
-    <UButton
-      :label="model ? model.name || model.id : 'Model'"
-      icon="i-lucide-cpu"
-      trailing-icon="i-lucide-chevron-down"
-      size="sm"
-      color="neutral"
-      variant="ghost"
-      :disabled="session.handle.value === undefined"
-      @click="emit('openModels')"
-    />
-
-    <UDropdownMenu
-      v-if="levels.length"
-      :items="thinkingItems"
-    >
-      <UButton
-        :label="thinking ?? 'thinking'"
-        icon="i-lucide-brain"
-        size="sm"
-        color="neutral"
-        variant="ghost"
-      />
-    </UDropdownMenu>
-
-    <UDropdownMenu :items="scopeItems">
-      <UTooltip :text="session.planning.value && session.scope.value === 'yolo' ? 'While planning, commands ask first even on Full access.' : scope.description">
-        <UButton
-          :label="scope.label"
-          :icon="scope.icon"
-          size="sm"
-          :color="session.scope.value === 'yolo' ? 'warning' : 'neutral'"
-          variant="ghost"
-        />
-      </UTooltip>
-    </UDropdownMenu>
 
     <UDropdownMenu
       :items="modeItems"
       :disabled="session.streaming.value"
+      :content="{ align: 'start', side: 'top' }"
     >
       <UTooltip
         text="Mode"
         :kbds="['meta', 'shift', 'p']"
       >
-        <UButton
-          :label="mode.name"
-          :icon="mode.icon ?? 'i-lucide-sparkles'"
-          trailing-icon="i-lucide-chevron-down"
-          size="sm"
-          :color="mode.plan ? 'info' : 'neutral'"
-          :variant="mode.id === 'build' ? 'ghost' : 'soft'"
-        />
+        <button
+          type="button"
+          class="pick"
+          :class="{ 'text-info': mode.plan }"
+          :disabled="session.streaming.value"
+        >
+          <span>{{ mode.name }}</span>
+          <UIcon name="i-lucide-chevron-down" />
+        </button>
       </UTooltip>
     </UDropdownMenu>
 
-    <div class="ms-auto flex items-center gap-2">
-      <UBadge
-        v-for="(t, k) in session.statusChips.value"
-        :key="k"
-        :label="t"
-        size="sm"
-        variant="subtle"
-        color="neutral"
-      />
+    <UPopover
+      v-model:open="modelsOpen"
+      :content="{ align: 'start', side: 'top', sideOffset: 8 }"
+      :disabled="session.handle.value === undefined"
+    >
       <UTooltip
-        v-if="usage"
-        :text="`${usage.tokens.toLocaleString()} of ${usage.contextWindow.toLocaleString()} tokens`"
+        text="Model and thinking"
+        :kbds="['meta', 'm']"
       >
-        <div class="flex items-center gap-1.5 text-xs text-muted">
-          <UProgress
-            :model-value="Math.min(100, usage.percent)"
-            size="xs"
-            class="w-16"
-            :color="usage.percent > 80 ? 'warning' : 'neutral'"
+        <button
+          type="button"
+          class="pick min-w-0"
+          :disabled="session.handle.value === undefined"
+        >
+          <span class="truncate">{{ model ? model.name || model.id : 'Model' }}</span>
+          <span
+            v-if="thinking && thinking !== 'off'"
+            class="text-dimmed"
+          >· {{ thinking }}</span>
+          <UIcon
+            v-if="fast"
+            name="i-lucide-zap"
+            class="text-primary"
           />
-          <span class="num">{{ Math.round(usage.percent) }}%</span>
-        </div>
+          <UIcon name="i-lucide-chevron-down" />
+        </button>
       </UTooltip>
-    </div>
+      <template #content>
+        <div class="flex w-[min(460px,calc(100vw-2rem))] flex-col">
+          <UCommandPalette
+            v-model:search-term="search"
+            :groups="groups"
+            :loading="loading"
+            :virtualize="{ estimateSize: 52 }"
+            placeholder="Search models"
+            :fuse="{ resultLimit: 200, fuseOptions: { keys: ['label', 'suffix'] } }"
+            class="h-72"
+            @update:open="modelsOpen = $event"
+          />
+          <div class="border-t border-default pt-2">
+            <ThinkingSlider
+              v-if="levels.length"
+              :levels="levels"
+              :level="thinking"
+              @change="l => run('change thinking', () => session.setThinking(l))"
+            />
+            <div class="flex items-center justify-between gap-2 px-3.5 pb-2.5 text-xs text-muted">
+              <span><span class="num">{{ picker?.total ?? 0 }}</span> models, ranked by omp. Applies to this session.</span>
+              <USwitch
+                :model-value="fast"
+                label="Fast"
+                size="xs"
+                :title="fast && !session.state.value?.fastModeActive ? 'This model has no fast tier' : 'Priority service tier, where the provider offers one'"
+                @update:model-value="toggleFast"
+              />
+            </div>
+          </div>
+        </div>
+      </template>
+    </UPopover>
+
+    <span class="flex-1" />
+    <UBadge
+      v-for="(t, k) in session.statusChips.value"
+      :key="k"
+      :label="t"
+      size="sm"
+      variant="subtle"
+      color="neutral"
+      class="max-w-40 truncate"
+    />
+
+    <UDropdownMenu
+      :items="scopeItems"
+      :content="{ align: 'end', side: 'top' }"
+    >
+      <UTooltip :text="session.planning.value && session.scope.value === 'yolo' ? 'While planning, commands ask first even on Full access.' : `What omp may do without asking: ${scope.description.toLowerCase()}`">
+        <button
+          type="button"
+          class="pick"
+          :class="{ 'text-warning': session.scope.value === 'yolo' }"
+        >
+          <UIcon :name="scope.icon" />
+          <span>{{ scope.label }}</span>
+        </button>
+      </UTooltip>
+    </UDropdownMenu>
   </div>
 </template>
+
+<style scoped>
+.row { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--ui-text-muted); font-size: 13px; }
+.pick { display: flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; white-space: nowrap; transition: background-color .15s ease-out, color .15s ease-out; }
+.pick.icon { padding: 3px 6px; }
+.pick:enabled:hover, .pick[data-state="open"] { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+.pick:disabled { opacity: .5; }
+.pick:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+.pick :deep(svg), .pick > .iconify { width: 12px; height: 12px; flex: none; }
+.pick.icon :deep(svg), .pick.icon > .iconify { width: 15px; height: 15px; }
+</style>

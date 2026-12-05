@@ -11,9 +11,9 @@ import type { OmpInfo, Scope, SessionMeta } from '~/utils/omp/types'
 
 /** The access scopes a session or workspace default can use. */
 export const SCOPES: { value: Scope, label: string, icon: string, description: string }[] = [
-  { value: 'always-ask', label: 'Always ask', icon: 'i-lucide-shield', description: 'Ask before edits and commands' },
-  { value: 'write', label: 'Write', icon: 'i-lucide-shield-half', description: 'Edits run; commands ask first' },
-  { value: 'yolo', label: 'Full access', icon: 'i-lucide-shield-off', description: 'Everything runs without asking' },
+  { value: 'always-ask', label: 'Ask first', icon: 'i-lucide-shield', description: 'Edits and commands ask first' },
+  { value: 'write', label: 'Edits allowed', icon: 'i-lucide-shield-half', description: 'Edits run; commands ask first' },
+  { value: 'yolo', label: 'Full access', icon: 'i-lucide-shield-alert', description: 'Everything runs without asking' },
 ]
 
 export interface WorkspacePrefs {

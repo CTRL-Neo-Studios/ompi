@@ -48,6 +48,62 @@ export function approvalTool(d: ApprovalDialog): string | undefined {
 /** The approval's explanation, without the `Allow tool: <name>` heading. */
 export const approvalDetail = (d: ApprovalDialog): string => d.title.replace(/^Allow tool: \S+\n?/, '')
 
+/** A select that asks to let a tool call run: omp's own approvals and the bridge's file guard. */
+export const isApproval = (d: Dialog): d is ApprovalDialog => d.method === 'select' && (!!d.approval || d.title.startsWith('Allow tool: '))
+
+/** The bridge's file guard (outside-workspace) card, by its options. */
+const GUARD_ALLOW = 'Allow this folder'
+
+export interface ApprovalAction {
+  label: string
+  /** The option sent to omp; absent for ompi's own "Always allow here". */
+  answer?: string
+  always?: true
+  /** Enter picks the primary action, Esc the dismissing one. */
+  primary?: true
+  dismiss?: true
+}
+
+/** An approval as the request card shows it (UI-OVERHAUL §7, Island). */
+export interface ApprovalView {
+  what: string
+  why?: string
+  /** The command, path or paths, shown as code. */
+  detail: string
+  actions: ApprovalAction[]
+}
+
+const ASKS: Record<string, string> = { bash: 'Run this command?', eval: 'Run this code?', write: 'Write this file?', edit: 'Change this file?', browser: 'Use the browser?' }
+
+/** `subject` is the call's one-line subject (command or path), when the call is known. */
+export function approvalView(d: ApprovalDialog, subject?: string): ApprovalView {
+  const lines = d.title.split('\n')
+  if (d.options.includes(GUARD_ALLOW)) {
+    const paths = lines.find(l => l.startsWith('Outside the workspace: '))?.slice('Outside the workspace: '.length)
+    return {
+      what: 'Reach outside this workspace?',
+      why: lines.find(l => l.startsWith('Allowing adds ')),
+      detail: paths ?? subject ?? '',
+      actions: d.options.map(o => ({ label: o, answer: o, ...(o === GUARD_ALLOW ? { primary: true as const } : {}), ...(classify(o) === 'deny' ? { dismiss: true as const } : {}) })),
+    }
+  }
+  const tool = d.approval?.toolName ?? approvalTool(d)
+  const actions: ApprovalAction[] = []
+  for (const c of approvalChoices(d)) {
+    if (c.kind === 'approve') actions.push({ label: 'Allow once', answer: c.value, primary: true })
+    else if (c.kind === 'approve-session') actions.push({ label: 'Allow for this session', answer: c.value })
+    else if (c.kind === 'other') actions.push({ label: c.value, answer: c.value })
+  }
+  if (tool && actions.some(a => a.primary)) actions.push({ label: 'Always allow here', always: true })
+  for (const c of approvalChoices(d)) if (c.kind === 'deny') actions.push({ label: 'Deny', answer: c.value, dismiss: true })
+  actions.sort((a, b) => Number(!!b.primary) - Number(!!a.primary))
+  return {
+    what: (tool && ASKS[tool]) ?? (tool ? `Let omp use ${tool}?` : lines[0] ?? 'Allow this?'),
+    detail: approvalDetail(d) || subject || '',
+    actions,
+  }
+}
+
 export const choose = (value: string): Answer => ({ value })
 export const confirm = (confirmed: boolean): Answer => ({ confirmed })
 export const text = (value: string): Answer => ({ value })

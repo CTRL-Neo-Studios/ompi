@@ -1,6 +1,8 @@
 <script setup lang="ts">
-// Prompt box: Enter sends (steers while streaming), ⌘Enter queues a follow-up, Esc aborts.
-// `/` autocompletes slash commands; TUI-only commands map to ompi features or are refused.
+// The composer (UI-OVERHAUL §7, Island): Enter sends (steers while streaming), ⌘Enter queues a
+// follow-up, Esc aborts. `/` autocompletes slash commands; TUI-only commands map to ompi features
+// or are refused. With a request waiting in the slot above (`requests`), Enter and Esc in an empty
+// composer answer it instead. `fused` squares the top corners to join the slot's card.
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { readImage } from '@tauri-apps/plugin-clipboard-manager'
 import type { Session } from '~/composables/useSession'
@@ -10,8 +12,8 @@ import { needsArgs, routeSlash, slashSuggestions } from '~/utils/omp/slash'
 import { imageBlock } from '~/utils/omp/schema'
 import type { ImageBlock } from '~/utils/omp/schema'
 
-const props = defineProps<{ session: Session }>()
-const emit = defineEmits<{ openModels: [], tuiCommand: [name: string, args: string] }>()
+const props = defineProps<{ session: Session, fused?: boolean, requests?: { primary: () => boolean, dismiss: () => boolean } }>()
+const emit = defineEmits<{ tuiCommand: [name: string, args: string] }>()
 const ui = useUi()
 const drop = useDropRouter()
 const toast = useToast()
@@ -80,6 +82,11 @@ function onKeydown(e: KeyboardEvent) {
       if (!more && e.key === 'Enter') void send('send')
       return
     }
+  }
+  const empty = !text.value.trim() && !files.value.length && !images.value.length
+  if (empty && !e.shiftKey && (e.key === 'Enter' || e.key === 'Escape') && props.requests?.[e.key === 'Enter' ? 'primary' : 'dismiss']()) {
+    e.preventDefault()
+    return
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault()
@@ -156,12 +163,12 @@ const placeholder = computed(() =>
 <template>
   <div
     ref="root"
-    class="relative"
-    :class="{ 'rounded-xl ring-2 ring-primary': drop.hovered.value?.priority === 10 }"
+    class="composer"
+    :class="{ fused, dropping: drop.hovered.value?.priority === 10 }"
   >
     <div
       v-if="slash?.length"
-      class="absolute bottom-full z-10 mb-2 max-h-80 w-full overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
+      class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
     >
       <button
         v-for="(c, i) in slash"
@@ -194,7 +201,7 @@ const placeholder = computed(() =>
       <div
         v-for="q in queued"
         :key="q.queue + q.m"
-        class="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm"
+        class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
       >
         <UIcon
           :name="q.queue === 'steering' ? 'i-lucide-corner-down-right' : 'i-lucide-list-end'"
@@ -205,10 +212,54 @@ const placeholder = computed(() =>
         <UButton
           icon="i-lucide-x"
           size="xs"
-          color="neutral"
           variant="ghost"
           aria-label="Remove"
           @click="session.removeQueued(q.m, q.queue)"
+        />
+      </div>
+    </div>
+
+    <div
+      v-if="files.length || images.length"
+      class="mb-2 flex flex-wrap gap-1"
+    >
+      <UBadge
+        v-for="f in files"
+        :key="f"
+        :label="f.split('/').at(-1)"
+        :title="f"
+        icon="i-lucide-paperclip"
+        color="neutral"
+        variant="outline"
+        class="font-mono"
+      >
+        <template #trailing>
+          <UButton
+            icon="i-lucide-x"
+            size="xs"
+            variant="link"
+            class="-me-1 p-0"
+            aria-label="Remove"
+            @click="files = files.filter(x => x !== f)"
+          />
+        </template>
+      </UBadge>
+      <div
+        v-for="(img, i) in images"
+        :key="i"
+        class="relative"
+      >
+        <img
+          :src="`data:${img.mimeType};base64,${img.data}`"
+          class="h-12 rounded border border-default"
+          alt="Pasted image"
+        >
+        <UButton
+          icon="i-lucide-x"
+          size="xs"
+          class="absolute -top-1.5 -right-1.5 rounded-full p-0.5"
+          aria-label="Remove image"
+          @click="images = images.filter((_, j) => j !== i)"
         />
       </div>
     </div>
@@ -218,75 +269,51 @@ const placeholder = computed(() =>
       v-model="text"
       :placeholder="placeholder"
       :submit-on-enter="false"
-      color="neutral"
-      variant="subtle"
-      :ui="{ base: 'px-1.5' }"
+      variant="naked"
+      :ui="{ root: 'gap-1.5 rounded-none p-0 before:hidden', body: 'min-h-10', base: 'px-0' }"
       @keydown="onKeydown"
       @paste="onPaste"
     >
-      <template #header>
-        <div
-          v-if="files.length || images.length"
-          class="flex flex-wrap gap-1"
-        >
-          <UBadge
-            v-for="f in files"
-            :key="f"
-            :label="f.split('/').at(-1)"
-            :title="f"
-            icon="i-lucide-paperclip"
-            color="neutral"
-            variant="outline"
-          >
-            <template #trailing>
-              <UButton
-                icon="i-lucide-x"
-                size="xs"
-                color="neutral"
-                variant="link"
-                class="-me-1 p-0"
-                aria-label="Remove"
-                @click="files = files.filter(x => x !== f)"
-              />
-            </template>
-          </UBadge>
-          <div
-            v-for="(img, i) in images"
-            :key="i"
-            class="relative"
-          >
-            <img
-              :src="`data:${img.mimeType};base64,${img.data}`"
-              class="h-12 rounded border border-default"
-              alt="Pasted image"
-            >
-            <UButton
-              icon="i-lucide-x"
-              size="xs"
-              color="neutral"
-              variant="solid"
-              class="absolute -top-1.5 -right-1.5 rounded-full p-0.5"
-              aria-label="Remove image"
-              @click="images = images.filter((_, j) => j !== i)"
-            />
-          </div>
-        </div>
-      </template>
-      <UChatPromptSubmit
-        :status="status"
-        color="neutral"
-        size="sm"
-        :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value"
-        @stop="session.abort()"
-        @click.prevent="send('send')"
-      />
       <template #footer>
-        <SessionControls
-          :session="session"
-          @open-models="emit('openModels')"
-          @attach="attach"
-        />
+        <div class="flex w-full min-w-0 items-center gap-1">
+          <SessionControls
+            :session="session"
+            class="min-w-0 flex-1"
+            @attach="attach"
+          />
+          <UChatPromptSubmit
+            :status="status"
+            color="neutral"
+            size="sm"
+            class="ms-1 size-7 justify-center rounded-lg p-0"
+            :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value"
+            @stop="session.abort()"
+            @click.prevent="send('send')"
+          />
+        </div>
       </template>
     </UChatPrompt>
   </div>
 </template>
+
+<style scoped>
+.composer {
+  position: relative;
+  padding: 12px 12px 8px;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  transition: border-radius .22s var(--ease-out), box-shadow .22s var(--ease-out);
+}
+.composer.fused { border-radius: 0 0 12px 12px; }
+.composer.dropping { box-shadow: 0 0 0 2px var(--ui-primary); }
+/* Default: frosted, with a hairline of light along the top (the field shows through in Phase 7). */
+:root[data-preset="default"] .composer {
+  background: color-mix(in srgb, var(--ui-bg) 58%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(1.3);
+  backdrop-filter: blur(24px) saturate(1.3);
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+:root[data-preset="default"].dark .composer { box-shadow: inset 0 1px 0 #ffffff26; }
+:root[data-preset="default"] .composer.fused { box-shadow: none; }
+</style>

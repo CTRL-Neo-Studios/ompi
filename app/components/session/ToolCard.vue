@@ -1,15 +1,13 @@
 <script setup lang="ts">
 // One tool call as a single row (UI-OVERHAUL §7): "Read path", "Edited path +2 −1", "Ran
 // command". An edit's diff sits inline under its row; other output opens from the row. A browser
-// row switches the right sidebar to Browser. A call waiting for approval shows its request under
-// the row until Phase 4 moves approvals into the composer's request slot.
-import type { ApprovalDialog, Choice } from '~/utils/omp/requests'
-import { approvalChoices, approvalDetail } from '~/utils/omp/requests'
+// row switches the right sidebar to Browser. A call waiting for approval says so; the approval
+// itself is a card in the composer's request slot.
+import type { ApprovalDialog } from '~/utils/omp/requests'
 import { toolCallView } from '~/utils/omp/tools'
 import type { ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ call: ToolView, approval?: ApprovalDialog, streaming?: boolean }>()
-const emit = defineEmits<{ answer: [value: string], alwaysAllow: [] }>()
 
 const view = computed(() => toolCallView(props.call))
 const failed = computed(() => props.call.status === 'error')
@@ -23,13 +21,6 @@ watch(failed, f => f && (open.value = true))
 function onRow() {
   if (isBrowser.value) showSideTab('browser')
   else if (hasDetail.value) open.value = !open.value
-}
-
-const STYLE: Record<Choice['kind'], { icon?: string, variant: 'solid' | 'outline' | 'soft' }> = {
-  'approve': { icon: 'i-lucide-check', variant: 'solid' },
-  'deny': { icon: 'i-lucide-x', variant: 'outline' },
-  'approve-session': { variant: 'soft' },
-  'other': { variant: 'soft' },
 }
 </script>
 
@@ -102,30 +93,6 @@ const STYLE: Record<Choice['kind'], { icon?: string, variant: 'solid' | 'outline
         :class="{ 'text-error': failed }"
       >{{ view.output }}</pre>
       <pre v-if="view.rawArgs">{{ JSON.stringify(view.rawArgs, null, 2) }}</pre>
-    </div>
-
-    <div
-      v-if="approval"
-      class="mt-1 mb-2 flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm"
-    >
-      <pre class="max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap text-default">{{ approvalDetail(approval) }}</pre>
-      <div class="flex flex-wrap gap-1.5">
-        <UButton
-          v-for="c in approvalChoices(approval)"
-          :key="c.value"
-          :label="c.value"
-          :icon="STYLE[c.kind].icon"
-          :variant="STYLE[c.kind].variant"
-          size="sm"
-          @click="emit('answer', c.value)"
-        />
-        <UButton
-          :label="`Always allow ${call.name} here`"
-          variant="ghost"
-          size="sm"
-          @click="emit('alwaysAllow')"
-        />
-      </div>
     </div>
   </div>
 </template>

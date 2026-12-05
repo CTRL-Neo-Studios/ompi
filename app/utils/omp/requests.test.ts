@@ -1,7 +1,7 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
 import type { ApprovalDialog } from './requests'
-import { approvalChoices, approvalDetail, approvalTool, approveOnce, askAnswer, askReady, cancel, dialogView, togglePick } from './requests'
+import { approvalChoices, approvalDetail, approvalTool, approvalView, approveOnce, askAnswer, askReady, cancel, dialogView, isApproval, togglePick } from './requests'
 
 const approval = (options: string[], title = 'Allow tool: bash\nrm -rf build'): ApprovalDialog => ({ id: 'd1', method: 'select', title, options })
 
@@ -19,6 +19,31 @@ describe('approvals', () => {
     expect(approvalTool(approval([]))).toBe('bash')
     expect(approvalDetail(approval([]))).toBe('rm -rf build')
     expect(approvalTool(approval([], 'Pick a branch'))).toBeUndefined()
+  })
+})
+
+describe('approval cards', () => {
+  test('omp approvals read as a question with Allow once first and Deny last', () => {
+    const v = approvalView(approval(['Approve', 'Approve bash for this session', 'Deny']))
+    expect([v.what, v.detail]).toEqual(['Run this command?', 'rm -rf build'])
+    expect(v.actions.map(a => [a.label, a.answer, !!a.primary, !!a.dismiss])).toEqual([
+      ['Allow once', 'Approve', true, false],
+      ['Allow for this session', 'Approve bash for this session', false, false],
+      ['Always allow here', undefined, false, false],
+      ['Deny', 'Deny', false, true],
+    ])
+    // No detail in the title: the call's own subject stands in.
+    expect(approvalView(approval(['Approve', 'Deny'], 'Allow tool: edit'), 'notes.md').detail).toBe('notes.md')
+  })
+
+  test('the file guard keeps its own options and says what allowing does', () => {
+    const d = approval(['Allow this folder', 'Switch to full access', 'Deny'], 'Allow tool: read\nOutside the workspace: /x/a.ts, /x/b.ts\nAllowing adds /x to this session\'s workspace.')
+    const v = approvalView(d)
+    expect([v.what, v.why, v.detail]).toEqual(['Reach outside this workspace?', 'Allowing adds /x to this session\'s workspace.', '/x/a.ts, /x/b.ts'])
+    expect(v.actions.map(a => a.label)).toEqual(['Allow this folder', 'Switch to full access', 'Deny'])
+    expect([v.actions[0]!.primary, v.actions[2]!.dismiss]).toEqual([true, true])
+    expect(isApproval(d)).toBe(true)
+    expect(isApproval({ id: 'x', method: 'select', title: 'Pick a branch', options: ['a'] })).toBe(false)
   })
 })
 

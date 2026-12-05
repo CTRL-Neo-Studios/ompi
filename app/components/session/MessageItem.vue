@@ -3,14 +3,13 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import LabelModal from '~/components/LabelModal.vue'
 import type { Session } from '~/composables/useSession'
-import type { Dialog } from '~/utils/omp/schema'
 import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Item, Part } from '~/utils/omp/transcript'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
 const props = defineProps<{ session: Session, item: Item, approvals: Map<string, ApprovalDialog>, canRewind?: boolean, dropped?: boolean }>()
-const emit = defineEmits<{ approve: [d: Dialog, value: string], alwaysAllow: [d: ApprovalDialog, tool: string], rewind: [] }>()
+const emit = defineEmits<{ rewind: [] }>()
 const toast = useToast()
 const overlay = useOverlay()
 
@@ -192,8 +191,6 @@ const step = (d: -1 | 1) => {
       <TurnParts
         :parts="item.parts"
         :approvals="approvals"
-        @approve="(d, v) => emit('approve', d, v)"
-        @always-allow="(d, t) => emit('alwaysAllow', d, t)"
       />
       <UAlert
         v-if="item.error"

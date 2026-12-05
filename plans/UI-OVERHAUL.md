@@ -227,6 +227,41 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 
 **Phase 4 — island.** Composer, mode dropdown, model popover with thinking slider, access indicator, the request slot and its four cards. Plan review moves into the slot. This is the largest phase; the questions state (answers, notes, navigation) and the deck are pure logic and get unit tests in the style of `app/utils/omp/*.test.ts`.
 
+*Done 5 Dec 2026.*
+- **The island** (`SessionTab.vue`): the request slot sits fused to the top of the composer, sticky at the bottom of the transcript.
+- **Composer** (`Composer.vue`, `SessionControls.vue`): one bordered box holding queued messages, attachments, the text and a row: attach, mode ⌄, model ⌄, extension status, the access level on the right, and send.
+  - Default makes it frosted with a hairline of light on top (the mockup's glass); Minimal keeps it plain.
+  - The context bar left the row; the header shows tokens, and Overview gets the meter in Phase 5.
+- **Mode:** a dropdown left of the model, ending in "New mode…" (which opens Settings).
+- **Model** (`useModelList`, shared with the resume picker): a searchable popover over omp's ranked picker. It holds the thinking slider (`ThinkingSlider.vue`) and Fast. The slider is ticks with an accent head in Default and the gradient bar in Minimal. ⌘M and the palette open it.
+- **Access:** renamed to Ask first, Edits allowed and Full access (in the warning colour), always visible on the right.
+- **Request slot** (`RequestSlot.vue`): one card at a time, in order: a pending rewind, omp's dialogs as they arrived, then plan review. A count shows when more wait.
+  - The card grows out of the composer with a `grid-template-rows` transition and folds back when answered; the warning marker rings once.
+  - Approvals use the mockup's warm card; questions, choices, rewind and plan review use the calm one.
+  - A new card takes focus unless the user is mid-message. Enter and Esc act on it from inside the card or from an empty composer.
+  - Dialog time limits are enforced here, for every dialog.
+- **Approval card** (`approvalView`, tested): "Run this command?" and the like, then the command, then Allow once ↵, Allow for this session, Always allow here, Deny esc. The bridge's file guard reads "Reach outside this workspace?" with what allowing adds, and keeps its own options. Tool rows now only say "needs your approval".
+- **Questions card** (`QuestionsCard.vue`, logic in `questions.ts`, tested):
+  - One question at a time, with pips, Question N and an "N of M answered" tally. Back and Next move through; nothing is sent until Submit.
+  - Single choice, pick-any, "Other", text, number and date fields. Text before a question shows as its context.
+  - "Add a note" appears on a chosen option; notes go as a follow-up message.
+  - Keys: digits choose, ← → move, Enter advances, Esc cancels.
+  - omp's older `ask` questions run through the same form model (`askForm`/`askReply`).
+- **Card round:** a form's cards come after its questions, one at a time. No, Skip and Yes work by button, arrow key or drag past 80 px, and Undo takes back the last.
+- **Plan review:** in the slot as a calm card, with Approve (and the new-session and compact variants), Revise and Save plan.
+- **Removed:** `SessionDialogs.vue` and `FormDialog.vue`, which the slot and the questions card replace.
+- **Not added: `motion-v`.** The slot's grow and fold is a CSS grid transition, the question slide a keyframe, and the deck plain pointer events as in the mockup. Nothing needed a layout animation library; add it if Phase 5–7 does.
+- **Checked** in the e2e harness with gemma4:
+  - the composer row;
+  - the model popover with both slider styles;
+  - the access menu;
+  - a bash approval arriving focused and fused, allowed with Enter;
+  - a second one denied with Esc from the empty composer;
+  - omp's `ask` with two questions, answered by keys with a note (gemma echoed both answers, and the note went as its own message);
+  - the rewind card in the slot, cancelled with Esc, in dark and light.
+- **Tests:** lint, typecheck and 130 TS tests pass.
+- **Not exercised live:** the card round and plan review (gemma won't produce them on request; the round's logic is unit-tested), the file-guard card in its new form, the "N waiting" count, and a dialog time limit.
+
 **Phase 5 — right sidebar.** Overview with the context meter, Tree (ported from `ContextPanel.vue`), Artifacts, Browser (scope depends on its spike).
 
 **Phase 6 — usage.** The dialog, once the data source is known.

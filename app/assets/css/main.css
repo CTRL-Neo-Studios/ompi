@@ -38,6 +38,10 @@
   --ui-error: #b3402c;
   --ui-warning: #b26a00;
 
+  /* A request that blocks the model (approvals): a warm card fused to the composer. */
+  --ask: #fbf3e4;
+  --ask-line: #e5cfa3;
+
   --ui-radius: 0.3125rem;
   --ui-container: var(--container-3xl);
 }
@@ -66,6 +70,9 @@
   --ui-success: #7fc28b;
   --ui-error: #ef7a63;
   --ui-warning: #e0a84a;
+
+  --ask: #272114;
+  --ask-line: #54431f;
 }
 
 /* Default goes a shade deeper in the dark than Minimal. (Technical is parked and borrows Default.) */
