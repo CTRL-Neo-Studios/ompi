@@ -31,7 +31,7 @@ const effects = computed(() => (props.streaming ? streamEffects : undefined))
 </template>
 
 <style>
-/* The caret: a still 2 px bar in the text colour; the accent's dot-matrix version waits on D3. */
+/* The caret: a still 2 px bar in the text colour (Minimal); Default swaps in the dot glyph (main.css). */
 .stream-caret {
   display: inline-block;
   width: 2px !important;

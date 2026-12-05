@@ -355,7 +355,7 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 - **Not exercised:** reduced motion (the browser here can't emulate it), and the cost on a slow machine. If it shows, cut the frame rate or the composer patch's cell count first.
 - **Dev only:** `window.__ompiField` exposes the frame count, energy and canvas for inspection.
 
-With this, the plan's seven phases are done. What's left from it: the parked Technical preset, and D3 (redraw the dot-matrix spinner and caret frames or confirm the pack's licence). Until D3 is settled, Default uses the ring spinner and bar caret.
+With this, the plan's seven phases are done. D3 was settled the same day (below); what's left is the parked Technical preset.
 
 **Parked — Technical preset.** Revisit after Phase 7. The mockup's Technical direction is a starting point, not a specification.
 
@@ -369,7 +369,11 @@ The user ruled on 5 December 2026 that open questions follow the mockup:
 
 Still open:
 
-- **D3. Micrographics pack licence.** The mockup's dot-matrix spinner frames come from the Fox Rockett "Micrographics Vol.1" pack in `new-outside-items/`, which is untracked. The mockup cannot settle this. Either confirm the licence allows shipping them in an open repository, or redraw the eight frames ourselves. Recommended: redraw; they are simple 3×3 dot glyphs.
+- **D3. Micrographics pack licence: redrawn (ruled 5 Dec 2026).** The mockup's dot-matrix frames came from the Fox Rockett "Micrographics Vol.1" pack in `new-outside-items/`, untracked and not shipped. ompi draws its own instead.
+  - **The glyph** (`app/utils/dots.ts`, tested): a 3×3 grid where a bright head runs clockwise round the eight outer dots with a fading two-dot tail, the centre dim. Eight frames at 110 ms, as in the mockup.
+  - **How it renders:** each frame is an SVG mask, and the keyframes (`ompi-dots`, injected once by `plugins/dots.client.ts`) step through them with `steps(1)`. No timers; every spinner shares the one animation.
+  - **Where:** in Default, the existing `.spin` (sidebar rows, tool rows) and the streaming caret (`.stream-caret`, 9 px after the last word) take the glyph in the accent, from `main.css`. Minimal keeps the ring and the bar. Reduced motion slows it to a quarter speed rather than stopping it, since it only shows while something runs.
+  - **Checked** in the e2e harness: a 48 px and a 12 px copy stepping through frames, then a real reply with the caret and the running session's sidebar row both on `ompi-dots`.
 
 
 ## 11. Out of scope
