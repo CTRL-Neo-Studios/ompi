@@ -1,12 +1,12 @@
 # ompi
 
-A desktop app for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 2. It runs your installed `omp` (18.8.9 or later), so it uses your existing logins, config, MCP servers and sessions. Sessions you start here show up in the omp TUI and vice versa.
+A desktop app for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 2. It runs your installed `omp` (19.4.0 or later), so it uses your existing logins, config, MCP servers and sessions. Sessions you start here show up in the omp TUI and vice versa.
 
 [plans/PLAN.md](plans/PLAN.md) is the original design and protocol notes from the first implementation pass. It's kept for reference and is no longer kept up to date.
 
 ## Requirements
 
-- omp 18.8.9 or later on your login shell's `PATH` (or set `OMPI_OMP_PATH`).
+- omp 19.4.0 or later on your login shell's `PATH` (or set `OMPI_OMP_PATH`).
 - Bun, and Rust 1.82 or later via rustup.
 
 ## Develop

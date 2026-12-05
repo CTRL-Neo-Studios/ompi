@@ -1,0 +1,116 @@
+// A minimal rpc-ui client for tests that drive a real omp (contract tests, recordings).
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Frame } from './recording'
+
+export interface OmpProcess {
+  ready: Frame
+  frames: Frame[]
+  request(command: Frame, timeoutMs?: number): Promise<Frame>
+  waitFor(pred: (f: Frame) => boolean, timeoutMs?: number): Promise<Frame>
+  /** Run a bridge op (`/ompi …`) and return its parsed reply. */
+  bridge(op: string, args?: object): Promise<Frame>
+  close(): Promise<number>
+}
+
+export const BRIDGE = join(import.meta.dir, '../src-tauri/resources/ompi-bridge.ts')
+
+export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[] } = {}): Promise<OmpProcess> {
+  const work = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-cwd-')))
+  const sessions = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-sessions-')))
+  const proc = Bun.spawn([
+    opts.omp ?? 'omp', '--mode', 'rpc-ui', '--session-dir', sessions,
+    ...(opts.model ? ['--model', opts.model] : []),
+    '--no-extensions', '--no-skills', '--no-rules', '--no-context-files', '--no-title', '--no-lsp', '--offline',
+    ...(opts.extensions ?? []).flatMap(e => ['-e', e]),
+  ], { cwd: work, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+
+  const frames: Frame[] = []
+  const listeners = new Set<(f: Frame) => void>()
+  let seq = 0
+
+  const receive = (f: Frame) => {
+    frames.push(f)
+    for (const l of listeners) l(f)
+  }
+
+  void (async () => {
+    const decoder = new TextDecoder()
+    let buf = ''
+    let parts: string[] = []
+    for await (const chunk of proc.stdout) {
+      buf += decoder.decode(chunk, { stream: true })
+      let nl: number
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim()
+        buf = buf.slice(nl + 1)
+        if (!line) continue
+        const f = JSON.parse(line) as Frame
+        if (f.type !== 'rpc_chunk') {
+          receive(f)
+          continue
+        }
+        parts.push(f.data as string)
+        if (parts.length === f.count) {
+          receive(JSON.parse(Buffer.from(parts.join(''), 'base64').toString('utf8')) as Frame)
+          parts = []
+        }
+      }
+    }
+  })()
+
+  function waitFor(pred: (f: Frame) => boolean, timeoutMs = 30_000): Promise<Frame> {
+    const seen = frames.find(pred)
+    if (seen) return Promise.resolve(seen)
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        listeners.delete(check)
+        reject(new Error(`timed out after ${timeoutMs} ms`))
+      }, timeoutMs)
+      const check = (f: Frame) => {
+        if (!pred(f)) return
+        clearTimeout(timer)
+        listeners.delete(check)
+        resolve(f)
+      }
+      listeners.add(check)
+    })
+  }
+
+  function request(command: Frame, timeoutMs?: number): Promise<Frame> {
+    const id = `c${++seq}`
+    const reply = waitFor(f => f.type === 'response' && f.id === id, timeoutMs)
+    proc.stdin.write(`${JSON.stringify({ ...command, id })}\n`)
+    proc.stdin.flush()
+    return reply
+  }
+
+  const ready = await waitFor(f => f.type === 'ready', 60_000)
+  let bridgeSeq = 0
+
+  return {
+    ready,
+    frames,
+    request,
+    waitFor,
+    async bridge(op, args = {}) {
+      const req = `b${++bridgeSeq}`
+      const payload = Buffer.from(JSON.stringify({ req, op, ...args }), 'utf8').toString('base64url')
+      const reply = waitFor(f => f.method === 'notify' && typeof f.message === 'string' && f.message.startsWith(`ompi:{"req":"${req}"`))
+      const sent = await request({ type: 'prompt', message: `/ompi ${payload}` })
+      if (sent.success !== true) throw new Error(`bridge prompt refused: ${JSON.stringify(sent)}`)
+      return JSON.parse(String((await reply).message).slice(5)) as Frame
+    },
+    async close() {
+      proc.stdin.end()
+      const code = await Promise.race([proc.exited, Bun.sleep(15_000).then(() => {
+        proc.kill()
+        return -1
+      })])
+      rmSync(work, { recursive: true, force: true })
+      rmSync(sessions, { recursive: true, force: true })
+      return code
+    },
+  }
+}

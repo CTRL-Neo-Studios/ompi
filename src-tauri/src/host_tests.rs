@@ -246,3 +246,41 @@ async fn reaper_stops_hidden_idle_sessions_only() {
 fn host_key(host: &Host, handle: u64) -> String {
     host.key_of(handle).expect("live process")
 }
+
+#[tokio::test]
+async fn an_idle_session_with_background_work_is_not_reaped() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let h = host.open(seen.clone(), fake("background-work.jsonl")).await.unwrap();
+    host.attach(h, seen.channel()).unwrap();
+    assert!(is_success(&host.request(h, r#"{"type":"prompt","message":"go"}"#.into()).await.unwrap()));
+    until("the agent to yield", || seen.phases().ends_with(&[Phase::Streaming, Phase::Idle])).await;
+    host.set_visible(h, false);
+
+    host.reap_idle_after(&*seen, Duration::ZERO).await;
+    assert!(host.status(h).is_some(), "idle but not settled: kept");
+
+    assert!(is_success(&host.request(h, r#"{"type":"abort"}"#.into()).await.unwrap()));
+    until("session_settled", || !seen.frames_of("session_settled").is_empty()).await;
+    host.reap_idle_after(&*seen, Duration::ZERO).await;
+    assert!(host.status(h).is_none(), "settled, hidden and idle: stopped");
+}
+
+#[tokio::test]
+async fn form_questions_need_input_and_replay_on_attach() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let h = host.open(seen.clone(), fake("form-question.jsonl")).await.unwrap();
+    until("the form to be tracked", || host.status(h).is_some_and(|s| s.needs_input)).await;
+
+    // A webview that attaches later (a reload) still gets the open question.
+    let late = Arc::new(Seen::default());
+    host.attach(h, late.channel()).unwrap();
+    let replayed = late.frames_of("extension_ui_request");
+    assert_eq!(replayed.len(), 1);
+    assert_eq!(replayed[0]["method"], "form");
+
+    host.send(h, r#"{"type":"extension_ui_response","id":"f1","values":{"q1":"pg"}}"#.into()).unwrap();
+    assert!(!host.status(h).unwrap().needs_input, "answered");
+    host.close(h).await;
+}

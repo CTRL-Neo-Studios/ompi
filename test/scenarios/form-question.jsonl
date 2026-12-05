@@ -1,0 +1,5 @@
+{"meta":{"description":"the ask tool raises a form dialog (omp 19) and waits for the answer","defaults":{"negotiate_protocol": {"type": "response", "id": "$id", "command": "negotiate_protocol", "success": true, "data": {"protocolVersion": 2}}, "set_event_filter": {"type": "response", "id": "$id", "command": "set_event_filter", "success": true}, "set_ask_dialog": {"type": "response", "id": "$id", "command": "set_ask_dialog", "success": true}, "get_state": {"type": "response", "id": "$id", "command": "get_state", "success": true, "data": {"sessionFile": "/work/sessions/fake.jsonl", "isStreaming": false}}}}}
+{"out":{"type":"ready","protocolVersion":1,"supportedProtocolVersions":[1,2],"maxFrameBytes":1048576,"maxReassembledFrameBytes":67108864}}
+{"out":{"type":"extension_ui_request","id":"f1","method":"form","title":"Questions","html":"<form><fieldset name=\"q1\"><legend>Which database?</legend><label><input type=\"radio\" name=\"q1\" value=\"pg\">Postgres</label></fieldset></form>"}}
+{"expect":{"type":"extension_ui_response","id":"f1"}}
+{"out":{"type":"extension_ui_request","id":"c1","method":"cancel","targetId":"f1"}}

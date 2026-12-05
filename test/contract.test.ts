@@ -1,0 +1,89 @@
+// Contract tests: the omp installed on this machine still speaks the protocol ompi relies on.
+// Opt-in, because they need a real omp and a model it can start with (no prompt is sent to
+// the model):
+//
+//   OMPI_CONTRACT=1 bun test test/contract.test.ts
+//   OMPI_CONTRACT=1 OMPI_CONTRACT_MODEL=ollama/gemma4:latest OMPI_OMP=/path/to/omp bun test test/contract.test.ts
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { z } from 'zod'
+import { parseFrame } from '../app/utils/omp/frames'
+import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
+import { labels } from '../app/utils/omp/transcript'
+import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
+
+const enabled = !!process.env.OMPI_CONTRACT
+const MIN = [19, 4, 0]
+
+describe.skipIf(!enabled)('contract with the installed omp', () => {
+  let omp: OmpProcess
+  const data = async (command: Record<string, unknown>) => {
+    const r = await omp.request(command)
+    expect(r).toMatchObject({ type: 'response', command: command.type, success: true })
+    return r.data
+  }
+
+  beforeAll(async () => {
+    const bin = process.env.OMPI_OMP ?? 'omp'
+    const version = (await Bun.$`${bin} --version`.text()).trim().replace(/^omp\//, '')
+    const parts = version.split(/[.-]/).slice(0, 3).map(Number)
+    const supported = parts[0]! > MIN[0]! || (parts[0] === MIN[0] && (parts[1]! > MIN[1]! || (parts[1] === MIN[1] && parts[2]! >= MIN[2]!)))
+    if (!supported) throw new Error(`omp ${version} is older than ompi's minimum ${MIN.join('.')}`)
+    omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE] })
+  }, 90_000)
+
+  afterAll(async () => {
+    if (omp) expect(await omp.close()).toBe(0)
+  }, 30_000)
+
+  test('ready offers protocol v2 and frame limits', () => {
+    expect(omp.ready).toMatchObject({ type: 'ready', supportedProtocolVersions: expect.arrayContaining([2]) })
+    expect(omp.ready.maxFrameBytes).toBeNumber()
+  })
+
+  test('the handshake the host sends is accepted', async () => {
+    expect(await data({ type: 'negotiate_protocol', protocolVersion: 2 })).toMatchObject({ protocolVersion: 2 })
+    await data({ type: 'set_event_filter', events: null, messageUpdates: 'delta' })
+    await data({ type: 'set_ask_dialog', enabled: true })
+  })
+
+  test('get_state, get_entries and get_available_commands parse with ompi\'s schemas', async () => {
+    const state = SessionState.parse(await data({ type: 'get_state' }))
+    expect(state.sessionFile).toBeString()
+    const page = EntriesPage.parse(await data({ type: 'get_entries' }))
+    expect(parseEntries(page.entries).length).toBeGreaterThan(0)
+    z.object({ commands: z.array(SlashCommand) }).parse(await data({ type: 'get_available_commands' }))
+  })
+
+  test('set_label and navigate_tree are native', async () => {
+    const first = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)[0]!
+    await data({ type: 'set_label', entryId: first.id, label: 'contract' })
+    const after = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
+    expect(labels(after).get(first.id)).toBe('contract')
+    await data({ type: 'set_label', entryId: first.id })
+
+    expect(await data({ type: 'navigate_tree', entryId: first.id })).toMatchObject({ cancelled: false })
+    const missing = await omp.request({ type: 'navigate_tree', entryId: 'no-such-entry' })
+    expect(missing).toMatchObject({ success: false })
+  })
+
+  test('the bridge loads and reports probed capabilities', async () => {
+    const hello = await omp.bridge('hello')
+    expect(hello).toMatchObject({ ok: true, version: 2, capabilities: { plan: true, editAssistant: true, context: true }, plan: { enabled: false } })
+    expect(hello.capabilities).not.toHaveProperty('goto')
+    const breakdown = await omp.bridge('context')
+    expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
+    expect(breakdown).not.toHaveProperty('unavailable')
+  })
+
+  test('the bridge\'s plan mode round-trips', async () => {
+    expect(await omp.bridge('plan.enter')).toMatchObject({ ok: true, plan: { enabled: true } })
+    expect(await omp.bridge('plan.exit')).toMatchObject({ ok: true, plan: { enabled: false } })
+  })
+
+  test('every frame omp sent is one ompi can parse or deliberately ignores', () => {
+    const routed = new Set(['response', 'agent_start', 'agent_end', 'message_update', 'session_settled', 'prompt_result', 'available_commands_update'])
+    for (const f of omp.frames) {
+      if (routed.has(String(f.type))) expect(parseFrame(f).type).toBe(String(f.type))
+    }
+  })
+})

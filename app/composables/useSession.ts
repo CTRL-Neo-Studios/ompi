@@ -38,8 +38,10 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean(), goto: z.boolean(), editAssistant: z.boolean(), label: z.boolean(), context: z.boolean() }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false) }),
 })
+const Navigated = z.object({ cancelled: z.boolean(), aborted: z.boolean().optional(), editorText: z.string().optional() })
+export type Navigated = z.infer<typeof Navigated>
 const Breakdown = z.object({
   contextWindow: z.number().catch(0),
   usedTokens: z.number().catch(0),
@@ -130,9 +132,33 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     return syncChain
   }
 
-  async function refreshState(): Promise<void> {
-    state.value = await api.request(need(), { type: 'get_state' }, SessionState)
-    if (state.value.sessionFile) sessionFile.value = state.value.sessionFile
+  /** `get_state` carries the system prompt and every tool schema (tens of kB), so refreshes
+   *  are merged: while one is in flight, further calls share a single follow-up. */
+  let stateInFlight: Promise<void> | undefined
+  let stateAgain: Promise<void> | undefined
+  function refreshState(): Promise<void> {
+    if (stateInFlight) {
+      stateAgain ??= stateInFlight.catch(() => undefined).then(() => {
+        stateAgain = undefined
+        return refreshState()
+      })
+      return stateAgain
+    }
+    stateInFlight = (async () => {
+      try {
+        state.value = await api.request(need(), { type: 'get_state' }, SessionState)
+        if (state.value.sessionFile) sessionFile.value = state.value.sessionFile
+      }
+      finally {
+        stateInFlight = undefined
+      }
+    })()
+    return stateInFlight
+  }
+
+  /** From the frame queue: refresh without holding up the frames behind this one. */
+  function refreshSoon(): void {
+    refreshState().catch((e: unknown) => notify('error', errorText(e)))
   }
 
   // ── Frames ─────────────────────────────────────────────────────────────────────────────
@@ -174,9 +200,12 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         phase.value = 'idle'
         await syncEntries()
         live.value = emptyLive()
-        await refreshState()
         if (planning.value) pendingPlan.value = proposedPlanOnPath(tree.value, leafId.value) ?? pendingPlan.value
         return
+      case 'session_settled':
+        // Once per stretch of activity, after agent_end and prompt_result: queue, model and
+        // context usage are final now.
+        return refreshSoon()
       case 'dialog':
         if (!dialogs.value.some(d => d.id === f.id)) dialogs.value = [...dialogs.value, f]
         return
@@ -194,7 +223,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       case 'config_update':
       case 'model_changed':
       case 'thinking_level_changed':
-        return refreshState()
+        return refreshSoon()
       case 'notice':
         // omp's info notices are mostly MCP mount chatter; surface our own and real problems.
         if (f.source === 'ompi' || f.level !== 'info') notify(f.level, f.message)
@@ -256,6 +285,17 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     await api.request(need(), { type: 'abort' })
   }
 
+  /** Abort a running turn and wait for it to end: omp refuses to move in the tree while busy. */
+  async function stopTurn(timeoutMs = 10_000): Promise<void> {
+    if (!streaming.value) return
+    await abort()
+    const deadline = Date.now() + timeoutMs
+    while (streaming.value) {
+      if (Date.now() > deadline) throw new Error('The turn didn\'t stop in time.')
+      await new Promise(r => setTimeout(r, 25))
+    }
+  }
+
   // ── Plan mode ──────────────────────────────────────────────────────────────────────────
 
   function applyPlanState(p: { enabled: boolean, planFilePath?: string }): void {
@@ -305,9 +345,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   /** Move the session's current position within this file (omp `navigateTree`).
    *  Targeting a user message rewinds to just before it, ready for a resend; any other entry
    *  lands on the newest point of its subtree. */
-  async function goto(entryId: string): Promise<void> {
-    await bridge.call('goto', { entryId }, z.object({ cancelled: z.boolean() }))
+  async function goto(entryId: string): Promise<Navigated> {
+    const r = await api.request(need(), { type: 'navigate_tree', entryId }, Navigated)
     await reloadEntries()
+    return r
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
@@ -335,7 +376,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       if (!visible) await api.setVisible(h, false)
       await Promise.all([reloadEntries(), refreshState()])
       const hello = await bridge.call('hello', {}, Hello)
-      caps.value = hello.capabilities
+      caps.value = { ...hello.capabilities, goto: true, label: true }
       // Restore plan mode from the session's own history; this also picks up plans started in the TUI.
       const onPath = planModeOnPath(tree.value, leafId.value)
       if (caps.value.plan && onPath.enabled && !hello.plan.enabled) await setPlanning(true, onPath.planFilePath)
@@ -456,13 +497,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     },
     async editUser(entryId: string, text: string, images?: ImageBlock[]): Promise<void> {
       if (!tree.value.byId.has(entryId)) return
-      if (streaming.value) await abort()
+      await stopTurn()
       // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
       await goto(entryId)
       await prompt(text, images)
     },
     async editAssistant(entryId: string, texts: string[]): Promise<void> {
-      if (streaming.value) await abort()
+      await stopTurn()
       await bridge.call('editAssistant', { entryId, texts }, z.object({ entryId: z.string() }))
       await reloadEntries()
     },
@@ -472,7 +513,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await Promise.all([reloadEntries(), refreshState()])
     },
     async setLabel(entryId: string, label?: string): Promise<void> {
-      await bridge.call('label', { entryId, ...(label ? { label } : {}) }, z.object({}))
+      await api.request(need(), { type: 'set_label', entryId, ...(label ? { label } : {}) })
       await syncEntries()
     },
     contextBreakdown: () => bridge.call('context', {}, Breakdown),

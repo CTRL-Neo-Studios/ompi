@@ -1,6 +1,7 @@
 // ompi bridge: an omp extension loaded with `-e` into every process ompi spawns.
-// It exposes session operations that omp's RPC protocol lacks: plan mode, in-file tree
-// navigation, assistant-message edits, labels and a structured context breakdown.
+// It exposes session operations that omp's RPC protocol lacks: plan mode, assistant-message
+// edits and a structured context breakdown. Tree navigation and labels are native RPC
+// (`navigate_tree`, `set_label`) since omp 19.4, which is ompi's minimum.
 //
 // Wire: the host sends the prompt `/ompi <base64url JSON {req, op, ...args}>`; the bridge
 // replies with `ctx.ui.notify("ompi:" + JSON {req, ok, ...})`. Slash commands are not
@@ -9,7 +10,7 @@
 // The interfaces below describe omp internals that are not public API. `hello` reports
 // which ones exist so ompi can hide features whose functions disappeared in a newer omp.
 
-const VERSION = 1
+const VERSION = 2
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 interface ContentBlock {
@@ -45,8 +46,6 @@ interface SessionManager {
   getEntries?(): Entry[]
   appendMessageToBranch?(message: AgentMessage, parentId: string | null): string
   appendModeChange?(mode: string, data?: object): void
-  /** `pi.setLabel` is a no-op in rpc mode on omp 18.8.9; this is the method that persists a `label` entry. */
-  appendLabelChange?(targetId: string, label: string | undefined): string
 }
 
 interface AgentSession {
@@ -102,12 +101,16 @@ export default function ompiBridge(pi: ExtensionApi): void {
     return s
   }
 
-  const capabilities = (s: AgentSession | undefined) => ({
+  // Loaded on first use. Dynamic on purpose: a static import of this omp internal would stop
+  // the whole bridge from loading if a future omp moves it. omp only resolves literal specifiers.
+  let contextModule: Promise<{ computeSessionContextBreakdown?(s: AgentSession, o: object): ContextBreakdown }> | undefined
+  const loadContext = () => (contextModule ??= import('@oh-my-pi/pi-coding-agent/session/context-usage-runtime'))
+
+  /** Every capability is probed, never assumed: ompi hides what a newer omp no longer has. */
+  const capabilities = async (s: AgentSession | undefined) => ({
     plan: !!(s?.setPlanModeState && s.setPlanProposalHandler && s.preparePlanForReview && s.getPlanModeState),
-    goto: true,
     editAssistant: !!(s?.sessionManager?.appendMessageToBranch && s.sessionManager.getEntry && s.sessionManager.getEntries),
-    label: typeof s?.sessionManager?.appendLabelChange === 'function',
-    context: true,
+    context: await loadContext().then(m => typeof m.computeSessionContextBreakdown === 'function', () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -115,9 +118,9 @@ export default function ompiBridge(pi: ExtensionApi): void {
     return { plan: st?.enabled ? { enabled: true, planFilePath: st.planFilePath } : { enabled: false } }
   }
 
-  const requirePlan = (): AgentSession => {
+  const requirePlan = async (): Promise<AgentSession> => {
     const s = requireSession()
-    if (!capabilities(s).plan) throw new Error('plan mode is unavailable in this omp version')
+    if (!(await capabilities(s)).plan) throw new Error('plan mode is unavailable in this omp version')
     return s
   }
 
@@ -130,11 +133,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
   const ops: Record<string, Op> = {
     async hello() {
       const s = main()
-      return { version: VERSION, capabilities: capabilities(s), ...(s ? planState(s) : { plan: { enabled: false } }) }
+      return { version: VERSION, capabilities: await capabilities(s), ...(s ? planState(s) : { plan: { enabled: false } }) }
     },
 
     async 'plan.enter'(a) {
-      const s = requirePlan()
+      const s = await requirePlan()
       const prev = s.getPlanModeState?.()
       if (prev?.enabled) return planState(s)
       const planFilePath = typeof a.planFilePath === 'string' ? a.planFilePath : (prev?.planFilePath ?? DEFAULT_PLAN_URL)
@@ -148,27 +151,22 @@ export default function ompiBridge(pi: ExtensionApi): void {
     },
 
     async 'plan.approve'(a) {
-      const s = requirePlan()
+      const s = await requirePlan()
       if (typeof a.planFilePath === 'string') s.setPlanReferencePath?.(a.planFilePath)
       leavePlan(s)
       return planState(s)
     },
 
     async 'plan.exit'() {
-      const s = requirePlan()
+      const s = await requirePlan()
       if (s.getPlanModeState?.()?.enabled) leavePlan(s)
       return planState(s)
-    },
-
-    async goto(a, ctx) {
-      const r = await ctx.navigateTree(str(a.entryId, 'entryId'), { summarize: false })
-      return { cancelled: r.cancelled }
     },
 
     async editAssistant(a, ctx) {
       const s = requireSession()
       const sm = s.sessionManager
-      if (!capabilities(s).editAssistant || !sm?.getEntry || !sm.getEntries || !sm.appendMessageToBranch) {
+      if (!(await capabilities(s)).editAssistant || !sm?.getEntry || !sm.getEntries || !sm.appendMessageToBranch) {
         throw new Error('editing assistant messages is unavailable in this omp version')
       }
       const entry = sm.getEntry(str(a.entryId, 'entryId'))
@@ -206,21 +204,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return { entryId: leaf, cancelled: r.cancelled }
     },
 
-    async label(a) {
-      const sm = requireSession().sessionManager
-      if (!sm?.appendLabelChange) throw new Error('labels are unavailable in this omp version')
-      sm.appendLabelChange(str(a.entryId, 'entryId'), typeof a.label === 'string' && a.label ? a.label : undefined)
-      return {}
-    },
-
     async context() {
       const s = requireSession()
       try {
-        // Dynamic on purpose: a static import of this omp internal would stop the whole bridge
-        // from loading if a future omp moves it. omp only resolves literal specifiers here.
-        const mod: { computeSessionContextBreakdown(s: AgentSession, o: object): ContextBreakdown } = await import(
-          '@oh-my-pi/pi-coding-agent/session/context-usage-runtime'
-        )
+        const mod = await loadContext()
+        if (!mod.computeSessionContextBreakdown) throw new Error('the context breakdown is unavailable in this omp version')
         const b = mod.computeSessionContextBreakdown(s, { snapcompactSavings: false })
         return {
           contextWindow: b.contextWindow,

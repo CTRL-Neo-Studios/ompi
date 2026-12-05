@@ -25,7 +25,8 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Dialog methods that block omp until the host answers.
-const BLOCKING_METHODS: &[&str] = &["select", "confirm", "input", "editor", "ask"];
+/// `form` is how omp 19 asks its questions; `ask` is the older method, kept for older bridges.
+const BLOCKING_METHODS: &[&str] = &["select", "confirm", "input", "editor", "ask", "form"];
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +89,9 @@ struct Proc {
     stderr_done: Option<oneshot::Receiver<()>>,
     /// Shown in the UI. Only hidden, idle sessions are reaped.
     visible: bool,
+    /// omp said `session_settled`: the run is over and nothing is queued or scheduled. A session
+    /// whose agent yielded but still has background work is idle but not settled.
+    settled: bool,
     settled_since: Instant,
     exit: Option<String>,
     owned_files: Vec<std::path::PathBuf>,
@@ -173,6 +177,7 @@ impl Host {
                 stderr: VecDeque::new(),
                 stderr_done: Some(stderr_rx),
                 visible: false,
+                settled: true,
                 settled_since: Instant::now(),
                 exit: None,
                 owned_files: args.owned_files.clone(),
@@ -355,7 +360,7 @@ impl Host {
             .procs
             .lock()
             .iter()
-            .filter(|(_, p)| !p.visible && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() >= after)
+            .filter(|(_, p)| !p.visible && p.settled && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() >= after)
             .map(|(h, _)| *h)
             .collect();
         for h in stale {
@@ -448,6 +453,14 @@ impl Host {
         let channel = {
             let mut procs = self.procs.lock();
             let Some(p) = procs.get_mut(&handle) else { return };
+            match head.kind.as_str() {
+                "agent_start" => p.settled = false,
+                "session_settled" => {
+                    p.settled = true;
+                    p.settled_since = Instant::now();
+                }
+                _ => {}
+            }
             if head.kind == "response" {
                 if let Some(tx) = head.id.as_deref().and_then(|id| p.pending.remove(id)) {
                     let _ = tx.send(raw);

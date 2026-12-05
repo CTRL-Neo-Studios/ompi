@@ -12,6 +12,7 @@ interface Options {
   status?: Phase
   hello?: { plan?: { enabled: boolean, planFilePath?: string } } | Error
   entries?: () => Promise<unknown>
+  state?: () => Promise<unknown>
 }
 
 function fakeHost(o: Options = {}) {
@@ -20,10 +21,14 @@ function fakeHost(o: Options = {}) {
   const calls: string[] = []
   const prompts: Record<string, unknown>[] = []
   const scopes: { scope: string, planning: boolean }[] = []
+  const requests: Record<string, unknown>[] = []
+  const ops: string[] = []
 
   const answer: Record<string, (cmd: Record<string, unknown>) => unknown> = {
     get_entries: () => (o.entries ? o.entries() : { entries: [], leafId: null }),
-    get_state: () => ({ sessionId: 's1' }),
+    get_state: () => (o.state ? o.state() : { sessionId: 's1' }),
+    navigate_tree: cmd => ({ cancelled: false, ...(cmd.entryId === 'u1' ? { editorText: 'first question' } : {}) }),
+    set_label: () => undefined,
     get_available_commands: () => ({ commands: [] }),
     prompt(cmd) {
       const message = String(cmd.message)
@@ -32,9 +37,10 @@ function fakeHost(o: Options = {}) {
         return undefined
       }
       const req = JSON.parse(Buffer.from(message.slice(6), 'base64url').toString('utf8')) as { req: string, op: string }
+      ops.push(req.op)
       if (req.op === 'hello' && o.hello instanceof Error) throw o.hello
       const reply = req.op === 'hello'
-        ? { ok: true, capabilities: { plan: true, goto: true, editAssistant: true, label: true, context: true }, plan: { enabled: false }, ...(o.hello as object) }
+        ? { ok: true, capabilities: { plan: true, editAssistant: true, context: false }, plan: { enabled: false }, ...(o.hello as object) }
         : { ok: true, plan: { enabled: false } }
       queueMicrotask(() => deliver?.({ type: 'extension_ui_request', id: `n${++notifySeq}`, method: 'notify', message: `ompi:${JSON.stringify({ req: req.req, ...reply })}` }))
       return undefined
@@ -61,11 +67,13 @@ function fakeHost(o: Options = {}) {
     },
     send: async () => undefined,
     request: (async (_h: number, command: Record<string, unknown>, schema?: z.ZodType) => {
+      requests.push(command)
       const data = await (answer[String(command.type)]?.(command) ?? {})
       return schema ? schema.parse(data) : data
     }) as HostApi['request'],
   }
-  return { api, calls, prompts, scopes, frame: (raw: unknown) => deliver!(raw) }
+  const count = (type: string) => requests.filter(r => r.type === type).length
+  return { api, calls, prompts, scopes, requests, ops, count, frame: (raw: unknown) => deliver!(raw) }
 }
 
 const target = { cwd: '/work/project', workspaceId: 'ws' }
@@ -135,5 +143,77 @@ describe('session lifecycle', () => {
     release()
     await settle()
     expect(s.live.value.messages.map(m => m.parts.map(p => ('text' in p ? p.text : '')).join(''))).toEqual(['now editing'])
+  })
+
+  test('capabilities: goto and label are native, the rest come from the bridge\'s probe', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'k6', h.api)
+    await s.ensureRunning()
+    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, goto: true, label: true })
+  })
+
+  test('moving in the tree and labelling use native RPC, not the bridge', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'k7', h.api)
+    await s.ensureRunning()
+    expect(await s.goto('u1')).toEqual({ cancelled: false, editorText: 'first question' })
+    await s.setLabel('a1', 'checkpoint')
+    await s.setLabel('a1')
+    expect(h.requests.filter(r => r.type === 'navigate_tree' || r.type === 'set_label')).toEqual([
+      { type: 'navigate_tree', entryId: 'u1' },
+      { type: 'set_label', entryId: 'a1', label: 'checkpoint' },
+      { type: 'set_label', entryId: 'a1' },
+    ])
+    expect(h.ops).toEqual(['hello'])
+  })
+
+  test('state is fetched once per settled stretch, and overlapping refreshes are merged', async () => {
+    let release: () => void = () => {}
+    let slow = false
+    const h = fakeHost({
+      state: async () => {
+        if (slow) await new Promise<void>(r => (release = r))
+        return { sessionId: 's1' }
+      },
+    })
+    const s = createSession(target, 'write', 'k8', h.api)
+    await s.ensureRunning()
+    const atStart = h.count('get_state')
+
+    h.frame({ type: 'agent_start' })
+    h.frame({ type: 'agent_end', isTerminal: true })
+    await settle()
+    expect(h.count('get_state')).toBe(atStart)
+
+    slow = true
+    h.frame({ type: 'session_settled' })
+    h.frame({ type: 'model_changed' })
+    h.frame({ type: 'thinking_level_changed' })
+    h.frame({ type: 'config_update' })
+    await settle()
+    expect(h.count('get_state')).toBe(atStart + 1)
+    slow = false
+    release()
+    await settle()
+    expect(h.count('get_state')).toBe(atStart + 2)
+    expect(s.phase.value).toBe('idle')
+  })
+
+  test('editing a message mid-turn waits for the turn to end before moving in the tree', async () => {
+    const u1 = { type: 'message', id: 'u1', parentId: null, timestamp: 't', message: { role: 'user', content: 'first question' } }
+    const h = fakeHost({ entries: async () => ({ entries: [u1], leafId: 'u1' }) })
+    const s = createSession(target, 'write', 'k9', h.api)
+    await s.ensureRunning()
+    h.frame({ type: 'agent_start' })
+    await settle()
+    expect(s.streaming.value).toBe(true)
+
+    const edit = s.editUser('u1', 'second try')
+    await settle()
+    expect(h.count('abort')).toBe(1)
+    expect(h.count('navigate_tree')).toBe(0)
+    h.frame({ type: 'agent_end', isTerminal: true })
+    await edit
+    expect(h.requests.map(r => r.type).filter(t => ['abort', 'navigate_tree', 'prompt'].includes(String(t))).slice(-3)).toEqual(['abort', 'navigate_tree', 'prompt'])
   })
 })

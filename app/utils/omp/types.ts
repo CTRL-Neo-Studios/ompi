@@ -30,6 +30,8 @@ export interface HostStatus {
   exit: string | null
 }
 
+/** What the session can do. `plan`, `editAssistant` and `context` are probed by the bridge;
+ *  `goto` and `label` are native RPC (`navigate_tree`, `set_label`) on every supported omp. */
 export interface BridgeCapabilities {
   plan: boolean
   goto: boolean

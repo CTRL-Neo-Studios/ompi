@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tokio::sync::OnceCell;
 
-pub const MIN_VERSION: [u32; 3] = [18, 8, 9];
+pub const MIN_VERSION: [u32; 3] = [19, 4, 0];
 const MARKER: &str = "__OMPI_ENV__";
 
 #[derive(Serialize, Clone)]
@@ -100,10 +100,11 @@ mod tests {
 
     #[test]
     fn version_gate() {
-        assert!(parse_version("18.8.9").unwrap() >= MIN_VERSION);
-        assert!(parse_version("18.10.0").unwrap() >= MIN_VERSION);
-        assert!(parse_version("18.8.8").unwrap() < MIN_VERSION);
-        assert!(parse_version("19.0.0-beta.1").unwrap() >= MIN_VERSION);
+        assert!(parse_version("19.4.0").unwrap() >= MIN_VERSION);
+        assert!(parse_version("19.10.0").unwrap() >= MIN_VERSION);
+        assert!(parse_version("20.0.0").unwrap() >= MIN_VERSION);
+        assert!(parse_version("19.3.9").unwrap() < MIN_VERSION, "no form asks or native tree RPC before 19.4");
+        assert!(parse_version("18.8.9").unwrap() < MIN_VERSION);
         assert!(parse_version("garbage").is_none());
     }
 }
