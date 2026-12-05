@@ -260,6 +260,45 @@ Not designed yet. It needs its own pass, mockup first, after Phases 1–5 so it 
 chrome. Scope to settle then: denser rows, more data on screen (token counts per turn, tool
 timings, the tree always visible), mono throughout, and which micrographics it adds.
 
+**Start from the original.** The Technical direction is the one already in
+`plans/mockups/ui-direction.html` (`?preset=technical`): one canvas with no panel box, log-style
+`YOU` / `OMP` turn headers with the time, user messages flush left with a rule, mono tool rows,
+glass composer and request card with a cut corner, the dot matrix behind the centre column. Build
+that. A separate `plans/mockups/technical.html` was drawn by mistake on 5 Dec 2026 as a new
+direction; it is not the reference.
+
+Found while checking: omp's session files already record, per reply, `usage` (tokens in, out,
+cache, reasoning; cost), `duration`, `ttft`, `stopReason` and `model`, and each tool result has a
+`timestamp`. If Technical later shows more data than the original mockup does, it can come from
+there without changes to omp.
+
+**Done 5 Dec 2026**, from the original mockup.
+
+- Tokens: Technical's own (ground #0b0b0d / #f1efec, panel #17171a, the mockup's text greys,
+  `--glass`, `--edge`, `--shine`); it no longer borrows Default's.
+- One canvas: the session has no box or edge; the sidebars get 16 px of side room; the current
+  session is marked by a 2 px accent edge. Square corners everywhere except dots.
+- Transcript: a mono `YOU` / `OMP` header with the time on each message; your messages flush left
+  with a 2 px rule, no bubble; tool rows in mono; diffs without a fill, indented.
+- Glass on the composer and the request card (blur, `--edge` border, top highlight), the card's
+  corner cut with a highlight along the cut, `>` in the accent before the prompt.
+- Labels (sidebar sections, question headers, the rewind point, palette groups) in mono capitals;
+  the context figure at 36 px; Usage's year as a halftone of accent dots in a glass dialog.
+- The field (`glowField`, tested): dots over the whole window, lit at the wave's crests, dimmed
+  behind the transcript and both sidebars, rippling out from the composer while a reply
+  streams. 10 fps at rest, 25 while busy. The dot spinner and caret are shared with Default.
+- Settings: Technical is no longer parked.
+- Checked against the mockup side by side in dark, and in light. Not checked: the request card
+  and questions in Technical (no approval was raised in the test session).
+
+Default and Minimal were compared with the mockup in the same way. They match, apart from the
+changes made on purpose in this plan (progressive header blur, soft panel and composer edges,
+fills instead of boxes on code, hover actions floating instead of reserving a row). One fix: a
+diff now spans the column, as in the mockup, instead of fitting its widest line. One difference
+left: omp writes each step of a reply as its own message, so steps sit 20 px apart where the
+mockup's single message has them 2 px apart. Joining them would mean grouping messages in the
+transcript, which is a change of its own.
+
 ## Part 3: decisions that are yours
 
 | # | Decision | My recommendation |

@@ -118,3 +118,39 @@ export function patch(
     }
   }
 }
+
+/** A region whose light is dimmed by `by` (0–1), feathered over 60 px so it has no edge. */
+export type Calm = readonly [left: number, right: number, top: number, bottom: number, by: number]
+
+/**
+ * Technical's field (ui-direction.html, `glow`): dots over the whole of `area`, lit only at the
+ * crests of the wave. `calm` regions, the columns of text, are dimmed so readouts sit on clean
+ * ground. While busy (`energy` > 0) a slow ripple spreads from `source`, the composer.
+ * Calls `dot(x, y, band)` for each dot with a band of 1 or more.
+ */
+export function glowField(
+  area: { width: number, height: number },
+  calm: readonly Calm[],
+  clock: number,
+  energy: number,
+  now: number,
+  source: readonly [number, number],
+  dot: (x: number, y: number, band: number) => void,
+): void {
+  const [px, py] = source
+  for (let y = CELL / 2; y < area.height; y += CELL) {
+    for (let x = CELL / 2; x < area.width; x += CELL) {
+      let t = smooth(0.5, 0.76, wave(x, y, clock))
+      if (energy > 0.01) {
+        const d = Math.hypot(x - px, y - py)
+        t = t * (1 + 0.3 * energy) + energy * 0.12 * Math.sin(d * 0.03 + now * 0.0032) * Math.exp(-d / 520)
+      }
+      if (t <= 0) continue
+      for (const [l, r, top, bottom, by] of calm) {
+        t *= 1 - by * smooth(l - 60, l, x) * (1 - smooth(r, r + 60, x)) * smooth(top - 60, top, y) * (1 - smooth(bottom, bottom + 60, y))
+      }
+      const band = Math.min(BANDS, Math.floor(t * BANDS))
+      if (band) dot(x, y, band)
+    }
+  }
+}

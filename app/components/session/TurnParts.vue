@@ -54,7 +54,7 @@ const live = (i: number) => props.streaming && i === segments.value.length - 1
     >
     <div
       v-else
-      class="flex flex-col gap-0.5 text-[13px]"
+      class="flex flex-col gap-0.5 self-stretch text-[13px]"
     >
       <ToolCard
         v-for="c in s.calls"

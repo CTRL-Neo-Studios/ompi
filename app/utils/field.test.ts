@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { BANDS, advance, fbm, hash, noise, palette, patch, rgbToHsl, smooth, tint, wave } from './field'
+import { BANDS, advance, fbm, glowField, hash, noise, palette, patch, rgbToHsl, smooth, tint, wave } from './field'
 
 describe('the field', () => {
   test('noise is deterministic, bounded and continuous', () => {
@@ -52,5 +52,18 @@ describe('the field', () => {
     const edge = hits.filter(([x, y]) => ((x - 100) / 80) ** 2 + ((y - 50) / 40) ** 2 > 0.7).map(h => h[2])
     const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / (a.length || 1)
     expect(mean(centre)).toBeGreaterThan(mean(edge))
+  })
+
+  test('the window field lights crests only and dims behind columns of text', () => {
+    const area = { width: 400, height: 300 }
+    const all: number[] = []
+    glowField(area, [], 0, 0, 0, [200, 280], (_x, _y, b) => all.push(b))
+    expect(all.length).toBeGreaterThan(50)
+    expect(all.length).toBeLessThan((400 / 8) * (300 / 8))
+    expect(all.every(b => b >= 1 && b <= BANDS)).toBe(true)
+    // A column dimmed fully leaves almost nothing inside it.
+    const inside: number[] = []
+    glowField(area, [[100, 300, -99, 999, 1]], 0, 0, 0, [200, 280], (x, _y, b) => x > 170 && x < 230 && inside.push(b))
+    expect(inside.length).toBe(0)
   })
 })

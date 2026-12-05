@@ -5,8 +5,7 @@ import { z } from 'zod'
 export const PRESETS = [
   { value: 'minimal', label: 'Minimal', description: 'The bare layout, no decoration', parked: false },
   { value: 'default', label: 'Default', description: 'Clean, with small graphics where they show status', parked: false },
-  // Parked until the rest of the overhaul lands (plans/UI-OVERHAUL.md §9); it looks like Default.
-  { value: 'technical', label: 'Technical', description: 'Denser, with more data on screen. Not ready yet', parked: true },
+  { value: 'technical', label: 'Technical', description: 'One dark canvas, mono labels and a dot field behind it', parked: false },
 ] as const
 export type Preset = typeof PRESETS[number]['value']
 

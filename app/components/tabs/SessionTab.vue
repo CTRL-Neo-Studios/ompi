@@ -263,7 +263,7 @@ watch(
             />
             <p
               v-else-if="message.id === 'pending'"
-              class="ms-auto max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
+              class="you ms-auto max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
             >
               {{ session.pendingPrompt.value?.text }}
             </p>
@@ -273,6 +273,12 @@ watch(
               data-live-turn
               class="flex flex-col items-start gap-2.5"
             >
+              <div
+                class="msg-head"
+                aria-hidden="true"
+              >
+                omp&nbsp;&nbsp;now
+              </div>
               <TurnParts
                 :parts="liveParts"
                 :approvals="approvals"

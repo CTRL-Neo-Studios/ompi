@@ -90,12 +90,38 @@
   --ask-line: #54431f;
 }
 
-/* Default goes a shade deeper in the dark than Minimal. (Technical is parked and borrows Default.) */
-html:is([data-preset="default"], [data-preset="technical"]).dark {
+/* Default goes a shade deeper in the dark than Minimal. */
+html[data-preset="default"].dark {
   --ground: #0d0d0f;
   --ui-bg: #111113;
   --ui-border: #ffffff12;
 }
+
+/* Technical (plans/mockups/ui-direction.html, `?preset=technical`): one canvas, glass only on what is
+   active. `--glass`, `--edge` and `--shine` are its own; the rest map the mockup's tokens. */
+html[data-preset="technical"] {
+  --ground: #f1efec;
+  --glass: color-mix(in srgb, var(--ui-bg) 82%, transparent);
+  --edge: #00000018;
+  --shine: #ffffff;
+}
+html[data-preset="technical"].dark {
+  --ground: #0b0b0d;
+  --ui-bg: #17171a;
+  --ui-text-highlighted: #f4f4f6;
+  --ui-text: #e4e4e7;
+  --ui-text-muted: #a1a1aa;
+  --ui-text-dimmed: #71717a;
+  --ui-success: #86d695;
+  --ui-error: #ff8d76;
+  --glass: color-mix(in srgb, #1c1c20 80%, transparent);
+  --edge: #ffffff1c;
+  --shine: #ffffff2e;
+}
+
+/* What the blurs under the header and above the composer fade into: the surface they sit on. */
+:root { --blur-tint: var(--ui-bg); }
+html[data-preset="technical"] { --blur-tint: var(--ground); }
 
 /* A chosen accent replaces the black/white primary (`useSettings`). It marks status, the current
    item and slider heads; solid buttons stay neutral (app.config). */
@@ -219,7 +245,10 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 
 /* The field's canvas (UI-OVERHAUL §5): under the panel's content, shown in Default only. */
 .field-under { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
-html[data-preset="default"] .field-under { display: block; }
+html:is([data-preset="default"], [data-preset="technical"]) .field-under { display: block; }
+/* Technical's field covers the whole window, under the sidebars and the session alike. */
+html[data-preset="technical"] .field-under { position: fixed; }
+html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* The island's rim is lit, dimly, by whatever part of the field is passing beneath it (`--rim`). */
 .island { position: relative; }
@@ -277,7 +306,7 @@ html[data-preset="default"] .island::after {
 
 /* Default: the ring becomes ompi's dot-matrix glyph (utils/dots.ts, keyframes from plugins/dots):
    a head running clockwise round a 3×3 grid, in the accent. 8 frames × 110 ms. */
-html[data-preset="default"] .spin {
+html:not([data-preset="minimal"]) .spin {
   border: 0;
   border-radius: 0;
   background-color: var(--ui-primary);
@@ -288,7 +317,7 @@ html[data-preset="default"] .spin {
   animation: ompi-dots 880ms steps(1) infinite;
 }
 /* The streaming caret takes the same glyph, small, after the last word. */
-html[data-preset="default"] .stream-caret {
+html:not([data-preset="minimal"]) .stream-caret {
   width: 9px !important;
   height: 9px !important;
   margin: 0 0 0 4px !important;
@@ -301,7 +330,7 @@ html[data-preset="default"] .stream-caret {
   animation: ompi-dots 880ms steps(1) infinite !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-preset="default"] .spin, html[data-preset="default"] .stream-caret { animation-duration: 3520ms !important; }
+  html:not([data-preset="minimal"]) .spin, html:not([data-preset="minimal"]) .stream-caret { animation-duration: 3520ms !important; }
 }
 
 div[data-tauri-decorum-tb] {
@@ -310,3 +339,60 @@ div[data-tauri-decorum-tb] {
     pointer-events: none;
   }
 }
+
+/* ── Technical ───────────────────────────────────────────────────────────────────────────────
+   The mockup's rules (ui-direction.html), on the app's components. Same skeleton and
+   micrographics as Default. One canvas with no seams: the sidebars and the session share it,
+   separated by space. The dot field glows faintly behind it all (useField). Glass only on what is
+   active: the composer, a request waiting on you, dialogs. Square corners, except on dots. Sans
+   for reading, mono for data and labels. The accent marks where you are and where you type. */
+html[data-preset="technical"] *, html[data-preset="technical"] *::before, html[data-preset="technical"] *::after { border-radius: 0 !important; }
+html[data-preset="technical"] :is(.matrix i, .heat i, .node i, .ask .what i, [aria-label^="Accent"], .size-1\.5.rounded-full) { border-radius: 50% !important; }
+html[data-preset="technical"] :is(.side-sec, .qhead, .rewind-point, .msg-head, [data-slot="group"] > [data-slot="label"]) {
+  font: 11px/1.5 var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+html[data-preset="technical"] .side-sec { color: var(--ui-text-muted); }
+
+/* No panes: the session has no box, and the sidebars get a little more room. */
+html[data-preset="technical"] .shell > .panel { background: transparent; }
+html[data-preset="technical"] .shell > .panel::before { display: none; }
+html[data-preset="technical"] body:has(.shell > .panel.bare) { background: var(--ground); }
+html[data-preset="technical"] nav.side > div { padding-inline: 16px !important; }
+html[data-preset="technical"] nav.side .item.on { background: none !important; box-shadow: inset 2px 0 var(--ui-primary); }
+
+/* Transcript: a mono header on each message, your turns as the anchor, no boxes. */
+.msg-head { display: none; }
+html[data-preset="technical"] .msg-head { display: block; align-self: stretch; color: var(--ui-text-dimmed); white-space: pre; }
+html[data-preset="technical"] article[data-role="user"] { margin-top: 14px; }
+html[data-preset="technical"] .msg.user { align-items: stretch; }
+html[data-preset="technical"] article[data-role="user"] > [data-slot="container"] { justify-content: flex-start; max-width: none; margin-inline-start: 0; }
+html[data-preset="technical"] .you { max-width: none; margin: 0; padding: 0 0 0 12px; background: none; box-shadow: inset 2px 0 var(--ui-text-highlighted); font-weight: 500; }
+html[data-preset="technical"] .msg .acts time { display: none; }
+html[data-preset="technical"] .tool-row { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; }
+html[data-preset="technical"] .diff { padding: 2px 0; margin: 2px 0 8px; background: none; line-height: 1.65; }
+html[data-preset="technical"] .diff > div { padding: 0 0 0 16px; }
+
+/* The island is the one piece of glass in the window: crisp, mostly opaque, a highlight along the top. */
+html[data-preset="technical"] :is(.composer, .ask) {
+  background: var(--glass);
+  border: 1px solid var(--edge);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+}
+html[data-preset="technical"] .composer.soft-edge::before { display: none; }
+html[data-preset="technical"] .composer { box-shadow: inset 0 1px 0 var(--shine), 0 16px 40px #00000030; }
+html[data-preset="technical"] .composer.fused { box-shadow: 0 16px 40px #00000030; }
+html[data-preset="technical"] .ask { position: relative; border-bottom: 0; box-shadow: inset 0 1px 0 var(--shine); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
+html[data-preset="technical"] .ask::after { content: ''; position: absolute; top: 13px; right: -1px; width: 20px; border-top: 1px solid var(--shine); transform-origin: right center; transform: rotate(45deg); }
+html[data-preset="technical"] .composer [data-slot="body"] { display: flex; }
+/* `>` in the accent before where you type. (The prompt hides its own ::before.) */
+html[data-preset="technical"] .composer [data-slot="body"]::before { content: '>' !important; display: block !important; position: static !important; margin-right: 8px; font-family: var(--font-mono); line-height: 1.75; color: var(--ui-primary); background: none !important; }
+html[data-preset="technical"] .qopt.on { background: none; border-color: var(--ui-text-highlighted); }
+html[data-preset="technical"] .big b { font-size: 36px; }
+
+/* Usage in Technical: the year as a halftone, each day a dot sized by its spend; the dialog is glass. */
+html[data-preset="technical"] .heat i { background: var(--ui-primary); transform: scale(calc(.2 + var(--l) * .2)); }
+html[data-preset="technical"] .heat i[style*="--l: 0"], html[data-preset="technical"] .heat i[style*="--l:0"] { background: var(--ui-text-dimmed); }
+html[data-preset="technical"] [role="dialog"][data-slot="content"] { background: var(--glass); box-shadow: inset 0 1px 0 var(--shine), 0 0 0 1px var(--edge), 0 24px 64px #00000040; -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }

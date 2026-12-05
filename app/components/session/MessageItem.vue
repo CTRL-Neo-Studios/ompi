@@ -114,8 +114,15 @@ const step = (d: -1 | 1) => {
     v-else
     :id="`entry-${item.entryId}`"
     class="msg group relative flex w-full flex-col transition-opacity duration-200 ease-out"
-    :class="[item.kind === 'user' ? 'items-end gap-1' : 'items-start gap-2.5', { 'opacity-30': dropped }]"
+    :class="[item.kind === 'user' ? 'user items-end gap-1' : 'items-start gap-2.5', { 'opacity-30': dropped }]"
   >
+    <!-- Technical only (main.css): a log-style header, who and when. -->
+    <div
+      class="msg-head"
+      aria-hidden="true"
+    >
+      {{ item.kind === 'user' ? 'you' : 'omp' }}&nbsp;&nbsp;{{ time }}
+    </div>
     <UBadge
       v-if="label"
       :label="label"
@@ -181,7 +188,7 @@ const step = (d: -1 | 1) => {
       >
       <p
         v-if="item.text"
-        class="max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
+        class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
       >
         {{ item.text }}
       </p>

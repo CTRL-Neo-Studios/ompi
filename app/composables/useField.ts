@@ -1,5 +1,7 @@
-// The field (UI-OVERHAUL §5), Default preset only. One canvas under the panel's content, drawn at
-// about 24 fps and paused while the window is hidden. It shows in four places and nowhere else:
+// The field (UI-OVERHAUL §5). One canvas, drawn at about 24 fps and paused while the window is
+// hidden. In Technical it covers the whole window (`glowField`): dots lit at the crests of the
+// wave, dimmed behind every column of text, lifting while a reply streams; idle, it redraws at
+// 10 fps. In Default it sits under the panel's content and shows in four places and nowhere else:
 //   1. inside the composer, a patch clipped to its outline that the frosted glass diffuses;
 //   2. the composer's rim, lit dimly by the field beneath each point (`--rim` on `.island`);
 //   3. the context meter's dots, which take the field's colour (`beat`, `colourAt`);
@@ -9,11 +11,11 @@
 // clock stops: a still frame, redrawn only to follow the layout.
 import { ref, shallowRef } from 'vue'
 import type { Ref } from 'vue'
-import type { Motion } from '~/utils/field'
-import { advance, palette, patch, smooth, tint, wave } from '~/utils/field'
+import { advance, glowField, palette, patch, smooth, tint, wave } from '~/utils/field'
+import type { Calm, Motion } from '~/utils/field'
 
 export interface FieldApi {
-  /** The field is showing (Default preset). */
+  /** The field is showing in Default's places (composer, rim, meter, streaming reply). */
   on: Ref<boolean>
   /** Ticks a few times a second, for DOM that recolours on a slower beat than the canvas. */
   beat: Ref<number>
@@ -93,12 +95,19 @@ export function useField(): FieldApi {
 
       function paint(now: number) {
         if (document.hidden) return
-        const wait = still.matches ? 500 : FRAME_MS
+        const technical = document.documentElement.dataset.preset === 'technical'
+        // Technical's window-wide field is the costly one: at rest it drifts slowly, so 10 fps is enough.
+        const wait = still.matches ? 500 : technical && motion.energy < 0.02 && !tabs.activeSession.value?.streaming.value ? 100 : FRAME_MS
         if (last && now - last < wait) return
         const dt = last && !still.matches ? Math.min(0.1, (now - last) / 1000) : 0
         last = now
         on.value = document.documentElement.dataset.preset === 'default'
         const island = visible(panel.querySelectorAll('.island'))
+        if (technical) {
+          island?.style.removeProperty('--rim')
+          paintWindow(now, dt, island)
+          return
+        }
         if (!on.value) {
           ctx!.clearRect(0, 0, canvas.width, canvas.height)
           island?.style.removeProperty('--rim')
@@ -165,6 +174,48 @@ export function useField(): FieldApi {
           patch(p, [m.left + m.width * 0.4 - p.left, m.bottom - m.height / 2 - p.top + 26 * (1 - motion.energy), m.width * 0.6, Math.max(110, m.height * 1.6)], motion.energy * 0.45, 0, motion.clock, toWindow, faint)
         }
         else if (!busy) liveRect = undefined
+      }
+
+      /** Technical: the whole window, under the sidebars and the session (ui-direction.html, `glow`). */
+      function paintWindow(now: number, dt: number, island: HTMLElement | undefined) {
+        if (frame++ % 12 === 0) refreshPalette()
+        const busy = !!tabs.activeSession.value?.streaming.value
+        motion = still.matches ? { energy: busy ? 1 : 0, clock: motion.clock } : advance(motion, busy, dt)
+        const W = innerWidth
+        const H = innerHeight
+        const k = devicePixelRatio || 1
+        if (canvas.width !== Math.round(W * k) || canvas.height !== Math.round(H * k)) {
+          canvas.width = Math.round(W * k)
+          canvas.height = Math.round(H * k)
+        }
+        ctx!.setTransform(k, 0, 0, k, 0, 0)
+        ctx!.clearRect(0, 0, W, H)
+        // Columns of text dim the light behind them: the transcript above the composer, and each
+        // sidebar that is open.
+        const calm: Calm[] = []
+        const shell = panel.closest('.shell')
+        if (island) {
+          const r = island.getBoundingClientRect()
+          calm.push([r.left, r.right, -99, r.top - 24, 0.82])
+        }
+        const right = shell?.querySelector<HTMLElement>('.side.right')
+        if (right && !shell?.classList.contains('no-right')) {
+          const r = right.getBoundingClientRect()
+          calm.push([r.left, r.right, -99, H + 99, 0.82])
+        }
+        const left = shell?.querySelector<HTMLElement>('.side:first-child')
+        if (left && !shell?.classList.contains('no-left')) {
+          const r = left.getBoundingClientRect()
+          calm.push([r.left, r.right, -99, H + 99, 0.62])
+        }
+        const src = island?.getBoundingClientRect()
+        const source: [number, number] = src ? [src.left + src.width / 2, src.bottom - 30] : [W / 2, H - 60]
+        glowField({ width: W, height: H }, calm, motion.clock, motion.energy, now, source, (x, y, band) => {
+          ctx!.fillStyle = colours.value[band]!
+          ctx!.beginPath()
+          ctx!.arc(x, y, 1.1 + (2.2 * band) / 14, 0, Math.PI * 2)
+          ctx!.fill()
+        })
       }
 
       raf = requestAnimationFrame(draw)

@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-state="idle">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ompi — Technical preset</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Technical (UI-POLISH Phase 6): Default's layout and reading rhythm, with the session's data on
+   screen. Static mockup; the toolbar above the window switches state and theme.
+
+   Rules carried over:
+   - Two textures: Geist for reading, Geist Mono for data. Labels are small mono capitals.
+   - A graphic only where it says something faster than text: status, trend, proportion, order.
+   - Motion only on state change, 150–250 ms ease-out; the only loop is the running glyph.
+   - One dark canvas, no vertical dividers; glass only on the active things (composer, request). */
+:root {
+  --ground: #f1efec; --panel: #faf9f7; --text: #18181a; --text-2: #5f5f63; --text-3: #8a8a8e;
+  --rule: #00000014; --rule-2: #0000000b; --fill: #00000008; --fill-2: #00000010;
+  --glass: color-mix(in srgb, #ffffff 80%, transparent); --shine: #ffffff; --edge: #00000018;
+  --add: #2f7d3f; --del: #b3402c; --warn: #a86400; --signal: #f2551c; --signal-ink: #fff;
+  --dot: #f2551c;
+  --mono: 'Geist Mono', ui-monospace, monospace; --sans: 'Geist', system-ui, sans-serif;
+  --out: cubic-bezier(.2, .8, .2, 1);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0b0b0d; --panel: #0b0b0d; --text: #f1f1f3; --text-2: #a1a1aa; --text-3: #6e6e76;
+  --rule: #ffffff14; --rule-2: #ffffff0b; --fill: #ffffff07; --fill-2: #ffffff0f;
+  --glass: color-mix(in srgb, #1b1b1f 78%, transparent); --shine: #ffffff2b; --edge: #ffffff1c;
+  --add: #86d695; --del: #ff8d76; --warn: #e0a84a;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font: 14px/1.55 var(--sans); background: #2a2a2d; color: var(--text); padding: 20px; min-height: 100vh; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.lab { font: 500 10.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+
+/* Page chrome (not the app) */
+.tools { display: flex; gap: 16px; align-items: center; margin: 0 auto 14px; max-width: 1360px; color: #d4d4d8; font: 12px var(--sans); }
+.tools .seg { display: flex; background: #ffffff10; border-radius: 7px; padding: 2px; }
+.tools .seg button { padding: 4px 10px; border-radius: 5px; color: #a1a1aa; font-size: 12px; }
+.tools .seg button.on { background: #ffffff1c; color: #fff; }
+.tools b { font-weight: 500; color: #fff; margin-right: auto; }
+
+/* The window */
+.win { max-width: 1360px; height: 860px; margin: 0 auto; border-radius: 12px; overflow: hidden; background: var(--ground); display: grid; grid-template-columns: 240px minmax(0, 1fr) 300px; grid-template-rows: 100%; position: relative; box-shadow: 0 30px 80px #0006; }
+
+/* Ambient dot matrix: faint, behind the centre column only, masked to nothing at its edges. */
+.win::before { content: ''; position: absolute; inset: 0 300px 0 240px; pointer-events: none; opacity: .09;
+  background: radial-gradient(circle, var(--dot) 1.1px, transparent 1.4px) 0 0 / 8px 8px;
+  -webkit-mask: radial-gradient(60% 55% at 50% 88%, #000, transparent 70%); mask: radial-gradient(60% 55% at 50% 88%, #000, transparent 70%); }
+[data-state="running"] .win::before { opacity: .16; transition: opacity .25s var(--out); }
+
+/* Left sidebar */
+.left { padding: 38px 10px 10px; display: flex; flex-direction: column; gap: 2px; color: var(--text-2); font-size: 13px; z-index: 1; }
+.lights { position: absolute; top: 14px; left: 16px; display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+.it { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; min-width: 0; }
+.it:hover { background: var(--fill-2); }
+.it .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.it small { font: 11px var(--mono); color: var(--text-3); }
+.it.on { color: var(--text); background: var(--fill-2); box-shadow: inset 2px 0 var(--signal); }
+.grp { margin: 14px 8px 4px; }
+.kbd { font: 11px var(--mono); color: var(--text-3); }
+.foot { margin-top: auto; }
+
+/* Centre */
+.mid { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; z-index: 1; }
+.hdr { height: 42px; display: flex; align-items: center; gap: 10px; padding: 0 16px; font-size: 13px; }
+.hdr .crumb { color: var(--text-2); }
+.hdr .title { font-weight: 500; }
+.hdr .strip { margin-left: auto; display: flex; align-items: center; gap: 14px; font: 11.5px var(--mono); color: var(--text-2); }
+.meter { display: inline-flex; gap: 2px; vertical-align: -1px; }
+.meter i { width: 4px; height: 10px; background: var(--fill-2); }
+.meter i.on { background: var(--text-2); }
+.meter i.warn { background: var(--warn); }
+
+.scroll { flex: 1; overflow: auto; padding: 4px 0 24px; }
+.col { max-width: 720px; margin: 0 auto; padding: 0 28px; }
+
+/* A turn: index and clock on a rule that fades out, then you, then omp. */
+.turn { margin-top: 26px; }
+.turn:first-child { margin-top: 10px; }
+.rule { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font: 11px var(--mono); color: var(--text-3); }
+.rule::after { content: ''; flex: 1; height: 1px; background: linear-gradient(to right, var(--rule), transparent); order: 1; }
+.rule .clock { order: 2; }
+.you { padding-left: 12px; box-shadow: inset 2px 0 var(--text); font-weight: 500; margin-bottom: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 11px var(--mono); color: var(--text-3); margin-bottom: 8px; align-items: center; }
+.meta b { font: 500 10.5px var(--mono); letter-spacing: .08em; color: var(--text-2); }
+.meta .cost { color: var(--text-2); }
+.answer p { margin: 0 0 8px; }
+.answer code, .tooltbl code { font: 12.5px var(--mono); background: var(--fill-2); padding: 1px 5px; border-radius: 4px; }
+.thought { font: 11px var(--mono); color: var(--text-3); margin: 4px 0 8px; display: flex; gap: 6px; align-items: center; }
+.thought::before { content: '▸'; }
+
+/* Tool calls as a table: status, verb, subject, result, time with its share of the turn. */
+.tooltbl { width: 100%; table-layout: fixed; border-collapse: collapse; font: 12.5px/1.5 var(--mono); margin: 6px 0 10px; }
+.tooltbl td { padding: 3px 0; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tooltbl tr:hover td { background: var(--fill); }
+.tooltbl .s { width: 20px; color: var(--add); }
+.tooltbl .s.err { color: var(--del); }
+.tooltbl .v { width: 52px; color: var(--text-2); }
+.tooltbl .sub { color: var(--text); }
+.tooltbl .r { width: 110px; padding-left: 14px; color: var(--text-3); text-align: right; }
+.tooltbl .d { width: 76px; padding-left: 14px; text-align: right; color: var(--text-2); position: relative; }
+.tooltbl .d i { position: absolute; right: 0; bottom: 1px; height: 2px; width: calc(var(--p) * 56px); background: var(--text-3); opacity: .5; }
+.add { color: var(--add); } .del { color: var(--del); }
+.diff { font: 12px/1.65 var(--mono); margin: 0 0 10px 18px; }
+.diff div { display: grid; grid-template-columns: 34px 14px 1fr; white-space: pre; }
+.diff .n { color: var(--text-3); text-align: right; padding-right: 8px; }
+.diff .p { background: color-mix(in srgb, var(--add) 10%, transparent); } .diff .p span:nth-child(2) { color: var(--add); }
+.diff .m { background: color-mix(in srgb, var(--del) 10%, transparent); } .diff .m span:nth-child(2) { color: var(--del); }
+
+/* The running turn's signal band: what it is doing, for how long, at what cost so far. */
+.band { display: none; margin: 4px 0 12px; padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--signal) 14%, transparent); font: 11.5px var(--mono); color: var(--text); align-items: center; gap: 14px; animation: in .2s var(--out); }
+[data-state="running"] .band { display: flex; }
+.band .glyph { width: 9px; height: 9px; background: var(--signal); -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; animation: dots 880ms steps(1) infinite; }
+.band b { font: 500 10.5px var(--mono); letter-spacing: .08em; color: var(--signal); }
+.band .now { margin-left: auto; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live { display: none; }
+[data-state="running"] .live { display: block; }
+@keyframes in { from { opacity: 0; transform: translateY(3px); } }
+
+/* Island: request card fused to the composer; both glass. */
+.island { max-width: 720px; margin: 0 auto 16px; padding: 0 28px; width: 100%; }
+.ask { display: none; background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); box-shadow: inset 0 1px 0 var(--shine), 0 0 0 1px var(--edge); border-radius: 0; padding: 12px 14px; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); animation: in .2s var(--out); }
+[data-state="approval"] .ask { display: block; }
+.ask .what { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.ask .what i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.ask pre { font: 12.5px/1.5 var(--mono); margin: 8px 0 10px; padding: 8px 10px; background: var(--fill-2); border-radius: 6px; white-space: pre-wrap; }
+.ask .why { font: 11px var(--mono); color: var(--text-3); margin-bottom: 10px; }
+.btns { display: flex; gap: 6px; }
+.btn { padding: 4px 10px; border-radius: 6px; font-size: 13px; background: var(--fill-2); display: inline-flex; gap: 8px; align-items: center; }
+.btn.pri { background: var(--text); color: var(--ground); }
+.btn kbd { font: 10.5px var(--mono); opacity: .6; }
+.composer { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); box-shadow: inset 0 1px 0 var(--shine), 0 0 0 1px var(--edge), 0 16px 40px #0000002a; border-radius: 12px; padding: 12px 12px 8px; }
+[data-state="approval"] .composer { border-radius: 0 0 12px 12px; }
+.composer .in { min-height: 40px; color: var(--text-3); display: flex; }
+.composer .in::before { content: '>'; font-family: var(--mono); color: var(--signal); margin-right: 8px; }
+.ctrl { display: flex; align-items: center; gap: 2px; font: 12px var(--mono); color: var(--text-2); }
+.ctrl span { padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+.ctrl span:hover { background: var(--fill-2); }
+.ctrl .chip { border-radius: 4px; background: var(--fill-2); padding: 1px 6px; font-size: 11px; }
+.ctrl .grow { flex: 1; }
+.ctrl .send { width: 28px; height: 28px; border-radius: 8px; background: var(--text); color: var(--ground); display: grid; place-items: center; padding: 0; margin-left: 4px; }
+
+/* Right sidebar: overview with the session's numbers. */
+.right { padding: 12px 18px 16px 8px; overflow: auto; display: flex; flex-direction: column; gap: 20px; font-size: 13px; color: var(--text-2); z-index: 1; }
+.rtabs { display: flex; gap: 2px; }
+.rtabs span { padding: 3px 8px; border-radius: 6px; font-size: 13px; }
+.rtabs span.on { background: var(--fill-2); color: var(--text); }
+.big { display: flex; align-items: baseline; gap: 10px; color: var(--text); }
+.big b { font: 500 34px/1 var(--mono); letter-spacing: -.03em; }
+.big small { font: 11px/1.3 var(--mono); color: var(--text-3); }
+.matrix { display: grid; grid-template-columns: repeat(25, 1fr); gap: 3px; margin-top: 10px; }
+.matrix i { aspect-ratio: 1; border-radius: 50%; background: var(--fill-2); }
+.matrix i.on { background: var(--signal); }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; font: 12px var(--mono); }
+.kv span:nth-child(odd) { font-family: var(--sans); font-size: 13px; }
+.kv span:nth-child(even) { color: var(--text); text-align: right; }
+.bars { display: flex; align-items: flex-end; gap: 3px; height: 56px; margin: 10px 0 4px; }
+.bars i { flex: 1; background: var(--text-3); opacity: .55; height: calc(var(--h) * 1%); border-radius: 1px 1px 0 0; }
+.bars i:hover { opacity: 1; background: var(--text); }
+.bars i.now { background: var(--signal); opacity: 1; }
+.axis { display: flex; justify-content: space-between; font: 10.5px var(--mono); color: var(--text-3); }
+.share { display: grid; grid-template-columns: 52px 1fr 52px; gap: 4px 10px; align-items: center; font: 12px var(--mono); }
+.share i { height: 4px; background: var(--fill-2); position: relative; }
+.share i::after { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--p) * 100%); background: var(--text-2); }
+.share span:last-child, .share span:nth-child(3n) { text-align: right; color: var(--text); }
+.files { display: flex; flex-direction: column; gap: 3px; font: 12px var(--mono); }
+.files div { display: flex; gap: 8px; } .files div span:first-child { flex: 1; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Notes under the window */
+.notes { max-width: 1360px; margin: 22px auto 40px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; color: #d4d4d8; font-size: 13px; }
+.notes h2 { font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: #a1a1aa; margin-bottom: 10px; }
+.notes table { width: 100%; border-collapse: collapse; }
+.notes td { padding: 6px 0; border-top: 1px solid #ffffff12; vertical-align: top; }
+.notes td:first-child { width: 34%; color: #fff; padding-right: 14px; }
+.notes p, .notes li { color: #b4b4ba; margin-bottom: 6px; }
+.notes ul { padding-left: 16px; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: 3.5s !important; } .band, .ask { animation: none; } }
+</style>
+</head>
+<body>
+<div class="tools">
+  <b>ompi · Technical preset (mockup)</b>
+  <span>State</span>
+  <div class="seg" data-set="state"><button class="on" data-v="idle">Idle</button><button data-v="running">Running</button><button data-v="approval">Approval</button></div>
+  <span>Theme</span>
+  <div class="seg" data-set="theme"><button class="on" data-v="dark">Dark</button><button data-v="light">Light</button></div>
+</div>
+
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+
+  <nav class="left">
+    <div class="it"><span>＋</span><span class="t">New session</span><span class="kbd">⌘N</span></div>
+    <div class="it"><span>⌕</span><span class="t">Search</span><span class="kbd">⌘K</span></div>
+    <div class="grp lab">atlas-api</div>
+    <div class="it on"><span class="t">Cache invalidation for the API client</span><small class="live-dot">now</small></div>
+    <div class="it"><span class="t">Retry budget per endpoint</span><small>2h</small></div>
+    <div class="it"><span class="t">Paginate the audit log</span><small>1d</small></div>
+    <div class="it" style="padding-left:24px"><span class="t">↳ Cursor pages instead</span><small>1d</small></div>
+    <div class="grp lab">billing-service</div>
+    <div class="it"><span class="t">Stripe webhooks idempotency</span><small>3d</small></div>
+    <div class="it"><span class="t">Invoice PDF layout</span><small>1w</small></div>
+    <div class="grp lab">design-tokens</div>
+    <div class="it"><span class="t">Dark palette contrast pass</span><small>2w</small></div>
+    <div class="foot">
+      <div class="it"><span>◔</span><span class="t">Usage</span></div>
+      <div class="it"><span>⚙</span><span class="t">Settings</span><span class="kbd">⌘,</span></div>
+    </div>
+  </nav>
+
+  <main class="mid">
+    <header class="hdr">
+      <span class="crumb">atlas-api</span><span class="crumb">/</span><span class="title">Cache invalidation for the API client</span>
+      <div class="strip">
+        <span title="Context used">CTX <span class="meter"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i></span> 41%</span>
+        <span>54.2k / 131k</span>
+        <span>$0.84</span>
+        <span>4 turns</span>
+      </div>
+    </header>
+
+    <div class="scroll"><div class="col">
+      <section class="turn">
+        <div class="rule"><span>01</span><span class="clock">14:02:11</span></div>
+        <div class="you">Read the API client and tell me where responses get cached.</div>
+        <div class="meta"><b>OMP</b><span>sonnet-4.6</span><span>4.1s</span><span>ttft 0.8s</span><span>9.8k in · 412 out</span><span class="cost">$0.012</span></div>
+        <table class="tooltbl">
+          <tr><td class="s">✓</td><td class="v">read</td><td class="sub">src/client.ts</td><td class="r">214 ln</td><td class="d">38ms<i style="--p:.1"></i></td></tr>
+          <tr><td class="s">✓</td><td class="v">grep</td><td class="sub">"cache" in src/</td><td class="r">9 hits</td><td class="d">61ms<i style="--p:.16"></i></td></tr>
+        </table>
+        <div class="answer"><p>Responses are cached in <code>src/cache.ts</code> by URL only. The client never invalidates them, so a <code>PATCH</code> leaves the old <code>GET</code> result in place until the 10-minute TTL runs out.</p></div>
+      </section>
+
+      <section class="turn">
+        <div class="rule"><span>02</span><span class="clock">14:04:37</span></div>
+        <div class="you">Invalidate on writes, and add a test.</div>
+        <div class="meta"><b>OMP</b><span>sonnet-4.6</span><span>18.6s</span><span>ttft 1.1s</span><span>14.3k in · 1.9k out</span><span class="cost">$0.071</span></div>
+        <div class="thought">THOUGHT 2.4s</div>
+        <table class="tooltbl">
+          <tr><td class="s">✓</td><td class="v">edit</td><td class="sub">src/cache.ts</td><td class="r"><span class="add">+24</span> <span class="del">−6</span></td><td class="d">112ms<i style="--p:.05"></i></td></tr>
+        </table>
+        <div class="diff">
+          <div><span class="n">41</span><span> </span><span>export function invalidate(prefix: string) {</span></div>
+          <div class="m"><span class="n">42</span><span>−</span><span>  return</span></div>
+          <div class="p"><span class="n">42</span><span>+</span><span>  for (const key of store.keys()) if (key.startsWith(prefix)) store.delete(key)</span></div>
+          <div><span class="n">43</span><span> </span><span>}</span></div>
+        </div>
+        <table class="tooltbl">
+          <tr><td class="s">✓</td><td class="v">write</td><td class="sub">test/cache.test.ts</td><td class="r">new · 38 ln</td><td class="d">40ms<i style="--p:.02"></i></td></tr>
+          <tr><td class="s">✓</td><td class="v">bash</td><td class="sub">bun test cache</td><td class="r">12 passed</td><td class="d">2.4s<i style="--p:.55"></i></td></tr>
+          <tr><td class="s err">✕</td><td class="v">bash</td><td class="sub">bun run lint</td><td class="r del">1 error</td><td class="d">1.1s<i style="--p:.25"></i></td></tr>
+          <tr><td class="s">✓</td><td class="v">edit</td><td class="sub">src/client.ts</td><td class="r"><span class="add">+3</span> <span class="del">−1</span></td><td class="d">95ms<i style="--p:.03"></i></td></tr>
+        </table>
+        <div class="answer"><p>Writes now call <code>invalidate()</code> for the resource's path, and the new test covers <code>PATCH</code>, <code>PUT</code> and <code>DELETE</code>. Lint caught an unused import, which I removed.</p></div>
+      </section>
+
+      <section class="turn">
+        <div class="rule"><span>03</span><span class="clock">14:09:02</span></div>
+        <div class="you">Run the whole suite.</div>
+        <div class="band"><span class="glyph"></span><b>RUNNING</b><span>00:14</span><span>3 tools</span><span>620 out</span><span>$0.019</span><span class="now">bash · bun test --coverage</span></div>
+        <div class="meta"><b>OMP</b><span>sonnet-4.6</span><span class="live">streaming…</span></div>
+        <table class="tooltbl">
+          <tr><td class="s">✓</td><td class="v">bash</td><td class="sub">bun install</td><td class="r">no changes</td><td class="d">0.9s<i style="--p:.3"></i></td></tr>
+          <tr><td class="s">✓</td><td class="v">bash</td><td class="sub">bun run typecheck</td><td class="r">ok</td><td class="d">3.2s<i style="--p:.7"></i></td></tr>
+        </table>
+      </section>
+    </div></div>
+
+    <div class="island">
+      <div class="ask">
+        <div class="what"><i></i>Run a command?</div>
+        <pre>bun test --coverage --reporter=junit > coverage.xml</pre>
+        <div class="why">BASH · WRITES coverage.xml IN THE WORKSPACE · ACCESS: EDITS ALLOWED</div>
+        <div class="btns"><span class="btn pri">Allow once <kbd>↵</kbd></span><span class="btn">Allow for this session</span><span class="btn">Always allow here</span><span class="btn" style="margin-left:auto">Deny <kbd>esc</kbd></span></div>
+      </div>
+      <div class="composer">
+        <div class="in">Ask omp to do something…</div>
+        <div class="ctrl"><span>⌀</span><span>BUILD ▾</span><span>sonnet-4.6 · high ▾</span><span class="grow"></span><span class="chip">ponytail: FULL</span><span>◐ EDITS ALLOWED</span><span class="send">↑</span></div>
+      </div>
+    </div>
+  </main>
+
+  <aside class="right">
+    <div class="rtabs"><span class="on">Overview</span><span>Artifacts</span><span>Tree</span><span>Browser</span></div>
+    <div>
+      <div class="lab">Context</div>
+      <div class="big"><b>41</b><small>% used<br>54.2k of 131k</small></div>
+      <div class="matrix" id="matrix"></div>
+    </div>
+    <div>
+      <div class="lab">Output per turn</div>
+      <div class="bars"><i style="--h:18"></i><i style="--h:82"></i><i class="now" style="--h:30"></i></div>
+      <div class="axis"><span>01</span><span>03</span></div>
+    </div>
+    <div>
+      <div class="lab" style="margin-bottom:8px">Tool time</div>
+      <div class="share">
+        <span>bash</span><i style="--p:.82"></i><span>7.6s</span>
+        <span>edit</span><i style="--p:.03"></i><span>207ms</span>
+        <span>grep</span><i style="--p:.01"></i><span>61ms</span>
+        <span>write</span><i style="--p:.01"></i><span>40ms</span>
+        <span>read</span><i style="--p:.01"></i><span>38ms</span>
+      </div>
+    </div>
+    <div>
+      <div class="lab" style="margin-bottom:8px">Changes</div>
+      <div class="files">
+        <div><span>src/cache.ts</span><span class="add">+24</span><span class="del">−6</span></div>
+        <div><span>src/client.ts</span><span class="add">+3</span><span class="del">−1</span></div>
+        <div><span>test/cache.test.ts</span><span class="add">+38</span><span class="del">−0</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="lab" style="margin-bottom:8px">This session</div>
+      <div class="kv">
+        <span>Cost</span><span>$0.84</span>
+        <span>Tokens in · out</span><span>38.1k · 2.9k</span>
+        <span>Cache read · write</span><span>112k · 9.4k</span>
+        <span>Model time</span><span>22.7s</span>
+        <span>Tool calls · failed</span><span>9 · 1</span>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div class="notes">
+  <div>
+    <h2>What Technical adds to Default, and the one idea each conveys</h2>
+    <table>
+      <tr><td>Turn rule with index and clock</td><td>Order and time: which turn, when it started. Replaces the per-message hover time.</td></tr>
+      <tr><td>omp meta line</td><td>What the reply cost: model, duration, time to first token, tokens in and out, cost. From omp's own message record.</td></tr>
+      <tr><td>Tool table</td><td>Status at a glance (✓ ✕ column), then the result in a few words and how long it took. The 2 px bar under each time is its share of the turn's tool time.</td></tr>
+      <tr><td>Diff with line numbers</td><td>Where in the file: the line numbers omp's edit already carries.</td></tr>
+      <tr><td>Running band</td><td>Status: running, for how long, how many tools, output and cost so far, what it is doing now. The only loop on screen is its glyph, and only while running.</td></tr>
+      <tr><td>Header strip</td><td>Context left, as a 10-step meter, plus tokens, cost and turn count. Opens Usage, as Default's readout does.</td></tr>
+      <tr><td>Output per turn</td><td>Trend: which turns were heavy. Hover picks one turn.</td></tr>
+      <tr><td>Tool time</td><td>Proportion: where the session's tool time went.</td></tr>
+      <tr><td>Mono capitals for labels and controls</td><td>Data reads as data; the reply stays in Geist at Default's size.</td></tr>
+    </table>
+  </div>
+  <div>
+    <h2>Kept from Default</h2>
+    <ul>
+      <li>Layout, sidebars, request slot, rewind, tree, settings: unchanged. Technical is tokens and extra rows, not a second layout.</li>
+      <li>Reading size and line height of replies. Density comes from the data being in rows, not from smaller text.</li>
+      <li>The field, as a faint dot matrix behind the centre column, a little stronger while running.</li>
+    </ul>
+    <h2 style="margin-top:18px">Changed from Default</h2>
+    <ul>
+      <li>No panel box: the session sits on the same canvas as the sidebars, separated by space.</li>
+      <li>User messages are flush left with a 2 px rule, not right-aligned bubbles, so a turn reads top to bottom like a log.</li>
+      <li>The request card has a cut corner; composer and card are glass with a 1 px top highlight.</li>
+      <li>The current session in the sidebar is marked by a 2 px accent edge.</li>
+    </ul>
+    <h2 style="margin-top:18px">Open questions</h2>
+    <ul>
+      <li>Should the meta line also show the stop reason (tool use, end, length) or only when it isn't a normal end?</li>
+      <li>Tool time is measured from the call's message to its result. Should parallel calls show wall time or their own time?</li>
+      <li>Should Technical keep the right sidebar open by default, since that is where its numbers are?</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+// The dot glyph's eight frames (utils/dots.ts), as masks, for the running band.
+const RING = [0, 1, 2, 5, 8, 7, 6, 3]
+const frame = n => {
+  const o = Array(9).fill(.14); o[RING[n]] = 1; o[RING[(n + 7) % 8]] = .55; o[RING[(n + 6) % 8]] = .25
+  const dots = o.map((a, i) => `<circle cx='${2 + (i % 3) * 4}' cy='${2 + Math.floor(i / 3) * 4}' r='1.55' fill-opacity='${a}'/>`).join('')
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'>${dots}</svg>`)}")`
+}
+const style = document.createElement('style')
+style.textContent = `@keyframes dots{${RING.map((_, n) => `${(n / 8 * 100).toFixed(1)}%{-webkit-mask-image:${frame(n)};mask-image:${frame(n)}}`).join('')}}`
+document.head.append(style)
+
+// The context matrix: 100 dots, 41 lit.
+document.getElementById('matrix').innerHTML = Array.from({ length: 100 }, (_, i) => `<i class="${i < 41 ? 'on' : ''}"></i>`).join('')
+
+for (const seg of document.querySelectorAll('.seg')) {
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return
+    seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b))
+    document.documentElement.dataset[seg.dataset.set] = b.dataset.v
+  })
+}
+</script>
+</body>
+</html>

@@ -27,7 +27,7 @@ const bands = computed(() => {
   })
 })
 const tintStyle = computed(() => ({
-  background: `linear-gradient(${angle.value + 180}deg, var(--ui-bg) 0%, color-mix(in srgb, var(--ui-bg) 70%, transparent) ${props.tint * 55}%, transparent ${props.tint * 100}%)`,
+  background: `linear-gradient(${angle.value + 180}deg, var(--blur-tint) 0%, color-mix(in srgb, var(--blur-tint) 70%, transparent) ${props.tint * 55}%, transparent ${props.tint * 100}%)`,
 }))
 </script>
 
