@@ -51,3 +51,16 @@ function descends(node: SessionNode, ancestor: SessionNode, parentOf: (n: Sessio
   }
   return false
 }
+
+/** How long ago `ms` was, in the sidebar's short form: `now`, `5m`, `2h`, `3d`, `6w`, `1y`. */
+export function shortAgo(ms: number, now = Date.now()): string {
+  const min = Math.floor((now - ms) / 60_000)
+  if (min < 1) return 'now'
+  if (min < 60) return `${min}m`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `${h}h`
+  const d = Math.floor(h / 24)
+  if (d < 7) return `${d}d`
+  if (d < 365) return `${Math.floor(d / 7)}w`
+  return `${Math.floor(d / 365)}y`
+}

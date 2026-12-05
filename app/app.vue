@@ -33,6 +33,8 @@ const toast = useToast()
 const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
 const always = (handler: () => unknown) => ({ handler: () => background(handler, report), usingInput: true })
 
+// Without a tab strip (UI-OVERHAUL D1) the tab chords act on views: ⌘T opens the new-session
+// view, ⌘W closes the current view, ⌘1–9 and Ctrl-Tab go back through recent views.
 defineShortcuts({
   'meta_k': always(() => (ui.paletteOpen.value = !ui.paletteOpen.value)),
   'meta_t': always(() => tabs.open({ kind: 'empty' })),
@@ -44,20 +46,44 @@ defineShortcuts({
   'meta_\\': always(() => (ui.sidePanelOpen.value = !ui.sidePanelOpen.value)),
   'meta_,': always(() => tabs.open({ kind: 'settings' })),
   'meta_n': always(() => {
-    const w = ws.workspaces.value[0]
+    const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
     if (w) return newSessionIn(w)
-    ui.paletteOpen.value = true
+    tabs.open({ kind: 'empty' })
   }),
+  // ⌘1 is the view before this one, ⌘2 the one before that, and so on.
   ...Object.fromEntries(
     Array.from({ length: 9 }, (_, i) => [
       `meta_${i + 1}`,
       always(() => {
-        const t = i === 8 ? tabs.tabs.value.at(-1) : tabs.tabs.value[i]
+        const t = tabs.recent.value[i + 1]
         if (t) tabs.activate(t.id)
       }),
     ]),
   ),
 })
+
+// Sidebars: as the user set them, but a narrow window hides the right one below 1000 px and
+// the left below 720 px. With both hidden the panel becomes one borderless sheet.
+const wideForRight = useMediaQuery('(min-width: 1000px)')
+const wideForLeft = useMediaQuery('(min-width: 720px)')
+const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value)
+const showRight = computed(() => ui.sidePanelOpen.value && wideForRight.value)
+
+/** Session views whose side panel has been shown, so it keeps its state across switches. */
+const sideVisited = reactive(new Set<string>())
+watch(
+  () => [tabs.activeId.value, showRight.value, tabs.tabs.value] as const,
+  ([active, show, list]) => {
+    if (active && show && tabs.sessionOf(active)) sideVisited.add(active)
+    const open = new Set(list.map(t => t.id))
+    for (const id of sideVisited) if (!open.has(id)) sideVisited.delete(id)
+  },
+  { immediate: true },
+)
+
+function reveal(entryId: string) {
+  void nextTick(() => document.getElementById(`entry-${entryId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+}
 
 // Folders dropped anywhere outside a session composer become workspaces.
 // Session tabs register their own drop zone and claim drops over the composer first.
@@ -78,28 +104,66 @@ onBeforeUnmount(() => unlisten?.())
       storage="local"
       storage-key="ompi"
     >
-      <AppSidebar />
-      <div class="m-4 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-default ring ring-default transition-colors duration-200 ease-out lg:ml-0">
-        <TabStrip />
-        <div class="relative min-h-0 flex-1">
-          <!-- One pane per tab, mounted on first visit and hidden (not unmounted) when inactive,
-               so switching tabs keeps scroll and drafts. Closing a tab unmounts its pane. -->
+      <div
+        class="shell"
+        :class="{ 'no-left': !showLeft, 'no-right': !showRight }"
+      >
+        <AppSidebar
+          class="side"
+          :inert="!showLeft"
+        />
+
+        <main
+          class="panel"
+          :class="{ bare: !showLeft && !showRight }"
+        >
+          <SessionHeader
+            :show-left="showLeft"
+            :show-right="showRight"
+          />
+          <div class="relative min-h-0 flex-1">
+            <!-- One pane per recent view, mounted on first visit and hidden (not unmounted) when
+                 inactive, so switching keeps scroll and drafts. Dropping a view unmounts it. -->
+            <template
+              v-for="t in tabs.tabs.value"
+              :key="`${t.kind}:${t.id}`"
+            >
+              <div
+                v-if="visited.has(t.id)"
+                v-show="t.id === tabs.activeId.value"
+                class="absolute inset-0 flex"
+              >
+                <component
+                  :is="TAB_KINDS[t.kind].component"
+                  :tab="t"
+                />
+              </div>
+            </template>
+          </div>
+        </main>
+
+        <aside
+          class="side right"
+          :inert="!showRight"
+        >
           <template
             v-for="t in tabs.tabs.value"
-            :key="`${t.kind}:${t.id}`"
+            :key="t.id"
           >
-            <div
-              v-if="visited.has(t.id)"
+            <ContextPanel
+              v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
               v-show="t.id === tabs.activeId.value"
-              class="absolute inset-0 flex"
-            >
-              <component
-                :is="TAB_KINDS[t.kind].component"
-                :tab="t"
-              />
-            </div>
+              :session="tabs.sessionOf(t.id)!"
+              @reveal="reveal"
+            />
           </template>
-        </div>
+          <p
+            v-if="!tabs.activeSession.value"
+            class="px-2 pt-2 text-sm text-muted"
+          >
+            Details about a session show here while it's open.
+          </p>
+        </aside>
       </div>
       <UDashboardSearch
         v-model:open="ui.paletteOpen.value"

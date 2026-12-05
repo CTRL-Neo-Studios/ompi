@@ -3,6 +3,7 @@
 // column, each sibling branch indents one level), a context-usage breakdown, changed files,
 // artifacts, the browser and usage.
 import type { Session } from '~/composables/useSession'
+import type { SideTab } from '~/composables/useUi'
 import LabelModal from '~/components/LabelModal.vue'
 import ArtifactsPanel from '~/components/session/side/ArtifactsPanel.vue'
 import BrowserPanel from '~/components/session/side/BrowserPanel.vue'
@@ -18,8 +19,15 @@ const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
 const overlay = useOverlay()
 
-type Tab = 'graph' | 'context' | 'files' | 'artifacts' | 'browser' | 'usage'
+type Tab = SideTab
 const tab = ref<Tab>('graph')
+// Only the active session's panel is visible; the others ignore requests.
+const ui = useUi()
+const tabs = useTabs()
+watch(() => ui.sideTabRequest.value?.seq, () => {
+  const r = ui.sideTabRequest.value
+  if (r && tabs.activeSession.value === props.session) tab.value = r.tab
+})
 const TABS: { value: Tab, label: string, icon: string }[] = [
   { value: 'graph', label: 'Graph', icon: 'i-lucide-git-graph' },
   { value: 'context', label: 'Context', icon: 'i-lucide-gauge' },

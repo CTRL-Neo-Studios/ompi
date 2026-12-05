@@ -34,15 +34,15 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
     const s = tabs.activeSession.value
     const out: CommandPaletteGroup<CommandPaletteItem>[] = [
       {
-        id: 'tabs',
-        label: 'Tabs',
+        id: 'views',
+        label: 'Recent',
         items: [
-          { label: 'New tab', icon: 'i-lucide-square-plus', kbds: ['meta', 't'], onSelect: () => tabs.open({ kind: 'empty' }) },
-          { label: 'Close tab', icon: 'i-lucide-x', kbds: ['meta', 'w'], onSelect: () => tabs.activeId.value && tabs.close(tabs.activeId.value) },
-          { label: 'Reopen closed tab', icon: 'i-lucide-rotate-ccw', kbds: ['meta', 'shift', 't'], onSelect: () => tabs.reopenClosed() },
-          ...tabs.tabs.value.map(t => ({
+          { label: 'Close this view', icon: 'i-lucide-x', kbds: ['meta', 'w'], onSelect: () => tabs.activeId.value && tabs.close(tabs.activeId.value) },
+          { label: 'Reopen closed view', icon: 'i-lucide-rotate-ccw', kbds: ['meta', 'shift', 't'], onSelect: () => tabs.reopenClosed() },
+          ...tabs.recent.value.slice(1).map((t, i) => ({
             label: `Go to: ${useTabTitle(t.id)}`,
             icon: 'i-lucide-arrow-right',
+            ...(i < 9 ? { kbds: ['meta', String(i + 1)] } : {}),
             onSelect: () => tabs.activate(t.id),
           })),
         ],
@@ -52,9 +52,18 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         label: 'Sessions',
         items: [
           {
-            label: 'New session in…',
+            label: 'New session',
             icon: 'i-lucide-plus',
             kbds: ['meta', 'n'],
+            onSelect: () => {
+              const w = ws.byPath(s?.target.cwd ?? '') ?? ws.workspaces.value[0]
+              return w ? newSessionIn(w) : tabs.open({ kind: 'empty' })
+            },
+          },
+          {
+            label: 'New session in…',
+            icon: 'i-lucide-folder-plus',
+            kbds: ['meta', 't'],
             children: ws.workspaces.value.map(w => ({ label: w.name, suffix: w.path, icon: 'i-lucide-folder', onSelect: () => newSessionIn(w) })),
           },
           {
@@ -70,7 +79,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
               },
             })),
           },
-          { label: 'Add workspace folder…', icon: 'i-lucide-folder-plus', onSelect: () => addWorkspaceFolder() },
+          { label: 'Open a folder…', icon: 'i-lucide-folder-open', onSelect: () => addWorkspaceFolder() },
         ],
       },
     ]
@@ -89,7 +98,6 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Abort', icon: 'i-lucide-square', kbds: ['escape'], disabled: !s.streaming.value, onSelect: () => s.abort() },
-          { label: 'Toggle side panel', icon: 'i-lucide-panel-right', kbds: ['meta', '\\'], onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) },
         ],
       })
       const bySource = new Map<string, CommandPaletteItem[]>()
@@ -115,7 +123,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
       label: 'App',
       items: [
         { label: 'Settings', icon: 'i-lucide-settings', kbds: ['meta', ','], onSelect: () => tabs.open({ kind: 'settings' }) },
-        { label: 'Toggle sidebar', icon: 'i-lucide-panel-left', kbds: ['meta', 'b'], onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
+        { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: ['meta', 'b'], onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
+        { label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: ['meta', '\\'], onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) },
         { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],
     })

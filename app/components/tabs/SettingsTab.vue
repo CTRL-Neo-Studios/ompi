@@ -34,10 +34,10 @@ async function removeRule(w: Workspace, tool: string) {
   <UDashboardPanel
     :id="`settings-${tab.id}`"
     class="min-h-0"
-    :ui="{ root: 'min-h-0' }"
+    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0' }"
   >
     <template #body>
-      <div class="mx-auto flex max-w-3xl flex-col gap-8 p-8">
+      <div class="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-8 p-8 pt-(--ui-header-height)">
         <header>
           <h1 class="text-2xl font-semibold text-highlighted">
             Settings

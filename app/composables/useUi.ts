@@ -1,12 +1,20 @@
-// App-wide UI state shared by the shell, the palette and the active tab.
+// App-wide UI state shared by the shell, the palette and the active view.
+import { useLocalStorage } from '@vueuse/core'
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 
+/** The right sidebar's sections (`ContextPanel`). */
+export type SideTab = 'graph' | 'context' | 'files' | 'artifacts' | 'browser' | 'usage'
+
 export interface UiState {
   paletteOpen: Ref<boolean>
+  /** The right sidebar (⌘\), as the user last set it. Narrow windows hide it regardless. */
   sidePanelOpen: Ref<boolean>
+  /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
-  /** Set by the palette; the active session tab opens its model picker when this changes. */
+  /** Set to show a section of the right sidebar; the active session's panel follows it. */
+  sideTabRequest: Ref<{ tab: SideTab, seq: number } | undefined>
+  /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** Text to place in the active composer (e.g. a slash command with a hint to fill in). */
   composerInsert: Ref<{ text: string, seq: number } | undefined>
@@ -16,10 +24,18 @@ let ui: UiState | undefined
 export function useUi(): UiState {
   ui ??= {
     paletteOpen: ref(false),
-    sidePanelOpen: ref(true),
-    sidebarCollapsed: ref(false),
+    sidePanelOpen: useLocalStorage('ompi:right-sidebar', true),
+    sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
+    sideTabRequest: ref(),
     modelPickerRequest: ref(0),
     composerInsert: ref(),
   }
   return ui
+}
+
+/** Open the right sidebar on one of its sections. */
+export function showSideTab(tab: SideTab): void {
+  const u = useUi()
+  u.sidePanelOpen.value = true
+  u.sideTabRequest.value = { tab, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
 }

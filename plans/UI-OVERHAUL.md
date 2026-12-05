@@ -179,6 +179,23 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 
 **Phase 2 — shell.** New three-column layout, sidebars on the ground, hide/show and the borderless state, the header with project and session switchers and the glass fade. Remove the tab strip and move Settings into the panel. Keyboard shortcuts that referred to tabs are re-pointed (decision D1).
 
+*Done 5 Dec 2026.*
+- **Shell** (`app.vue`, `.shell` in `main.css`): the mockup's grid (248 / panel / 272 px, 8 px top and bottom). A hidden sidebar's column shrinks to 8 px while its contents keep their width and fade, and it is `inert`. With both hidden, the panel's edge goes and the window takes the panel's colour. The left sidebar hides below 720 px and the right below 1000 px; the user's own choice is remembered in localStorage.
+- **Left sidebar** (`AppSidebar.vue`): rewritten as a flat list on the ground. It has New session and Search, then each project as a folder that can be folded, with its sessions under it. Forks nest under their parent, a ring spinner marks a running session, a dot marks one waiting for an answer, and every other row shows a short age (`2h`). A hover `…` opens the session and project menus. "Open a folder…" ends the list and Settings sits at the foot.
+- **Header** (`SessionHeader.vue`): the two sidebar toggles, the project crumb (switches to that project's latest session, or opens a folder), and the title. Clicking the title renames the session; the chevron opens a searchable list of the project's sessions. Tokens in context and the session's cost (`get_session_stats`, refreshed when a turn ends) open the right sidebar's Usage section until Phase 6. The transcript scrolls under the header's blurred fade (`.glass-bar`), and the header is the window's drag region.
+- **Right sidebar:** the existing `ContextPanel` moved out of the session pane onto the ground. There is one per visited session, kept mounted. `showSideTab()` opens it on a given section.
+- **Tab strip removed (D1).** `useTabs` keeps the views, which now stay mounted: up to `RECENT_VIEWS` (8), most recent first, with Settings and the new-session view each existing once. Older quiet views are dropped. The name still says "tab": renaming it touches every caller for no change in behaviour, so it waits for a quieter moment.
+- **Shortcuts:** ⌘T opens the new-session view, ⌘N starts a session in the current project, and ⌘W closes the view and returns to the previous one. ⌘1–9 go to the 1st–9th most recent other view, and Ctrl-Tab goes back one. The palette's Tabs group became Recent.
+- **Checked** in the e2e harness at 1280, 900 and 700 px:
+  - switching sessions from the title list;
+  - ⌘1, ⌘B, ⌘\ and the borderless state;
+  - Settings in dark;
+  - ⌘W back to the session;
+  - ⌘T, then a reload that restored the recent order.
+- **Tests:** lint, typecheck and 121 TS tests pass.
+- **Not checked:** the window drag regions and the traffic-light clearance, which only the real app shows.
+- **Still to do:** Usage at the sidebar's foot comes with Phase 6, and Default's dot-matrix spinner waits on D3.
+
 **Phase 3 — transcript.** Message and tool-row restyle, inline diff, message actions, rewind flow, streaming motion.
 
 **Phase 4 — island.** Composer, mode dropdown, model popover with thinking slider, access indicator, the request slot and its four cards. Plan review moves into the slot. This is the largest phase; the questions state (answers, notes, navigation) and the deck are pure logic and get unit tests in the style of `app/utils/omp/*.test.ts`.

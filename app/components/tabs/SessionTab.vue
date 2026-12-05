@@ -73,7 +73,7 @@ async function onTuiCommand(name: string, args: string) {
     case 'tree':
     case 'branch':
     case 'rewind':
-      ui.sidePanelOpen.value = true
+      showSideTab('graph')
       return
     case 'queue':
       if (args) await s.followUp(args)
@@ -94,10 +94,6 @@ async function onTuiCommand(name: string, args: string) {
   }
 }
 
-function reveal(entryId: string) {
-  void nextTick(() => document.getElementById(`entry-${entryId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
-}
-
 const chatStatus = computed(() => (session.value.streaming.value ? (liveParts.value.length ? 'streaming' : 'submitted') : 'ready'))
 const liveParts = computed(() => session.value.live.value.messages.flatMap(m => m.parts))
 
@@ -116,8 +112,6 @@ const messages = computed(() => {
   if (liveParts.value.length) out.push({ id: 'live', role: 'assistant', parts: [{ type: 'text', text: '' }] })
   return out
 })
-
-const title = computed(() => useTabTitle(props.tab.id))
 
 watch(
   () => session.value.notices.value.at(-1),
@@ -145,44 +139,6 @@ watch(
     class="relative min-h-0"
     :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none' }"
   >
-    <template #header>
-      <UDashboardNavbar
-        class="absolute inset-x-0 top-0 z-10 border-b-0 backdrop-blur-sm sm:px-4"
-        :toggle="false"
-        :ui="{ left: 'min-w-0' }"
-      >
-        <template #left>
-          <span
-            class="max-w-md truncate text-sm font-medium text-highlighted"
-            :class="{ 'text-muted': title === 'Untitled session' }"
-          >{{ title }}</span>
-          <UBadge
-            v-if="session.planning.value"
-            label="Plan"
-            icon="i-lucide-map"
-            size="sm"
-            variant="subtle"
-            color="info"
-          />
-        </template>
-        <template #right>
-          <span class="truncate text-xs text-dimmed">{{ session.target.cwd.split("/").at(-1) }}</span>
-          <UTooltip
-            text="Context graph"
-            :kbds="['meta', '\\']"
-          >
-            <UButton
-              icon="i-lucide-git-graph"
-              color="neutral"
-              :variant="ui.sidePanelOpen.value ? 'soft' : 'ghost'"
-              aria-label="Toggle context panel"
-              @click="ui.sidePanelOpen.value = !ui.sidePanelOpen.value"
-            />
-          </UTooltip>
-        </template>
-      </UDashboardNavbar>
-    </template>
-
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
         <UAlert
@@ -351,24 +307,6 @@ watch(
           @tui-command="onTuiCommand"
         />
       </UContainer>
-    </template>
-  </UDashboardPanel>
-
-  <UDashboardPanel
-    v-if="ui.sidePanelOpen.value"
-    :id="`ctx-${tab.id}`"
-    :default-size="22"
-    :min-size="16"
-    :max-size="40"
-    resizable
-    class="min-h-0"
-    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0' }"
-  >
-    <template #body>
-      <ContextPanel
-        :session="session"
-        @reveal="reveal"
-      />
     </template>
   </UDashboardPanel>
 

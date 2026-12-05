@@ -101,6 +101,66 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
   font-variant-numeric: tabular-nums;
 }
 
+/* The shell: two sidebars on the ground and one raised panel between them (UI-OVERHAUL §3).
+   A hidden sidebar's column shrinks to an 8 px margin; its contents keep their width and fade,
+   so nothing reflows while the column animates. */
+.shell {
+  --left: 248px;
+  --right: 272px;
+  display: grid;
+  grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
+  width: 100%;
+  height: 100%;
+  padding: 8px 0;
+  transition: grid-template-columns .22s var(--ease-out);
+}
+.shell.no-left { --left: 8px; }
+.shell.no-right { --right: 8px; }
+.shell > .side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--ui-text-muted);
+  transition: opacity .15s ease-out;
+}
+.shell > .side > * { flex: 1; min-height: 0; }
+.shell > .side:first-child > * { width: 248px; }
+.shell > .side.right > * { width: 272px; }
+.shell.no-left > .side:first-child,
+.shell.no-right > .side.right { opacity: 0; pointer-events: none; }
+.shell > .panel {
+  --ui-header-height: 2.625rem;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  transition: border-color .22s var(--ease-out);
+}
+/* Both sidebars hidden: the ground takes the panel's colour and the panel loses its edge. */
+body:has(.shell > .panel.bare) { background: var(--ui-bg); }
+.shell > .panel.bare { border-color: transparent; }
+
+/* The panel header: the transcript scrolls under it and dissolves into a blurred fade. */
+.glass-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -28px;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(var(--ui-bg) 30%, color-mix(in srgb, var(--ui-bg) 70%, transparent) 62%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(#000 58%, transparent);
+  mask-image: linear-gradient(#000 58%, transparent);
+}
+
 div[data-tauri-decorum-tb] {
   pointer-events: none;
   div[data-tauri-drag-region] {

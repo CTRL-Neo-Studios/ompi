@@ -1,6 +1,8 @@
-// Tabs: `{ id, kind, params }`. A kind is an entry in the registry below; adding a tab kind
-// means adding one entry. Session tabs own a live `Session` (kept here, not in components,
-// so switching tabs never restarts omp).
+// Views shown in the panel: `{ id, kind, params }`. There is no tab strip (UI-OVERHAUL D1):
+// the list holds the recently visited views, which stay mounted so switching back keeps scroll
+// and drafts, up to RECENT_VIEWS. A kind is an entry in the registry below. Session views own a
+// live `Session` (kept here, not in components, so switching never restarts omp). The names
+// still say "tab" from before the overhaul.
 import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, Ref } from 'vue'
@@ -29,7 +31,7 @@ export interface TabKind {
 export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
   empty: {
     component: markRaw(defineAsyncComponent(() => import('~/components/tabs/EmptyTab.vue'))),
-    title: () => 'New tab',
+    title: () => 'New session',
     icon: () => 'i-lucide-square-plus',
   },
   session: {
@@ -61,12 +63,16 @@ export interface Tabs {
   liveStatus(file: string): { streaming: boolean, needsInput: boolean } | undefined
   /** Rename a session: through its process if one is running, else a short-lived one. */
   renameSession(meta: SessionMeta, name: string): Promise<void>
+  /** Views, most recently shown first. */
+  recent: ComputedRef<Tab[]>
+  /** Show a view. Settings and the new-session view exist once and are reused. */
   open(params: TabParams, opts?: { replace?: string, background?: boolean }): string
   openSession(target: SessionTarget, opts?: { inActiveIfEmpty?: boolean }): string
+  /** Close a view and go back to the one shown before it. */
   close(id: string): Promise<void>
   reopenClosed(): void
   activate(id: string): void
-  move(from: number, to: number): void
+  /** Step through views by recency: 1 goes back to the previous one. */
   cycle(step: 1 | -1): void
 }
 
@@ -74,6 +80,8 @@ let shared: Tabs | undefined
 
 /** Session processes kept running while hidden, besides any that are busy or waiting. */
 export const LIVE_SESSIONS = 4
+/** Views kept mounted. Older quiet ones are dropped; the sidebar opens them again. */
+export const RECENT_VIEWS = 8
 
 export function useTabs(): Tabs {
   if (shared) return shared
@@ -89,6 +97,10 @@ export function useTabs(): Tabs {
   let accessByFile: Record<string, Scope> = {}
 
   const active = computed(() => tabs.value.find(t => t.id === activeId.value))
+  /** View ids, most recently shown first. Kept apart from `tabs` so the panes' DOM order
+   *  (and with it their scroll positions) never changes. */
+  const order = ref<string[]>([])
+  const recent = computed(() => order.value.map(id => tabs.value.find(t => t.id === id)).filter((t): t is Tab => !!t))
 
   function ensureSession(tab: Tab): Session | undefined {
     if (tab.kind !== 'session') return undefined
@@ -113,7 +125,7 @@ export function useTabs(): Tabs {
     if (!restored) return
     store ??= await load('tabs.json', { autoSave: false, defaults: {} })
     // A session tab is persisted by its file, so it resumes the same session after restart.
-    const saved = tabs.value.map((t) => {
+    const saved = recent.value.map((t) => {
       if (t.kind !== 'session') return t
       const file = sessions.get(t.id)?.sessionFile.value ?? t.target.file
       return file ? { ...t, target: { ...t.target, file } } : { id: t.id, kind: 'empty' as const }
@@ -151,6 +163,8 @@ export function useTabs(): Tabs {
   function activate(id: string): void {
     activeId.value = id
     lastShown.set(id, Date.now())
+    order.value = [id, ...order.value.filter(x => x !== id && tabs.value.some(t => t.id === x))]
+    dropOldViews()
     const tab = tabs.value.find(t => t.id === id)
     if (tab) void ensureSession(tab)?.ensureRunning().then(stopBeyondCap)
     // Only the shown session counts as in use; the host stops hidden ones once idle a while.
@@ -171,7 +185,31 @@ export function useTabs(): Tabs {
     }
   }
 
+  const quiet = (id: string): boolean => {
+    const s = sessions.get(id)
+    return !s || (!s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
+  }
+
+  /** Unmount views beyond RECENT_VIEWS, oldest first, unless they are busy or waiting. */
+  function dropOldViews(): void {
+    for (const id of order.value.slice(RECENT_VIEWS)) {
+      if (id === activeId.value || !quiet(id)) continue
+      const s = sessions.get(id)
+      sessions.delete(id)
+      tabs.value = tabs.value.filter(t => t.id !== id)
+      order.value = order.value.filter(x => x !== id)
+      void s?.stop()
+    }
+  }
+
   function open(params: TabParams, opts: { replace?: string, background?: boolean } = {}): string {
+    if (params.kind !== 'session' && !opts.replace) {
+      const existing = tabs.value.find(t => t.kind === params.kind)
+      if (existing) {
+        if (!opts.background) activate(existing.id)
+        return existing.id
+      }
+    }
     // A replacing tab gets a new id too: the id is the session's process key, and the old
     // process may still be shutting down under the old one.
     const id = crypto.randomUUID()
@@ -183,12 +221,11 @@ export function useTabs(): Tabs {
         sessions.delete(opts.replace)
       }
       tabs.value = tabs.value.map(t => (t.id === opts.replace ? tab : t))
+      order.value = order.value.map(x => (x === opts.replace ? id : x))
     }
     else {
-      const at = tabs.value.findIndex(t => t.id === activeId.value)
-      const next = [...tabs.value]
-      next.splice(at < 0 ? next.length : at + 1, 0, tab)
-      tabs.value = next
+      tabs.value = [...tabs.value, tab]
+      order.value = [...order.value, id]
     }
     if (!opts.background) activate(id)
     else void persist()
@@ -210,6 +247,7 @@ export function useTabs(): Tabs {
     tabs,
     activeId,
     active,
+    recent,
     activeSession: computed(() => (active.value ? sessions.get(active.value.id) : undefined)),
     sessionOf: id => sessions.get(id),
     statusOf(id) {
@@ -258,12 +296,13 @@ export function useTabs(): Tabs {
       const s = sessions.get(id)
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
-      // Drop the tab first so the UI moves on at once; omp's clean shutdown can take seconds.
+      // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
       if (s) sessions.delete(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
+      order.value = order.value.filter(x => x !== id)
       if (activeId.value === id) {
-        const next = tabs.value[Math.min(i, tabs.value.length - 1)]
-        if (next) activate(next.id)
+        const next = order.value[0]
+        if (next) activate(next)
         else open({ kind: 'empty' })
       }
       void persist()
@@ -274,31 +313,25 @@ export function useTabs(): Tabs {
       if (p) open(p)
     },
     activate,
-    move(from, to) {
-      const next = [...tabs.value]
-      const [t] = next.splice(from, 1)
-      if (!t) return
-      next.splice(to, 0, t)
-      tabs.value = next
-      void persist()
-    },
     cycle(step) {
-      const n = tabs.value.length
-      if (n === 0) return
-      const i = tabs.value.findIndex(t => t.id === activeId.value)
-      activate(tabs.value[(i + step + n) % n]!.id)
+      const ids = order.value
+      if (ids.length < 2) return
+      activate((step === 1 ? ids[1] : ids.at(-1))!)
     },
   }
 
   void (async () => {
     store = await load('tabs.json', { autoSave: false, defaults: {} })
     await useModes().ready
+    // Saved most recent first.
     const saved = (await store.get<Tab[]>('tabs')) ?? []
     accessByFile = (await store.get<Record<string, Scope>>('access')) ?? {}
     // Tabs opened while the store loaded (a sidebar click at startup) are kept, after the saved ones.
     const opened = tabs.value.filter(t => t.kind !== 'empty')
-    const all = [...saved, ...opened]
+    // Tab lists saved before the overhaul can hold several Settings or New-session views.
+    const all = [...saved, ...opened].filter((t, i, list) => t.kind === 'session' || list.findIndex(u => u.kind === t.kind) === i)
     tabs.value = all.length ? all : [{ id: crypto.randomUUID(), kind: 'empty' }]
+    order.value = tabs.value.map(t => t.id)
     restored = true
     const want = opened.at(-1)?.id ?? await store.get<string>('active')
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
