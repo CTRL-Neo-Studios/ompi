@@ -175,6 +175,8 @@ Each phase leaves the app working and can be merged on its own. Every phase ends
 
 **Phase 1 — foundations.** Tokens, presets, theme and accent in `main.css` and app config; the Appearance settings; Geist Mono for data. No layout change. The existing UI should look close to the mockup's palette afterwards.
 
+*Done 5 Dec 2026.* The mockup's light and dark tokens are mapped onto Nuxt UI's variables in `main.css` (ground, panel, three text tiers, hairlines, translucent hover/active fills, add/del/warn as success/error/warning); Default's deeper dark values are keyed on `data-preset`. `--ui-radius` is 5 px, so the pane's `rounded-lg` is the mockup's 10 px; the pane is solid with a hairline and no shadow. Buttons default to `color="neutral"` (D2), so the accent (orange by default, as in the mockup) only reaches status and current-item marks. A `num` utility sets figures in Geist Mono with tabular digits outside Minimal and in Geist inside it; the existing `tabular-nums` figures use it. Technical is shown but disabled in Settings while parked, and borrows Default's tokens. The Appearance section itself came with F8. Checked in the e2e harness in Default/dark and Minimal/light; lint, typecheck and 120 TS tests pass. Not done here: `motion-v` waits for Phase 4, where it is first needed.
+
 **Phase 2 — shell.** New three-column layout, sidebars on the ground, hide/show and the borderless state, the header with project and session switchers and the glass fade. Remove the tab strip and move Settings into the panel. Keyboard shortcuts that referred to tabs are re-pointed (decision D1).
 
 **Phase 3 — transcript.** Message and tool-row restyle, inline diff, message actions, rewind flow, streaming motion.

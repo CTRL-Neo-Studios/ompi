@@ -1,39 +1,104 @@
-@import "tailwindcss";
+/* Every palette variable is kept, since the accent picker can choose any of them at runtime. */
+@import "tailwindcss" theme(static);
 @import "@nuxt/ui";
 
 @theme {
   --font-sans: 'Geist', sans-serif;
   --font-mono: 'Geist Mono', monospace;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
 }
 
-:root {
-  --ui-radius: 0.5rem;
-  --ui-primary: black;
+/* The design's tokens (plans/mockups/ui-direction.html), mapped onto Nuxt UI's variables.
+   `--ground` is the window behind the panel; `--ui-bg` is the panel. Hover and active fills are
+   translucent so they read the same on the ground and on the panel. */
+:root, .light {
+  --ground: #f2f2f1;
+  --ui-bg: #ffffff;
+  --ui-bg-muted: #00000008;
+  --ui-bg-elevated: #0000000a;
+  --ui-bg-accented: #00000012;
+  --ui-bg-inverted: #1c1c1b;
+
+  --ui-text-highlighted: #1c1c1b;
+  --ui-text: #2b2b29;
+  --ui-text-toned: #4d4d4a;
+  /* Secondary text (labels, file names, tool rows): 4.5:1 or better on the panel and the ground. */
+  --ui-text-muted: #6b6b68;
+  /* Timestamps and shortcuts only. */
+  --ui-text-dimmed: #7c7c78;
+  --ui-text-inverted: #ffffff;
+
+  --ui-border: #00000014;
+  --ui-border-muted: #0000000d;
+  --ui-border-accented: #00000024;
+  --ui-border-inverted: #1c1c1b;
+
+  --ui-primary: #1c1c1b;
+  --ui-success: #2f7d3f;
+  --ui-error: #b3402c;
+  --ui-warning: #b26a00;
+
+  --ui-radius: 0.3125rem;
   --ui-container: var(--container-3xl);
 }
 
+.dark {
+  --ground: #0f0f0f;
+  --ui-bg: #181818;
+  --ui-bg-muted: #ffffff08;
+  --ui-bg-elevated: #ffffff0a;
+  --ui-bg-accented: #ffffff14;
+  --ui-bg-inverted: #ececea;
+
+  --ui-text-highlighted: #ececea;
+  --ui-text: #dededb;
+  --ui-text-toned: #bdbdb9;
+  --ui-text-muted: #9b9b97;
+  --ui-text-dimmed: #7a7a76;
+  --ui-text-inverted: #111113;
+
+  --ui-border: #ffffff14;
+  --ui-border-muted: #ffffff0d;
+  --ui-border-accented: #ffffff24;
+  --ui-border-inverted: #ececea;
+
+  --ui-primary: #ececea;
+  --ui-success: #7fc28b;
+  --ui-error: #ef7a63;
+  --ui-warning: #e0a84a;
+}
+
+/* Default goes a shade deeper in the dark than Minimal. (Technical is parked and borrows Default.) */
+html:is([data-preset="default"], [data-preset="technical"]).dark {
+  --ground: #0d0d0f;
+  --ui-bg: #111113;
+  --ui-border: #ffffff12;
+}
+
+/* A chosen accent replaces the black/white primary (`useSettings`). It marks status, the current
+   item and slider heads; solid buttons stay neutral (app.config). */
+html[data-accent]:not([data-accent="mono"]) {
+  --ui-primary: var(--ui-color-primary-500);
+}
+html.dark[data-accent]:not([data-accent="mono"]) {
+  --ui-primary: var(--ui-color-primary-400);
+}
+
+/* Data (numbers, counts, sizes, times) is set in Geist Mono outside Minimal; paths and code are
+   always mono. Use `.num` for figures. */
+:root { --num: var(--font-sans); }
+html:not([data-preset="minimal"]) { --num: var(--font-mono); }
+
 @layer base {
   body {
-    @apply bg-neutral-50 dark:bg-neutral-950;
+    background: var(--ground);
+    transition: background-color .22s var(--ease-out);
   }
 }
 
-:root, .light {
-  --ui-bg-muted: var(--ui-color-neutral-100);
-  --ui-bg-elevated: var(--ui-color-neutral-100);
-  --ui-bg-accented: var(--ui-color-neutral-200);
-  --ui-text: var(--ui-color-neutral-900);
-  --ui-text-highlighted: var(--ui-color-neutral-950);
-}
-
-.dark {
-  --ui-bg: var(--ui-color-neutral-950);
-  --ui-bg-muted: var(--ui-color-neutral-900);
-  --ui-bg-elevated: var(--ui-color-neutral-900);
-  --ui-bg-accented: var(--ui-color-neutral-800);
-  --ui-text: var(--ui-color-neutral-100);
-  --ui-text-highlighted: var(--ui-color-neutral-50);
-  --ui-primary: white;
+@utility num {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
 }
 
 div[data-tauri-decorum-tb] {

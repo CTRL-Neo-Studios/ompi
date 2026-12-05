@@ -210,6 +210,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
     let host = &s.host;
     match cmd.as_str() {
         "omp_info" => to_value(commands::omp_info().await?),
+        // The e2e host keeps its own watcher on the data folder it started with.
+        "omp_redetect" => to_value(crate::omp::redetect().await?.info.clone()),
         "omp_models" => to_value(commands::omp_models().await?),
         "omp_usage" => to_value(commands::omp_usage().await?),
         "omp_stats" => to_value(commands::omp_stats().await?),

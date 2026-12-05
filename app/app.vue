@@ -6,6 +6,14 @@ const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
 const { groups } = useActions()
+useSettings()
+useNotifier()
+
+// A missing or outdated omp is re-checked whenever the window comes back to the front, so
+// installing or updating it in a terminal is picked up without a restart.
+useEventListener(window, 'focus', () => {
+  if (ws.ompError.value || (ws.omp.value && !ws.omp.value.supported)) void ws.recheck()
+})
 
 /** Tabs whose pane has been mounted. Restored tabs mount lazily, when first shown. */
 const visited = reactive(new Set<string>())
@@ -71,7 +79,7 @@ onBeforeUnmount(() => unlisten?.())
       storage-key="ompi"
     >
       <AppSidebar />
-      <div class="m-4 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-default/75 shadow-sm ring ring-default lg:ml-0">
+      <div class="m-4 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-default ring ring-default transition-colors duration-200 ease-out lg:ml-0">
         <TabStrip />
         <div class="relative min-h-0 flex-1">
           <!-- One pane per tab, mounted on first visit and hidden (not unmounted) when inactive,

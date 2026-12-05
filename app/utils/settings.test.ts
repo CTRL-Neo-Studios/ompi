@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'bun:test'
+import { notificationFor } from './notify'
+import type { NotifyContext } from './notify'
+import type { HostStatus } from './omp/types'
+import { DEFAULT_SETTINGS, parseSettings } from './settings'
+
+describe('parseSettings', () => {
+  test('nothing stored gives the defaults', () => {
+    expect(parseSettings(undefined)).toEqual(DEFAULT_SETTINGS)
+    expect(parseSettings('garbage')).toEqual(DEFAULT_SETTINGS)
+  })
+
+  test('a bad value falls back alone; good ones are kept', () => {
+    expect(parseSettings({ appearance: { preset: 'retro', theme: 'dark', accent: 'violet' }, notifications: { finished: true, needsInput: 'yes' } })).toEqual({
+      appearance: { preset: 'default', theme: 'dark', accent: 'violet' },
+      notifications: { needsInput: true, finished: true },
+    })
+  })
+})
+
+describe('notificationFor', () => {
+  const status = (s: Partial<HostStatus>): HostStatus => ({ handle: 1, phase: 'idle', needsInput: false, sessionFile: '/s/a.jsonl', exit: null, ...s })
+  const ctx = (c: Partial<NotifyContext> = {}): NotifyContext => ({
+    focused: false,
+    frontHandle: 1,
+    prefs: { needsInput: true, finished: true },
+    titleOf: f => (f === '/s/a.jsonl' ? 'Fix the parser' : undefined),
+    ...c,
+  })
+
+  test('a session starting to wait on the user notifies once', () => {
+    const asking = status({ phase: 'streaming', needsInput: true })
+    expect(notificationFor(status({ phase: 'streaming' }), asking, ctx())).toEqual({ title: 'Fix the parser', body: 'Needs your answer to continue.' })
+    expect(notificationFor(asking, asking, ctx())).toBeUndefined()
+  })
+
+  test('nothing while the user is looking at that session', () => {
+    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ focused: true }))).toBeUndefined()
+    // Focused, but on another tab: still worth telling.
+    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ focused: true, frontHandle: 2 }))?.body).toBe('Needs your answer to continue.')
+  })
+
+  test('a finished turn notifies only when asked for', () => {
+    const done = status({ phase: 'idle' })
+    expect(notificationFor(status({ phase: 'streaming' }), done, ctx())).toEqual({ title: 'Fix the parser', body: 'Finished its turn.' })
+    expect(notificationFor(status({ phase: 'streaming' }), done, ctx({ prefs: { needsInput: true, finished: false } }))).toBeUndefined()
+    expect(notificationFor(status({ phase: 'starting' }), done, ctx())).toBeUndefined()
+  })
+
+  test('turned off, or the session exited, or untitled', () => {
+    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ prefs: { needsInput: false, finished: false } }))).toBeUndefined()
+    expect(notificationFor(status({}), status({ needsInput: true, phase: 'exited' }), ctx())).toBeUndefined()
+    expect(notificationFor(status({}), status({ needsInput: true, sessionFile: null }), ctx())?.title).toBe('A session')
+  })
+})

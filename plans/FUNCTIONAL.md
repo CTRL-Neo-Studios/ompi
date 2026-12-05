@@ -367,6 +367,44 @@ Also from the first real-app run (5 Dec 2026, local gemma4):
 - **Not done:** the live-view spike (§4.7 step 4). It is open as its own task. omp's `browser.cdpUrl` setting exists, and omp's default engine is headless WebKit, so pointing omp at an ompi-owned Chromium changes the engine it uses.
 
 **F8 — App functions.** Appearance store, URL opening, notifications, re-detecting omp.
+*Done 5 Dec 2026.*
+- **Appearance.** `utils/settings.ts` holds preset (Minimal, Default, Technical), theme (System, Light, Dark) and accent (black and white, or one of eleven Tailwind palettes).
+  - Stored in `settings.json` (`useSettings`). A bad value falls back on its own, so one unknown value doesn't reset the rest.
+  - A localStorage copy is read synchronously, so the first paint is right.
+  - The theme goes through Nuxt's color mode; the palette's light/dark actions write back to the setting.
+  - The accent becomes Nuxt UI's `primary` and replaces the black/white `--ui-primary`. Tailwind now keeps every palette variable (`theme(static)`), because before that only the colours already in use existed.
+  - The preset is only `data-preset` on `<html>` for now. What each preset changes is the UI plan's work.
+  - Edited under Settings › Appearance.
+- **Links.** `app/plugins/links.client.ts` catches every link click, middle clicks included, in the capture phase.
+  - Web and mail links open in the user's browser through the opener.
+  - Relative links, `file:`, `javascript:` and links to the app's own address do nothing.
+  - The click is also stopped from propagating: Nuxt UI's link component otherwise pushes a router entry even when the default is prevented.
+  - Rust adds a navigation guard (`lib.rs`) that only allows the app's own address: `tauri://localhost`, `tauri.localhost`, or the dev server in a dev build. It reads that address from config, because the webview has no URL before its first load.
+- **omp's `open_url`.** omp sends it only during a provider sign-in, so it shows as a toast with an "Open in browser" button, and only for `http(s)` addresses. Nothing opens unasked.
+- **Fixed on the way:** the capability granted `opener:allow-open-url` without a URL scope, so no link could ever have opened. It now also has `opener:allow-default-urls` (http, https, mailto, tel). The e2e harness couldn't catch this, because it stubs the opener.
+- **Notifications.** `utils/notify.ts` decides and `useNotifier` sends, from `omp:status`.
+  - It notifies when a session starts waiting on the user (a question or an approval).
+  - Optionally it also notifies when a turn finishes (off by default).
+  - Only for a session that isn't in the front tab, or any session while the window is unfocused.
+  - Permission is requested the first time there is something to send. Settings › Notifications has both switches and "Send a test".
+  - Clicking a notification doesn't open its session: the desktop notification plugin has no click event.
+- **Re-detecting omp (finding 28).**
+  - Discovery is cached, failures included, until `omp_redetect` runs it again.
+  - The login shell gets 10 s and each `omp` call 20 s; after that the process environment is used.
+  - The session-store watcher starts on redetect if omp was missing at launch, and moves if the data folder changed.
+  - "Check again" is in Settings and on the sidebar's "omp isn't available" and "too old" alerts. Both alerts also re-check when the window regains focus.
+  - Running sessions keep the binary they started with.
+- **Exercised in the browser against omp 19.4.4 and gemma4:**
+  - Violet accent and Light theme, the Technical preset, and a reload keeping all three.
+  - gemma's reply `[Example](https://example.com/) and [local](src/app.ts)`: Example opened outside; local did nothing, with a left or a middle click.
+  - An approval in a background tab sent one notification ("Ping pong check: Needs your answer to continue."). The same approval in the front tab sent none.
+  - "Check again" re-ran discovery: 127 ms, against 1 ms for the cached `omp_info`.
+- **Real app (`tauri dev`):** the page loaded through the guard and resumed a session.
+- **Not covered:**
+  - The bundled `tauri://` address (unit test only).
+  - Opening a link in the real app, beyond the scope fix above.
+  - The discovery failure path (it needs a missing omp).
+  - The system notification permission prompt itself.
 
 The UI plan can begin once F4 is done; F5–F8 can overlap with its early phases, since Phase 1 (tokens) and Phase 2 (shell) of the UI plan need only F1–F3 and the session manager from F5.
 

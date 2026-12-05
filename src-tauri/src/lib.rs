@@ -14,8 +14,34 @@ mod watch;
 use host::Host;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use tauri_plugin_decorum::WebviewWindowExt;
+
+/// The webview renders model output, and the app has one page: it may never navigate away from
+/// its own address. Links open in the user's browser instead (`app/plugins/links.client.ts`).
+/// The app's address comes from config, not the webview, which has none before its first load.
+fn navigation_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("navigation-guard")
+        .on_navigation(|webview, url| {
+            let dev = if tauri::is_dev() { webview.config().build.dev_url.clone() } else { None };
+            let allowed = is_app_url(url, dev.as_ref());
+            if !allowed {
+                log::warn!("blocked navigation to a {} URL", url.scheme());
+            }
+            allowed
+        })
+        .build()
+}
+
+/// The bundled app is served as `tauri://localhost` (macOS, Linux) or `http(s)://tauri.localhost`
+/// (Windows); a dev build loads the dev server.
+fn is_app_url(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => url.host_str() == Some("tauri.localhost") || dev.is_some_and(|d| d.origin() == url.origin()),
+        _ => false,
+    }
+}
 
 pub fn run() {
     let host = Arc::new(Host::default());
@@ -27,10 +53,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_decorum::init())
+        .plugin(navigation_guard())
         .manage(host.clone())
         .manage(commands::Runs::default())
+        .manage(commands::Watching::default())
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
+            commands::omp_redetect,
             commands::omp_models,
             commands::omp_usage,
             commands::omp_stats,
@@ -61,20 +90,13 @@ pub fn run() {
             if let Ok(data) = app.path().app_data_dir() {
                 overlays::sweep_stale_runs(&data);
             }
-            // Resolve omp and the login-shell environment once, off the UI thread.
-            // Then watch its session store, for as long as the app runs.
+            // Resolve omp and the login-shell environment off the UI thread, then watch its
+            // session store. If omp is missing, `omp_redetect` starts the watcher later.
             let watch_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let omp = match omp::get().await {
-                    Ok(o) => o,
-                    Err(e) => return log::error!("omp discovery failed: {e}"),
-                };
-                let sink: watch::Sink = Arc::new(move |c| {
-                    let _ = watch_handle.emit("omp:sessions", c);
-                });
-                match watch::start(&omp.info.agent_dir, sink) {
-                    Ok(_watcher) => std::future::pending::<()>().await,
-                    Err(e) => log::error!("{e}"),
+                match omp::get().await {
+                    Ok(omp) => commands::watch_sessions(&watch_handle, &omp.info.agent_dir),
+                    Err(e) => log::error!("omp discovery failed: {e}"),
                 }
             });
             let reaper_host = host.clone();
@@ -104,4 +126,24 @@ pub fn run() {
             tauri::async_runtime::block_on(host.close_all());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_app_url;
+    use tauri::Url;
+
+    #[test]
+    fn navigation_stays_in_the_app() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let dev = u("http://localhost:3000");
+        assert!(is_app_url(&u("tauri://localhost/"), None));
+        assert!(is_app_url(&u("http://tauri.localhost/index.html"), None));
+        assert!(is_app_url(&u("http://localhost:3000/?e2e=x"), Some(&dev)));
+        assert!(!is_app_url(&u("http://localhost:3000/"), None), "the dev server only counts in a dev build");
+        assert!(!is_app_url(&u("http://localhost:8080/"), Some(&dev)));
+        assert!(!is_app_url(&u("https://example.com/"), Some(&dev)));
+        assert!(!is_app_url(&u("tauri://evil/"), None));
+        assert!(!is_app_url(&u("file:///etc/passwd"), None));
+    }
 }

@@ -3,6 +3,12 @@ export default defineAppConfig({
     colors: {
       neutral: 'neutral',
     },
+    // `primary` is the user's accent and marks status only; plain buttons stay black and white.
+    button: {
+      defaultVariants: {
+        color: 'neutral',
+      },
+    },
     input: {
       defaultVariants: {
         variant: 'subtle',

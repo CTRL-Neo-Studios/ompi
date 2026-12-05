@@ -18,6 +18,7 @@ const toast = useToast()
 const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
 
 const SHOWN_PER_WORKSPACE = 8
+const recheckAction = computed(() => [{ label: 'Check again', color: 'neutral' as const, variant: 'outline' as const, size: 'xs' as const, loading: ws.loading.value, onClick: () => void ws.recheck() }])
 const expanded = ref<Record<string, boolean>>({})
 
 /** Session files currently open in a tab, keyed to their tab. */
@@ -204,6 +205,7 @@ onBeforeUnmount(() => unregister?.())
             icon="i-lucide-circle-alert"
             title="omp isn't available"
             :description="ws.ompError.value"
+            :actions="recheckAction"
           />
           <UAlert
             v-else-if="ws.omp.value && !ws.omp.value.supported"
@@ -212,6 +214,7 @@ onBeforeUnmount(() => unregister?.())
             icon="i-lucide-triangle-alert"
             :title="`omp ${ws.omp.value.version} is too old`"
             :description="`ompi needs omp ${ws.omp.value.minVersion} or later. Run \`omp update\`.`"
+            :actions="recheckAction"
           />
           <div
             v-if="ws.loading.value && !ws.sessions.value.length"

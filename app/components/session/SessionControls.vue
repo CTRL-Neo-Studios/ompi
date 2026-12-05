@@ -166,7 +166,7 @@ const modeItems = computed(() => [
             class="w-16"
             :color="usage.percent > 80 ? 'warning' : 'neutral'"
           />
-          <span class="tabular-nums">{{ Math.round(usage.percent) }}%</span>
+          <span class="num">{{ Math.round(usage.percent) }}%</span>
         </div>
       </UTooltip>
     </div>

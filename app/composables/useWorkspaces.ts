@@ -41,6 +41,8 @@ export interface Workspaces {
   workspaces: ComputedRef<Workspace[]>
   loading: Ref<boolean>
   refresh(): Promise<void>
+  /** Look for omp again (after installing or updating it), then reload the session index. */
+  recheck(): Promise<void>
   addFolder(path: string): Promise<Workspace>
   removeFolder(path: string): Promise<void>
   setPrefs(path: string, prefs: Partial<WorkspacePrefs>): Promise<void>
@@ -106,10 +108,11 @@ export function useWorkspaces(): Workspaces {
     await store.save()
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(again = false): Promise<void> {
     loading.value = true
     try {
-      if (!omp.value) omp.value = await host.ompInfo()
+      if (again) omp.value = undefined
+      if (!omp.value) omp.value = await (again ? host.ompRedetect() : host.ompInfo())
       ompError.value = undefined
       sessions.value = await host.sessionList()
     }
@@ -127,7 +130,8 @@ export function useWorkspaces(): Workspaces {
     sessions,
     workspaces,
     loading,
-    refresh,
+    refresh: () => refresh(),
+    recheck: () => refresh(true),
     async addFolder(path) {
       if (!added.value.includes(path)) added.value = [...added.value, path]
       await persist()

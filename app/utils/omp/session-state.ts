@@ -7,6 +7,7 @@
 //
 // `waiting` is not a stored state: it is idle or streaming with a dialog open (see `statusOf`).
 import { stripAnsi } from '../ansi'
+import { webUrl } from '../links'
 import type { Frame } from './frames'
 import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
@@ -21,6 +22,8 @@ export interface Notice {
   id: number
   level: 'info' | 'warning' | 'error'
   text: string
+  /** A web page omp asks the user to open (a sign-in), offered as a button, never opened unasked. */
+  url?: string
 }
 
 export interface SessionCore {
@@ -131,9 +134,9 @@ export function cloneLive(live: LiveTurn): LiveTurn {
   return { messages: live.messages.map(m => ({ id: m.id, parts: m.parts.map(part) })), tools }
 }
 
-function notice(s: SessionCore, level: Notice['level'], text: string): SessionCore {
+function notice(s: SessionCore, level: Notice['level'], text: string, url?: string): SessionCore {
   const seq = s.seq + 1
-  return { ...s, seq, notices: [...s.notices.slice(-(NOTICE_LIMIT - 1)), { id: seq, level, text }] }
+  return { ...s, seq, notices: [...s.notices.slice(-(NOTICE_LIMIT - 1)), { id: seq, level, text, ...(url ? { url } : {}) }] }
 }
 
 const step = (state: SessionCore, ...effects: Effect[]): Step => ({ state, effects })
@@ -260,7 +263,11 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
       const { [f.widgetKey]: _, ...rest } = s.widgets
       return step({ ...s, widgets: f.widgetLines?.length ? { ...rest, [f.widgetKey]: f.widgetLines.map(stripAnsi) } : rest })
     }
-    case 'open_url':
-      return step(notice(s, 'info', f.instructions ?? `Open ${f.launchUrl ?? f.url} to continue.`))
+    case 'open_url': {
+      // omp sends this during a provider sign-in. `launchUrl` is the page to open when it differs
+      // from the one to show (a device-code page, for instance).
+      const url = webUrl(f.launchUrl) ?? webUrl(f.url)
+      return step(notice(s, 'info', f.instructions ?? (url ? 'Open the sign-in page to continue.' : `Open ${f.url} to continue.`), url))
+    }
   }
 }

@@ -246,7 +246,7 @@ const step = (d: -1 | 1) => {
           aria-label="Previous branch"
           @click="step(-1)"
         />
-        <span class="text-xs text-muted tabular-nums">{{ siblings.index + 1 }}/{{ siblings.count }}</span>
+        <span class="text-xs text-muted num">{{ siblings.index + 1 }}/{{ siblings.count }}</span>
         <UButton
           icon="i-lucide-chevron-right"
           size="xs"

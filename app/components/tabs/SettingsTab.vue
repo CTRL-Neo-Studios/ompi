@@ -45,9 +45,20 @@ async function removeRule(w: Workspace, tool: string) {
         </header>
 
         <section class="flex flex-col gap-3">
-          <h2 class="font-semibold text-highlighted">
-            omp
-          </h2>
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold text-highlighted">
+              omp
+            </h2>
+            <UButton
+              label="Check again"
+              icon="i-lucide-refresh-cw"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              :loading="ws.loading.value"
+              @click="ws.recheck()"
+            />
+          </div>
           <UAlert
             v-if="ws.ompError.value"
             color="error"
@@ -90,6 +101,8 @@ async function removeRule(w: Workspace, tool: string) {
             <code>OMPI_OMP_PATH=/path/to/omp</code>.
           </p>
         </section>
+
+        <AppSettings />
 
         <ModesSettings />
 

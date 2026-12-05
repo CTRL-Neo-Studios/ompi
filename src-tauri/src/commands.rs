@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, omp, sessions};
+use crate::{artifacts, omp, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
 
@@ -51,6 +51,36 @@ fn bridge_path(app: &AppHandle) -> Res<String> {
 #[tauri::command]
 pub async fn omp_info() -> Res<omp::OmpInfo> {
     omp::get().await.map(|o| o.info.clone())
+}
+
+/// Look for omp again (after installing or updating it) and watch the session store it reports.
+#[tauri::command]
+pub async fn omp_redetect(app: AppHandle) -> Res<omp::OmpInfo> {
+    let omp = omp::redetect().await?;
+    watch_sessions(&app, &omp.info.agent_dir);
+    Ok(omp.info.clone())
+}
+
+/// The session store watcher and the folder it watches.
+#[derive(Default)]
+pub struct Watching(Mutex<Option<(String, notify::RecommendedWatcher)>>);
+
+/// Watch omp's session store, unless that folder is already watched. Replaces the watcher when
+/// re-detection finds omp with a different data folder.
+pub fn watch_sessions(app: &AppHandle, agent_dir: &str) {
+    let state = app.state::<Watching>();
+    let mut slot = state.0.lock();
+    if slot.as_ref().is_some_and(|(dir, _)| dir == agent_dir) {
+        return;
+    }
+    let handle = app.clone();
+    let sink: watch::Sink = Arc::new(move |c| {
+        let _ = handle.emit("omp:sessions", c);
+    });
+    match watch::start(agent_dir, sink) {
+        Ok(w) => *slot = Some((agent_dir.to_string(), w)),
+        Err(e) => log::error!("{e}"),
+    }
 }
 
 /// omp's model catalogue without a session (`omp models --json`), for choosing a model when a

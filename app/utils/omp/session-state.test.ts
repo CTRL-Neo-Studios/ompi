@@ -142,6 +142,17 @@ describe('session reducer', () => {
     expect(r.state.notices.map(n => n.text)).toEqual(['note 3', 'note 4', 'note 5', 'note 6', 'note 7', 'note 8'])
   })
 
+  test('a sign-in page omp asks for is offered with its web address, never anything else', () => {
+    const r = run([...started, ...frames([
+      { type: 'extension_ui_request', id: 'u1', method: 'open_url', url: 'https://auth.example.com/device', launchUrl: 'https://auth.example.com/device?code=AB12', instructions: 'Enter code AB12' },
+      { type: 'extension_ui_request', id: 'u2', method: 'open_url', url: 'file:///etc/passwd' },
+    ])])
+    expect(r.state.notices.map(n => [n.text, n.url])).toEqual([
+      ['Enter code AB12', 'https://auth.example.com/device?code=AB12'],
+      ['Open file:///etc/passwd to continue.', undefined],
+    ])
+  })
+
   test('a prompt shows at once and goes when its entry is synced, omp is done with it, or it failed', () => {
     const sent = run([...started, { type: 'prompted', text: 'hi' }]).state
     expect(sent.pendingPrompt).toEqual({ text: 'hi', images: [] })

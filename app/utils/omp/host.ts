@@ -49,6 +49,8 @@ const Response = z.object({ success: z.boolean(), command: z.string(), data: z.u
 
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
+  /** Look for omp again, after it was installed or updated. */
+  ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
   sessionList: () => invoke<SessionMeta[]>('session_list'),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),

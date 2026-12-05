@@ -1,0 +1,58 @@
+// App settings that belong to ompi, not omp: appearance and notifications. Stored in
+// `settings.json`; anything missing or unreadable falls back to the defaults field by field.
+import { z } from 'zod'
+
+export const PRESETS = [
+  { value: 'minimal', label: 'Minimal', description: 'The bare layout, no decoration', parked: false },
+  { value: 'default', label: 'Default', description: 'Clean, with small graphics where they show status', parked: false },
+  // Parked until the rest of the overhaul lands (plans/UI-OVERHAUL.md §9); it looks like Default.
+  { value: 'technical', label: 'Technical', description: 'Denser, with more data on screen. Not ready yet', parked: true },
+] as const
+export type Preset = typeof PRESETS[number]['value']
+
+export const THEMES = [
+  { value: 'system', label: 'System', icon: 'i-lucide-monitor' },
+  { value: 'light', label: 'Light', icon: 'i-lucide-sun' },
+  { value: 'dark', label: 'Dark', icon: 'i-lucide-moon' },
+] as const
+export type Theme = typeof THEMES[number]['value']
+
+/** `mono` is black on light and white on dark; the rest are Tailwind palettes. */
+export const ACCENTS = ['mono', 'blue', 'indigo', 'violet', 'pink', 'rose', 'orange', 'amber', 'lime', 'emerald', 'teal', 'cyan'] as const
+export type Accent = typeof ACCENTS[number]
+
+export interface Settings {
+  appearance: { preset: Preset, theme: Theme, accent: Accent }
+  notifications: {
+    /** A session that isn't in front asks a question or wants an approval. */
+    needsInput: boolean
+    /** A session that isn't in front finishes its turn. */
+    finished: boolean
+  }
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  appearance: { preset: 'default', theme: 'system', accent: 'orange' },
+  notifications: { needsInput: true, finished: false },
+}
+
+const field = <T extends z.ZodTypeAny>(schema: T, fallback: z.infer<T>) => schema.catch(fallback)
+const d = DEFAULT_SETTINGS
+const Schema = z.object({
+  appearance: z.object({
+    preset: field(z.enum(PRESETS.map(p => p.value) as [Preset, ...Preset[]]), d.appearance.preset),
+    theme: field(z.enum(THEMES.map(t => t.value) as [Theme, ...Theme[]]), d.appearance.theme),
+    accent: field(z.enum(ACCENTS), d.appearance.accent),
+  }).catch(d.appearance),
+  notifications: z.object({
+    needsInput: field(z.boolean(), d.notifications.needsInput),
+    finished: field(z.boolean(), d.notifications.finished),
+  }).catch(d.notifications),
+})
+
+/** Read stored settings. Unknown values fall back one field at a time, so one bad value (say, a
+ *  preset a later version removed) doesn't reset everything else. */
+export function parseSettings(raw: unknown): Settings {
+  const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  return Schema.parse({ appearance: obj.appearance ?? {}, notifications: obj.notifications ?? {} }) as Settings
+}

@@ -4,10 +4,16 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use tokio::sync::OnceCell;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
 
 pub const MIN_VERSION: [u32; 3] = [19, 4, 0];
 const MARKER: &str = "__OMPI_ENV__";
+/// A login shell that hangs (a prompt waiting for input, a slow plugin manager) must not stall
+/// every omp call: past this, the process environment is used instead.
+const SHELL_TIMEOUT: Duration = Duration::from_secs(10);
+const OMP_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -25,10 +31,26 @@ pub struct Omp {
     pub env: HashMap<String, String>,
 }
 
-static OMP: OnceCell<Result<Omp, String>> = OnceCell::const_new();
+/// The last discovery, success or failure. Kept until `redetect`, so a missing omp doesn't
+/// rerun the login shell on every call. Holding the lock while discovering makes concurrent
+/// callers share one run.
+static OMP: Mutex<Option<Result<Arc<Omp>, String>>> = Mutex::const_new(None);
 
-pub async fn get() -> Result<&'static Omp, String> {
-    OMP.get_or_init(discover).await.as_ref().map_err(Clone::clone)
+pub async fn get() -> Result<Arc<Omp>, String> {
+    let mut slot = OMP.lock().await;
+    if slot.is_none() {
+        *slot = Some(discover().await.map(Arc::new));
+    }
+    slot.clone().expect("set above")
+}
+
+/// Forget the cached result and look again: after installing or updating omp, or changing the
+/// login shell's PATH. Running sessions keep the binary they started with.
+pub async fn redetect() -> Result<Arc<Omp>, String> {
+    let mut slot = OMP.lock().await;
+    let found = discover().await.map(Arc::new);
+    *slot = Some(found.clone());
+    found
 }
 
 async fn discover() -> Result<Omp, String> {
@@ -54,11 +76,14 @@ async fn discover() -> Result<Omp, String> {
 
 async fn login_env() -> Result<HashMap<String, String>, String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let out = tokio::process::Command::new(&shell)
+    let child = tokio::process::Command::new(&shell)
         .args(["-l", "-i", "-c", &format!("printf '{MARKER}\\0'; env -0")])
         .stdin(std::process::Stdio::null())
-        .output()
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(SHELL_TIMEOUT, child)
         .await
+        .map_err(|_| format!("{shell} took longer than {}s to start", SHELL_TIMEOUT.as_secs()))?
         .map_err(|e| format!("{shell}: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let (_, body) = text.split_once(&format!("{MARKER}\0")).ok_or("login shell printed no environment")?;
@@ -75,13 +100,16 @@ fn which(bin: &str, path: &str) -> Option<PathBuf> {
 }
 
 async fn run(bin: &PathBuf, args: &[&str], env: &HashMap<String, String>) -> Result<String, String> {
-    let out = tokio::process::Command::new(bin)
+    let child = tokio::process::Command::new(bin)
         .args(args)
         .env_clear()
         .envs(env)
         .stdin(std::process::Stdio::null())
-        .output()
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(OMP_TIMEOUT, child)
         .await
+        .map_err(|_| format!("omp {} did not answer within {}s", args.join(" "), OMP_TIMEOUT.as_secs()))?
         .map_err(|e| format!("{}: {e}", bin.display()))?;
     if !out.status.success() {
         return Err(format!("omp {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));

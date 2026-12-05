@@ -8,6 +8,7 @@ import { host } from '~/utils/omp/host'
 import { approvalsByCall } from '~/utils/omp/live'
 import { approveOnce, choose } from '~/utils/omp/requests'
 import type { ApprovalDialog } from '~/utils/omp/requests'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import { background } from '~/utils/background'
 
 const props = defineProps<{ tab: Tab }>()
@@ -120,7 +121,17 @@ const title = computed(() => useTabTitle(props.tab.id))
 
 watch(
   () => session.value.notices.value.at(-1),
-  n => n && toast.add({ title: n.text, color: n.level === 'error' ? 'error' : n.level === 'warning' ? 'warning' : 'neutral' }),
+  n => n && toast.add({
+    title: n.text,
+    color: n.level === 'error' ? 'error' : n.level === 'warning' ? 'warning' : 'neutral',
+    ...(n.url
+      ? {
+          description: n.url,
+          duration: 0,
+          actions: [{ label: 'Open in browser', icon: 'i-lucide-external-link', color: 'neutral' as const, variant: 'outline' as const, onClick: () => background(() => openUrl(n.url!), m => toast.add({ title: 'Couldn\'t open the page', description: m, color: 'error' })) }],
+        }
+      : {}),
+  }),
 )
 watch(
   () => session.value.commandOutput.value.at(-1),

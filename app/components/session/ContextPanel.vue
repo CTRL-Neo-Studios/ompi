@@ -376,12 +376,12 @@ async function compact() {
               :class="s.color"
             />
             <span class="flex-1">{{ s.label }}</span>
-            <span class="text-muted tabular-nums">{{ s.tokens.toLocaleString() }}</span>
+            <span class="text-muted num">{{ s.tokens.toLocaleString() }}</span>
           </li>
           <li class="flex items-center gap-2">
             <span class="size-2.5 rounded-sm bg-elevated ring-1 ring-default" />
             <span class="flex-1">Free</span>
-            <span class="text-muted tabular-nums">{{ breakdown.freeTokens.toLocaleString() }}</span>
+            <span class="text-muted num">{{ breakdown.freeTokens.toLocaleString() }}</span>
           </li>
         </ul>
       </template>

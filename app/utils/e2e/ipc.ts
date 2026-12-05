@@ -7,7 +7,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 
 /** Commands the Rust host serves; the rest are plugin calls handled in the page. */
 const HOST_COMMANDS = new Set([
-  'omp_info', 'omp_models', 'omp_usage', 'omp_stats', 'session_artifacts', 'artifact_read', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_live', 'session_send',
+  'omp_info', 'omp_redetect', 'omp_models', 'omp_usage', 'omp_stats', 'session_artifacts', 'artifact_read', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_live', 'session_send',
   'session_visible', 'session_request', 'session_refresh_file', 'session_close', 'session_delete', 'plan_read', 'plan_save',
   'scope_set', 'workspace_rules_set',
 ])
@@ -28,6 +28,16 @@ export async function installE2eIpc(url: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     ws.onopen = () => resolve()
     ws.onerror = () => reject(new Error(`e2e host not reachable at ${url}`))
+  })
+
+  // System notifications are recorded instead of shown, so a test can read them back.
+  const sent: { title: string, body?: string }[] = []
+  Object.assign(window, { __ompiNotifications: sent })
+  Object.defineProperty(window, 'Notification', {
+    configurable: true,
+    value: Object.assign(function (title: string, options?: { body?: string }) {
+      sent.push({ title, body: options?.body })
+    }, { permission: 'granted', requestPermission: async () => 'granted' }),
   })
 
   let nextId = 1

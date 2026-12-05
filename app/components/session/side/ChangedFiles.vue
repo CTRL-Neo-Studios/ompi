@@ -49,7 +49,7 @@ const totals = computed(() => files.value.reduce((t, f) => ({ adds: t.adds + f.a
         class="min-w-0 flex-1 truncate"
         :class="{ 'line-through text-dimmed': f.kind === 'deleted' }"
       >{{ short(f.path) }}</span>
-      <span class="shrink-0 font-mono tabular-nums">
+      <span class="shrink-0 num">
         <span
           v-if="f.adds"
           class="text-success"

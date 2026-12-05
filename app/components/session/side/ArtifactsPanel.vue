@@ -85,7 +85,7 @@ function icon(name: string): string {
           class="size-3.5 shrink-0 text-muted"
         />
         <span class="min-w-0 flex-1 truncate">{{ a.name }}</span>
-        <span class="shrink-0 text-dimmed tabular-nums">{{ size(a.size) }} · {{ when(a.modified) }}</span>
+        <span class="shrink-0 text-dimmed num">{{ size(a.size) }} · {{ when(a.modified) }}</span>
       </button>
     </UContextMenu>
     <p

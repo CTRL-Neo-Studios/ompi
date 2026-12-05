@@ -95,32 +95,32 @@ const dayModels = computed(() => (history.value ? costByDayAndModel(history.valu
       >
         <dt class="text-muted">
           Cost
-        </dt><dd class="text-end tabular-nums">
+        </dt><dd class="text-end num">
           {{ cost(stats.cost) }}
         </dd>
         <dt class="text-muted">
           Input tokens
-        </dt><dd class="text-end tabular-nums">
+        </dt><dd class="text-end num">
           {{ tokens(stats.tokens.input ?? 0) }}
         </dd>
         <dt class="text-muted">
           Output tokens
-        </dt><dd class="text-end tabular-nums">
+        </dt><dd class="text-end num">
           {{ tokens(stats.tokens.output ?? 0) }}
         </dd>
         <dt class="text-muted">
           Cache read / write
-        </dt><dd class="text-end tabular-nums">
+        </dt><dd class="text-end num">
           {{ tokens(stats.tokens.cacheRead ?? 0) }} / {{ tokens(stats.tokens.cacheWrite ?? 0) }}
         </dd>
         <dt class="text-muted">
           Messages
-        </dt><dd class="text-end tabular-nums">
+        </dt><dd class="text-end num">
           {{ stats.userMessages }} sent · {{ stats.assistantMessages }} replies
         </dd>
         <dt class="text-muted">
           Tool calls
-        </dt><dd class="text-end tabular-nums">
+        </dt><dd class="text-end num">
           {{ stats.toolCalls }}
         </dd>
       </dl>
@@ -169,7 +169,7 @@ const dayModels = computed(() => (history.value ? costByDayAndModel(history.valu
             v-if="w.plan"
             class="text-dimmed"
           > · {{ w.plan }}</span></span>
-          <span class="shrink-0 text-muted tabular-nums">{{ w.used === undefined ? '—' : `${Math.round(w.used * 100)}%` }}</span>
+          <span class="shrink-0 text-muted num">{{ w.used === undefined ? '—' : `${Math.round(w.used * 100)}%` }}</span>
         </div>
         <UProgress
           :model-value="Math.round((w.used ?? 0) * 100)"
@@ -216,7 +216,7 @@ const dayModels = computed(() => (history.value ? costByDayAndModel(history.valu
           class="flex items-baseline justify-between gap-2"
         >
           <span class="min-w-0 truncate">{{ m.model }}<span class="text-dimmed"> · {{ m.provider }}</span></span>
-          <span class="shrink-0 text-muted tabular-nums">{{ m.totalRequests }} req · {{ cost(m.totalCost) }}</span>
+          <span class="shrink-0 text-muted num">{{ m.totalRequests }} req · {{ cost(m.totalCost) }}</span>
         </div>
         <p class="pt-1 font-medium">
           By day
@@ -230,7 +230,7 @@ const dayModels = computed(() => (history.value ? costByDayAndModel(history.valu
             class="flex w-full items-baseline justify-between gap-2 text-left hover:text-highlighted"
           >
             <span>{{ d.day }}</span>
-            <span class="text-muted tabular-nums">{{ d.requests }} req · {{ cost(d.cost) }}</span>
+            <span class="text-muted num">{{ d.requests }} req · {{ cost(d.cost) }}</span>
           </button>
           <template #content>
             <div
@@ -239,7 +239,7 @@ const dayModels = computed(() => (history.value ? costByDayAndModel(history.valu
               class="flex justify-between gap-2 ps-3 text-dimmed"
             >
               <span class="truncate">{{ r.model }}</span>
-              <span class="shrink-0 tabular-nums">{{ r.requests }} req · {{ cost(r.cost) }}</span>
+              <span class="shrink-0 num">{{ r.requests }} req · {{ cost(r.cost) }}</span>
             </div>
           </template>
         </UCollapsible>
