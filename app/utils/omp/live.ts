@@ -48,6 +48,46 @@ function withTool(live: LiveTurn, old: ToolView, view: ToolView): LiveTurn {
   return { messages, tools }
 }
 
+/** A string field of a tool call's arguments as far as the model has written them, from their
+ *  JSON so far; `complete` once its closing quote has arrived. */
+export function draftField(json: string, key: string): { text: string, complete: boolean } | undefined {
+  const m = new RegExp(`"${key}"\\s*:\\s*"`).exec(json)
+  if (!m) return undefined
+  let rest = json.slice(m.index + m[0].length)
+  const end = /^(?:[^"\\]|\\.)*"/.exec(rest)
+  if (end) return { text: JSON.parse(`"${end[0]}`) as string, complete: true }
+  // Cut an escape the next delta finishes: an odd run of backslashes, or a short `\u`.
+  if ((/\\+$/.exec(rest)?.[0].length ?? 0) % 2) rest = rest.slice(0, -1)
+  rest = rest.replace(/(^|[^\\])\\u[0-9a-f]{0,3}$/i, '$1')
+  try {
+    return { text: JSON.parse(`"${rest}"`) as string, complete: false }
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** The end of a string field being written: its last `max` lines, and how many lines it has so
+ *  far. Only the end is unescaped, so following a long write costs little per delta. A `\\n`
+ *  in the text (a backslash, then `n`) counts as a line break here. */
+export function draftTail(json: string, key: string, max: number): { text: string, lines: number } | undefined {
+  const m = new RegExp(`"${key}"\\s*:\\s*"`).exec(json)
+  if (!m) return undefined
+  const start = m.index + m[0].length
+  let lines = 1
+  for (let i = json.indexOf('\\n', start); i >= 0; i = json.indexOf('\\n', i + 2)) lines++
+  let from = start
+  for (let k = 0, i = json.length; k < max; k++) {
+    i = json.lastIndexOf('\\n', i - 1)
+    if (i < start) {
+      from = start
+      break
+    }
+    from = i + 2
+  }
+  return { text: max ? (draftField(`"${key}":"${json.slice(from)}`, key)?.text ?? '') : '', lines }
+}
+
 /** Apply one frame without touching `live`: only the message, part and tool call the frame
  *  changes are copied, so everything else keeps its identity (and its rendering). Undefined
  *  when the frame doesn't change the live view. */
@@ -55,6 +95,28 @@ export function applyFrame(live: LiveTurn, f: Frame): LiveTurn | undefined {
   switch (f.type) {
     case 'message_update': {
       const ev = f.assistantMessageEvent
+      // A `write` shows while the model writes it (an artifact's card and stage follow its
+      // content); other tool calls appear when they start running.
+      if (ev.type === 'toolcall_start' || ev.type === 'toolcall_delta') {
+        const block = ev.contentIndex === undefined ? undefined : ev.partial?.content[ev.contentIndex]
+        if (!block?.id) return undefined
+        const old = live.tools.get(block.id)
+        if (!old) {
+          if (ev.type !== 'toolcall_start' || block.name !== 'write') return undefined
+          const view: ToolView = { id: block.id, name: 'write', args: {}, status: 'running', draft: ev.delta ?? '' }
+          const at = live.messages.findIndex(x => x.id === f.messageId)
+          const messages = [...live.messages]
+          const parts = at < 0 ? [] : [...messages[at]!.parts]
+          parts.splice(Math.min(ev.contentIndex!, parts.length), 0, { kind: 'tool', call: view })
+          if (at < 0) messages.push({ id: f.messageId, parts })
+          else messages[at] = { id: f.messageId, parts }
+          return { messages, tools: new Map(live.tools).set(block.id, view) }
+        }
+        if (old.draft === undefined || !ev.delta) return undefined
+        const draft = old.draft + ev.delta
+        const path = old.args.path === undefined ? draftField(draft, 'path') : undefined
+        return withTool(live, old, { ...old, draft, ...(path?.complete && { args: { path: path.text } }) })
+      }
       if (!ev.delta || (ev.type !== 'text_delta' && ev.type !== 'thinking_delta')) return undefined
       const kind = ev.type === 'text_delta' ? 'text' : 'thinking'
       const at = live.messages.findIndex(x => x.id === f.messageId)
@@ -65,6 +127,9 @@ export function applyFrame(live: LiveTurn, f: Frame): LiveTurn | undefined {
     }
     case 'tool_execution_start': {
       const view: ToolView = { id: f.toolCallId, name: f.toolName, args: f.args, intent: f.intent, status: 'running' }
+      // A write shown as a draft becomes the running call in its place.
+      const draft = live.tools.get(f.toolCallId)
+      if (draft) return withTool(live, draft, view)
       const part: Part = { kind: 'tool', call: view }
       const last = live.messages.at(-1)
       const messages = last

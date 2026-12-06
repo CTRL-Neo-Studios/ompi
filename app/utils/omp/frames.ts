@@ -21,7 +21,14 @@ const events = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('message_update'),
     messageId: z.string(),
-    assistantMessageEvent: z.object({ type: z.string(), contentIndex: z.number().optional(), delta: z.string().optional() }),
+    // `partial` (the whole message so far) is read only for the id and name of the tool call a
+    // `toolcall_*` event belongs to; everything else in it is dropped here.
+    assistantMessageEvent: z.object({
+      type: z.string(),
+      contentIndex: z.number().optional(),
+      delta: z.string().optional(),
+      partial: z.object({ content: z.array(z.object({ id: z.string().optional(), name: z.string().optional() }).catch({})) }).optional().catch(undefined),
+    }),
   }),
   z.object({ type: z.literal('message_end'), messageId: z.string().optional(), message: Message }),
   z.object({ type: z.literal('tool_execution_start'), toolCallId: z.string(), toolName: z.string(), args: z.record(z.string(), z.unknown()).catch({}), intent: z.string().optional() }),

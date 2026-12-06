@@ -143,6 +143,22 @@ describe('session lifecycle', () => {
     expect(h.scopes).toEqual([])
   })
 
+  test('a name given before the first message is given again to a restarted process', async () => {
+    // omp keeps the name in its process until it writes the file: a new process has none.
+    let since = 0
+    const named = () => h.requests.slice(since).findLast(r => r.type === 'set_session_name')?.name
+    const h = fakeHost({ state: async () => ({ sessionId: 's1', sessionName: named() }) })
+    const s = createSession(target, 'write', 'k3b', h.api)
+    await s.ensureRunning()
+    await s.rename('Before chatting')
+    expect(s.state.value?.sessionName).toBe('Before chatting')
+    await s.stop()
+    since = h.requests.length
+    await s.ensureRunning()
+    expect(named()).toBe('Before chatting')
+    expect(s.state.value?.sessionName).toBe('Before chatting')
+  })
+
   const KiB = 1024
   const MiB = 1024 * KiB
   const msg = (id: string, parentId: string | null, role: string) => ({ type: 'message', id, parentId, timestamp: 't', message: { role, content: [{ type: 'text', text: id }], model: 'm', provider: 'p' } })

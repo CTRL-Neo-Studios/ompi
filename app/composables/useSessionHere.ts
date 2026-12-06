@@ -3,7 +3,7 @@
 // down through every level.
 import type { ComputedRef, InjectionKey } from 'vue'
 import type { Session } from './useSession'
-import { changedArtifacts, firstCalls } from '~/utils/omp/artifacts'
+import { artifactTargets, firstCalls } from '~/utils/omp/artifacts'
 import { approvalsByCall } from '~/utils/omp/live'
 import type { ApprovalDialog } from '~/utils/omp/requests'
 import { pendingCalls } from '~/utils/omp/transcript'
@@ -27,7 +27,8 @@ export function provideSession(s: Session) {
   provide(CREATED, created)
 
   // D5 (plans/ARTIFACTS.md): the first artifact a turn creates opens on the stage, if this
-  // session is in front; later ones in the turn, and updates, don't take the view.
+  // session is in front, as soon as the model starts writing it, so the stage shows it coming;
+  // later ones in the turn, and updates, don't take the view.
   const tabs = useTabs()
   let opened = false
   watch(s.settled, (settled) => {
@@ -36,7 +37,7 @@ export function provideSession(s: Session) {
   watch(() => s.live.value.tools, (tools) => {
     if (opened) return
     for (const call of tools.values()) {
-      const name = changedArtifacts(call).find(n => created(n, call.id))
+      const name = call.status === 'error' ? undefined : artifactTargets(call).find(n => created(n, call.id))
       if (!name) continue
       opened = true
       if (tabs.activeSession.value === s) showArtifact(name)

@@ -141,8 +141,11 @@ Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
   `artifact-pages` (a safety check more than a measure, plans/ARTIFACTS.md A3) loads
   `test/perf/pages/` from the fixture session's artifact folder into sandboxed frames and keeps
   what each reports; the runner fails the run if the hostile page's guessed-key `perf_report`
-  ever wrote its file. A run's own measures are under `detail` in its JSON and in the table's
-  notes column.
+  ever wrote its file. `artifact-open` opens a page and a document from that folder on the
+  stage twice each (time until it shows, longest frame opening and closing), then types with
+  the page open. `artifact-stream` opens the stage on an artifact and streams a 2,000-line
+  `write` into it as tool-call deltas. A run's own measures are under `detail` in its JSON and
+  in the table's notes column.
 - **Soak:** `--suite soak [--soak-minutes N]` (default 30) streams prose-200 for 20 s and idles
   10 s, over and over, into 40 turns. The report has frame p95, the longest frame and DOM nodes per
   cycle; the runner adds WebContent RSS over the run (start, end, peak, growth per minute).

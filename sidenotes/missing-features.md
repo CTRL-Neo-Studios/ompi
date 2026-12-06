@@ -9,9 +9,21 @@ Facts about omp are read from the docs of the installed omp (19.4.5) unless mark
 here has been run against omp yet. "Not checked" means exactly that; each feature's plan
 starts by checking it.
 
+**Where to look for more:** <https://omp.sh/docs> (added at the user's word, 6 December 2026).
+It covers everything omp does, so it is the list to hold ompi against when looking for what the
+interface doesn't cover yet. Its overview names these areas; none has been compared with ompi
+beyond the six below: plan mode, goals and loops, Tern, voice; sessions, the session tree,
+context and compaction, memory; providers, model roles, usage and cost, custom and local
+models, prewalk; files and shell, editing, code intelligence and debugging, web and browser,
+desktop control, code review, commits and git, GitHub and GitLab; subagents, advisor, vibe
+mode, collab; tool approvals, privacy, secrets, security scans; settings, context files,
+skills, prompt templates, stream rules, MCP servers, plugins, themes and the status line.
+
+Smaller requests that aren't missing omp features have plans of their own: `plans/QOL1.md`.
+
 | # | Feature | Status | Plan |
 |---|---|---|---|
-| 1 | Ompi Artifacts | A0–A4 done; A5 (changing, speed, the rest) next | `plans/ARTIFACTS.md` |
+| 1 | Ompi Artifacts | A0–A5 done; the one 53–88 ms frame on opening the stage was accepted (6 December) | `plans/ARTIFACTS.md` |
 | 2 | Computer use | Not started | none yet |
 | 3 | Hub | Not started | none yet |
 | 4 | Collab | Not started | none yet |

@@ -117,7 +117,7 @@ const quick = ['open@t40', 'open@t200', 'prose-200@t0', 'prose-200@t40', 'prose-
 const full = [
   ...quick,
   'prose-50@t40', 'prose-1000@t40', 'long-reply@t0', 'code-5000@t0', 'table-200@t0', 'thinking@t40', 'tools-200@t40', 'bash-1mb@t40', 'agents-8@t40', 'agents-32@t40', 'open@t1000', 'prose-200@t1000',
-  'tabs-8@t40', 'paste-50k@t40', 'slash-menu@t40', 'overlays@t40', 'resize@t40', 'artifact-pages@t40', 'startup-5000@t0',
+  'tabs-8@t40', 'paste-50k@t40', 'slash-menu@t40', 'overlays@t40', 'resize@t40', 'artifact-pages@t40', 'artifact-open@t200', 'artifact-stream@t40', 'startup-5000@t0',
 ]
 // `.default` is the default preset with nothing off, the baseline for both the switches and the presets.
 const paint = (spec: string) => [
@@ -141,10 +141,10 @@ const adhoc = args.runs?.split(',').map((s) => {
 const runs = (adhoc ?? (suites[args.suite!] ?? die(`--suite is ${Object.keys(suites).join(', ')}`))()).filter(r => !glob || glob.match(r.name))
 if (!runs.length) die(`no run matches --only ${args.only}`)
 
-// `artifact-pages` (plans/ARTIFACTS.md A3): the test pages go into the fixture session's
-// artifact folder, where the app serves them from.
+// The artifact workloads (plans/ARTIFACTS.md A3, A5): the test pages go into the fixture
+// session's artifact folder, where the app serves them from.
 for (const r of runs) {
-  if (r.workload !== 'artifact-pages' || !r.open?.file) continue
+  if (!r.workload.startsWith('artifact-') || !r.open?.file) continue
   const dir = join(r.open.file.replace(/\.jsonl$/, ''), 'local/artifacts')
   mkdirSync(dir, { recursive: true })
   const pages = join(import.meta.dir, 'pages')

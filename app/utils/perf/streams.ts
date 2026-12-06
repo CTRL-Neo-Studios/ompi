@@ -123,6 +123,29 @@ function* bash(): Generator<Raw> {
   yield { type: 'tool_execution_end', toolCallId, toolName, result: { content: textOf(out) } }
 }
 
+/** The page `artifact-stream` writes, and where. */
+export const STREAM_PAGE = 'stream-page.html'
+
+/** A `write` of a `lines`-line page into the artifacts folder, streamed as omp streams a tool
+ *  call the model writes: `toolcall_delta`s of a few tokens' worth of the arguments' JSON, each
+ *  frame carrying the message so far, then the call running and ending. */
+function* pageWrite(lines: number): Generator<Raw> {
+  const toolCallId = 'perf-write'
+  const partial = { role: 'assistant', content: [{ type: 'toolCall', id: toolCallId, name: 'write', arguments: {} }] }
+  const ev = (type: string, delta?: string): Raw => ({ type: 'message_update', messageId: MESSAGE, assistantMessageEvent: { type, contentIndex: 0, delta, partial } })
+  const page = ['<!doctype html>', '<html lang="en">', '<head>', '<style>', '  .row { display: flex; gap: 8px; padding: 2px 0; }', '</style>', '</head>', '<body>']
+  while (page.length < lines - 2) page.push(`  <div class="row"><span>${page.length}</span><span>Row ${page.length} of the streamed page, with a little text.</span></div>`)
+  page.push('</body>', '</html>')
+  const path = `local://artifacts/${STREAM_PAGE}`
+  const json = JSON.stringify({ path, content: page.join('\n') })
+  yield ev('toolcall_start')
+  // About four tokens a delta.
+  for (let i = 0; i < json.length; i += 16) yield ev('toolcall_delta', json.slice(i, i + 16))
+  yield ev('toolcall_end')
+  yield { type: 'tool_execution_start', toolCallId, toolName: 'write', args: { path, content: page.join('\n') } }
+  yield { type: 'tool_execution_end', toolCallId, toolName: 'write', result: { content: textOf(`Wrote ${lines} lines to ${path}`) } }
+}
+
 /** `count` agents under one task call, each reporting progress `perSecond` times a second. */
 function* agents(count: number, seconds: number, perSecond: number): Generator<Raw> {
   const parentToolCallId = 'perf-task'
@@ -181,6 +204,8 @@ export function streamOf(workload: string, seconds: number): Stream | undefined 
       return over(seconds, tools(200))
     case 'bash-1mb':
       return over(seconds, bash())
+    case 'artifact-stream':
+      return over(seconds, pageWrite(2000))
   }
 }
 

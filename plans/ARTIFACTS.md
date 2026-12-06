@@ -1,6 +1,7 @@
 # Ompi Artifacts — plan
 
-Written 6 December 2026. Status: A0–A4 done (§6, A0's results in §8); D1–D6 decided; A5 next.
+Written 6 December 2026. Status: A0–A5 done (§6, A0's results in §8); D1–D6 decided. Opening
+the stage costs one 53–88 ms frame, over A5's 50 ms; the user accepted that on 6 December (§6 A5).
 Catalogue entry: `sidenotes/missing-features.md` §1.
 
 ## 1. What this is
@@ -150,8 +151,8 @@ not the file as it was at that message (omp copies it that way).
 
 ### 3.6 Changing it
 
-- **Ask for a change:** focuses the composer with the artifact named by its absolute path
-  (`@local://…` is not attached in RPC prompts; `@/…/local/artifacts/x.html` is).
+- **Ask for a change:** focuses the composer with "Change local://artifacts/<name>: " (omp
+  reads and edits the URL itself; an `@` path would attach the file but can hold spaces).
 - **Errors in a page:** uncaught errors and blocked loads show as a count on the stage; "Send
   to omp" puts their text in the composer. Never sent without the user.
 - Reading and editing stay omp's: ompi never writes to an artifact.
@@ -345,6 +346,35 @@ Performance, on the terms of `PERFORMANCE.md`: two workloads in the suite (`arti
 `artifact-stream`: a 2,000-line page written while the stage is open), judged in WKWebView.
 - Exit: streaming into an open stage holds the display rate; opening the stage costs no frame
   over 50 ms at 200 turns; typing with a page open stays under 20 ms p95.
+- **Done 6 December 2026, but for the 50 ms.**
+  - Ask for a change (the stage's pencil, ⇧⌘E) puts "Change local://artifacts/<name>: " in the
+    composer: the URL, not an `@` path, since omp reads and edits it itself and an absolute
+    session path can hold spaces. "Send to omp" under a page's errors puts them there in a
+    `text` block. Neither sends.
+  - Keys (Settings › Shortcuts › Artifact), working while typing: ⌘[ and ⌘] step versions,
+    ⇧⌘U switches Preview and Source, ⇧⌘E asks for a change. Escape to close was left out: in
+    the composer it stops the turn, and the shortcut table keeps one chord per action.
+  - Writing as it happens: ompi didn't show a tool call until it started running, so a long
+    page was minutes of nothing. `live.ts` now turns a `write`'s `toolcall_start`/`_delta`
+    events into a draft call (the deltas are its arguments' JSON; omp's `partial` copy of the
+    arguments lags) that `tool_execution_start` replaces in place. The card counts its lines,
+    D5 opens the stage as the write starts, and the stage shows the last 300 lines as plain
+    text, then the new version once it lands. A real Claude stream replayed through the
+    reducer rebuilt the file exactly (quotes, backslashes, tabs, emoji); gemma through Ollama
+    sends a tool call whole, so it shows no draft.
+  - README: artifacts under "How it works".
+  - Production build (`test/perf/results/a5-artifacts/`), both new workloads in `full`:
+    - `artifact-stream@t40`: 59.5 fps, p95 19 ms, WebContent 32% CPU. The first try laid out
+      the whole written text every delta (54 fps, p95 25 ms, 78% CPU); only its end shows now.
+    - Typing with a page open: input p95 11–19 ms over two runs (type@t200 alone: 12).
+    - Opening and closing the stage: one 53–88 ms frame each time (the document's first open
+      135 ms, probably its first highlight; not taken apart). **Not met.** Most likely the chat
+      changing width [inference, not taken apart]: the same one frame a window resize costs
+      (PERFORMANCE.md, "Overlays and resize": 70–90 ms, WebKit restyle and layout, no JS).
+      Jumping instead of animating the columns changed nothing and was dropped. Meeting 50 ms
+      would mean not reflowing the chat: a stage over the chat rather than beside it, or a chat
+      column whose width doesn't change. **Accepted by the user, 6 December 2026:** the stage
+      stays beside the chat and the one frame stays, as a window resize costs today.
 
 ## 7. Risks
 

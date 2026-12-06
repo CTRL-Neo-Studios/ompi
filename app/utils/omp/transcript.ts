@@ -16,6 +16,9 @@ export interface ToolView {
   intent?: string
   status: 'running' | 'done' | 'error'
   result?: ToolResult
+  /** A `write` the model is still writing: its arguments' JSON so far (`draftField` reads it).
+   *  `args` holds only the path, once its string is complete. Live turn only. */
+  draft?: string
 }
 
 export interface Siblings {

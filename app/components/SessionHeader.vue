@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // The panel's header (UI-OVERHAUL §7): sidebar toggles, `project / Title`, and the session's
-// tokens and cost. The project crumb switches projects; the title renames on click, and its
-// chevron lists the project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
-import type { CommandPaletteItem, DropdownMenuItem } from '@nuxt/ui'
+// tokens and cost. The project crumb lists the projects to switch to, with a search; the title
+// renames on click (before the first message too, QoL1 item 2), and its chevron lists the
+// project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
+import type { CommandPaletteItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
 import { background } from '~/utils/background'
-import { distinctSessions, shortAgo } from '~/utils/sessions'
+import { distinctSessions, shortAgo, tildePath } from '~/utils/sessions'
 
 const props = defineProps<{ showLeft: boolean, showRight: boolean, hasDetails: boolean }>()
 const tabs = useTabs()
@@ -22,19 +23,35 @@ const title = computed(() => (view.value ? useTabTitle(view.value.id) : ''))
 const file = computed(() => session.value?.sessionFile.value ?? (view.value?.kind === 'session' ? view.value.target.file : undefined))
 const meta = computed(() => (file.value ? ws.sessionByFile(file.value) : undefined))
 
-const projectItems = computed<DropdownMenuItem[][]>(() => [
-  ws.workspaces.value.map(w => ({
-    label: w.name,
-    icon: 'i-lucide-folder',
-    type: 'checkbox' as const,
-    checked: w.id === project.value?.id,
-    // Switching goes to the project's latest session, or starts one if it has none.
-    onSelect: () => {
-      const latest = w.sessions[0]
-      background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file, extraDirs: w.prefs.extraDirs }) : newSessionIn(w)), report)
-    },
-  })),
-  [{ label: 'Open a folder…', icon: 'i-lucide-folder-plus', onSelect: () => background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report) }],
+const projectsOpen = ref(false)
+const projectGroups = computed(() => [
+  {
+    id: 'projects',
+    items: ws.workspaces.value.map(w => ({
+      label: w.name,
+      suffix: tildePath(w.path, ws.omp.value?.agentDir),
+      icon: 'i-lucide-folder',
+      active: w.id === project.value?.id,
+      // Switching goes to the project's latest session, or starts one if it has none.
+      onSelect: () => {
+        projectsOpen.value = false
+        const latest = w.sessions[0]
+        background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file, extraDirs: w.prefs.extraDirs }) : newSessionIn(w)), report)
+      },
+    })),
+  },
+  {
+    id: 'add',
+    ignoreFilter: true,
+    items: [{
+      label: 'Open a folder…',
+      icon: 'i-lucide-folder-plus',
+      onSelect: () => {
+        projectsOpen.value = false
+        background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)
+      },
+    }],
+  },
 ])
 
 const sessionsOpen = ref(false)
@@ -52,13 +69,17 @@ const sessionItems = computed<CommandPaletteItem[]>(() => {
   }))
 })
 
+// A running session renames through its own process, before its first message too (omp keeps
+// the name until it writes the file); a stopped one needs its file.
+const canRename = computed(() => !!meta.value || session.value?.handle.value !== undefined)
 async function rename() {
-  const m = meta.value
-  if (!m) return
-  const name = await overlay.create(LabelModal, { destroyOnClose: true }).open({ title: 'Rename session', initial: m.title ?? '' })
-  if (!name || name === m.title) return
+  const s = session.value
+  const current = s?.state.value?.sessionName ?? meta.value?.title ?? ''
+  const name = await overlay.create(LabelModal, { destroyOnClose: true }).open({ title: 'Rename session', initial: current })
+  if (!s || !name || name === current) return
   try {
-    await tabs.renameSession(m, name)
+    if (s.handle.value !== undefined) await s.rename(name)
+    else if (meta.value) await tabs.renameSession(meta.value, name)
   }
   catch (e) {
     toast.add({ title: 'Couldn\'t rename the session', description: String(e), color: 'error' })
@@ -120,18 +141,27 @@ const readout = computed(() => {
     </UTooltip>
 
     <template v-if="session">
-      <UDropdownMenu
-        :items="projectItems"
-        :content="{ align: 'start' }"
+      <UPopover
+        v-model:open="projectsOpen"
+        :content="{ align: 'start', sideOffset: 6 }"
       >
         <button
           type="button"
           class="-ms-1 rounded-md px-1.5 py-0.5 text-muted hover:bg-elevated hover:text-highlighted"
+          :class="{ 'bg-elevated text-highlighted': projectsOpen }"
           :title="session.target.cwd"
         >
           {{ project?.name ?? session.target.cwd.split('/').at(-1) }}
         </button>
-      </UDropdownMenu>
+        <template #content>
+          <UCommandPalette
+            :groups="projectGroups"
+            placeholder="Search projects"
+            :close="false"
+            class="max-h-72 w-96"
+          />
+        </template>
+      </UPopover>
       <span
         class="text-muted"
         aria-hidden="true"
@@ -145,8 +175,8 @@ const readout = computed(() => {
           type="button"
           class="name"
           :class="{ 'text-muted': !meta?.title && !session.state.value?.sessionName }"
-          :title="session.openAgent.value ? 'Back to the session' : meta ? 'Rename' : undefined"
-          :disabled="!meta && !session.openAgent.value"
+          :title="session.openAgent.value ? 'Back to the session' : canRename ? 'Rename' : undefined"
+          :disabled="!canRename && !session.openAgent.value"
           @click="session.openAgent.value ? (session.openAgent.value = undefined) : rename()"
         >
           {{ title }}

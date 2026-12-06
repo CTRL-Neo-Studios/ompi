@@ -1,0 +1,230 @@
+# QoL1 — plan
+
+Written 6 December 2026. Status: P1 done; P2 next. Five requests from the user, kept under the
+numbers they gave them. Decisions D1–D4 (§4): the user ruled on D2, D3 and the sidebar's count
+on 6 December; D1 and D4 proceed on their defaults.
+
+## 1. What was asked
+
+1. **Sidebar:** the 10–15 most recent projects, not all of them.
+2. **Header:** the project crumb's list gets a height limit and a search at the top; the
+   session's name can be changed before its first message (today only after).
+3. **Composer:** an option for Markdown input.
+4. **Home:** a page of its own with every project, then a short list of recent conversations,
+   so the sidebar doesn't have to carry all projects.
+5. **New-session page:** micrographics and motion, so it invites starting work.
+
+## 2. Today
+
+| Item | Where | What it does now |
+|---|---|---|
+| 1 | `AppSidebar.vue` (`projects`) | Lists every workspace, newest activity first (`useWorkspaces.ts`), 8 sessions each. |
+| 2 | `SessionHeader.vue`, project crumb | A `UDropdownMenu` with a row per workspace: no height limit, no filter. The session crumb beside it already is a `UPopover` holding a `UCommandPalette` (`max-h-72 w-80`, with search). |
+| 2 | `SessionHeader.vue`, `rename()` | Needs `meta`, the session's row in the index read from disk. omp writes the file with the first message, so the title button is disabled until then. |
+| 3 | `Composer.vue` | `UChatPrompt`, a plain textarea. Sent messages show as plain text (`MessageItem.vue`, `whitespace-pre-wrap`). |
+| 4 | none | No Home. The nearest thing is `EmptyTab.vue` (view kind `empty`, ⌘T "New session in…", titled "New session"): a greeting, a prompt box with a project picker, six recent sessions. |
+| 5 | `SessionTab.vue`, the session's empty state (⌘N) | The folder's name at 30–36 px and "What should omp do here?". |
+
+## 3. Design
+
+### 3.1 Home (item 4)
+
+The `empty` view becomes Home. Its kind keeps the id `empty` (it is stored in `tabs.json`, so
+nothing needs migrating); its title is "Home", ⌘T opens it (listed as "Home" in place of "New
+session in…"), and the sidebar gets a Home row under Search, lit while Home is in front.
+
+Top to bottom:
+
+1. The greeting and the prompt box with its project picker, as now (D1).
+2. **Projects**, all of them, as a grid of compact cards (auto-fill, 220 px minimum). A card
+   has the name, the path with `~`, how many sessions, when it was last active, a 12-week
+   activity row (§3.4's strip, one row high), and a spinner or dot while a session in it runs or
+   waits for the user. A click opens the project's newest session, or starts one if it has none
+   (what the header crumb does today). Hover shows "New session"; the "…" menu has New session,
+   Reveal in Finder, and Remove for folders the user added. A filter box sits above the grid
+   once there are more than 12 projects (name and path). "Open a folder…" is the last card.
+3. **Recent**: eight conversations across projects (today's list): title, project, age.
+
+Cost: a card needs counts and dates only, so one pass over the session list builds them
+(`projectFacts`, a pure function with a test) and no project's sessions are nested. Cards are
+plain buttons; their menus mount on hover (`Bare`, as the sidebar's rows do).
+
+### 3.2 Sidebar (item 1)
+
+- The most recently active projects, as many as Settings › Appearance › Sidebar › "Recent
+  projects" says (default 12, from 3 to 50; ruled by the user), plus any project with a session
+  open in a view (the row you are in must not vanish because its project is old).
+- Under them, when there are more: an "All projects · 37" row that opens Home.
+- "Open a folder…" in the sidebar starts a session in the new folder, as the header's does. A
+  folder with no sessions sorts last and would otherwise not show.
+- Not planned: pinning a project. The crumb, ⌘K and Home reach the hidden ones.
+
+### 3.3 Header (item 2)
+
+- **Project crumb:** the session crumb's popover, reused: `UPopover` + `UCommandPalette`,
+  `max-h-72 w-80`, "Search projects" at the top; rows are name and shortened path with the
+  current one marked; then "Open a folder…" and "All projects" (Home).
+- **Rename before the first message:** read as a fault to fix. omp already allows it (§7), so
+  the change is ompi's alone: with a live process the title button calls `session.rename()`
+  (`set_session_name`) and needs no `meta`; the header already shows `state.sessionName`. Until
+  the first message omp has no file to keep the name in, so the session keeps it and sets it
+  again if its process restarts first (the idle reaper). The sidebar still has no row for the
+  session until its first message: there is no file to list.
+
+### 3.4 New-session page (item 5)
+
+The page is the session's empty state, what ⌘N opens (D4). It stays left-aligned in the
+transcript's column, above the composer. Everything on it is a fact about the project or does
+something; nothing is ornament.
+
+1. **The project's name,** large, resolving out of the app's dot grid once (a dotted mask that
+   closes to solid, CSS only, about 450 ms).
+2. **A facts line** in mono: the path with `~`, sessions, last active, the model and access
+   level the session will start with.
+3. **An activity strip:** 12 weeks by 7 days of dots, brighter for more sessions that day,
+   filling in from the left on entry (the Usage dialog's draw-once pattern: `grow`, 5 ms apart).
+   Hovering a dot names the day and its sessions. A project with no sessions shows the empty
+   grid and "First session here". One component (`ActivityStrip`) serves this and Home's cards.
+4. **Continue:** the project's last three conversations: title, the last thing asked (one
+   line, dimmed), age. A click opens it.
+5. **A hint row** in mono: Enter to send, `/` for commands, ⇧⌘P for plan mode. In plan mode the
+   line "Plan mode is on. Describe what to plan." stays.
+6. **The field** (Default and Technical) pulses once as the page enters, through a `pulse()` on
+   `useField`, so the composer's patch wakes with the page.
+
+Rules, from UI-OVERHAUL (invisible motion; charts draw once on entry):
+- Motion happens on entry only, staggered, done within 700 ms. Nothing loops: an idle
+  new-session page must cost what it costs today.
+- Reduced motion shows the final state at once. Minimal shows the facts as plain text, without
+  the strip or the dot reveal (the `.micro` / `.plain` convention). Technical sets labels in mono.
+- No new host command: `SessionMeta` already has `created`, `lastActivityMs`, `lastPrompt` and
+  `title`. The strip counts a session on the day it was created and the day it was last active;
+  it knows nothing of the days between. No git facts (branch, changes): they don't reach the
+  frontend today and would need a Rust command.
+
+### 3.5 Markdown in the composer (item 3)
+
+A setting, off by default: Settings › Appearance › Composer › "Format Markdown as you type".
+Off, the composer is today's textarea, untouched, and loads nothing new.
+
+On (D2 as ruled), the textarea gives way to Nuxt UI's `UEditor` (TipTap) with
+`content-type="markdown"`, loaded as its own chunk, and a small set of marks only: **bold**,
+*italic*, ~~strikethrough~~, `inline code`, code blocks, bulleted and numbered lists. Typing the
+Markdown (`**`, `*`, `~~`, `` ` ``, a fence, `- `, `1. `) formats in place, and ⌘B, ⌘I, ⇧⌘X, ⌘E
+do it to a selection; ⌘Z straight after a conversion gives the typed characters back. Headings,
+quotes, links, tables, rules and images are not enabled: typed, they stay text. Pasted text goes
+in as plain text, never parsed as Markdown: pasted code must arrive as it was.
+
+**A larger box** (asked with D2), in both composers whatever the setting: a control at the
+composer's top right switches between today's height (grows to ten lines, then scrolls) and a
+tall box of about 60% of the panel, so a long prompt can be read and edited whole. It goes back
+to the short box after sending. Not remembered across launches.
+
+What must keep working, each one a check in P4:
+- Enter sends. Shift+Enter is the editor's own Enter (new line, next list item, next code line).
+  ⌘Enter queues. Esc stops the turn or dismisses a request.
+- The `/` menu, pasted and dropped images and files, text placed by the app (`composerInsert`:
+  plan drafts, "Ask omp to change it", "Send to omp"), focus on mount and on switching views,
+  the draft kept per session, input methods (IME).
+- What omp receives: the editor's Markdown. Text typed with no Markdown in mind must arrive
+  exactly as a textarea would have held it: `src/**/*.ts`, `__init__.py`, `a * b * c`, `<div>`,
+  `#123`, `C:\path`, `$HOME`, `/plan fix it`, `local://artifacts/x.html`, a pasted stack trace.
+  This is checked before anything is built (P4.0). If the serialiser escapes or rewrites such
+  text and can't be configured not to, that goes back to the user before P4.1.
+- With the option on, the user's own messages in the transcript render as Markdown
+  (`OmpMarkdown`, which already drops raw HTML) (D3). "Edit and resend" keeps editing the source.
+
+The editor is also what the catalog's §6 would stand on (`@` mentions and pastes as inline
+chips; `UEditor` has a mention menu). QoL1 builds none of that.
+
+## 4. Decisions
+
+- **D1. Home keeps the prompt box.** Default: yes. ⌘T then still starts a session anywhere by
+  typing. Without it Home is projects and recent conversations only, and ⌘N (in the current
+  project) is the one way to start.
+- **D2. What "Markdown input" is. Ruled 6 December 2026:** formatted as you type, in the editor,
+  with only bold, italic, strikethrough, inline code, code blocks and the two kinds of list
+  (§3.5); not headings or more. Plus a way to enlarge the prompt box (§3.5). Not chosen: the
+  plain box with shortcuts only.
+- **D3. Sent messages render as Markdown** only while the option is on. **Ruled: yes.**
+- **The sidebar's count is a setting** (§3.2). Ruled 6 December 2026, in place of the fixed 12.
+- **D4. Which page item 5 means.** Default: the session's empty state (⌘N), as designed in
+  §3.4, with Home getting only the activity row on its cards. Say so if Home was meant too.
+
+## 5. Phases
+
+Each phase leaves the app working and ends with typecheck, eslint, `bun test ./app ./test` and
+a look in the e2e harness (Minimal, Default, Technical; light and dark). Performance is judged
+on the WKWebView production build, on the terms of `PERFORMANCE.md`.
+
+**P1 — Header (item 2).** `SessionHeader.vue`: the project crumb as a popover with search; the
+title button renames a live session directly. `useSession.ts`: the name kept and set again when
+a process restarts before the first message; a test with the fake host.
+- Exit: with 40 projects the crumb's list is 288 px high, filters as typed, and Enter opens the
+  first match; a session renamed before its first message shows the name in the header, keeps it
+  through the first turn, and has it in the sidebar afterwards (real omp, e2e harness).
+- **Done 6 December 2026.**
+  - The project crumb opens the session crumb's kind of popover: "Search projects", one row
+    per project with its path (`~` for the home folder, `tildePath`, now shared with Settings ›
+    Projects), the current one marked, "Open a folder…" under them; 288 px high at most.
+  - The title renames through the session's own process when one is running, so a new session
+    can be named before its first message; a stopped session renames through its file as
+    before. `useSession` keeps that early name and gives it again to a process that restarts
+    before the first message (a fake-host test).
+  - e2e harness, real omp (gemma4): with 41 projects the list stayed 288 px and "demo-1" left
+    ten rows; a new session renamed "Dice probability notes" kept the name through its first
+    turn (omp's own title didn't replace it), and its sidebar row has it.
+  - Not checked: Enter on a filtered row (the palette's own behaviour, the same one the session
+    crumb uses).
+
+**P2 — Home and the sidebar (items 4 and 1).** `projectFacts` and `activityByDay` in
+`utils/sessions.ts` with tests; `ActivityStrip.vue`; `EmptyTab.vue` grows into Home; the Home
+row, the count setting and "All projects" in `AppSidebar.vue`; the shortcut's label; the
+palette's entry. One fixture and workload in the perf runner: `home-60`, a store of 60 projects
+with 20 sessions each.
+- Exit: Home lists all 60 and filters them; the sidebar shows 12, plus the project of an open
+  session outside those 12; opening Home is no slower than opening Settings in the same run
+  (longest frame); `startup-5000` first rows no slower than before.
+
+**P3 — New-session page (item 5).** The empty state in `SessionTab.vue` as its own component;
+`pulse()` on `useField`.
+- Exit: screenshots of the three presets, light and dark, and of reduced motion; the entrance
+  has no frame over 34 ms; `idle-cpu@t0` reads as it does today (nothing loops); starting a
+  session (`start:open`) is no slower.
+
+**P4 — Markdown in the composer (item 3).**
+- P4.0, the check: the corpus of §3.5 typed and pasted into `UEditor` in a scratch page, in
+  WKWebView; what it serialises to; its chunk's size; typing latency at 200 turns. Outcome
+  written down here before P4.1 starts: build it, or take what fails back to the user.
+- P4.1: the setting; the editor path in `Composer.vue` behind it; the larger box, in both
+  paths; the probe's `type`, `paste-50k` and `slash-menu` workloads able to drive either path;
+  sent messages as Markdown.
+- Exit: every line of §3.5's list passes with the option on; with it off the editor's chunk is
+  never requested and `type@t200` reads as before; with it on, typing stays under 20 ms p95 and
+  a 50,000-character paste costs at most twice the textarea's.
+
+P1–P3 don't depend on each other beyond P3 using P2's strip. P4 is last: it is the largest and
+the only one that may change shape after its check.
+
+## 6. Risks
+
+- **A formatting editor changes text meant literally** (globs, paths, code). P4.0 exists for
+  this, plain-text paste limits it, and the option is off by default.
+- **Two composer paths.** Every later composer feature has to work in both, or the editor has to
+  become the only one. The catalog's §6 will force that choice.
+- **Item 5 is taste.** The design keeps to facts and one entrance; if it still reads as boring,
+  the next step is a mockup with alternatives, not more motion on this one.
+- **The activity strip is approximate:** two dates per session.
+- **A hidden project.** Someone working in thirteen projects at once loses one from the
+  sidebar. The open-session rule covers the ones in use; pinning is the answer if it comes up.
+
+## 7. Checked while planning
+
+- **Renaming before the first message works in omp** (19.4.5, over RPC with the bridge):
+  `set_session_name` succeeded on a session with no messages, `get_state` reported the name,
+  there was no file on disk until the first turn, and after it the file held the name
+  (`title_change`) and `get_state` still reported it.
+- **`UEditor` is already here:** Nuxt UI 4.13.1 ships it, with `@tiptap/markdown`, the mention
+  and placeholder extensions in `node_modules`. No new dependency. Not checked: its size, its
+  typing latency, what it serialises (P4.0).
+- **The data for §3.1 and §3.4 is already in the frontend** (`SessionMeta`). No git data is.

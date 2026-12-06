@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // A `write` or `edit` of an artifact (plans/ARTIFACTS.md §3.3), shown as a card in place of its
 // tool row: title, kind, made or changed, and Open, which puts it on the stage. While a write
-// runs, the lines written so far. A failed call stays a tool row, with its error.
+// runs or is still being written, the lines so far; the stage shows them as they come. A failed
+// call stays a tool row, with its error.
 import type { ArtifactKind } from '~/utils/omp/artifacts'
 import { KIND_LABEL, artifactTargets, kindOf, titleOf } from '~/utils/omp/artifacts'
+import { draftTail } from '~/utils/omp/live'
 import type { ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ call: ToolView }>()
@@ -23,10 +25,11 @@ const cards = computed(() => artifactTargets(props.call).map((name) => {
 }))
 const state = (name: string) => {
   if (!running.value) return created(name, props.call.id) ? 'Created' : 'Updated'
-  const text = props.call.args.content
-  if (props.call.name !== 'write' || typeof text !== 'string') return 'Updating…'
-  const lines = text.split('\n').length
-  return `Writing… ${lines} ${lines === 1 ? 'line' : 'lines'}`
+  // While the model writes it, the content is in the draft; once it runs, in the arguments.
+  const c = props.call
+  const lines = c.draft === undefined ? (typeof c.args.content === 'string' ? c.args.content.split('\n').length : undefined) : draftTail(c.draft, 'content', 0)?.lines
+  if (c.name !== 'write' || lines === undefined) return 'Updating…'
+  return `Writing… ${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'}`
 }
 </script>
 
@@ -58,7 +61,6 @@ const state = (name: string) => {
       size="sm"
       color="neutral"
       variant="soft"
-      :disabled="running"
       @click="showArtifact(c.name)"
     />
   </div>

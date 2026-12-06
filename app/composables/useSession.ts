@@ -140,6 +140,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   let modelOverride: string | undefined
   /** `/rename` is asked for once per process: omp declines low-signal input, then waits for more. */
   let titleAsked = false
+  /** A name the user gave before the session's first message (see `rename`). */
+  let nameBeforeFirst: string | undefined
   /** The user sent a prompt through this session: only then is a title worth a model call
    *  (opening an old untitled session must not spend one). */
   let promptedHere = false
@@ -683,6 +685,12 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
         // The bridge tells omp about artifacts unless told not to; it forgets that with its process.
         if (caps.value.modes && target.artifacts?.() === false) await bridge.call('artifacts.set', { on: false }, ArtifactsReply)
+        // A name given before the first message lives only in omp's memory until the session's
+        // file is written: a process that restarts before then gets it again.
+        if (nameBeforeFirst && !items.value.length && state.value?.sessionName !== nameBeforeFirst) {
+          await api.request(own, { type: 'set_session_name', name: nameBeforeFirst })
+          await refreshState()
+        }
         // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
         dispatch({ type: 'started', activity: status?.phase === 'streaming' ? 'streaming' : 'idle' })
       })
@@ -762,10 +770,12 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         await refreshState()
       }
     },
-    /** Set the session's name; omp saves it in the session file. */
+    /** Set the session's name; omp saves it in the session file (written with the first
+     *  message, so a name given before then is kept here too). */
     async rename(name: string): Promise<void> {
       await ready()
       await api.request(need(), { type: 'set_session_name', name })
+      nameBeforeFirst = items.value.length ? undefined : name
       titleAsked = true
       await refreshState()
     },

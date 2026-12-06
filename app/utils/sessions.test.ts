@@ -1,7 +1,7 @@
 // bun test app/utils
 import { expect, test } from 'bun:test'
 import type { SessionMeta } from './omp/types'
-import { distinctSessions, mergeSessions, nestSessions, shortAgo } from './sessions'
+import { distinctSessions, mergeSessions, nestSessions, shortAgo, tildePath } from './sessions'
 
 const meta = (file: string, lastActivityMs: number, parentSession: string | null = null, title: string | null = null, extra: Partial<SessionMeta> = {}): SessionMeta =>
   ({ file, id: file, cwd: '/p', title, created: '', modifiedMs: lastActivityMs, lastActivityMs, lastPrompt: null, parentSession, continuationOf: null, ...extra })
@@ -69,4 +69,10 @@ test('shortAgo rounds down to the largest whole unit', () => {
   const ago = (min: number) => shortAgo(now - min * 60_000, now)
   expect([ago(0.5), ago(5), ago(59), ago(60), ago(23 * 60 + 59), ago(24 * 60), ago(6 * 1440), ago(7 * 1440), ago(400 * 1440)])
     .toEqual(['now', '5m', '59m', '1h', '23h', '1d', '6d', '1w', '1y'])
+})
+
+test('tildePath shortens only the home folder itself and what is inside it', () => {
+  const agent = '/Users/ada/.omp/agent'
+  expect(['/Users/ada/code/x', '/Users/ada', '/Users/adam/x', '/tmp/x'].map(p => tildePath(p, agent))).toEqual(['~/code/x', '~', '/Users/adam/x', '/tmp/x'])
+  expect(tildePath('/Users/ada/x', undefined)).toBe('/Users/ada/x')
 })

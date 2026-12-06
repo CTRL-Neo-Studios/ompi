@@ -6,12 +6,12 @@ import { invoke } from '@tauri-apps/api/core'
 import type { ComponentPublicInstance } from 'vue'
 import { useSettings } from '~/composables/useSettings'
 import { useTabs } from '~/composables/useTabs'
-import { useUi } from '~/composables/useUi'
+import { showArtifact, useUi } from '~/composables/useUi'
 import { useWorkspaces, workspaceId } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import { enablePerf, perfSpan } from '~/utils/perf'
 import type { Preset } from '~/utils/settings'
-import { pasteText, streamOf } from './streams'
+import { STREAM_PAGE, pasteText, streamOf } from './streams'
 import type { Stream } from './streams'
 
 export interface RunConfig {
@@ -551,6 +551,65 @@ async function artifactPages(): Promise<void> {
   Object.assign(detail, { loads, appTimerStallMs: Math.round(stall), appCsp, messages })
 }
 
+/** Close the stage in front, if one is open. */
+const closeStage = () => shown('.stage button[aria-label="Back to the details"]')?.click()
+
+/** `artifact-open` (plans/ARTIFACTS.md A5): open a page and a document from the fixture's
+ *  artifacts (the runner puts `test/perf/pages/` there) on the stage, each twice, until it shows
+ *  (the page: its frame loaded), keeping the longest frame of each opening and closing; then
+ *  type into the composer with the page open. */
+async function artifactOpen(): Promise<void> {
+  const open = async (name: string, shows: () => Promise<void>) => {
+    const from = frames.length
+    const start = performance.now()
+    showArtifact(name)
+    await shows()
+    const ms = performance.now() - start
+    await sleep(1000)
+    const longestFrame = round(Math.max(0, ...frames.slice(from)))
+    const closing = frames.length
+    closeStage()
+    await sleep(800)
+    return { ms: round(ms), longestFrame, closeLongestFrame: round(Math.max(0, ...frames.slice(closing))) }
+  }
+  const pageLoads = async () => {
+    await waitFor(() => !!shown('.stage iframe.page'), 'the page frame did not appear', 10_000)
+    const { promise, resolve } = Promise.withResolvers<Event>()
+    shown('.stage iframe.page')?.addEventListener('load', resolve, { once: true })
+    await promise
+  }
+  const docShows = () => waitFor(() => !!shown('.stage h1'), 'the document did not show', 10_000)
+  try {
+    detail.page = await open('honest.html', pageLoads)
+    detail.document = await open('notes.md', docShows)
+    detail.documentAgain = await open('notes.md', docShows)
+    detail.pageAgain = await open('honest.html', pageLoads)
+    showArtifact('honest.html')
+    await pageLoads()
+    await type()
+  }
+  finally {
+    closeStage()
+  }
+}
+
+/** `artifact-stream`: the stage open on an artifact while omp writes it, 2,000 lines streamed
+ *  as tool-call deltas (`streams.ts`), then the write running and ending. */
+async function artifactStream(seconds: number): Promise<void> {
+  showArtifact(STREAM_PAGE)
+  await waitFor(() => !!shown('.stage'), 'the stage did not open', 10_000)
+  let shownChars = 0
+  const look = setInterval(() => (shownChars = Math.max(shownChars, shown('.stage .stream')?.textContent?.length ?? 0)), 500)
+  try {
+    await stream('artifact-stream', seconds)
+  }
+  finally {
+    clearInterval(look)
+    closeStage()
+  }
+  detail.shownChars = shownChars
+}
+
 /** Stream prose-200 for 20 s and idle 10 s, over and over for `seconds`; each turn ends and syncs.
  *  Per cycle: frame p95 and longest, DOM nodes, and the heap where the engine exposes it. */
 async function soak(seconds: number): Promise<void> {
@@ -650,6 +709,8 @@ async function workload(name: string, seconds: number): Promise<void> {
     case 'slash-menu': return slashMenu()
     case 'overlays': return overlays()
     case 'artifact-pages': return artifactPages()
+    case 'artifact-open': return artifactOpen()
+    case 'artifact-stream': return artifactStream(seconds)
     case 'resize': return resize(seconds)
     case 'soak': return soak(seconds)
     default: return stream(name, seconds)

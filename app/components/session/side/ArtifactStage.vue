@@ -1,17 +1,21 @@
 <script setup lang="ts">
 // An artifact beside the chat (plans/ARTIFACTS.md §3.4): the right sidebar widened into a stage.
 // Its versions step from the first write to the file on disk; each kind shows rendered or as
-// source. A page runs in a sandboxed frame (§4): no access to the app, no network unless the
-// user allows a host for that artifact, and it reports its errors and blocked loads here.
+// source, and while omp writes it, its text as it comes. A page runs in a sandboxed frame (§4):
+// no access to the app, no network unless the user allows a host for that artifact, and it
+// reports its errors and blocked loads here. Asking for a change and sending the errors only
+// fill in the composer (§3.6).
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { ask, save } from '@tauri-apps/plugin-dialog'
 import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
-import { KIND_LABEL, blockedHost, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from '~/utils/omp/artifacts'
+import { KIND_LABEL, artifactTargets, blockedHost, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
 import type { ArtifactContent, ArtifactVersion } from '~/utils/omp/host'
+import { draftTail } from '~/utils/omp/live'
+import { chordMap, kbds } from '~/utils/shortcuts'
 
 const props = defineProps<{ session: Session, name: string, path: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -87,6 +91,36 @@ function reload(): void {
   void loadVersions()
 }
 
+// While omp writes this artifact (a `write` the model is still writing, or running), the end of
+// its text shows as it comes, as plain text: highlighting it, rendering a page or laying out the
+// whole of a long file per delta would cost frames. The newest version loads once the write lands.
+const TAIL_LINES = 300
+const writing = computed(() => {
+  for (const c of props.session.live.value.tools.values())
+    if (c.name === 'write' && c.status === 'running' && artifactTargets(c)[0] === props.name) return c
+  return undefined
+})
+const written = computed(() => {
+  const c = writing.value
+  if (c?.draft !== undefined) return draftTail(c.draft, 'content', TAIL_LINES) ?? { text: '', lines: 0 }
+  const all = String(c?.args.content ?? '').split('\n')
+  return { text: all.slice(-TAIL_LINES).join('\n'), lines: c ? all.length : 0 }
+})
+watch(() => !!writing.value, (now, was) => {
+  if (was && !now) void loadVersions()
+})
+const stream = useTemplateRef<HTMLElement>('stream')
+// Follows the end while the reader is there; scrolling up stops it.
+let pinned = true
+watch(written, () => {
+  const el = stream.value
+  if (el && pinned) el.scrollTop = el.scrollHeight
+}, { flush: 'post' })
+function onStreamScroll(): void {
+  const el = stream.value
+  if (el) pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+}
+
 /** Code is only ever source. */
 const hasPreview = computed(() => kind.value !== 'code')
 const mode = ref<'preview' | 'source'>('preview')
@@ -97,7 +131,7 @@ const showSource = computed(() => !hasPreview.value || mode.value === 'source')
 // this session is in front, so one page runs at a time.
 const tabs = useTabs()
 const front = computed(() => tabs.activeSession.value === props.session)
-const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && index.value >= 0)
+const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && index.value >= 0 && !writing.value)
 /** Hosts the user let each page load from, by session file and artifact (D3). */
 const allowedHosts = useLocalStorage<Record<string, string[]>>('ompi:artifact-hosts', {})
 const hostsKey = computed(() => `${props.session.sessionFile.value}#${props.name}`)
@@ -148,6 +182,29 @@ async function openLink(url: string): Promise<void> {
 function allow(): void {
   allowedHosts.value = { ...allowedHosts.value, [hostsKey.value]: [...hosts.value, ...blocked.value] }
 }
+
+/** Put text in the composer for the user to finish and send. */
+function compose(text: string): void {
+  const ui = useUi()
+  ui.composerInsert.value = { text, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
+}
+const url = computed(() => `local://artifacts/${props.name}`)
+const askForChange = () => compose(`Change ${url.value}: `)
+const sendErrors = () => compose(`The page ${url.value} reports these errors. Fix them.\n\n\`\`\`text\n${pageErrors.value.join('\n\n')}\n\`\`\``)
+
+// Keys for the stage in front (Settings › Shortcuts); they work while typing in the composer.
+function step(by: number): void {
+  if (versions.value.length) index.value = Math.max(0, Math.min(versions.value.length - 1, index.value + by))
+}
+const onFront = (fn: () => void) => ({ usingInput: true, handler: () => front.value && fn() })
+defineShortcuts(chordMap('Artifact', {
+  stagePrev: onFront(() => step(-1)),
+  stageNext: onFront(() => step(1)),
+  stageSource: onFront(() => {
+    if (hasPreview.value) mode.value = mode.value === 'source' ? 'preview' : 'source'
+  }),
+  stageChange: onFront(askForChange),
+}))
 
 const text = computed(() => (content.value?.kind === 'text' ? content.value.text : ''))
 const image = computed(() => {
@@ -222,7 +279,9 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           {{ titleOf(name) }}
         </h2>
         <p class="truncate text-xs text-dimmed">
-          {{ KIND_LABEL[kind] }}<template v-if="versionLine">
+          {{ KIND_LABEL[kind] }}<template v-if="writing">
+            · Writing… <span class="num">{{ written.lines.toLocaleString() }}</span> {{ written.lines === 1 ? 'line' : 'lines' }}
+          </template><template v-else-if="versionLine">
             · {{ versionLine }}
           </template>
         </p>
@@ -275,6 +334,18 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           @click="mode = 'source'"
         />
       </UFieldGroup>
+      <UTooltip
+        text="Ask omp to change it"
+        :kbds="kbds('stageChange')"
+      >
+        <UButton
+          icon="i-lucide-pencil"
+          size="xs"
+          variant="ghost"
+          aria-label="Ask omp to change it"
+          @click="askForChange"
+        />
+      </UTooltip>
       <UDropdownMenu
         :items="menu"
         :content="{ align: 'end' }"
@@ -305,23 +376,42 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         @click="allow"
       />
     </div>
-    <ul
+    <div
       v-if="showErrors && pageErrors.length"
-      class="mx-2 mb-2 max-h-40 overflow-y-auto rounded-md bg-elevated px-3 py-2 font-mono text-xs text-muted"
+      class="mx-2 mb-2 rounded-md bg-elevated px-3 py-2 text-xs text-muted"
     >
-      <li
-        v-for="(e, i) in pageErrors"
-        :key="i"
-        class="py-0.5 break-words whitespace-pre-wrap"
-      >
-        {{ e }}
-      </li>
-    </ul>
+      <ul class="max-h-40 overflow-y-auto font-mono">
+        <li
+          v-for="(e, i) in pageErrors"
+          :key="i"
+          class="py-0.5 break-words whitespace-pre-wrap"
+        >
+          {{ e }}
+        </li>
+      </ul>
+      <div class="mt-2 flex justify-end">
+        <UButton
+          label="Send to omp"
+          title="Puts the errors in the message box, for you to send"
+          size="xs"
+          color="neutral"
+          variant="outline"
+          @click="sendErrors"
+        />
+      </div>
+    </div>
+
+    <pre
+      v-if="writing"
+      ref="stream"
+      class="stream"
+      @scroll="onStreamScroll"
+    >{{ written.text }}</pre>
 
     <!-- The page in its sandboxed frame. Never add `allow-same-origin`: it would let the page
          reach this document, and with it the app's invoke key (plans/ARTIFACTS.md §4). -->
     <div
-      v-if="kind === 'page' && !showSource && !error"
+      v-else-if="kind === 'page' && !showSource && !error"
       class="min-h-0 flex-1 px-2 pb-2"
     >
       <iframe
@@ -440,4 +530,6 @@ const menu = computed<DropdownMenuItem[][]>(() => [
 .tbl tbody tr:hover { background: var(--ui-bg-elevated); }
 /* Pages are written for a white page; the frame gives them one in every theme. */
 .page { display: block; width: 100%; height: 100%; border: 0; border-radius: 8px; background: #fff; }
+/* What omp is writing, as it comes: plain text, no highlighting per delta. */
+.stream { flex: 1; min-height: 0; overflow: auto; margin: 0 8px 8px; padding: 10px 12px; border-radius: 8px; background: var(--ui-bg-elevated); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; white-space: pre; color: var(--ui-text-muted); }
 </style>

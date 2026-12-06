@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { applyFrame, approvalsByCall, emptyLive } from './live'
+import { applyFrame, approvalsByCall, draftField, draftTail, emptyLive } from './live'
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
@@ -102,6 +102,41 @@ describe('transcript', () => {
     const parts = live.messages[0]!.parts
     const describe = (p: (typeof parts)[number]) => (p.kind === 'tool' ? `tool:${p.call.status}` : p.kind === 'image' ? 'image' : `${p.kind}:${p.text}`)
     expect(parts.map(describe)).toEqual(['thinking:hm', 'text:Hello', 'tool:error'])
+  })
+
+  test('a write shows while the model writes it, then runs in the same place', () => {
+    // omp's shape: every `toolcall_*` event carries the message so far; its arguments lag, so
+    // only the deltas tell the content.
+    const partial = { role: 'assistant', content: [{ type: 'text', text: 'Here' }, { type: 'toolCall', id: 'w1', name: 'write', arguments: { path: 'local://art' } }] }
+    const tc = (type: string, delta?: string) => ({ type: 'message_update', messageId: 'm1', assistantMessageEvent: { type, contentIndex: 1, delta, partial } })
+    let live = emptyLive()
+    const frames = [
+      { type: 'message_update', messageId: 'm1', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Here' } },
+      tc('toolcall_start'),
+      tc('toolcall_delta', '{"path": "local://arti'),
+      tc('toolcall_delta', 'facts/a.html", "content": "<p>caf\\u00'),
+      tc('toolcall_delta', 'e9</p>\\n<p>\\"two\\"\\'),
+    ]
+    for (const f of frames) live = applyFrame(live, parseFrame(f)) ?? live
+    const draft = live.tools.get('w1')!
+    expect(draft).toMatchObject({ name: 'write', status: 'running', args: { path: 'local://artifacts/a.html' } })
+    // The cut escapes wait for their next delta.
+    expect(draftField(draft.draft!, 'content')).toEqual({ text: '<p>café</p>\n<p>"two"', complete: false })
+    live = applyFrame(live, parseFrame({ type: 'tool_execution_start', toolCallId: 'w1', toolName: 'write', args: { path: 'local://artifacts/a.html', content: 'x' } }))!
+    expect(live.messages[0]!.parts.map(p => (p.kind === 'tool' ? `tool:${p.call.draft === undefined}` : p.kind))).toEqual(['text', 'tool:true'])
+    // Other tools wait for their start.
+    expect(applyFrame(emptyLive(), parseFrame({ ...tc('toolcall_start'), assistantMessageEvent: { type: 'toolcall_start', contentIndex: 0, partial: { content: [{ id: 'b', name: 'bash' }] } } }))).toBeUndefined()
+  })
+
+  test('a draft field is complete at its closing quote, escapes and all', () => {
+    expect(draftField('{"path":"a\\\\b\\"c","content":"x', 'path')).toEqual({ text: 'a\\b"c', complete: true })
+    expect(draftField('{"content":"ends in a backslash \\\\', 'content')).toEqual({ text: 'ends in a backslash \\', complete: false })
+    expect(draftField('{"pa', 'path')).toBeUndefined()
+    // The end of a long field: its last lines, unescaped, and the count so far.
+    const json = JSON.stringify({ content: Array.from({ length: 50 }, (_, i) => `"line" ${i}`).join('\n') }).slice(0, -3)
+    expect(draftTail(json, 'content', 2)).toEqual({ text: '"line" 48\n"line" 4', lines: 50 })
+    expect(draftTail(json, 'content', 0)).toEqual({ text: '', lines: 50 })
+    expect(draftTail(json, 'content', 99)?.text.split('\n')).toHaveLength(50)
   })
 
   test('unknown or malformed frames are ignored', () => {

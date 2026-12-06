@@ -123,3 +123,10 @@ export function shortAgo(ms: number, now = Date.now()): string {
   if (d < 365) return `${Math.floor(d / 7)}w`
   return `${Math.floor(d / 365)}y`
 }
+
+/** `path` with the home folder as `~`, so it fits. The home folder is read from omp's agent
+ *  folder (`/Users/<name>/…` or `/home/<name>/…`), the one path the frontend knows. */
+export function tildePath(path: string, agentDir: string | undefined): string {
+  const home = /^(\/Users\/[^/]+|\/home\/[^/]+)/.exec(agentDir ?? '')?.[1]
+  return home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path
+}
