@@ -46,12 +46,6 @@ export default defineAppConfig({
         },
       },
     },
-    // Thoughts wrap instead of scrolling sideways (UI-POLISH A3).
-    chatReasoning: {
-      slots: {
-        body: 'overflow-x-hidden wrap-anywhere',
-      },
-    },
     input: {
       defaultVariants: {
         variant: 'subtle',

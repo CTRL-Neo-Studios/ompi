@@ -335,11 +335,41 @@ with 20 sessions each.
   - Exit: typing holds. The paste's frame is 2.4× the textarea's, over the 2× bound: laying
     out a paragraph per line is what a rich editor costs (in the dev build the paste and its
     update take 11–19 ms, serialising under 1 ms). Its longest frame is a fifth of the
-    textarea's; put to the user.
+    textarea's. The user accepted the cost.
 
 **P5 — Thinking indicator (item 6).** `ThinkingIndicator.vue`; the status from the live turn (a
 pure function with a test: segments and running tools → the line); the thought's own fold in
 `TurnParts.vue` with today's behaviour per setting; the waiting shimmer replaced.
+- **Done 6 December 2026.**
+  - `ThinkingIndicator.vue`: the matrix is a CSS mask stepped through the reference's four
+    patterns (`matrixCss` in `utils/dots.ts`, injected by `plugins/dots.client.ts`), 32 steps of
+    120 ms, so it runs no script; it animates only while `active`. The line scrambles over 15
+    frames on a change, never on a timer; a screen reader gets the plain text. Default: accent
+    dots, mono line. Technical: dim dots, mono uppercase. Minimal: the line alone, in the body
+    face. Reduced motion: a still matrix, no scramble.
+  - `ThoughtFold.vue` replaces `UChatReasoning` (on `UCollapsible`): opens as a thought starts
+    streaming, folds 500 ms after it ends (not in Expanded, nor once toggled while streaming),
+    "Thinking" → "Thought for N seconds", or "Thought" for one it didn't see stream. Its body
+    unmounts when folded (`UChatReasoning` kept it mounted). Preview's two lines are unchanged.
+  - `liveStatus` (`utils/omp/tools.ts`, tested): the newest running tool's sentence, else
+    "Writing" while text arrives, else "Thinking". It shows under the live turn (`LiveTurn.vue`)
+    unless the newest part already says it (a streaming thought, a running tool row), and in
+    place of the waiting shimmer in `Transcript.vue`. A turn waiting on the model after a tool
+    should now show "Thinking", where it showed nothing (from the code; not seen in the harness).
+  - e2e harness (gemma4): waiting, thinking, "Thought…" scrambling into "Thought for N
+    seconds", "Writing" under the reply, settled; Default light, Technical dark, Minimal light.
+  - Prod, before (`qol1-p5-before`) and after (`qol1-p5`):
+
+    | run | p95 before | p95 after | max frame before | max frame after | DOM nodes after |
+    |---|---|---|---|---|---|
+    | thinking@t40 | 18 ms | 18 ms | 93 ms | 106 ms | 5738 (5843 before) |
+    | prose-200@t40 | 18 ms | 18 ms | 289 ms | 291 ms | 11065 (11125) |
+    | idle-cpu@t40 | 16 ms | 17 ms | — | — | web CPU 4.2 % (4.0) |
+
+  - Exit: frame times hold; nothing animates once the turn settles (idle CPU unchanged). Not
+    seen: a running tool's line (the local model called no tools), Technical while thinking
+    (the model didn't think on that prompt), and the Preview and Expanded fold settings, whose
+    logic is carried over unchanged.
 - Exit: screenshots in the three presets while thinking, while a tool runs and settled; the four
   fold behaviours (Folded, Preview, Expanded, user toggle) as before; `thinking@t40` and
   `prose-200@t40` hold their frame times; nothing animates once the turn settles (`idle-cpu`).

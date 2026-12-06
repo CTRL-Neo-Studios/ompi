@@ -1,5 +1,5 @@
 // What a tool call shows: omp's tool names and argument shapes, so cards don't need to know them.
-import type { ToolView } from './transcript'
+import type { Part, ToolView } from './transcript'
 
 const ICONS: Record<string, string> = {
   bash: 'i-lucide-square-terminal',
@@ -101,4 +101,18 @@ export function toolCallView(call: ToolView): ToolCallView {
     output: call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? '',
     rawArgs: ['bash', 'write', 'edit'].includes(call.name) ? undefined : a,
   }
+}
+
+/** The streaming turn's status line (QoL1 §3.6): the newest running tool's sentence ("Reading
+ *  src/app.vue", "Running bun test"), else "Writing" while reply text arrives, else "Thinking".
+ *  One line, at most 80 characters: it scrambles letter by letter on a change. */
+export function liveStatus(parts: readonly Part[]): string {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]!
+    if (p.kind !== 'tool' || p.call.status !== 'running') continue
+    const v = toolCallView(p.call)
+    const line = [v.verb, v.subject.split('\n', 1)[0], v.after].filter(Boolean).join(' ')
+    return line.length > 80 ? `${line.slice(0, 79)}…` : line
+  }
+  return parts.at(-1)?.kind === 'text' ? 'Writing' : 'Thinking'
 }

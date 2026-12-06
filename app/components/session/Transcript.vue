@@ -311,10 +311,10 @@ watch(() => ui.revealRequest.value, async (r) => {
             :session="session"
             head
           />
-          <UChatShimmer
+          <ThinkingIndicator
             v-else
-            text="Thinking…"
-            class="text-sm"
+            text="Thinking"
+            active
           />
         </div>
       </div>

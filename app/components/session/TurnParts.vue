@@ -28,7 +28,7 @@ const live = (i: number) => props.streaming && i === segments.value.length - 1
 
 // Thinking folds as Settings › Appearance › Thinking says: Folded shows only "Thought", Preview
 // adds its first two lines (a click opens the rest), Expanded shows it all. While it streams it
-// opens, and folds again when it ends, except in Expanded.
+// opens, and folds again when it ends, except in Expanded (`ThoughtFold`).
 const { settings } = useSettings()
 const thinking = computed(() => settings.value.transcript.thinking)
 const opened = ref<Record<number, boolean>>({})
@@ -46,12 +46,11 @@ const isArtifact = (c: ToolView) => c.status !== 'error' && artifactTargets(c).l
       v-if="s.kind === 'thinking'"
       class="thought"
     >
-      <UChatReasoning
+      <ThoughtFold
         :open="isOpen(i)"
         :text="s.text"
         :streaming="live(i)"
-        :auto-close-delay="thinking === 'expanded' ? 0 : 500"
-        chevron="leading"
+        :stay-open="thinking === 'expanded'"
         @update:open="v => (opened[i] = v)"
       >
         <OmpMarkdown
@@ -59,7 +58,7 @@ const isArtifact = (c: ToolView) => c.status !== 'error' && artifactTargets(c).l
           :streaming="live(i)"
           class="text-sm text-muted"
         />
-      </UChatReasoning>
+      </ThoughtFold>
       <button
         v-if="thinking === 'preview' && !isOpen(i) && !live(i)"
         type="button"

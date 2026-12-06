@@ -40,3 +40,30 @@ export function dotGlyphCss(): string {
   }).join('')
   return `@keyframes ompi-dots{${stops}}`
 }
+
+// The thinking indicator's 4×4 matrix (QoL1 §3.6, after Nuxt UI's ChatMessages indicator
+// example): four patterns played one after another, a step every MATRIX_MS. Square dots, lit or
+// dim. Stepped as a mask like the glyph above, so it costs no script while it runs.
+const MATRIX_PATTERNS: readonly (readonly number[])[][] = [
+  [[0], [1], [2], [3], [7], [11], [15], [14], [13], [12], [8], [4], [5], [6], [10], [9]],
+  [[0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15]],
+  [[5, 6, 9, 10], [1, 4, 7, 8, 11, 14], [0, 3, 12, 15], [1, 4, 7, 8, 11, 14], [5, 6, 9, 10]],
+  [[0], [1, 4], [2, 5, 8], [3, 6, 9, 12], [7, 10, 13], [11, 14], [15]],
+]
+/** Every step of every pattern, in order: the lit dots of each frame. */
+export const MATRIX_STEPS = MATRIX_PATTERNS.flat()
+export const MATRIX_MS = 120
+
+/** A frame of the matrix as an SVG data URI: 3 px squares on a 4.33 px pitch in a 16 px box. */
+export function matrixSvg(lit: readonly number[]): string {
+  const dots = Array.from({ length: 16 }, (_, i) => `<rect x='${((i % 4) * 13) / 3}' y='${(Math.floor(i / 4) * 13) / 3}' width='3' height='3' rx='.6' fill-opacity='${lit.includes(i) ? 1 : 0.2}'/>`).join('')
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>${dots}</svg>`)}")`
+}
+
+export function matrixCss(): string {
+  const stops = MATRIX_STEPS.map((lit, n) => {
+    const m = matrixSvg(lit)
+    return `${((n / MATRIX_STEPS.length) * 100).toFixed(2)}%{-webkit-mask-image:${m};mask-image:${m}}`
+  }).join('')
+  return `@keyframes ompi-matrix{${stops}}`
+}

@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { parseDiff, toolCallView } from './tools'
+import { liveStatus, parseDiff, toolCallView } from './tools'
 import type { ToolView } from './transcript'
 
 const call = (name: string, args: Record<string, unknown>, extra: Partial<ToolView> = {}): ToolView => ({ id: 't1', name, args, status: 'done', ...extra })
@@ -39,4 +39,16 @@ test('a write to another agent reads as a message', () => {
   const v = toolCallView({ id: 'w', name: 'write', args: { path: 'agent://Beta?progress', content: 'apple' }, status: 'done' })
   expect([v.verb, v.subject, v.content]).toEqual(['Sent a message to', 'Beta', 'apple'])
   expect(toolCallView({ id: 'x', name: 'wait', args: {}, status: 'running' }).verb).toBe('Waiting for the agents')
+})
+
+test('the live status names the newest running tool, else what the turn is writing', () => {
+  const tool = (id: string, name: string, args: Record<string, unknown>, status: ToolView['status']) => ({ kind: 'tool' as const, call: { id, name, args, status } })
+  expect(liveStatus([])).toBe('Thinking')
+  expect(liveStatus([{ kind: 'thinking', text: 'hm' }])).toBe('Thinking')
+  expect(liveStatus([{ kind: 'thinking', text: 'hm' }, { kind: 'text', text: 'So' }])).toBe('Writing')
+  // A finished tool and the model deciding what next: thinking again.
+  expect(liveStatus([tool('a', 'read', { path: 'a.ts' }, 'done')])).toBe('Thinking')
+  expect(liveStatus([tool('a', 'read', { path: 'a.ts' }, 'running'), tool('b', 'bash', { command: 'bun test\nbun lint' }, 'running'), tool('c', 'grep', { pattern: 'x' }, 'done')])).toBe('Running bun test')
+  expect(liveStatus([tool('a', 'browser', { url: 'https://x.dev' }, 'running')])).toBe('Opening https://x.dev in the browser')
+  expect(liveStatus([tool('a', 'bash', { command: 'x'.repeat(200) }, 'running')])).toHaveLength(80)
 })
