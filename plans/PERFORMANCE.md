@@ -138,7 +138,11 @@ Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
   (`$TMPDIR/ompi-perf/startup-5000`): first rows in the sidebar and the DOM quiet, both since the
   page started (`registered: true` on the first run, when the probe had to add the workspace and
   counts from there), `session_list` as a span, then one "Show more" and a scroll through the rows.
-  A run's own measures are under `detail` in its JSON and in the table's notes column.
+  `artifact-pages` (a safety check more than a measure, plans/ARTIFACTS.md A3) loads
+  `test/perf/pages/` from the fixture session's artifact folder into sandboxed frames and keeps
+  what each reports; the runner fails the run if the hostile page's guessed-key `perf_report`
+  ever wrote its file. A run's own measures are under `detail` in its JSON and in the table's
+  notes column.
 - **Soak:** `--suite soak [--soak-minutes N]` (default 30) streams prose-200 for 20 s and idles
   10 s, over and over, into 40 turns. The report has frame p95, the longest frame and DOM nodes per
   cycle; the runner adds WebContent RSS over the run (start, end, peak, growth per minute).

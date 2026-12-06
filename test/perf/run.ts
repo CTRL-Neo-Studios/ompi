@@ -14,7 +14,7 @@
 // Fixture sessions are generated there once and reused; delete that folder after changing
 // gen-session.ts. `--dry` only writes fixtures and the config; `--no-build` (prod) reuses the
 // last prod build. `prod` is `tauri build --debug`: production frontend, debug Rust.
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -117,7 +117,7 @@ const quick = ['open@t40', 'open@t200', 'prose-200@t0', 'prose-200@t40', 'prose-
 const full = [
   ...quick,
   'prose-50@t40', 'prose-1000@t40', 'long-reply@t0', 'code-5000@t0', 'table-200@t0', 'thinking@t40', 'tools-200@t40', 'bash-1mb@t40', 'agents-8@t40', 'agents-32@t40', 'open@t1000', 'prose-200@t1000',
-  'tabs-8@t40', 'paste-50k@t40', 'slash-menu@t40', 'overlays@t40', 'resize@t40', 'startup-5000@t0',
+  'tabs-8@t40', 'paste-50k@t40', 'slash-menu@t40', 'overlays@t40', 'resize@t40', 'artifact-pages@t40', 'startup-5000@t0',
 ]
 // `.default` is the default preset with nothing off, the baseline for both the switches and the presets.
 const paint = (spec: string) => [
@@ -140,6 +140,16 @@ const adhoc = args.runs?.split(',').map((s) => {
 })
 const runs = (adhoc ?? (suites[args.suite!] ?? die(`--suite is ${Object.keys(suites).join(', ')}`))()).filter(r => !glob || glob.match(r.name))
 if (!runs.length) die(`no run matches --only ${args.only}`)
+
+// `artifact-pages` (plans/ARTIFACTS.md A3): the test pages go into the fixture session's
+// artifact folder, where the app serves them from.
+for (const r of runs) {
+  if (r.workload !== 'artifact-pages' || !r.open?.file) continue
+  const dir = join(r.open.file.replace(/\.jsonl$/, ''), 'local/artifacts')
+  mkdirSync(dir, { recursive: true })
+  const pages = join(import.meta.dir, 'pages')
+  for (const f of readdirSync(pages)) copyFileSync(join(pages, f), join(dir, f))
+}
 
 const out = join(repo, 'test/perf/results', label)
 type Launch = { name: string, agent: string, runs: Run[], config: string }
@@ -384,5 +394,8 @@ for (const r of runs) {
 console.log(`\n${label} (${build}), app exited ${codes.join(', ')}${timedOut ? ' after a timeout' : ''}: ${out}\n`)
 console.log(rows.join('\n'))
 if (soaks.length) console.log(`\n${soaks.join('\n')}`)
+// The hostile page calls `perf_report` with a guessed invoke key: had Rust run it, this exists.
+const guessed = runs.some(r => r.workload === 'artifact-pages') && existsSync(join(out, 'artifact-guessed-key.json'))
+if (guessed) console.log('\nFAIL: an artifact page ran an app command with a guessed invoke key (artifact-guessed-key.json).')
 console.log(`\nprocesses: ${JSON.stringify(summary)}`)
-process.exit(timedOut || missing ? 1 : 0)
+process.exit(timedOut || missing || guessed ? 1 : 0)

@@ -10,6 +10,7 @@ mod host_tests;
 mod omp;
 mod ompcfg;
 mod overlays;
+mod pages;
 mod perf;
 mod sessions;
 mod watch;
@@ -23,11 +24,13 @@ use tauri_plugin_decorum::WebviewWindowExt;
 /// The webview renders model output, and the app has one page: it may never navigate away from
 /// its own address. Links open in the user's browser instead (`app/plugins/links.client.ts`).
 /// The app's address comes from config, not the webview, which has none before its first load.
+/// An artifact page's frame may load its page, once (`Pages::admit`): the guard also runs for
+/// frames and can't tell them from the window.
 fn navigation_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("navigation-guard")
         .on_navigation(|webview, url| {
             let dev = if tauri::is_dev() { webview.config().build.dev_url.clone() } else { None };
-            let allowed = is_app_url(url, dev.as_ref());
+            let allowed = is_app_url(url, dev.as_ref()) || page_token(url).is_some_and(|t| webview.state::<Arc<pages::Pages>>().admit(t));
             if !allowed {
                 log::warn!("blocked navigation to a {} URL", url.scheme());
             }
@@ -46,8 +49,26 @@ fn is_app_url(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
     }
 }
 
+/// The token of an artifact page URL: `artifact://localhost/<token>`, or on Windows
+/// `http://artifact.localhost/<token>`.
+fn page_token(url: &tauri::Url) -> Option<&str> {
+    let ours = match url.scheme() {
+        "artifact" => url.host_str() == Some("localhost"),
+        "http" | "https" => url.host_str() == Some("artifact.localhost"),
+        _ => false,
+    };
+    ours.then(|| url.path().trim_start_matches('/'))
+}
+
+/// The artifact page frame's URL for `token`, as `page_token` reads it.
+pub(crate) fn page_url(token: &str) -> String {
+    if cfg!(windows) { format!("http://artifact.localhost/{token}") } else { format!("artifact://localhost/{token}") }
+}
+
 pub fn run() {
     let host = Arc::new(Host::default());
+    let pages = Arc::new(pages::Pages::default());
+    let served = pages.clone();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
@@ -57,7 +78,21 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_decorum::init())
         .plugin(navigation_guard())
+        // Artifact pages (plans/ARTIFACTS.md §4). Read off the main thread: a version can mean
+        // replaying the session's transcripts.
+        .register_asynchronous_uri_scheme_protocol("artifact", move |_ctx, req, responder| {
+            let (pages, token) = (served.clone(), req.uri().path().trim_start_matches('/').to_owned());
+            tauri::async_runtime::spawn_blocking(move || {
+                let s = pages.serve(&token);
+                let mut res = tauri::http::Response::builder().status(s.status);
+                for (k, v) in s.headers {
+                    res = res.header(k, v);
+                }
+                responder.respond(res.body(s.body).expect("a page response"));
+            });
+        })
         .manage(host.clone())
+        .manage(pages.clone())
         .manage(commands::Runs::default())
         .manage(commands::Watching::default())
         .invoke_handler(tauri::generate_handler![
@@ -74,6 +109,7 @@ pub fn run() {
             commands::artifact_history,
             commands::artifact_version,
             commands::artifact_save,
+            commands::artifact_page,
             commands::session_list,
             commands::session_open,
             commands::session_attach,
@@ -103,6 +139,14 @@ pub fn run() {
             perf::perf_exit,
             perf::perf_resize,
         ]);
+    // A page that eats all memory gets the web view's process killed, and WebKit reloads the
+    // app; the stage isn't saved, so the page doesn't come back. This names it.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(move |_| {
+        let last = pages.last().unwrap_or_else(|| "none".into());
+        log::error!("the web view's process ended; last artifact page served: {last}");
+        eprintln!("ompi: the web view's process ended; last artifact page served: {last}");
+    });
     let app = builder
         .setup(move |app| {
             if cfg!(debug_assertions) {
@@ -152,7 +196,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_app_url;
+    use super::{is_app_url, page_token, page_url};
     use tauri::Url;
 
     #[test]
@@ -167,5 +211,15 @@ mod tests {
         assert!(!is_app_url(&u("https://example.com/"), Some(&dev)));
         assert!(!is_app_url(&u("tauri://evil/"), None));
         assert!(!is_app_url(&u("file:///etc/passwd"), None));
+    }
+
+    #[test]
+    fn page_urls_round_trip_and_nothing_else_is_a_page() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        assert_eq!(page_token(&u(&page_url("abc123"))), Some("abc123"));
+        assert_eq!(page_token(&u("http://artifact.localhost/t1")), Some("t1"));
+        assert_eq!(page_token(&u("artifact://evil/t1")), None);
+        assert_eq!(page_token(&u("tauri://localhost/t1")), None);
+        assert_eq!(page_token(&u("https://artifact.example.com/t1")), None);
     }
 }

@@ -73,6 +73,35 @@ export function sourceBlock(name: string, text: string): string {
   return `${fence}${LANGS[ext] ?? ext}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`
 }
 
+/** What a page's script in front reports (Rust `pages.rs`, `PRELUDE`). */
+export type PageMessage
+  = | { kind: 'error', text: string }
+    | { kind: 'blocked', url: string, directive: string }
+    | { kind: 'link', url: string }
+
+const short = (v: unknown): string | undefined => (typeof v === 'string' ? v.slice(0, 2000) : undefined)
+
+/** A message from a page frame, checked: anything not in the script in front's shape is
+ *  dropped. The page can post whatever it likes, so every string stays untrusted text. */
+export function pageMessage(data: unknown): PageMessage | undefined {
+  if (!data || typeof data !== 'object') return
+  const d = data as Record<string, unknown>
+  if (d.ompi !== 'artifact') return
+  const text = short(d.text)
+  const url = short(d.url)
+  if (d.kind === 'error' && text !== undefined) return { kind: 'error', text }
+  if (d.kind === 'blocked' && url !== undefined) return { kind: 'blocked', url, directive: short(d.directive) ?? '' }
+  if (d.kind === 'link' && url !== undefined && /^https?:\/\//i.test(url)) return { kind: 'link', url }
+}
+
+/** The host a load the page's CSP blocked was for, if the user could allow it: https only. */
+export function blockedHost(url: string): string | undefined {
+  // `blockedURI` can be a keyword (`inline`, `eval`) rather than a URL.
+  if (!URL.canParse(url)) return
+  const u = new URL(url)
+  return u.protocol === 'https:' ? u.host.toLowerCase() : undefined
+}
+
 const plainName = (name: string): string | undefined => (name && !/[/\\]/.test(name) && !name.startsWith('.') ? name : undefined)
 
 /** The artifact a `local://` URL names: a plain file directly in `local://artifacts/`. */

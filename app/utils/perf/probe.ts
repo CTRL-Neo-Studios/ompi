@@ -495,6 +495,62 @@ async function resize(seconds: number): Promise<void> {
   Object.assign(detail, { jumps, jump: stats(jump), jumpToEvent: stats(jumpToEvent), jumpMax: stats(jumpMax), dragStep: stats(dragStep) })
 }
 
+/** Artifact pages (plans/ARTIFACTS.md §4, A3), from the session's artifact folder, where the
+ *  runner puts `test/perf/pages/`: each in a sandboxed frame as the stage makes it. Records what
+ *  each frame posts, the app document's own CSP reports, the longest stall of the app's timers
+ *  (`loop.html` holds the shared main thread for 3 s), and whether loading a page's URL a second
+ *  time is refused (its token is good for one load). */
+async function artifactPages(): Promise<void> {
+  const file = useTabs().activeSession.value?.sessionFile.value
+  if (!file) throw new Error('artifact-pages needs a session with a file (a fixture, @t40)')
+  const t0 = performance.now()
+  const names = new Map<unknown, string>()
+  const messages: { t: number, from: string, data: unknown }[] = []
+  const appCsp: { t: number, blocked: string, directive: string }[] = []
+  const loads: Record<string, number> = {}
+  const onMessage = (e: MessageEvent) => messages.push({ t: Math.round(performance.now() - t0), from: names.get(e.source) ?? 'unknown', data: e.data })
+  const onCsp = (e: SecurityPolicyViolationEvent) => appCsp.push({ t: Math.round(performance.now() - t0), blocked: e.blockedURI, directive: e.effectiveDirective })
+  addEventListener('message', onMessage)
+  document.addEventListener('securitypolicyviolation', onCsp)
+  let last = performance.now()
+  let stall = 0
+  const timer = setInterval(() => {
+    stall = Math.max(stall, performance.now() - last)
+    last = performance.now()
+  }, 16)
+  const box = document.createElement('div')
+  box.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;display:flex;gap:4px'
+  document.body.append(box)
+  const mount = (label: string, url: string) => {
+    const f = document.createElement('iframe')
+    f.setAttribute('sandbox', 'allow-scripts')
+    f.style.cssText = 'width:160px;height:100px;border:1px solid;background:#fff'
+    loads[label] = 0
+    f.addEventListener('load', () => loads[label]!++)
+    f.src = url
+    box.append(f)
+    names.set(f.contentWindow, label)
+  }
+  try {
+    const urls: Record<string, string> = {}
+    for (const name of ['honest.html', 'hostile.html', 'loop.html']) {
+      urls[name] = await host.artifactPage(file, name, 0, [])
+      mount(name, urls[name])
+    }
+    await sleep(4000)
+    // The token is spent: the same URL must not load again.
+    mount('hostile.html again', urls['hostile.html']!)
+    await sleep(5000)
+  }
+  finally {
+    clearInterval(timer)
+    removeEventListener('message', onMessage)
+    document.removeEventListener('securitypolicyviolation', onCsp)
+    box.remove()
+  }
+  Object.assign(detail, { loads, appTimerStallMs: Math.round(stall), appCsp, messages })
+}
+
 /** Stream prose-200 for 20 s and idle 10 s, over and over for `seconds`; each turn ends and syncs.
  *  Per cycle: frame p95 and longest, DOM nodes, and the heap where the engine exposes it. */
 async function soak(seconds: number): Promise<void> {
@@ -593,6 +649,7 @@ async function workload(name: string, seconds: number): Promise<void> {
     case 'paste-50k': return paste()
     case 'slash-menu': return slashMenu()
     case 'overlays': return overlays()
+    case 'artifact-pages': return artifactPages()
     case 'resize': return resize(seconds)
     case 'soak': return soak(seconds)
     default: return stream(name, seconds)

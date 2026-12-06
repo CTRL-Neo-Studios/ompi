@@ -312,20 +312,59 @@ pub fn version(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<
     }
 }
 
+/// Version `index` of an artifact in full: the text a write or edit left, or, for the version
+/// after the last of those, the file on disk.
+enum Full {
+    Text(String),
+    Disk(PathBuf),
+}
+
+fn full(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<Full, String> {
+    let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
+    let session = owned_session_file(agent_dir, file)?;
+    let folder = session.with_extension("");
+    let mut hits = replay(&session, &folder, Some(name));
+    if index < hits.len() {
+        return Ok(Full::Text(hits.swap_remove(index).text));
+    }
+    if index > hits.len() {
+        return Err(format!("{name} has no version {}", index + 1));
+    }
+    // A link in the folder must not lead out of it.
+    let dir = folder.join(ARTIFACTS).canonicalize().map_err(|e| format!("artifact folder: {e}"))?;
+    let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
+    if !path.starts_with(&dir) || !path.is_file() {
+        return Err(format!("{name} is not a file in this session's artifacts"));
+    }
+    Ok(Full::Disk(path))
+}
+
+/// A page is read whole up to this size.
+const PAGE_CAP: u64 = 8 * 1024 * 1024;
+
+/// Version `index` of artifact `name` as text, in full: what a page frame is served.
+pub fn version_text(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<String, String> {
+    match full(agent_dir, file, name, index)? {
+        Full::Text(t) => Ok(t),
+        Full::Disk(p) => {
+            let size = p.metadata().map_err(|e| format!("{name}: {e}"))?.len();
+            if size > PAGE_CAP {
+                return Err(format!("{name} is {size} bytes; pages are shown up to {PAGE_CAP}"));
+            }
+            std::fs::read_to_string(&p).map_err(|e| format!("{name}: {e}"))
+        }
+    }
+}
+
 /// Write version `index` of artifact `name`, in full, to `dest`: a path the user chose (Save as…).
 pub fn save(agent_dir: &str, file: &str, name: &str, index: usize, dest: &str) -> Result<(), String> {
-    let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
     let dest = Path::new(dest);
     if !dest.is_absolute() {
         return Err(format!("{} is not an absolute path", dest.display()));
     }
-    let session = owned_session_file(agent_dir, file)?;
-    let folder = session.with_extension("");
-    let hits = replay(&session, &folder, Some(name));
-    match hits.get(index) {
-        Some(h) => std::fs::write(dest, &h.text),
-        None if index == hits.len() => std::fs::copy(folder.join(ARTIFACTS).join(name), dest).map(|_| ()),
-        None => return Err(format!("{name} has no version {}", index + 1)),
+    match full(agent_dir, file, name, index)? {
+        Full::Text(t) => std::fs::write(dest, t),
+        Full::Disk(p) => std::fs::copy(p, dest).map(|_| ()),
     }
     .map_err(|e| format!("{}: {e}", dest.display()))
 }

@@ -58,6 +58,9 @@ struct Server {
     bridge: String,
     workspace: PathBuf,
     configs: Vec<String>,
+    /// Artifact pages, served on their own port (`pages_port`) as the app serves `artifact:`.
+    pages: Arc<crate::pages::Pages>,
+    pages_port: u16,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +97,24 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     let roles = json!({ "modelRoles": { "default": opts.model, "tiny": opts.model, "smol": opts.model, "commit": opts.model } });
     std::fs::write(&roles_file, roles.to_string()).map_err(|e| format!("{}: {e}", roles_file.display()))?;
 
+    // Artifact pages: plain HTTP on a port of their own, with the app's headers. Rendering only:
+    // a browser has neither the app's CSP nor Tauri's IPC, so the safety checks stay with the
+    // production build.
+    let pages = Arc::new(crate::pages::Pages::default());
+    let pages_listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| e.to_string())?;
+    let pages_port = pages_listener.local_addr().map_err(|e| e.to_string())?.port();
+    let served = pages.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = pages_listener.accept().await {
+            let pages = served.clone();
+            tokio::spawn(async move {
+                if let Err(e) = serve_page(&pages, stream).await {
+                    eprintln!("e2e page: {e}");
+                }
+            });
+        }
+    });
+
     let (tx, _) = broadcast::channel(1024);
     let server = Arc::new(Server {
         host: Arc::new(Host::default()),
@@ -103,6 +124,8 @@ pub async fn serve(opts: Options) -> Result<(), String> {
         bridge: bridge.to_string_lossy().into_owned(),
         workspace,
         configs: vec![roles_file.to_string_lossy().into_owned()],
+        pages,
+        pages_port,
     });
 
     let listener = TcpListener::bind(("127.0.0.1", opts.port)).await.map_err(|e| e.to_string())?;
@@ -146,6 +169,33 @@ fn token() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).map_err(|e| format!("token: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Answer one HTTP request for an artifact page: `GET /<token>`, then close.
+async fn serve_page(pages: &Arc<crate::pages::Pages>, mut stream: TcpStream) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = vec![0u8; 8192];
+    let mut n = 0;
+    while n < buf.len() {
+        let k = stream.read(&mut buf[n..]).await?;
+        n += k;
+        if k == 0 || buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let path = head.split_whitespace().nth(1).unwrap_or("/");
+    let token = path.trim_start_matches('/').split(['?', '#']).next().unwrap_or("").to_owned();
+    let pages = pages.clone();
+    let s = tokio::task::spawn_blocking(move || pages.serve(&token)).await.map_err(std::io::Error::other)?;
+    let mut out = format!("HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n", s.status, if s.status == 200 { "OK" } else { "Not Found" }, s.body.len());
+    for (k, v) in s.headers {
+        out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    out.push_str("\r\n");
+    stream.write_all(out.as_bytes()).await?;
+    stream.write_all(&s.body).await?;
+    stream.shutdown().await
 }
 
 async fn connection(server: Arc<Server>, stream: TcpStream, token: String) -> Result<(), String> {
@@ -243,6 +293,11 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "artifact_history" => to_value(commands::artifact_history(arg(&args, "file")?).await?),
         "artifact_version" => to_value(commands::artifact_version(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?).await?),
         "artifact_save" => to_value(commands::artifact_save(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?, arg(&args, "dest")?).await?),
+        "artifact_page" => {
+            let agent = crate::omp::get().await?.info.agent_dir.clone();
+            let token = s.pages.register(&agent, &arg::<String>(&args, "file")?, &arg::<String>(&args, "name")?, arg(&args, "index")?, arg(&args, "hosts")?)?;
+            to_value(format!("http://127.0.0.1:{}/{token}", s.pages_port))
+        }
         "session_live" => to_value(commands::live_sessions(host)),
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {

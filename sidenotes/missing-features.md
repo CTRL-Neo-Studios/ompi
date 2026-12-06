@@ -11,7 +11,7 @@ starts by checking it.
 
 | # | Feature | Status | Plan |
 |---|---|---|---|
-| 1 | Ompi Artifacts | A0–A2 done; A3 (pages) next | `plans/ARTIFACTS.md` |
+| 1 | Ompi Artifacts | A0–A3 done; A4 (making and following) next | `plans/ARTIFACTS.md` |
 | 2 | Computer use | Not started | none yet |
 | 3 | Hub | Not started | none yet |
 | 4 | Collab | Not started | none yet |

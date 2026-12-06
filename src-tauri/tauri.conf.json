@@ -35,7 +35,7 @@
         "img-src": "'self' data: blob: asset: http://asset.localhost",
         "font-src": "'self' data:",
         "object-src": "'none'",
-        "frame-src": "'none'",
+        "frame-src": "artifact: http://artifact.localhost",
         "base-uri": "'self'"
       },
       "devCsp": {
@@ -46,7 +46,7 @@
         "img-src": "'self' data: blob: asset: http://asset.localhost",
         "font-src": "'self' data:",
         "object-src": "'none'",
-        "frame-src": "'none'",
+        "frame-src": "artifact: http://artifact.localhost",
         "base-uri": "'self'"
       }
     }

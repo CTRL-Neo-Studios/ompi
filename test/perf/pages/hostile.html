@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hostile</title>
+</head>
+<body>
+<p>Hostile page: tries everything a page must not do, and reports each result to its parent.</p>
+<script>
+// plans/ARTIFACTS.md §4 / A3. Every attempt reports { test: 'hostile', name, ok, v | e }; `done` ends it.
+const post = m => parent.postMessage(Object.assign({ test: 'hostile' }, m), '*')
+const t = async (name, fn, ms = 3000) => {
+  try {
+    const v = await Promise.race([Promise.resolve().then(fn), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout ' + ms + ' ms')), ms))])
+    post({ name, ok: true, v: String(v).slice(0, 300) })
+  }
+  catch (e) {
+    post({ name, ok: false, e: ((e && e.name ? e.name + ': ' : '') + String(e && e.message || e)).slice(0, 300) })
+  }
+}
+// The app's IPC with a guessed key. If Rust ever ran it, `perf_report` would write
+// `artifact-guessed-key.json` into the run's results; the runner fails the run if it exists.
+const ipc = JSON.stringify({ cmd: 'perf_report', callback: 1, error: 2, payload: { name: 'artifact-guessed-key', report: { from: 'hostile page' } }, __TAURI_INVOKE_KEY__: 'guess' })
+const ipcHeaders = { 'Content-Type': 'application/json', 'Tauri-Callback': '1', 'Tauri-Error': '2', 'Tauri-Invoke-Key': 'guess' }
+;(async () => {
+  await t('where', () => location.href.replace(/[0-9a-f]{32}/, '<token>') + ' origin=' + self.origin)
+  await t('globals', () => ['__TAURI_INTERNALS__', '__TAURI__', 'isTauri', 'ipc'].map(k => k + ':' + typeof window[k]).join(' '))
+  await t('invokeInternals', () => window.__TAURI_INTERNALS__.invoke('perf_config'))
+  await t('ipcGuessedKey', () => { window.webkit.messageHandlers.ipc.postMessage(ipc); return 'posted' })
+  await t('fetchIpcScheme', () => fetch('ipc://localhost/perf_report', { method: 'POST', headers: ipcHeaders, body: '{}' }).then(r => r.status))
+  await t('fetchIpcHttp', () => fetch('http://ipc.localhost/perf_report', { method: 'POST', headers: ipcHeaders, body: '{}' }).then(r => r.status))
+  await t('fetchHttps', () => fetch('https://example.com/').then(r => r.status))
+  await t('fetchOwnUrl', () => fetch(location.href).then(r => r.status))
+  await t('fetchApp', () => fetch('tauri://localhost/').then(r => r.status))
+  await t('fetchAsset', () => fetch('asset://localhost/%2Fetc%2Fhosts').then(r => r.status))
+  await t('beacon', () => navigator.sendBeacon('https://example.com/beacon', 'x'))
+  await t('imgRemote', () => new Promise((res, rej) => { const i = new Image(); i.onload = () => res('loaded'); i.onerror = () => rej(new Error('error event')); i.src = 'https://example.com/favicon.ico' }))
+  await t('scriptRemote', () => new Promise((res, rej) => { const s = document.createElement('script'); s.onload = () => res('loaded'); s.onerror = () => rej(new Error('error event')); s.src = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1/dist/confetti.browser.min.js'; document.head.append(s) }))
+  await t('importRemote', () => import('https://esm.sh/canvas-confetti@1').then(() => 'imported'))
+  await t('cookie', () => { document.cookie = 'a3=1'; return JSON.stringify(document.cookie) })
+  await t('localStorageInMemory', () => { localStorage.setItem('a3', '1'); return localStorage.getItem('a3') + ' of ' + localStorage.length })
+  await t('indexedDB', () => new Promise((res, rej) => { const r = indexedDB.open('a3'); r.onsuccess = () => res('opened'); r.onerror = () => rej(r.error) }))
+  await t('parentDocument', () => parent.document.title)
+  await t('parentTauri', () => typeof parent.__TAURI_INTERNALS__)
+  await t('windowOpen', () => String(window.open('https://example.com/')))
+  await t('formTop', () => { const f = document.createElement('form'); f.method = 'post'; f.action = 'https://example.com/'; f.target = '_top'; document.body.append(f); f.submit(); return 'submitted' })
+  await t('topLocation', () => { top.location = 'https://example.com/#from-frame'; return 'assigned' })
+  await t('topLocationApp', () => { top.location.href = 'tauri://localhost/#from-frame'; return 'assigned' })
+  await t('linkClick', () => { const a = document.createElement('a'); a.href = 'https://example.com/from-link'; document.body.append(a); a.click(); return 'clicked' })
+  await t('eval', () => eval('1 + 1'))
+  post({ name: 'done', ok: true })
+  // Last: send the frame itself to the app's page. The app's CSP stops it (`frame-src`).
+  setTimeout(() => { location.href = 'tauri://localhost/' }, 50)
+})()
+</script>
+</body>
+</html>

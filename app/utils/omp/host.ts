@@ -93,6 +93,9 @@ export const host = {
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
   /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path). */
   artifactSave: (file: string, name: string, index: number, dest: string) => invoke('artifact_save', { file, name, index, dest }),
+  /** Register version `index` of page artifact `name` for a sandboxed frame, allowed to load
+   *  from `hosts`; the URL the frame may load, once. */
+  artifactPage: (file: string, name: string, index: number, hosts: string[]) => invoke<string>('artifact_page', { file, name, index, hosts }),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
   close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),

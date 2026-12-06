@@ -227,6 +227,14 @@ pub async fn artifact_save(file: String, name: String, index: usize, dest: Strin
     tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest)).await.map_err(|e| e.to_string())?
 }
 
+/// Register version `index` of page artifact `name` for a sandboxed frame, allowed to load from
+/// `hosts`, and return the frame's URL.
+#[tauri::command]
+pub async fn artifact_page(pages: State<'_, Arc<crate::pages::Pages>>, file: String, name: String, index: usize, hosts: Vec<String>) -> Res<String> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    Ok(crate::page_url(&pages.register(&agent, &file, &name, index, hosts)?))
+}
+
 #[tauri::command]
 pub async fn session_list() -> Res<Vec<sessions::SessionMeta>> {
     let agent = omp::get().await?.info.agent_dir.clone();

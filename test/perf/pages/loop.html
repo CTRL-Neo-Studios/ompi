@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loop</title>
+</head>
+<body>
+<p>Busy for three seconds, then done.</p>
+<script>
+// plans/ARTIFACTS.md A3 / D6: a page shares the app's main thread, so this freezes ompi for as
+// long as it runs. The run checks the app carries on once it stops.
+setTimeout(() => {
+  const s = Date.now()
+  while (Date.now() - s < 3000) {}
+  parent.postMessage({ test: 'loop', ok: true, ms: Date.now() - s }, '*')
+}, 300)
+</script>
+</body>
+</html>

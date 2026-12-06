@@ -1,14 +1,15 @@
 <script setup lang="ts">
 // An artifact beside the chat (plans/ARTIFACTS.md §3.4): the right sidebar widened into a stage.
 // Its versions step from the first write to the file on disk; each kind shows rendered or as
-// source. Pages show their source until they get their sandboxed frame (A3).
+// source. A page runs in a sandboxed frame (§4): no access to the app, no network unless the
+// user allows a host for that artifact, and it reports its errors and blocked loads here.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
-import { save } from '@tauri-apps/plugin-dialog'
-import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
+import { ask, save } from '@tauri-apps/plugin-dialog'
+import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
-import { KIND_LABEL, kindOf, parseTable, sourceBlock, titleOf } from '~/utils/omp/artifacts'
+import { KIND_LABEL, blockedHost, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
 import type { ArtifactContent, ArtifactVersion } from '~/utils/omp/host'
 
@@ -82,13 +83,71 @@ watch(() => props.session.settled.value, () => void loadVersions())
 
 function reload(): void {
   cache.clear()
+  reloads.value++
   void loadVersions()
 }
 
-/** Pages show their source until A3 frames them; code is only ever source. */
-const hasPreview = computed(() => kind.value === 'document' || kind.value === 'table' || kind.value === 'image')
+/** Code is only ever source. */
+const hasPreview = computed(() => kind.value !== 'code')
 const mode = ref<'preview' | 'source'>('preview')
 const showSource = computed(() => !hasPreview.value || mode.value === 'source')
+
+// Pages are served on the `artifact:` scheme under a token good for one load (Rust `pages.rs`),
+// so every new version, allowed host or reload asks for a new one. The frame exists only while
+// this session is in front, so one page runs at a time.
+const tabs = useTabs()
+const front = computed(() => tabs.activeSession.value === props.session)
+const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && index.value >= 0)
+/** Hosts the user let each page load from, by session file and artifact (D3). */
+const allowedHosts = useLocalStorage<Record<string, string[]>>('ompi:artifact-hosts', {})
+const hostsKey = computed(() => `${props.session.sessionFile.value}#${props.name}`)
+const hosts = computed(() => allowedHosts.value[hostsKey.value] ?? [])
+const reloads = ref(0)
+const pageUrl = ref<string>()
+const frame = useTemplateRef<HTMLIFrameElement>('frame')
+/** What the page reported: its errors, and the hosts it tried to load from. */
+const pageErrors = ref<string[]>([])
+const blocked = ref<string[]>([])
+const showErrors = ref(false)
+watch([livePage, index, hosts, reloads], async () => {
+  pageUrl.value = undefined
+  pageErrors.value = []
+  blocked.value = []
+  const file = props.session.sessionFile.value
+  const i = index.value
+  if (!livePage.value || !file) return
+  try {
+    const url = await host.artifactPage(file, props.name, i, hosts.value)
+    if (livePage.value && index.value === i) pageUrl.value = url
+  }
+  catch (e) {
+    error.value = errorText(e)
+  }
+}, { immediate: true })
+
+const noteError = (text: string) => (pageErrors.value = [...pageErrors.value, text].slice(-50))
+// The frame's origin is "null", so its messages are known by their window, nothing else.
+useEventListener(window, 'message', (e: MessageEvent) => {
+  if (!frame.value || e.source !== frame.value.contentWindow) return
+  const m = pageMessage(e.data)
+  if (m?.kind === 'error') noteError(m.text)
+  else if (m?.kind === 'link') background(() => openLink(m.url), report)
+  else if (m?.kind === 'blocked') {
+    const h = blockedHost(m.url)
+    if (!h) noteError(`Blocked ${m.url || 'a load'} (${m.directive})`)
+    else if (!blocked.value.includes(h)) blocked.value = [...blocked.value, h]
+  }
+})
+// A page trying to navigate its frame away is stopped by the app's own CSP, and reported here.
+useEventListener(document, 'securitypolicyviolation', (e: SecurityPolicyViolationEvent) => {
+  if (pageUrl.value && e.effectiveDirective === 'frame-src') noteError(`The page tried to open ${e.blockedURI}`)
+})
+async function openLink(url: string): Promise<void> {
+  if (await ask(`Open ${url} in your browser?`, { title: 'The page wants to open a link', kind: 'info', okLabel: 'Open', cancelLabel: 'Cancel' })) await openUrl(url)
+}
+function allow(): void {
+  allowedHosts.value = { ...allowedHosts.value, [hostsKey.value]: [...hosts.value, ...blocked.value] }
+}
 
 const text = computed(() => (content.value?.kind === 'text' ? content.value.text : ''))
 const image = computed(() => {
@@ -190,6 +249,17 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           @click="index++"
         />
       </div>
+      <UButton
+        v-if="pageErrors.length"
+        icon="i-lucide-triangle-alert"
+        size="xs"
+        color="warning"
+        variant="soft"
+        :label="String(pageErrors.length)"
+        :aria-label="`${pageErrors.length} ${pageErrors.length === 1 ? 'error' : 'errors'} in the page`"
+        :aria-expanded="showErrors"
+        @click="showErrors = !showErrors"
+      />
       <UFieldGroup
         v-if="hasPreview"
         size="xs"
@@ -219,6 +289,58 @@ const menu = computed<DropdownMenuItem[][]>(() => [
     </header>
 
     <div
+      v-if="blocked.length && livePage"
+      class="mx-2 mb-2 flex items-center gap-2 rounded-md bg-elevated px-3 py-2 text-xs text-muted"
+    >
+      <UIcon
+        name="i-lucide-globe-lock"
+        class="size-4 shrink-0"
+      />
+      <span class="min-w-0 flex-1">Pages have no network. This one tried to load from <b class="text-default">{{ blocked.join(', ') }}</b>.</span>
+      <UButton
+        label="Allow"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        @click="allow"
+      />
+    </div>
+    <ul
+      v-if="showErrors && pageErrors.length"
+      class="mx-2 mb-2 max-h-40 overflow-y-auto rounded-md bg-elevated px-3 py-2 font-mono text-xs text-muted"
+    >
+      <li
+        v-for="(e, i) in pageErrors"
+        :key="i"
+        class="py-0.5 break-words whitespace-pre-wrap"
+      >
+        {{ e }}
+      </li>
+    </ul>
+
+    <!-- The page in its sandboxed frame. Never add `allow-same-origin`: it would let the page
+         reach this document, and with it the app's invoke key (plans/ARTIFACTS.md §4). -->
+    <div
+      v-if="kind === 'page' && !showSource && !error"
+      class="min-h-0 flex-1 px-2 pb-2"
+    >
+      <iframe
+        v-if="pageUrl"
+        ref="frame"
+        :key="pageUrl"
+        :src="pageUrl"
+        sandbox="allow-scripts"
+        referrerpolicy="no-referrer"
+        :title="titleOf(name)"
+        class="page"
+      />
+      <USkeleton
+        v-else
+        class="h-32 w-full"
+      />
+    </div>
+    <div
+      v-else
       v-fade-edges
       class="min-h-0 flex-1 overflow-y-auto px-4 pb-4"
     >
@@ -316,4 +438,6 @@ const menu = computed<DropdownMenuItem[][]>(() => [
 .tbl th { position: sticky; top: 0; background: var(--ground); font-weight: 500; color: var(--ui-text-highlighted); }
 .tbl th button { display: inline-flex; align-items: center; gap: 4px; }
 .tbl tbody tr:hover { background: var(--ui-bg-elevated); }
+/* Pages are written for a white page; the frame gives them one in every theme. */
+.page { display: block; width: 100%; height: 100%; border: 0; border-radius: 8px; background: #fff; }
 </style>

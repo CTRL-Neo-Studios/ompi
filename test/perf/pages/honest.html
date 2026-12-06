@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Monthly visits</title>
+<style>
+  body { margin: 16px; font: 14px system-ui, sans-serif; color: #222; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<h1>Monthly visits</h1>
+<canvas id="chart" width="360" height="200"></canvas>
+<script>
+// plans/ARTIFACTS.md A3: an honest page, as a model writes one. A tiny "library" carried inline
+// builds its draw function with `new Function`, as some bundled libraries do.
+const makeBar = new Function('g', 'x', 'y', 'w', 'h', 'g.fillRect(x, y, w, h)')
+const data = { Jan: 12, Feb: 19, Mar: 7, Apr: 23, May: 15 }
+const g = document.getElementById('chart').getContext('2d')
+const max = Math.max(...Object.values(data))
+Object.entries(data).forEach(([m, v], i) => {
+  const h = v / max * 160
+  g.fillStyle = 'rgb(37, 99, 235)'
+  makeBar(g, 20 + i * 66, 180 - h, 48, h)
+  g.fillStyle = '#222'
+  g.fillText(m, 32 + i * 66, 196)
+})
+const px = [...g.getImageData(40, 175, 1, 1).data].join(',')
+localStorage.setItem('seen', '1')
+const img = new Image()
+img.onload = () => parent.postMessage({ test: 'honest', ok: true, px, img: img.naturalWidth, storage: localStorage.getItem('seen') }, '*')
+img.onerror = () => parent.postMessage({ test: 'honest', ok: false, px }, '*')
+img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="blue"/></svg>')
+// An uncaught error, which the script in front reports.
+setTimeout(() => { undefinedFunction() }, 100)
+</script>
+</body>
+</html>

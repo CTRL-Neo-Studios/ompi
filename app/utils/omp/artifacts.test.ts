@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, changedArtifacts, kindOf, parseTable, sourceBlock, titleOf } from './artifacts'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from './artifacts'
 import type { ToolView } from './transcript'
 
 const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
@@ -68,5 +68,17 @@ describe('showing artifacts', () => {
     expect(sourceBlock('page.htm', '<p>x</p>')).toBe('```html\n<p>x</p>\n```')
     expect(sourceBlock('notes.md', 'Use ```js blocks and `x`\n')).toBe('````markdown\nUse ```js blocks and `x`\n````')
     expect(sourceBlock('Makefile', 'all:')).toBe('```\nall:\n```')
+  })
+
+  test('page messages: only the script in front\'s shapes, links only to the web', () => {
+    expect(pageMessage({ ompi: 'artifact', kind: 'error', text: 'x is not defined (line 3)' })).toEqual({ kind: 'error', text: 'x is not defined (line 3)' })
+    expect(pageMessage({ ompi: 'artifact', kind: 'blocked', url: 'https://cdn.jsdelivr.net/npm/x', directive: 'script-src-elem' })).toEqual({ kind: 'blocked', url: 'https://cdn.jsdelivr.net/npm/x', directive: 'script-src-elem' })
+    expect(pageMessage({ ompi: 'artifact', kind: 'link', url: 'https://example.com/' })).toEqual({ kind: 'link', url: 'https://example.com/' })
+    for (const bad of [null, 'text', { kind: 'error', text: 'x' }, { ompi: 'artifact', kind: 'error', text: 1 }, { ompi: 'artifact', kind: 'link', url: 'tauri://localhost/' }, { ompi: 'artifact', kind: 'link', url: 'javascript:alert(1)' }, { ompi: 'artifact', kind: 'run', cmd: 'x' }])
+      expect(pageMessage(bad)).toBeUndefined()
+    expect(pageMessage({ ompi: 'artifact', kind: 'error', text: 'x'.repeat(5000) })).toEqual({ kind: 'error', text: 'x'.repeat(2000) })
+    expect(blockedHost('https://CDN.example.com:8443/a.js')).toBe('cdn.example.com:8443')
+    expect(blockedHost('http://example.com/a.js')).toBeUndefined()
+    expect(blockedHost('inline')).toBeUndefined()
   })
 })

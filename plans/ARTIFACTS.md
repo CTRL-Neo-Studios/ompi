@@ -1,6 +1,6 @@
 # Ompi Artifacts — plan
 
-Written 6 December 2026. Status: A0–A2 done (§6, A0's results in §8); D1–D6 decided; A3 next.
+Written 6 December 2026. Status: A0–A3 done (§6, A0's results in §8); D1–D6 decided; A4 next.
 Catalogue entry: `sidenotes/missing-features.md` §1.
 
 ## 1. What this is
@@ -163,8 +163,11 @@ where marked.
 
 - **Its own origin.** Pages are served by a custom scheme registered in Rust,
   `artifact://localhost/<token>` on macOS, never from the app's origin, `data:`, `blob:` or
-  `srcdoc`. The app's CSP gets `frame-src artifact:` and the navigation guard (`is_app_url`)
-  admits `artifact:`; both are needed.
+  `srcdoc`. The app's CSP gets `frame-src artifact:` (and `http://artifact.localhost`, the
+  Windows form). The navigation guard admits a page's URL once per registration
+  (`Pages::admit`): it also runs for the window, which must never load a page (as the top
+  document a page would get the invoke key). A main-window navigation to a fresh token would
+  still pass; only app code can make one.
 - **Sandboxed frame, forever.** `<iframe sandbox="allow-scripts">` and nothing more. This is the
   barrier against app commands: Tauri treats the frame as window `main`, and the only thing
   keeping `invoke` out is the invoke key in the parent, which a sandbox without
@@ -185,8 +188,11 @@ where marked.
   unhandled rejections and blocked loads (`securitypolicyviolation` with the URL and directive)
   by `postMessage`. The frame's origin is `"null"`, so ompi accepts a message only when
   `e.source` is that frame's window, checks its shape, and treats every string as untrusted
-  text. Blocked frame navigations and `eval` violations surface on the app's own document; the
-  stage listens there too. A link opens in the browser only after the user confirms.
+  text. Blocked frame navigations surface on the app's own document; the stage listens there
+  too. A link opens in the browser only after the user confirms. WebKit gives a sandboxed page's
+  own `error` event only "Script error.", so the script wraps callbacks given to timers, frames
+  and event listeners to report what they throw; an error in a page's top-level script still
+  reads "Script error.".
 - **Network** (D3). Off. When a page tries to load something, the stage names the hosts and
   offers Allow, for that artifact only, which loosens that page's CSP for those hosts.
 - **Limits** (D6). A frame shares ompi's one WebContent process and its main thread: a page
@@ -275,6 +281,29 @@ only.
 - Exit, in the production build: A0's hostile page gets nothing, and a call with a guessed
   invoke key does nothing (the `perf_report` file check); an honest page with a chart and an
   inline library using `eval` works; a page that loops can be recovered from.
+- **Done 6 December 2026.**
+  - Rust `pages.rs`: tokens (one load each, the last 32 kept), the page's CSP with the hosts
+    the user allowed, the script in front (errors, blocked loads, links, an in-memory
+    `localStorage`), served on `artifact:` off the main thread; the guard admits a token once;
+    `on_web_content_process_terminate` logs the last page served. The stage shows the frame
+    only while its session is in front, a warning count with the errors, and a bar naming the
+    hosts a page tried with Allow (kept per artifact in `ompi:artifact-hosts`). The e2e host
+    serves the same pages and headers over HTTP on a port of its own.
+  - Production build, `artifact-pages@t40` (now in the `full` suite; pages in
+    `test/perf/pages/`), `test/perf/results/a3-pages/`:
+    - hostile: no Tauri globals; the guessed-key IPC call ran nothing (no
+      `artifact-guessed-key.json`); every fetch (https, `ipc:`, `tauri:`, `asset:`, its own
+      URL), remote image, script and `import()` blocked and reported with its directive; cookies
+      empty; IndexedDB, the parent document, `window.open`, `top.location` refused; the link
+      click reported for confirmation; its self-navigation to `tauri://localhost/` stopped by
+      the app's `frame-src`; loading its URL a second time refused.
+    - honest: canvas chart drawn, `new Function` and a `data:` image worked, the in-memory
+      `localStorage` kept a value, its uncaught error arrived with its text and stack.
+    - loop: the app's timers stalled 3.0 s while it ran 3 s, then carried on.
+  - e2e harness: the chart page and its error list; a page loading from a CDN showed the bar,
+    and after Allow the library loaded.
+  - Not covered: Windows; a page that never stops (the app stays frozen until it's quit; the
+    stage isn't saved, so it doesn't reopen); the error count's "Send to omp" (A5).
 
 **A4 — Making and following.** The bridge's section in both channels and its setting (bridge
 version 6), the card in the chat, the writing state, the end-of-turn re-list, opening on
@@ -292,8 +321,8 @@ Performance, on the terms of `PERFORMANCE.md`: two workloads in the suite (`arti
 
 - **Pages share ompi's process** (D6). A loop freezes it; runaway memory reloads it.
 - **One barrier against `invoke`.** If a future change, a WebKit bug or a Tauri change let a
-  page read the parent's invoke key, the page gets every app command. A3's test with a guessed
-  key stays in the suite.
+  page read the parent's invoke key, the page gets every app command. The guessed-key check
+  runs in the `full` suite (`artifact-pages`).
 - **Small models claim artifacts they never made,** or edit badly and say it worked. ompi shows
   only what a successful tool call or the disk says.
 - **Pages written for the web expect a CDN.** D3's Allow covers it.
