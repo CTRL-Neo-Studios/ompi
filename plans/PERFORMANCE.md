@@ -129,12 +129,15 @@ Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
   times (`paste`, the frames of the 2 s after, `clear`). `slash-menu` types `/` and two letters,
   arrows through the menu and presses Esc (`key`; `escCloses` says whether Esc closed it).
   `overlays` opens and closes the palette, the model picker and the usage dialog five times each
-  (trigger → the frame that shows it, and back). `resize` steps the window between 900×700,
-  1600×1000 and 1280×820 every 300 ms for 15 s (`perf_resize`). `startup-5000` gets a launch and
+  (trigger → the frame that shows it; closing → the frame it starts to leave, and → the frame
+  without it, exit animation included; the longest frame of each phase). `resize` jumps the
+  window between 900×700, 1600×1000 and 1280×820 every 300 ms for half the run (across the
+  layout breakpoints; also the time to the window's `resize` event), then drags the width
+  between 1288 and 1528 in 8 px steps, one per frame (`perf_resize`). `startup-5000` gets a launch and
   an omp store of its own with 5,000 small sessions in one workspace
   (`$TMPDIR/ompi-perf/startup-5000`): first rows in the sidebar and the DOM quiet, both since the
   page started (`registered: true` on the first run, when the probe had to add the workspace and
-  counts from there), `session_list` as a span, then "Show more" and a scroll through all rows.
+  counts from there), `session_list` as a span, then one "Show more" and a scroll through the rows.
   A run's own measures are under `detail` in its JSON and in the table's notes column.
 - **Soak:** `--suite soak [--soak-minutes N]` (default 30) streams prose-200 for 20 s and idles
   10 s, over and over, into 40 turns. The report has frame p95, the longest frame and DOM nodes per
@@ -336,8 +339,8 @@ pieces) and highlights when it closes. Shiki is warmed once after launch.
 | tabs-8 (8 sessions, 2 streaming behind, typing in front) | 56.6 | 19 ms | 116 ms | key p95 18 ms, switch p95 115 ms, 8 opened in 2.9 s |
 | paste-50k | 59.9 | 19 ms | 65 ms | paste → frame p95 14 ms |
 | slash-menu | 60 | 19 ms | 31 ms | key p95 16 ms; Esc doesn't close the menu |
-| overlays | 55.4 | 19 ms | 158 ms | open / close p95: palette 155 / 274, model picker 103 / 171, usage 79 / 297 ms |
-| resize (41 sizes in 15 s) | 51.3 | 59 ms | 92 ms | |
+| overlays | 55.4 | 19 ms | 158 ms | open / gone p95: palette 155 / 274, model picker 103 / 171, usage 79 / 297 ms (see below) |
+| resize (41 jumps in 15 s) | 51.3 | 59 ms | 92 ms | (see below) |
 | **startup-5000** | | | **15.7 s** | first rows 482 ms; **"Show more" with 5,000 rows 14.8 s, collapsing it 15.7 s** (30k nodes) |
 | soak, 2 min (in `--suite soak`) | 59.9 | 19 ms | 92 ms | DOM 4,950 → 4,950; WebContent RSS +11 MB/min (too short to call) |
 
@@ -364,10 +367,25 @@ Everything else in the suite matches the first run, except:
   after it: longest 135 ms.
 - **Esc closes the `/` menu** (slash-menu `escCloses true`); editing the text reopens it.
 
+### Overlays and resize, taken apart (`ov-1`…`ov-5`)
+The two rows above measured something else than they seemed to.
+- **Overlays close at once.** Close → the frame the dialog starts to leave: palette 20 ms, model
+  picker 12, usage 15 (p95); no frame over 34 ms while closing. The rest of the 160–290 ms is the
+  exit animation (Nuxt UI's modal overlay fades out over 200 ms, the popover 100 ms). What
+  costs is opening: palette 106 ms to its first frame (longest 182), model picker 67, usage 78;
+  the scrim's `backdrop-blur` adds ~25–30 ms of it (77 / 62 / 53 ms with blur off).
+- **A dragged window edge holds 60 fps** (drag p95 19 ms at 40 turns, the transcript reflowing
+  every frame). The 59 ms p95 came from the workload: every step jumped across layout
+  breakpoints, and each jump costs one 70–90 ms frame at 40 turns (18–35 ms empty), most of it
+  before the `resize` event fires (WebKit restyles, lays out and paints the new size; 65 ms at
+  40 turns vs 16 ms empty). Not JS: observer callbacks total 21 ms over the run (now timed as
+  `observer:*` spans), no Vue updates. `content-visibility: auto` on messages cut a jump to
+  ~67 ms; `text-wrap: pretty` off to ~74; neither ships (placeholder heights, see P2).
+
 # Plan
 
-Next, from the results: the overlays' close times, resize at 59 ms p95, the field's
-once-a-second wake at rest, and a 30-minute soak (`--suite soak`).
+Next, from the results: the palette's open time (106 ms), the field's once-a-second wake at
+rest, and a 30-minute soak (`--suite soak`). A breakpoint jump on resize stays one ~85 ms frame.
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships

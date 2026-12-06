@@ -383,10 +383,13 @@ async function slashMenu(times = 5): Promise<void> {
 }
 
 /** Open and close the palette, the model picker and the usage dialog `times` times each:
- *  trigger → the frame that shows the dialog, and closing → the frame without it. */
+ *  trigger → the frame that shows the dialog; closing → the frame where it starts to leave
+ *  (`data-state="closed"`: its exit animation runs), and → the frame without it (`Gone`, which
+ *  includes that animation). `OpenMax` / `CloseMax`: the longest frame in each phase. */
 async function overlays(times = 5): Promise<void> {
   const ui = useUi()
   const dialogs = () => document.querySelectorAll('[role="dialog"]').length
+  const showing = () => document.querySelectorAll('[role="dialog"]:not([data-state="closed"])').length
   // Popovers close on Esc from wherever focus is.
   const esc = () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   const kinds: [string, () => void, () => void][] = [
@@ -398,36 +401,79 @@ async function overlays(times = 5): Promise<void> {
     const base = dialogs()
     const opened: number[] = []
     const closed: number[] = []
+    const gone: number[] = []
+    const openMax: number[] = []
+    const closeMax: number[] = []
     for (let i = 0; i < times; i++) {
       let start = performance.now()
+      let from = frames.length
       open()
-      opened.push(await painted(start, () => dialogs() > base, `${name} did not open`))
+      opened.push(await painted(start, () => showing() > base, `${name} did not open`))
       await sleep(500)
+      openMax.push(Math.max(...frames.slice(from)))
       start = performance.now()
+      from = frames.length
       close()
-      closed.push(await painted(start, () => dialogs() <= base, `${name} did not close`))
+      closed.push(await painted(start, () => showing() <= base, `${name} did not start closing`))
+      gone.push(await painted(start, () => dialogs() <= base, `${name} did not close`))
+      closeMax.push(Math.max(...frames.slice(from)))
       await sleep(300)
     }
-    detail[name] = stats(opened)
-    detail[`${name}Close`] = stats(closed)
+    Object.assign(detail, { [name]: stats(opened), [`${name}OpenMax`]: stats(openMax), [`${name}Close`]: stats(closed), [`${name}CloseMax`]: stats(closeMax), [`${name}Gone`]: stats(gone) })
   }
 }
 
-/** Step the window through three sizes every 300 ms for `seconds`, then back to 1280×820. */
+/** Resize the window for `seconds`, then back to 1280×820. First half, jumps: three sizes across
+ *  the layout breakpoints every 300 ms; per jump, the resize call → the window's `resize` event
+ *  (`jumpToEvent`: WebKit lays out and paints the new size before it fires), → the next frame
+ *  (`jump`), and the longest frame before the next jump (`jumpMax`). Second half, a drag: the
+ *  width in 8 px steps between 1288 and 1528 (no breakpoint between), one step per frame, as an
+ *  edge being dragged; `drag` is the frames over it, `dragStep` each call → the next frame. */
 async function resize(seconds: number): Promise<void> {
   const sizes = [[900, 700], [1600, 1000], [1280, 820]] as const
-  let n = 0
+  const jump: number[] = []
+  const jumpMax: number[] = []
+  const jumpToEvent: number[] = []
+  const dragStep: number[] = []
+  let start = 0
+  let evented = false
+  const listening = new AbortController()
+  addEventListener('resize', () => {
+    if (evented) return
+    evented = true
+    jumpToEvent.push(performance.now() - start)
+  }, { capture: true, signal: listening.signal })
+  let jumps = 0
   try {
-    for (const until = performance.now() + seconds * 1000; performance.now() < until; n++) {
-      const [width, height] = sizes[n % sizes.length]!
+    for (const until = performance.now() + seconds * 500; performance.now() < until; jumps++) {
+      const [width, height] = sizes[jumps % sizes.length]!
+      start = performance.now()
+      evented = false
+      const from = frames.length
       await invoke('perf_resize', { width, height })
+      await nextFrame()
+      jump.push(performance.now() - start)
       await sleep(300)
+      jumpMax.push(Math.max(...frames.slice(from)))
     }
+    listening.abort()
+    await invoke('perf_resize', { width: 1288, height: 820 })
+    await sleep(300)
+    const dragFrom = frames.length
+    for (let i = 0, until = performance.now() + seconds * 500; performance.now() < until; i++) {
+      const t = i % 60
+      const s = performance.now()
+      await invoke('perf_resize', { width: 1288 + 8 * (t < 30 ? t : 60 - t), height: 820 })
+      await nextFrame()
+      dragStep.push(performance.now() - s)
+    }
+    detail.drag = stats(frames.slice(dragFrom))
   }
   finally {
+    listening.abort()
     await invoke('perf_resize', { width: 1280, height: 820 })
   }
-  detail.resizes = n
+  Object.assign(detail, { jumps, jump: stats(jump), jumpToEvent: stats(jumpToEvent), jumpMax: stats(jumpMax), dragStep: stats(dragStep) })
 }
 
 /** Stream prose-200 for 20 s and idle 10 s, over and over for `seconds`; each turn ends and syncs.
@@ -691,6 +737,27 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
   if (long) {
     const xs: number[] = longTasks = []
     new PerformanceObserver(list => void xs.push(...list.getEntries().map(e => e.duration))).observe({ type: long })
+  }
+
+  // Observer callbacks run inside the rendering step, so their time hides in a frame's length
+  // without a span: each one's time goes in as `observer:<kind>`.
+  for (const kind of ['ResizeObserver', 'IntersectionObserver', 'MutationObserver'] as const) {
+    const Base = window[kind] as unknown as new (cb: (...a: unknown[]) => void, ...rest: unknown[]) => object
+    window[kind] = class extends Base {
+      constructor(cb: (...a: unknown[]) => void, ...rest: unknown[]) {
+        super((...a: unknown[]) => {
+          const start = performance.now()
+          try {
+            cb(...a)
+          }
+          finally {
+            const xs = spans.get(`observer:${kind}`) ?? []
+            xs.push(performance.now() - start)
+            spans.set(`observer:${kind}`, xs)
+          }
+        }, ...rest)
+      }
+    } as never
   }
 
   app.vueApp.mixin({
