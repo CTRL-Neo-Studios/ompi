@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import type { ContextMenuItem } from '@nuxt/ui'
 import type { StagedArtifact } from '~/composables/useUi'
 import { background } from '~/utils/background'
+import { copyItem, menuAt } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -132,6 +135,38 @@ onMounted(async () => {
   unlisten = await getCurrentWebview().onDragDropEvent(e => useDropRouter().dispatch(e.payload))
 })
 onBeforeUnmount(() => unlisten?.())
+
+// Right-click menus (utils/menus.ts): the menu of what's under the pointer, read as the click
+// lands. Text selected under the pointer gets Copy and "Ask omp about this" instead, except in a
+// text field. With nothing, the menu is off and WebKit's own shows. A failed item says so.
+const menuItems = shallowRef<ContextMenuItem[][]>([])
+const wrapItems = (items: MenuItems): ContextMenuItem[][] =>
+  (items.length && !Array.isArray(items[0]) ? [items as ContextMenuItem[]] : items as ContextMenuItem[][]).map(group => group.map(item => ({
+    ...item,
+    ...(item.onSelect && { onSelect: (e: Event) => background(() => item.onSelect!(e), report) }),
+    ...(item.children && { children: wrapItems(item.children as MenuItems) }),
+  })))
+// The selection as it was when the button went down: WebKit selects the word under a right-click
+// before the menu event, which would read as a selection the user made.
+let selected: { text: string, range: Range } | undefined
+function onPointerDown(e: PointerEvent): void {
+  const sel = getSelection()
+  const text = sel?.toString().trim()
+  selected = (e.button === 2 || e.ctrlKey) && text && sel!.rangeCount ? { text, range: sel!.getRangeAt(0) } : undefined
+}
+function selectionMenu(target: EventTarget | null): MenuItems | undefined {
+  if (!selected || !(target instanceof Element) || target.closest('input, textarea, [contenteditable="true"]')) return undefined
+  const { text, range } = selected
+  if (!range.intersectsNode(target)) return undefined
+  const quote = `${text.split('\n').map(l => `> ${l}`).join('\n')}\n\n`
+  return [
+    [copyItem('Copy', text)],
+    ...(tabs.activeSession.value ? [[{ label: 'Ask omp about this', icon: 'i-lucide-message-square-quote', onSelect: () => (ui.composerInsert.value = { text: quote, append: true, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }) }]] : []),
+  ]
+}
+function onContextMenu(e: MouseEvent): void {
+  menuItems.value = wrapItems(selectionMenu(e.target) ?? menuAt(e.target) ?? [])
+}
 </script>
 
 <template>
@@ -144,84 +179,91 @@ onBeforeUnmount(() => unlisten?.())
       storage="local"
       storage-key="ompi"
     >
-      <div
-        class="shell"
-        :class="{ 'no-left': !showLeft, 'no-right': !showRight, resizing }"
-        :style="stageNow ? { '--right': `${stagePx}px`, '--right-inner': `${stagePx}px` } : undefined"
+      <UContextMenu
+        :items="menuItems"
+        :disabled="!menuItems.length"
       >
-        <AppSidebar
-          class="side"
-          :inert="!showLeft"
-        />
-
-        <main
-          ref="panel"
-          class="panel"
-          :class="{ bare: !showLeft && !showRight }"
+        <div
+          class="shell"
+          :class="{ 'no-left': !showLeft, 'no-right': !showRight, resizing }"
+          :style="stageNow ? { '--right': `${stagePx}px`, '--right-inner': `${stagePx}px` } : undefined"
+          @pointerdown.capture="onPointerDown"
+          @contextmenu.capture="onContextMenu"
         >
-          <!-- The field (UI-OVERHAUL §5): under the panel's content, Default preset only. -->
-          <canvas
-            ref="field"
-            class="field-under"
-            aria-hidden="true"
+          <AppSidebar
+            class="side"
+            :inert="!showLeft"
           />
-          <SessionHeader
-            :show-left="showLeft"
-            :show-right="showRight"
-            :has-details="hasDetails"
-          />
-          <div class="relative z-[1] min-h-0 flex-1">
-            <!-- One pane per recent view, mounted on first visit and hidden (not unmounted) when
+
+          <main
+            ref="panel"
+            class="panel"
+            :class="{ bare: !showLeft && !showRight }"
+          >
+            <!-- The field (UI-OVERHAUL §5): under the panel's content, Default preset only. -->
+            <canvas
+              ref="field"
+              class="field-under"
+              aria-hidden="true"
+            />
+            <SessionHeader
+              :show-left="showLeft"
+              :show-right="showRight"
+              :has-details="hasDetails"
+            />
+            <div class="relative z-[1] min-h-0 flex-1">
+              <!-- One pane per recent view, mounted on first visit and hidden (not unmounted) when
                  inactive, so switching keeps scroll and drafts. Dropping a view unmounts it. -->
+              <template
+                v-for="t in tabs.tabs.value"
+                :key="`${t.kind}:${t.id}`"
+              >
+                <!-- Views cross-fade: the one leaving blurs out under the one coming in. -->
+                <Transition name="view">
+                  <div
+                    v-if="visited.has(t.id)"
+                    v-show="t.id === tabs.activeId.value"
+                    class="absolute inset-0 flex"
+                  >
+                    <component
+                      :is="TAB_KINDS[t.kind].component"
+                      :tab="t"
+                    />
+                  </div>
+                </Transition>
+              </template>
+            </div>
+          </main>
+
+          <aside
+            class="side right"
+            :inert="!showRight"
+          >
+            <!-- Dragging the stage's inner edge sets its width, remembered across launches. -->
+            <div
+              v-if="stageNow"
+              class="stage-grip"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize the artifact"
+              @pointerdown.prevent="resizeStage"
+            />
             <template
               v-for="t in tabs.tabs.value"
-              :key="`${t.kind}:${t.id}`"
+              :key="t.id"
             >
-              <!-- Views cross-fade: the one leaving blurs out under the one coming in. -->
-              <Transition name="view">
-                <div
-                  v-if="visited.has(t.id)"
-                  v-show="t.id === tabs.activeId.value"
-                  class="absolute inset-0 flex"
-                >
-                  <component
-                    :is="TAB_KINDS[t.kind].component"
-                    :tab="t"
-                  />
-                </div>
-              </Transition>
+              <ContextPanel
+                v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
+                v-show="t.id === tabs.activeId.value"
+                :session="tabs.sessionOf(t.id)!"
+                :staged="staged.get(t.id)"
+                @reveal="revealEntry"
+                @stage="stage(t.id, $event)"
+              />
             </template>
-          </div>
-        </main>
-
-        <aside
-          class="side right"
-          :inert="!showRight"
-        >
-          <!-- Dragging the stage's inner edge sets its width, remembered across launches. -->
-          <div
-            v-if="stageNow"
-            class="stage-grip"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize the artifact"
-            @pointerdown.prevent="resizeStage"
-          />
-          <template
-            v-for="t in tabs.tabs.value"
-            :key="t.id"
-          >
-            <ContextPanel
-              v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
-              v-show="t.id === tabs.activeId.value"
-              :session="tabs.sessionOf(t.id)!"
-              :staged="staged.get(t.id)"
-              @reveal="revealEntry"
-              @stage="stage(t.id, $event)"
-            />
-          </template>
-        </aside>
-      </div>
+          </aside>
+        </div>
+      </UContextMenu>
       <UsageDialog />
       <UDashboardSearch
         v-model:open="ui.paletteOpen.value"

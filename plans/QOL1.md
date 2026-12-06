@@ -387,6 +387,29 @@ that has one, and a few that have none:
   transcript row would cost what the hover menus cost before they were made lazy). Elsewhere
   WebKit's own menu stays (inputs: cut, copy, paste, spelling).
 - Exit: each of the above in the e2e harness; `scroll@t200` and `open@t200` unchanged.
+- **Done 6 December 2026.**
+  - `utils/menus.ts`: `v-menu="() => items"` (`vMenu`, imported where used) marks an element;
+    the items are built only on the right-click. One `UContextMenu` around the shell in
+    `app.vue` shows the nearest element's menu (`menuAt`; an empty one gives way to its
+    parent's), and is disabled when there is none, so WebKit's own menu shows (text fields
+    included). The host wraps every item's `onSelect` so a failure shows a toast. `copyItem` and
+    `revealItem` are the shared items.
+  - Where: sidebar project rows and session rows (their "…" items), Home's cards, messages
+    (Copy, Edit and resend or Edit, Rewind to here unless a turn runs, Show in tree, then the
+    More menu's Retry, Fork from here, Label), tool rows (Copy command, path or URL; Copy
+    output), artifact cards (Open, Reveal in Finder, Copy path), changed files (Show the change,
+    Reveal in Finder, Copy path) and the artifact stage (its "…" menu). The Tree and Artifacts
+    tabs keep the context menus they had.
+  - Selected text under the pointer: Copy and "Ask omp about this", which quotes it after the
+    composer's draft (`composerInsert` gained `append`). The selection is read on the button's
+    press: macOS WebKit can select the word under a right-click before the menu event, which
+    would look like a selection the user made (not seen in the harness's WebKit, which doesn't).
+  - `artifactPath` (`utils/omp/artifacts.ts`) replaces the path built inline in `ContextPanel`.
+  - e2e harness: each menu above but the changed files' (no session there changed files) and
+    the stage's; a right-click in the composer gets WebKit's menu.
+  - Prod: `scroll@t200` p95 18 ms and longest frame 247 ms, as before (18, 250). `open@t200`
+    run first after launch: 1247 ms settled against 1171; run again, 481 ms with a 117 ms
+    longest frame. The difference is the first-run effect, not the menus.
 
 P1–P3 don't depend on each other beyond P3 using P2's strip. P4 is the largest and the only one
 that may change shape after its check. P5 and P6 stand alone and can go in any order.

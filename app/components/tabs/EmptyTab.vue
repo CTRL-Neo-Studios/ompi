@@ -10,6 +10,7 @@ import { UDropdownMenu } from '#components'
 import { Bare } from '~/utils/bare'
 import { background } from '~/utils/background'
 import { distinctSessions, projectFacts, shortAgo, tildePath } from '~/utils/sessions'
+import { vMenu } from '~/utils/menus'
 
 defineProps<{ tab: Tab }>()
 const tabs = useTabs()
@@ -215,6 +216,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             <div
               v-for="c in cards"
               :key="c.w.id"
+              v-menu="() => actions(c.w)"
               class="card group"
               @pointerenter="armed.add(c.w.id)"
               @focusin="armed.add(c.w.id)"

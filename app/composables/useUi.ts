@@ -27,8 +27,9 @@ export interface UiState {
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
   settingsSection: Ref<SettingsSection>
-  /** Text to place in the active composer (e.g. a slash command with a hint to fill in). */
-  composerInsert: Ref<{ text: string, seq: number } | undefined>
+  /** Text to place in the active composer (e.g. a slash command with a hint to fill in), in
+   *  place of its draft, or after it with `append` (a quote to ask about). */
+  composerInsert: Ref<{ text: string, append?: boolean, seq: number } | undefined>
   /** Set to scroll the active session's transcript to an entry (`revealEntry`). */
   revealRequest: Ref<{ entryId: string, seq: number } | undefined>
 }

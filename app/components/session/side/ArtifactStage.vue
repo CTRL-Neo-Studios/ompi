@@ -16,6 +16,7 @@ import { host } from '~/utils/omp/host'
 import type { ArtifactContent, ArtifactVersion } from '~/utils/omp/host'
 import { draftTail } from '~/utils/omp/live'
 import { chordMap, kbds } from '~/utils/shortcuts'
+import { vMenu } from '~/utils/menus'
 
 const props = defineProps<{ session: Session, name: string, path: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -262,6 +263,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
 
 <template>
   <section
+    v-menu="() => menu"
     class="stage"
     :aria-label="titleOf(name)"
   >

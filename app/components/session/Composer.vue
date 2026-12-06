@@ -181,7 +181,7 @@ watch(
   () => ui.composerInsert.value,
   (v) => {
     if (!v || tabs.activeSession.value !== props.session) return
-    text.value = v.text
+    text.value = v.append && text.value.trim() ? `${text.value.trimEnd()}\n\n${v.text}` : v.text
     focusInput()
   },
 )

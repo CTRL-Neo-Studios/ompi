@@ -7,6 +7,7 @@
 import type { Session } from '~/composables/useSession'
 import { sideTabHandled } from '~/composables/useUi'
 import type { SideTab, StagedArtifact } from '~/composables/useUi'
+import { artifactPath } from '~/utils/omp/artifacts'
 
 const props = defineProps<{ session: Session, staged?: StagedArtifact }>()
 const emit = defineEmits<{ reveal: [entryId: string], stage: [artifact: StagedArtifact | undefined] }>()
@@ -32,8 +33,7 @@ watch(() => ui.sideTabRequest.value?.seq, () => {
   tab.value = r.tab
   if (r.entryId) pick.value = { entryId: r.entryId, seq: r.seq }
   const file = props.session.sessionFile.value
-  // The session's folder is its file without `.jsonl` (omp's layout).
-  if (r.artifact && file) emit('stage', { name: r.artifact, path: `${file.replace(/\.jsonl$/, '')}/local/artifacts/${r.artifact}` })
+  if (r.artifact && file) emit('stage', { name: r.artifact, path: artifactPath(file, r.artifact) })
 }, { immediate: true })
 </script>
 

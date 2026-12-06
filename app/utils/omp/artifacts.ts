@@ -20,6 +20,10 @@ export function kindOf(name: string): ArtifactKind {
 
 export const KIND_LABEL: Record<ArtifactKind, string> = { page: 'Page', document: 'Document', image: 'Image', table: 'Table', code: 'Code' }
 
+/** Where an artifact is on disk: the session's folder is its file without `.jsonl` (omp's
+ *  layout), its artifacts in `local/artifacts`. */
+export const artifactPath = (sessionFile: string, name: string): string => `${sessionFile.replace(/\.jsonl$/, '')}/local/artifacts/${name}`
+
 /** A file name made readable: `theme-token-map.html` → "Theme token map", `REST_vs_GraphQL.md`
  *  → "REST vs GraphQL", `pomodoroTimer.html` → "Pomodoro timer". A word with two capitals or more
  *  stays as written; a camelCase name splits. */

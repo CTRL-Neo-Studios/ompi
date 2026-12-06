@@ -2,7 +2,9 @@
 // Files the agent changed on the current branch, newest first. Clicking one reveals the
 // message that made its latest change.
 import type { Session } from '~/composables/useSession'
-import type { ChangeKind } from '~/utils/omp/insights'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
+import type { ChangeKind, ChangedFile } from '~/utils/omp/insights'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
@@ -21,6 +23,10 @@ function short(p: string): string {
 }
 const files = computed(() => props.session.changes.value)
 const totals = computed(() => files.value.reduce((t, f) => ({ adds: t.adds + f.adds, dels: t.dels + f.dels }), { adds: 0, dels: 0 }))
+const menuOf = (f: ChangedFile): MenuItems => [
+  [{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', f.entryId) }],
+  [...(f.kind === 'deleted' ? [] : [revealItem(f.path)]), copyItem('Copy path', f.path)],
+]
 </script>
 
 <template>
@@ -28,6 +34,7 @@ const totals = computed(() => files.value.reduce((t, f) => ({ adds: t.adds + f.a
     <button
       v-for="f in files"
       :key="f.path"
+      v-menu="() => menuOf(f)"
       type="button"
       class="-mx-2 flex items-center gap-2 rounded-md px-2 py-0.5 text-left text-[13px] text-default hover:bg-elevated"
       :title="`${KIND[f.kind].label}: ${f.path}${f.from ? ` (from ${f.from})` : ''}. Show the message that changed it.`"

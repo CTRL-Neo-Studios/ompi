@@ -7,6 +7,7 @@ import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
+import { vMenu } from '~/utils/menus'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
@@ -99,6 +100,21 @@ const menu = computed<DropdownMenuItem[][]>(() => {
   ]
 })
 
+/** The right-click menu: the hover row's actions, then the More menu's. */
+const contextMenu = (): DropdownMenuItem[][] => {
+  const item = props.item
+  if (item.kind === 'event') return []
+  return [
+    [
+      { label: 'Copy', icon: 'i-lucide-copy', onSelect: copy },
+      ...(canEdit.value ? [{ label: item.kind === 'user' ? 'Edit and resend' : 'Edit', icon: 'i-lucide-pencil', onSelect: startEdit }] : []),
+      ...(props.canRewind && !props.session.streaming.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
+      { label: 'Show in tree', icon: 'i-lucide-git-branch', onSelect: () => showSideTab('tree', item.entryId) },
+    ],
+    ...menu.value,
+  ]
+}
+
 const siblings = computed(() => (props.item.kind === 'event' ? undefined : props.item.siblings))
 const step = (d: -1 | 1) => {
   const sib = siblings.value
@@ -143,6 +159,7 @@ async function arm(e: Event) {
   <div
     v-else
     :id="`entry-${item.entryId}`"
+    v-menu="contextMenu"
     class="msg group relative flex w-full flex-col transition-opacity duration-200 ease-out"
     :class="[item.kind === 'user' ? 'user items-end gap-1' : 'items-start gap-2.5', `step-${place ?? 'only'}`, { 'opacity-30': dropped }]"
     @pointerenter="arm"

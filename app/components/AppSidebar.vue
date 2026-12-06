@@ -14,6 +14,7 @@ import { Bare } from '~/utils/bare'
 import { background } from '~/utils/background'
 import { nestSessions, shortAgo } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
+import { vMenu } from '~/utils/menus'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -289,7 +290,10 @@ onBeforeUnmount(() => unregister?.())
           v-for="p in projects"
           :key="p.w.id"
         >
-          <div class="row group">
+          <div
+            v-menu="() => workspaceActions(p.w)"
+            class="row group"
+          >
             <button
               type="button"
               class="item text-default"
@@ -326,6 +330,7 @@ onBeforeUnmount(() => unregister?.())
             <div
               v-for="r in p.rows"
               :key="r.meta.file"
+              v-menu="() => sessionActions(r)"
               class="row group"
               @pointerenter="arm(r.meta.file)"
               @focusin="arm(r.meta.file, $event)"

@@ -3,13 +3,16 @@
 // tool row: title, kind, made or changed, and Open, which puts it on the stage. While a write
 // runs or is still being written, the lines so far; the stage shows them as they come. A failed
 // call stays a tool row, with its error.
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 import type { ArtifactKind } from '~/utils/omp/artifacts'
-import { KIND_LABEL, artifactTargets, kindOf, titleOf } from '~/utils/omp/artifacts'
+import { KIND_LABEL, artifactPath, artifactTargets, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { draftTail } from '~/utils/omp/live'
 import type { ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ call: ToolView }>()
 const created = useArtifactCreated()
+const session = useSessionHere()
 
 const ICONS: Record<ArtifactKind, string> = {
   page: 'i-lucide-app-window',
@@ -31,12 +34,22 @@ const state = (name: string) => {
   if (c.name !== 'write' || lines === undefined) return 'Updating…'
   return `Writing… ${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'}`
 }
+/** The right-click menu: Open, and the file itself once the session has one. */
+function menuOf(name: string): MenuItems {
+  const file = session?.sessionFile.value
+  const path = file && artifactPath(file, name)
+  return [
+    [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => showArtifact(name) }],
+    ...(path ? [[revealItem(path), copyItem('Copy path', path)]] : []),
+  ]
+}
 </script>
 
 <template>
   <div
     v-for="c in cards"
     :key="c.name"
+    v-menu="() => menuOf(c.name)"
     class="art-card"
   >
     <UIcon

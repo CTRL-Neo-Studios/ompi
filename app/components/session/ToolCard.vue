@@ -4,6 +4,8 @@
 // (Settings › Appearance › Tool calls). A browser
 // row switches the right sidebar to Browser. A call waiting for approval says so; the approval
 // itself is a card in the composer's request slot.
+import { copyItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 import { toolCallView } from '~/utils/omp/tools'
 import type { ToolView } from '~/utils/omp/transcript'
 
@@ -64,10 +66,23 @@ function onRow() {
   if (isBrowser.value) showSideTab('browser')
   else if (hasBody.value) shown.value = shown.value === 'folded' ? (settings.value.transcript.tools === 'expanded' || lineCount.value <= PREVIEW_LINES ? 'all' : 'preview') : 'folded'
 }
+
+/** The right-click menu: what the row names (its command, path or URL) and its output. */
+function contextMenu(): MenuItems {
+  const v = view.value
+  const { path, url } = props.call.args
+  return [
+    ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
+    ...(v.output ? [copyItem('Copy output', v.output)] : []),
+  ]
+}
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-col">
+  <div
+    v-menu="contextMenu"
+    class="flex min-w-0 flex-col"
+  >
     <component
       :is="isBrowser || hasBody ? 'button' : 'div'"
       :type="isBrowser || hasBody ? 'button' : undefined"
