@@ -120,7 +120,8 @@ Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
   `workload@tN[#preset][+switch…]` (e.g. `prose-200@t40,idle-cpu@t200#technical,type@t200+chat`).
   CPU per run comes from cumulative CPU time of the app, WebKit and omp processes over the run's
   wall-clock window. The app is brought to the front at launch; `--background` puts Finder in
-  front instead. `idle-cpu` stops the probe's own frame loop for its 30 s. The probe is
+  front instead. `idle-cpu` stops the probe's own frame loop for its 30 s and reports what still
+  requests frames or animates; `idle-cpu-blur` does the same with nothing focused. The probe is
   `app/utils/perf/probe.ts`; the runs and their names are in `test/perf/run.ts`.
 - **Chromium:** `bun run e2e`, open the printed URL with `&perf` (or `&perf=hud`), then
   `__ompiPerf.run({...})` or `__ompiPerf.stream('prose-200', 10)` and `__ompiPerf.report()`.
@@ -251,14 +252,35 @@ Idle CPU, one 200-turn session open and nothing happening, % of one core:
 
 - In the background the app is at rest (under 1 % with omp). In front it isn't: the field's
   drift at 10 fps costs about 11 points of the 16 in Default and Technical (Minimal has no
-  field). The remaining ~4 % in Minimal is not attributed yet.
+  field).
+
+### Drift stopped at rest, and what is left (2026-12-06)
+The drift now stops 5 s after the last pointer, key, wheel or scroll input and comes back on the
+next one; streaming and its fade-out always move it. Throttled frames wait on a timer, not a
+chain of animation frames (that woke the webview 60 times a second to draw 10).
+
+| In front, at rest | Before | After | With nothing focused |
+| --- | --- | --- | --- |
+| Default | 16 | 6.4 | 3.1 |
+| Technical | 17.4 | 5.4 | — |
+| Minimal | 4.5 | 4.9 | 1.5 |
+
+- The ~4 % in Minimal is the composer's caret: the composer has focus, and its blink is a paint
+  in the WebKit content, GPU and app processes about twice a second (about 3 points; blurring it
+  takes app and GPU to 0). The rest is WebKit at rest (0.9) and omp's own process (0.6–0.8),
+  which ompi doesn't control. No animation runs and nothing else asks for frames in Minimal
+  (`idle-cpu` reports both).
+- Default and Technical still wake the field about once a second at rest (35 frame requests in
+  30 s, all from the field's own timer path), about 1 point. Its trigger isn't identified: it
+  doesn't happen in Chromium.
+- Streaming at 200 turns is unchanged (56.7 fps).
 
 # Plan
 
-Next, from the results: idle CPU in front misses its target (16 % vs < 1 %), and it is the
-field's drift, a design decision (UI-OVERHAUL §5: "the one standing exception"). Options: drift
-at a lower rate, stop it after some seconds without input or streaming, or keep it. Then find
-the ~4 % left in Minimal. P5's extremes stay on the list.
+Next, from the results: in front at rest the app now costs about what a focused text field does
+(5–6 %; 3 % with nothing focused), and under 1 % behind another app. The < 1 % target only holds
+in the background; in front, the caret is most of what is left. Remaining: the field's once-a-
+second wake in Default and Technical, and P5's extremes.
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships

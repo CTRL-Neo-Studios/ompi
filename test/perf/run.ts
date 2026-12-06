@@ -77,7 +77,7 @@ const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string
     preset: opt.preset ?? 'default',
     off: opt.off ?? [],
     workload,
-    seconds: workload === 'idle' || workload === 'open' ? 15 : workload === 'idle-cpu' ? 30 : 20,
+    seconds: workload === 'idle' || workload === 'open' ? 15 : workload.startsWith('idle-cpu') ? 30 : 20,
   }
 }
 const quick = ['open@t40', 'open@t200', 'prose-200@t0', 'prose-200@t40', 'prose-200@t200', 'type@t200', 'type-during-stream@t40', 'scroll@t200', 'idle@t40']

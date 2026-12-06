@@ -41,6 +41,10 @@ const REST_MS = 100
 /** With reduced motion the clock is stopped: frames only follow the layout. */
 const STILL_MS = 500
 const BEAT_MS = 240
+/** At rest the drift stops this long after the last input (pointer, key, wheel, scroll) and
+ *  comes back on the next one: drifting at 10 fps in front cost ~11 % of a core (PERFORMANCE.md,
+ *  "Results, paged history + idle CPU"). Streaming always moves it. */
+const IDLE_MS = 5000
 /** The brightest the streaming pulse gets: the burnt middle of the palette, well below the accent. */
 const PULSE_MAX = 0.45
 /** Elements whose arrival or removal changes what the field draws around. */
@@ -90,6 +94,10 @@ export function useField(): FieldApi {
       let last = 0
       let beatAt = 0
       let raf = 0
+      /** Waits out the rest of a frame at a throttled rate; a rAF chain would wake the webview
+       *  60 times a second to draw 10. */
+      let timer = 0
+      let inputAt = performance.now()
 
       // Cached geometry. `refs`: the set of islands and live turns may have changed; `dirty`: some
       // rect may have moved. `shown` is each element's last ResizeObserver size: a pane hidden by
@@ -112,7 +120,13 @@ export function useField(): FieldApi {
       let rightRect: DOMRect | undefined
 
       function wake() {
+        clearTimeout(timer)
         if (!raf) raf = requestAnimationFrame(draw)
+      }
+      function input() {
+        const resting = performance.now() - inputAt >= IDLE_MS
+        inputAt = performance.now()
+        if (resting) wake()
       }
       function moved() {
         dirty = true
@@ -170,6 +184,8 @@ export function useField(): FieldApi {
       addEventListener('focus', wake, { signal })
       document.addEventListener('visibilitychange', wake, { signal })
       still.addEventListener('change', wake, { signal })
+      for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const) addEventListener(type, input, { capture: true, passive: true, signal })
+      panel.addEventListener('scroll', input, { capture: true, passive: true, signal })
       const stopBusy = watch(busy, wake)
 
       function collect() {
@@ -224,36 +240,41 @@ export function useField(): FieldApi {
         rimValue = value
       }
 
-      /** The field keeps moving on its own: shown, not reduced motion, and in front or streaming. */
+      /** The field keeps moving on its own: shown, not reduced motion, and streaming or fading, or
+       *  in front with input in the last `IDLE_MS`. */
       const moving = () =>
         !still.matches
         && (root.dataset.preset === 'default' || root.dataset.preset === 'technical')
-        && (document.hasFocus() || busy() || motion.energy >= 0.02)
+        && (busy() || motion.energy >= 0.02 || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))
+
+      /** How long a frame lasts at the current rate. */
+      const frameMs = () => (still.matches ? STILL_MS : !busy() && motion.energy < 0.02 ? REST_MS : FRAME_MS)
 
       // A drawing fault is reported once and the loop carries on: the field is decoration.
       let reported = false
       function draw(now: number) {
         raf = 0
         if (document.hidden) return
-        let drawn = true
+        const wait = frameMs()
+        if (last && now - last < wait - 1) {
+          timer = window.setTimeout(wake, wait - (now - last))
+          return
+        }
         try {
-          drawn = paint(now)
+          paint(now)
         }
         catch (e) {
           if (!reported) console.error('[field]', e)
           reported = true
         }
-        // Between frames of a throttled rate the request is kept until a frame is drawn.
-        if (!drawn || moving()) wake()
+        if (moving()) timer = window.setTimeout(wake, frameMs() - 1)
       }
 
-      /** Draws a frame unless it is too soon for the current rate; returns whether it drew. */
-      function paint(now: number): boolean {
+      /** Draws a frame. */
+      function paint(now: number) {
         // `field` kill-switch (PERFORMANCE.md M2): no drawing and no layout reads at all.
-        if (perfOff('field')) return true
+        if (perfOff('field')) return
         const streaming = busy()
-        const wait = still.matches ? STILL_MS : !streaming && motion.energy < 0.02 ? REST_MS : FRAME_MS
-        if (last && now - last < wait) return false
         const dt = last && !still.matches ? Math.min(0.1, (now - last) / 1000) : 0
         last = now
         frame++
@@ -278,7 +299,6 @@ export function useField(): FieldApi {
           }
           paintPanel(streaming)
         }
-        return true
       }
 
       function fit(width: number, height: number) {
@@ -374,6 +394,7 @@ export function useField(): FieldApi {
       return () => {
         cancelAnimationFrame(raf)
         raf = 0
+        clearTimeout(timer)
         listening.abort()
         stopBusy()
         ro.disconnect()

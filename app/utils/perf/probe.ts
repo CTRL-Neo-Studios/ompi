@@ -82,6 +82,8 @@ let build: 'dev' | 'prod' = 'prod'
 let label = ''
 let offNow: string[] = []
 let current: RunConfig | undefined
+/** What an `idle-cpu` run found still asking for frames. */
+let idleWho: { raf: Record<string, number>, animations: string[], focus?: string } | undefined
 /** Each attached session's frame callback, by host handle, for the synthetic streams. */
 const feeds = new Map<number, (raw: unknown) => void>()
 
@@ -94,6 +96,7 @@ function reset(): void {
   if (longTasks) longTasks.length = 0
   since = performance.now()
   sinceWall = Date.now()
+  idleWho = undefined
 }
 
 function report() {
@@ -122,6 +125,7 @@ function report() {
     durationMs: round(durationMs),
     wall: { start: sinceWall, end: Date.now() },
     focused: document.hasFocus(),
+    ...(idleWho && { idle: idleWho }),
   }
 }
 
@@ -226,9 +230,30 @@ async function workload(name: string, seconds: number): Promise<void> {
     case 'idle': return sleep(seconds * 1000)
     // Idle with the probe's frame loop stopped: what the app alone costs at rest (CPU from the
     // runner's samples; no frame stats).
+    // `idle-cpu-blur`: the same with nothing focused, so no caret blinks.
+    case 'idle-cpu-blur':
     case 'idle-cpu': {
+      if (name === 'idle-cpu-blur' && document.activeElement instanceof HTMLElement) document.activeElement.blur()
       recording = false
+      // Whatever still asks for frames, and running animations, keep an idle webview drawing.
+      const raf = window.requestAnimationFrame
+      const callers = new Map<string, number>()
+      window.requestAnimationFrame = (cb) => {
+        const at = new Error('raf').stack?.split('\n').slice(1, 6).map(l => l.trim().replace(/^.*\/_nuxt\//, '')).join(' < ') ?? '?'
+        callers.set(at, (callers.get(at) ?? 0) + 1)
+        return raf.call(window, cb)
+      }
       await sleep(seconds * 1000)
+      window.requestAnimationFrame = raf
+      idleWho = {
+        raf: Object.fromEntries([...callers].sort((a, b) => b[1] - a[1]).slice(0, 8)),
+        animations: document.getAnimations().filter(a => a.playState === 'running').map((a) => {
+          const target = (a.effect as KeyframeEffect | null)?.target
+          const what = a instanceof CSSAnimation ? a.animationName : a instanceof CSSTransition ? `transition ${a.transitionProperty}` : 'script'
+          return `${what} on ${target?.tagName.toLowerCase()}.${String(target?.className).slice(0, 60)}`
+        }),
+        focus: document.activeElement?.tagName.toLowerCase(),
+      }
       recording = true
       return resumeFrames()
     }
