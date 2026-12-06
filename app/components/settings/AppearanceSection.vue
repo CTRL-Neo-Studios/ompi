@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// Settings › Appearance: preset, theme and accent, the transcript, artifacts (`useSettings`).
+// Settings › Appearance: preset, theme and accent, the sidebar, the transcript, artifacts
+// (`useSettings`).
 import { errorText } from '~/utils/background'
-import { ACCENTS, FOLDS, PRESETS, THEMES } from '~/utils/settings'
+import { ACCENTS, FOLDS, PRESETS, SIDEBAR_PROJECTS, THEMES } from '~/utils/settings'
 import type { Accent, Fold, Preset, Theme } from '~/utils/settings'
 
 const { settings, update } = useSettings()
@@ -152,6 +153,27 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
             {{ f.label }}
           </button>
         </div>
+      </SettingRow>
+    </div>
+
+    <h3 class="mt-2 text-sm font-medium text-highlighted">
+      Sidebar
+    </h3>
+    <div class="set-card">
+      <SettingRow
+        id="sidebar-projects"
+        label="Recent projects"
+        description="How many of your most recently active projects the sidebar lists. Home has all of them; a project with a session open always shows."
+      >
+        <UInputNumber
+          :model-value="settings.sidebar.projects"
+          :min="SIDEBAR_PROJECTS.min"
+          :max="SIDEBAR_PROJECTS.max"
+          size="sm"
+          class="w-28"
+          aria-label="Recent projects"
+          @update:model-value="v => v !== null && save(update('sidebar', { projects: v }))"
+        />
       </SettingRow>
     </div>
 

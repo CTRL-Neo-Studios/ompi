@@ -45,7 +45,7 @@ const recentView = (i: number) => always(() => {
 defineShortcuts({
   ...chordMap('App', {
     palette: always(() => (ui.paletteOpen.value = !ui.paletteOpen.value)),
-    newView: always(() => tabs.open({ kind: 'empty' })),
+    home: always(() => tabs.open({ kind: 'empty' })),
     closeView: always(() => tabs.activeId.value && tabs.close(tabs.activeId.value)),
     reopenView: always(() => tabs.reopenClosed()),
     nextView: always(() => tabs.cycle(1)),

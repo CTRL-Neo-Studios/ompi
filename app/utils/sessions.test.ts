@@ -1,7 +1,7 @@
 // bun test app/utils
 import { expect, test } from 'bun:test'
 import type { SessionMeta } from './omp/types'
-import { distinctSessions, mergeSessions, nestSessions, shortAgo, tildePath } from './sessions'
+import { ACTIVITY_DAYS, activityByDay, distinctSessions, mergeSessions, nestSessions, projectFacts, shortAgo, tildePath } from './sessions'
 
 const meta = (file: string, lastActivityMs: number, parentSession: string | null = null, title: string | null = null, extra: Partial<SessionMeta> = {}): SessionMeta =>
   ({ file, id: file, cwd: '/p', title, created: '', modifiedMs: lastActivityMs, lastActivityMs, lastPrompt: null, parentSession, continuationOf: null, ...extra })
@@ -75,4 +75,35 @@ test('tildePath shortens only the home folder itself and what is inside it', () 
   const agent = '/Users/ada/.omp/agent'
   expect(['/Users/ada/code/x', '/Users/ada', '/Users/adam/x', '/tmp/x'].map(p => tildePath(p, agent))).toEqual(['~/code/x', '~', '/Users/adam/x', '/tmp/x'])
   expect(tildePath('/Users/ada/x', undefined)).toBe('/Users/ada/x')
+})
+
+test('activity counts a session on the day it was made and the day it was last active, once each', () => {
+  const now = new Date(2026, 11, 6, 15).getTime()
+  const at = (daysAgo: number, hour = 10) => new Date(2026, 11, 6 - daysAgo, hour).getTime()
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const days = activityByDay([
+    meta('/s/a', at(0), null, null, { created: iso(at(3)) }),
+    // Made and last active the same day: one.
+    meta('/s/b', at(0, 14), null, null, { created: iso(at(0, 9)) }),
+    // A copy of `a`: the same conversation, not counted.
+    meta('/s/c', at(0), null, null, { created: iso(at(0)), continuationOf: 'a' }),
+    // Older than the strip, and a date omp couldn't read.
+    meta('/s/d', at(200), null, null, { created: iso(at(200)) }),
+    meta('/s/e', at(1), null, null, { created: 'garbage' }),
+  ], now)
+  expect(days).toHaveLength(ACTIVITY_DAYS)
+  expect(days.slice(-4)).toEqual([1, 0, 1, 2])
+  expect(days.reduce((a, b) => a + b, 0)).toBe(4)
+})
+
+test('project facts group by folder and fold copies', () => {
+  const now = Date.UTC(2026, 11, 6, 12)
+  const facts = projectFacts([
+    meta('/s/a', now - 1000, null, null, { cwd: '/p/one', created: new Date(now).toISOString() }),
+    meta('/s/b', now - 5000, null, null, { cwd: '/p/one', created: new Date(now).toISOString(), continuationOf: 'a' }),
+    meta('/s/c', now - 9000, null, null, { cwd: '/p/two', created: new Date(now).toISOString() }),
+  ], now)
+  expect(facts.get('/p/one')).toMatchObject({ sessions: 1, lastActivityMs: now - 1000 })
+  expect(facts.get('/p/two')?.sessions).toBe(1)
+  expect(facts.get('/p/three')).toBeUndefined()
 })

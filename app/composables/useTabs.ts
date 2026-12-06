@@ -30,10 +30,12 @@ export interface TabKind {
 }
 
 export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
+  // Home (QoL1 §3.1): every project, recent conversations and a prompt box to start anywhere.
+  // The kind keeps its first id, `empty`, which saved views already hold.
   empty: {
     component: markRaw(defineAsyncComponent(() => import('~/components/tabs/EmptyTab.vue'))),
-    title: () => 'New session',
-    icon: () => 'i-lucide-square-plus',
+    title: () => 'Home',
+    icon: () => 'i-lucide-house',
   },
   session: {
     component: markRaw(defineAsyncComponent(() => import('~/components/tabs/SessionTab.vue'))),

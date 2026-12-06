@@ -138,6 +138,10 @@ Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
   (`$TMPDIR/ompi-perf/startup-5000`): first rows in the sidebar and the DOM quiet, both since the
   page started (`registered: true` on the first run, when the probe had to add the workspace and
   counts from there), `session_list` as a span, then one "Show more" and a scroll through the rows.
+  `home-60` (QoL1 P2) gets a launch and a store of its own too: 60 project folders of 20 sessions
+  each spread over twelve weeks (`$TMPDIR/ompi-perf/home-60`); it adds the folders, opens
+  Settings and Home twice each (longest frame of each opening), filters Home's projects as typed,
+  and counts the sidebar's projects with and without a session open in the oldest project.
   `artifact-pages` (a safety check more than a measure, plans/ARTIFACTS.md A3) loads
   `test/perf/pages/` from the fixture session's artifact folder into sandboxed frames and keeps
   what each reports; the runner fails the run if the hostile page's guessed-key `perf_report`

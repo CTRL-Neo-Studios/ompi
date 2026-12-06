@@ -1,8 +1,8 @@
 # QoL1 — plan
 
-Written 6 December 2026. Status: P1 done; P2 next. Five requests from the user, kept under the
-numbers they gave them. Decisions D1–D4 (§4): the user ruled on D2, D3 and the sidebar's count
-on 6 December; D1 and D4 proceed on their defaults.
+Written 6 December 2026. Status: P1 and P2 done; P3 next. Six requests from the user, kept under
+the numbers they gave them. Decisions D1–D4 (§4): the user ruled on D2, D3 and the sidebar's
+count on 6 December; D1 and D4 proceed on their defaults.
 
 ## 1. What was asked
 
@@ -13,6 +13,11 @@ on 6 December; D1 and D4 proceed on their defaults.
 4. **Home:** a page of its own with every project, then a short list of recent conversations,
    so the sidebar doesn't have to carry all projects.
 5. **New-session page:** micrographics and motion, so it invites starting work.
+6. **Thinking indicator** (added 6 December 2026): "Current thought expand thing is boring."
+   Reference: Nuxt UI's `ChatMessages` example "With indicator slot"
+   (<https://ui.nuxt.com/docs/components/chat-messages#with-indicator-slot>): a 4×4 dot matrix
+   stepping through patterns, beside a status line in mono that scrambles from one phrase to the
+   next.
 
 ## 2. Today
 
@@ -24,6 +29,7 @@ on 6 December; D1 and D4 proceed on their defaults.
 | 3 | `Composer.vue` | `UChatPrompt`, a plain textarea. Sent messages show as plain text (`MessageItem.vue`, `whitespace-pre-wrap`). |
 | 4 | none | No Home. The nearest thing is `EmptyTab.vue` (view kind `empty`, ⌘T "New session in…", titled "New session"): a greeting, a prompt box with a project picker, six recent sessions. |
 | 5 | `SessionTab.vue`, the session's empty state (⌘N) | The folder's name at 30–36 px and "What should omp do here?". |
+| 6 | `TurnParts.vue`, `Transcript.vue` | Thinking is a `UChatReasoning`: a chevron and "Thinking…" in a shimmer, then "Thought for N seconds", folded by Settings › Appearance › Thinking. Before the first token the turn shows a bare `UChatShimmer` "Thinking…". |
 
 ## 3. Design
 
@@ -137,6 +143,32 @@ What must keep working, each one a check in P4:
 The editor is also what the catalog's §6 would stand on (`@` mentions and pastes as inline
 chips; `UEditor` has a mention menu). QoL1 builds none of that.
 
+### 3.6 Thinking indicator (item 6)
+
+One component, `ThinkingIndicator.vue`: the reference's 4×4 dot matrix (2 px gap, 16 px square)
+and a status line beside it, used in two places:
+
+1. **While the turn waits for its first token** (today's bare shimmer in `Transcript.vue`).
+2. **As the thought's toggle** (`TurnParts.vue`). `UChatReasoning` exposes no slot for its
+   trigger, so the thought becomes a button and a fold of our own, keeping what it does today:
+   opens while streaming unless the setting is Folded and the user has not opened it, folds 500 ms
+   after the thought ends (not in Expanded), the user's toggle wins, Preview's two dimmed lines.
+
+The status line says what is happening, not a rotation of stock words (the reference cycles
+"Searching / Reading / Analyzing / Thinking" on a timer; ompi has the facts):
+- "Thinking" while thinking streams; "Writing" while reply text streams;
+- the running tool's verb and subject from `toolCallView` ("Reading src/app.vue", "Running
+  bun test"), the newest running call;
+- each change scrambles from the old text to the new over 15 frames (the reference's
+  `scramble`), only on a change, never on a timer;
+- settled, the toggle reads "Thought for 4 seconds" with the matrix still and dimmed.
+
+The matrix steps through the reference's four patterns at 120 ms a step, only while the turn
+streams: one `setInterval` per mounted indicator, and at most two are mounted (the live turn's).
+In Default it takes the accent, as the `.spin` glyph does; Technical sets the line in mono
+uppercase like its other labels; Minimal shows today's shimmer and no matrix. Reduced motion: the
+matrix shows one still pattern and the text changes without scrambling.
+
 ## 4. Decisions
 
 - **D1. Home keeps the prompt box.** Default: yes. ⌘T then still starts a session anywhere by
@@ -185,6 +217,29 @@ with 20 sessions each.
 - Exit: Home lists all 60 and filters them; the sidebar shows 12, plus the project of an open
   session outside those 12; opening Home is no slower than opening Settings in the same run
   (longest frame); `startup-5000` first rows no slower than before.
+- **Done 6 December 2026.**
+  - Home (`EmptyTab.vue`, still kind `empty`; title "Home", ⌘T, a Home row in the sidebar and
+    in ⌘K): greeting and prompt box, then every project as a card (name, `~` path, sessions and
+    last activity, twelve weeks as one row of dots, a spinner or dot while one of its sessions
+    runs or waits; click opens its newest session; New session and a menu on hover), a filter
+    over 12 projects, "Open a folder…" as the last card, then eight recent conversations.
+  - `projectFacts` and `activityByDay` in `utils/sessions.ts` (tests: copies folded, both
+    dates, dates outside the strip or unreadable); `ActivityStrip.vue` (one row or seven, draws
+    in only with `animate`: a hidden view that shows again replays CSS animations).
+  - Sidebar: as many projects as Settings › Appearance › Sidebar › "Recent projects" (3–50,
+    default 12), plus any with a session open; "All projects · N" opens Home; "Open a folder…"
+    starts a session there. The shortcut `newView` is now `home`.
+  - Production build, `home-60@t0` (now in `full`; `test/perf/results/qol1-p2/`): all 60
+    projects listed, the filter left 1 for "project-12", input p95 17 ms; the sidebar showed 12,
+    and 13 with a session open in the oldest project. Opening Home, longest frame: 258 ms the
+    first time (Settings 930 the first time), 38 ms after (Settings 36). The first build gave
+    each card a tooltip and two Nuxt UI buttons: 99 ms after, with 3,078 `Teleport` updates; the
+    card's actions are plain buttons now.
+  - `startup-5000` first rows: 531, 534 and 629 ms in three launches, against 460 at `fix-3`
+    (before Artifacts and QoL1). Not from P2: with Home's grid switched off the same build gave
+    533 and 538. Not taken apart further.
+  - e2e harness: Home in Default light, Technical dark and Minimal light; 21 projects with the
+    cap at 12 and at 5; the setting's row.
 
 **P3 — New-session page (item 5).** The empty state in `SessionTab.vue` as its own component;
 `pulse()` on `useField`.
@@ -203,8 +258,15 @@ with 20 sessions each.
   never requested and `type@t200` reads as before; with it on, typing stays under 20 ms p95 and
   a 50,000-character paste costs at most twice the textarea's.
 
-P1–P3 don't depend on each other beyond P3 using P2's strip. P4 is last: it is the largest and
-the only one that may change shape after its check.
+**P5 — Thinking indicator (item 6).** `ThinkingIndicator.vue`; the status from the live turn (a
+pure function with a test: segments and running tools → the line); the thought's own fold in
+`TurnParts.vue` with today's behaviour per setting; the waiting shimmer replaced.
+- Exit: screenshots in the three presets while thinking, while a tool runs and settled; the four
+  fold behaviours (Folded, Preview, Expanded, user toggle) as before; `thinking@t40` and
+  `prose-200@t40` hold their frame times; nothing animates once the turn settles (`idle-cpu`).
+
+P1–P3 don't depend on each other beyond P3 using P2's strip. P4 is the largest and the only one
+that may change shape after its check. P5 stands alone and can go in any order.
 
 ## 6. Risks
 

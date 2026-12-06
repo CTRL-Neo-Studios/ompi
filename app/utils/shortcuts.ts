@@ -17,7 +17,7 @@ export interface Shortcut {
 export const SHORTCUTS = {
   palette: { chord: 'meta_k', label: 'Search and commands', group: 'App' },
   newSession: { chord: 'meta_n', label: 'New session in this project', group: 'App' },
-  newView: { chord: 'meta_t', label: 'New session in…', group: 'App' },
+  home: { chord: 'meta_t', label: 'Home: all projects', group: 'App' },
   closeView: { chord: 'meta_w', label: 'Close this view', group: 'App' },
   reopenView: { chord: 'meta_shift_t', label: 'Reopen the closed view', group: 'App' },
   recentView: { chord: 'meta_1', label: 'Go back to a recent view', group: 'App', show: ['meta', '1–9'] },

@@ -666,6 +666,67 @@ async function startup(path: string, seconds: number): Promise<void> {
   }
 }
 
+/** `home-N` (QoL1 P2): N projects under `path`, 20 sessions each. Adds the project folders (the
+ *  sidebar hides the temp folder), then opens Settings and Home in turn, twice, keeping the
+ *  longest frame of each opening; filters Home's projects as typed; and counts the sidebar's
+ *  projects with and without a session open in the oldest one. */
+async function home(path: string): Promise<void> {
+  const ws = useWorkspaces()
+  const t = useTabs()
+  const ui = useUi()
+  ui.sidebarCollapsed.value = false
+  await waitFor(() => !ws.loading.value, 'the session index did not load', 120_000)
+  const folders = [...new Set(ws.sessions.value.map(s => s.cwd).filter(c => c.startsWith(`${path}/`)))].sort()
+  let added = 0
+  for (const f of folders) {
+    if (ws.byPath(f)) continue
+    await ws.addFolder(f)
+    added++
+  }
+  await sleep(1500)
+  const longest = async (open: () => void) => {
+    const from = frames.length
+    open()
+    await sleep(1200)
+    return round(Math.max(0, ...frames.slice(from)))
+  }
+  const settingsFrames: number[] = []
+  const homeFrames: number[] = []
+  for (let i = 0; i < 2; i++) {
+    settingsFrames.push(await longest(() => t.open({ kind: 'settings' })))
+    homeFrames.push(await longest(() => t.open({ kind: 'empty' })))
+  }
+  const cards = () => document.querySelectorAll('.card:not(.add)').length
+  const sidebarProjects = () => document.querySelectorAll('nav.side section').length
+  Object.assign(detail, { projects: folders.length, added, settingsLongest: settingsFrames, homeLongest: homeFrames, cards: cards(), sidebarProjects: sidebarProjects() })
+  // Filter as typed: each key to the frame that shows its result.
+  const filter = shown('input[aria-label="Filter projects"]')
+  if (filter instanceof HTMLInputElement) {
+    filter.focus()
+    for (const q of ['p', 'pr', 'pro', 'proj', 'project-1', 'project-12']) {
+      const start = performance.now()
+      filter.value = q
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextFrame()
+      inputs.push(performance.now() - start)
+      await sleep(150)
+    }
+    await nextFrame()
+    detail.filtered = cards()
+    filter.value = ''
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  // A session open in the oldest project keeps that project in the sidebar.
+  const oldest = ws.workspaces.value.filter(w => w.path.startsWith(`${path}/`)).at(-1)
+  const latest = oldest?.sessions[0]
+  if (oldest && latest) {
+    const id = t.openSession({ cwd: latest.cwd, workspaceId: oldest.id, file: latest.file })
+    await sleep(1500)
+    detail.sidebarWithOldOpen = sidebarProjects()
+    await t.close(id)
+  }
+}
+
 async function workload(name: string, seconds: number): Promise<void> {
   switch (name) {
     case 'open': return
@@ -759,9 +820,9 @@ async function run(cfg: RunConfig) {
   let id: string | undefined
   try {
     const seconds = cfg.seconds ?? 20
-    if (/^startup-\d+$/.test(cfg.workload)) {
-      if (!cfg.workspace) throw new Error('startup runs need a workspace')
-      await startup(cfg.workspace, seconds)
+    if (/^(startup|home)-\d+$/.test(cfg.workload)) {
+      if (!cfg.workspace) throw new Error(`${cfg.workload} runs need a workspace`)
+      await (cfg.workload.startsWith('home') ? home(cfg.workspace) : startup(cfg.workspace, seconds))
       return report()
     }
     if (cfg.workload === 'open') reset()

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// The left sidebar, directly on the window's ground (UI-OVERHAUL §3): New session and Search,
-// then each project as a folder of its sessions (copies of one conversation folded into one row,
-// forks nested under their parent), Settings at the foot. A session shows a spinner while it runs and a dot while it waits for the user.
+// The left sidebar, directly on the window's ground (UI-OVERHAUL §3): New session, Search and
+// Home, then the most recently active projects (as many as Settings › Appearance › Sidebar says,
+// plus any with a session open; Home has the rest), each a folder of its sessions (copies of one
+// conversation folded into one row, forks nested under their parent), Settings at the foot. A
+// session shows a spinner while it runs and a dot while it waits for the user.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Workspace } from '~/composables/useWorkspaces'
@@ -16,6 +18,7 @@ import type { SessionNode } from '~/utils/sessions'
 const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
+const { settings } = useSettings()
 const drop = useDropRouter()
 const toast = useToast()
 const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
@@ -63,8 +66,16 @@ interface Row {
   agents: number
 }
 
+/** The projects listed: the most recent ones, then any older one with a session open in a view,
+ *  so the session in front never loses its row. */
+const listed = computed(() => {
+  const all = ws.workspaces.value
+  const n = settings.value.sidebar.projects
+  const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd] : [])))
+  return all.filter((w, i) => i < n || open.has(w.path))
+})
 const projects = computed(() =>
-  ws.workspaces.value.map((w) => {
+  listed.value.map((w) => {
     const roots = nestSessions(w.sessions)
     const limit = limits.value[w.id] ?? SHOWN_PER_WORKSPACE
     const shown = roots.slice(0, limit)
@@ -160,6 +171,7 @@ function newSession() {
 }
 
 const settingsOpen = computed(() => tabs.active.value?.kind === 'settings')
+const homeOpen = computed(() => tabs.active.value?.kind === 'empty')
 
 const root = useTemplateRef<HTMLElement>('root')
 let unregister: (() => void) | undefined
@@ -215,6 +227,19 @@ onBeforeUnmount(() => unregister?.())
         />
         <span class="label">Search</span>
         <small class="num">⌘K</small>
+      </button>
+      <button
+        type="button"
+        class="item"
+        :class="{ on: homeOpen }"
+        @click="tabs.open({ kind: 'empty' })"
+      >
+        <UIcon
+          name="i-lucide-house"
+          class="size-4"
+        />
+        <span class="label">Home</span>
+        <small class="num">⌘T</small>
       </button>
       <div class="h-3.5 shrink-0" />
 
@@ -392,9 +417,22 @@ onBeforeUnmount(() => unregister?.())
         </section>
 
         <button
+          v-if="ws.workspaces.value.length > listed.length"
           type="button"
           class="item mt-1 text-dimmed"
-          @click="background(() => addWorkspaceFolder(), report)"
+          @click="tabs.open({ kind: 'empty' })"
+        >
+          <UIcon
+            name="i-lucide-layout-grid"
+            class="size-4"
+          />
+          <span class="label">All projects</span>
+          <small class="num">{{ ws.workspaces.value.length }}</small>
+        </button>
+        <button
+          type="button"
+          class="item text-dimmed"
+          @click="background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)"
         >
           <UIcon
             name="i-lucide-folder-plus"

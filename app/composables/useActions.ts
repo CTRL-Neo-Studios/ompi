@@ -63,9 +63,14 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             },
           },
           {
+            label: 'Home',
+            icon: 'i-lucide-house',
+            kbds: kbds('home'),
+            onSelect: () => tabs.open({ kind: 'empty' }),
+          },
+          {
             label: 'New session in…',
             icon: 'i-lucide-folder-plus',
-            kbds: kbds('newView'),
             children: ws.workspaces.value.map(w => ({ label: w.name, suffix: w.path, icon: 'i-lucide-folder', onSelect: () => newSessionIn(w) })),
           },
           {

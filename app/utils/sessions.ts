@@ -130,3 +130,57 @@ export function tildePath(path: string, agentDir: string | undefined): string {
   const home = /^(\/Users\/[^/]+|\/home\/[^/]+)/.exec(agentDir ?? '')?.[1]
   return home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path
 }
+
+/** Days an activity strip covers: twelve weeks. */
+export const ACTIVITY_DAYS = 84
+const DAY_MS = 86_400_000
+
+/** Sessions active each day of the last `days`, oldest first, the last entry today (local
+ *  time). A session counts on the day it was created and on the day it was last active; omp's
+ *  index records nothing of the days between. Copies of a conversation count once. */
+export function activityByDay(list: readonly SessionMeta[], now = Date.now(), days = ACTIVITY_DAYS): number[] {
+  const out: number[] = Array.from({ length: days }, () => 0)
+  const today = new Date(now).setHours(0, 0, 0, 0)
+  const slot = (ms: number) => {
+    if (!Number.isFinite(ms)) return -1
+    // Rounded: a day across a daylight-saving change is 23 or 25 hours long.
+    const ago = Math.round((today - new Date(ms).setHours(0, 0, 0, 0)) / DAY_MS)
+    return ago >= 0 && ago < days ? days - 1 - ago : -1
+  }
+  for (const s of list) {
+    if (isCopy(s)) continue
+    const a = slot(Date.parse(s.created))
+    const b = slot(s.lastActivityMs)
+    if (a >= 0) out[a]!++
+    if (b >= 0 && b !== a) out[b]!++
+  }
+  return out
+}
+
+export interface ProjectFacts {
+  /** Conversations, copies folded into one. */
+  sessions: number
+  lastActivityMs: number
+  /** `activityByDay`'s twelve weeks, oldest first. */
+  days: number[]
+}
+
+/** What a project's card shows, for every project at once: one pass over the session list, by
+ *  `cwd`. Forks count as conversations of their own; copies don't. */
+export function projectFacts(list: readonly SessionMeta[], now = Date.now()): Map<string, ProjectFacts> {
+  const byCwd = new Map<string, SessionMeta[]>()
+  for (const s of list) {
+    const l = byCwd.get(s.cwd)
+    if (l) l.push(s)
+    else byCwd.set(s.cwd, [s])
+  }
+  const out = new Map<string, ProjectFacts>()
+  for (const [cwd, l] of byCwd) {
+    out.set(cwd, {
+      sessions: l.filter(s => !isCopy(s)).length,
+      lastActivityMs: Math.max(...l.map(s => s.lastActivityMs)),
+      days: activityByDay(l, now),
+    })
+  }
+  return out
+}

@@ -75,10 +75,12 @@ function fixture(turns: number, k = 0): string {
   return gen.stdout.toString().split(' ')[0]!
 }
 
-/** `startup-N`: N small sessions in a store and workspace of their own, so no other run lists them. */
-const startupStore = (n: number) => ({ agent: join(base, `startup-${n}`, 'agent'), workspace: join(base, `startup-${n}`, 'workspace') })
+/** Runs with an omp store of their own, so no other run lists their sessions: `startup-N` (N
+ *  small sessions in one workspace) and `home-N` (N projects of 20 sessions each, QoL1 P2). */
+const ownStore = (workload: string) => /^(startup|home)-(\d+)$/.exec(workload)
+const storeOf = (kind: string, n: number) => ({ agent: join(base, `${kind}-${n}`, 'agent'), workspace: join(base, `${kind}-${n}`, 'workspace') })
 async function startupFixtures(n: number): Promise<void> {
-  const store = startupStore(n)
+  const store = storeOf('startup', n)
   const dir = sessionsOf(store.agent, store.workspace)
   mkdirSync(dir, { recursive: true })
   mkdirSync(store.workspace, { recursive: true })
@@ -91,6 +93,26 @@ async function startupFixtures(n: number): Promise<void> {
   }
   if (have < n) console.log(`fixture: ${n - have} small sessions in ${dir}`)
 }
+/** `home-N`: N project folders under the store's workspace, 20 small sessions each, spread over
+ *  the last twelve weeks (from when the fixture is made) so the activity strips have something. */
+async function homeFixtures(n: number): Promise<void> {
+  const store = storeOf('home', n)
+  const made = join(store.workspace, '.made')
+  if (existsSync(made)) return
+  const t0 = Date.now()
+  for (let i = 0; i < n; i++) {
+    const cwd = join(store.workspace, `project-${String(i).padStart(2, '0')}`)
+    const dir = sessionsOf(store.agent, cwd)
+    mkdirSync(cwd, { recursive: true })
+    mkdirSync(dir, { recursive: true })
+    for (let k = 0; k < 20; k++) {
+      const start = t0 - (((i * 7 + k * 5) % 84) * 86_400_000 + k * 60_000)
+      await generate({ turns: 3, small: true, dir, stamp: new Date(start).toISOString().replace(/[:.]/g, '-'), cwd, title: `project ${i} session ${k}`, start })
+    }
+  }
+  await Bun.write(made, '')
+  console.log(`fixture: ${n} projects of 20 sessions in ${store.workspace}`)
+}
 
 type Run = { name: string, open?: { cwd: string, file?: string }, preset: string, off: string[], workload: string, seconds: number, files?: string[], workspace?: string }
 const secondsOf = (workload: string) =>
@@ -98,26 +120,26 @@ const secondsOf = (workload: string) =>
 const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string[] } = {}): Run => {
   const [workload, t] = spec.split('@t') as [string, string]
   const turns = Number(t)
-  const startup = /^startup-(\d+)$/.exec(workload)
+  const own = ownStore(workload)
   const tabs = /^tabs-(\d+)$/.exec(workload)
   return {
     name: spec + (opt.suffix ?? ''),
-    // t0: a new, empty session in the workspace (a stream needs a session to feed). Startup
-    // runs open nothing.
-    open: startup ? undefined : turns ? { cwd: workspace, file: fixture(turns) } : { cwd: workspace },
+    // t0: a new, empty session in the workspace (a stream needs a session to feed). Runs with a
+    // store of their own open nothing.
+    open: own ? undefined : turns ? { cwd: workspace, file: fixture(turns) } : { cwd: workspace },
     preset: opt.preset ?? 'default',
     off: opt.off ?? [],
     workload,
     seconds: secondsOf(workload),
     ...(tabs && { files: Array.from({ length: Number(tabs[1]) - 1 }, (_, k) => fixture(turns, k + 1)) }),
-    ...(startup && { workspace: startupStore(Number(startup[1])).workspace }),
+    ...(own && { workspace: storeOf(own[1]!, Number(own[2])).workspace }),
   }
 }
 const quick = ['open@t40', 'open@t200', 'prose-200@t0', 'prose-200@t40', 'prose-200@t200', 'type@t200', 'type-during-stream@t40', 'scroll@t200', 'idle@t40']
 const full = [
   ...quick,
   'prose-50@t40', 'prose-1000@t40', 'long-reply@t0', 'code-5000@t0', 'table-200@t0', 'thinking@t40', 'tools-200@t40', 'bash-1mb@t40', 'agents-8@t40', 'agents-32@t40', 'open@t1000', 'prose-200@t1000',
-  'tabs-8@t40', 'paste-50k@t40', 'slash-menu@t40', 'overlays@t40', 'resize@t40', 'artifact-pages@t40', 'artifact-open@t200', 'artifact-stream@t40', 'startup-5000@t0',
+  'tabs-8@t40', 'paste-50k@t40', 'slash-menu@t40', 'overlays@t40', 'resize@t40', 'artifact-pages@t40', 'artifact-open@t200', 'artifact-stream@t40', 'startup-5000@t0', 'home-60@t0',
 ]
 // `.default` is the default preset with nothing off, the baseline for both the switches and the presets.
 const paint = (spec: string) => [
@@ -153,12 +175,18 @@ for (const r of runs) {
 
 const out = join(repo, 'test/perf/results', label)
 type Launch = { name: string, agent: string, runs: Run[], config: string }
-const startupSize = (r: Run) => Number(/^startup-(\d+)$/.exec(r.workload)?.[1])
 const launches: Launch[] = [
-  { name: label, agent, runs: runs.filter(r => !startupSize(r)) },
-  ...runs.filter(startupSize).map(r => ({ name: `${label}-${r.name}`, agent: startupStore(startupSize(r)).agent, runs: [r] })),
+  { name: label, agent, runs: runs.filter(r => !ownStore(r.workload)) },
+  ...runs.flatMap((r) => {
+    const own = ownStore(r.workload)
+    return own ? [{ name: `${label}-${r.name}`, agent: storeOf(own[1]!, Number(own[2])).agent, runs: [r] }] : []
+  }),
 ].filter(l => l.runs.length).map(l => ({ ...l, config: join(base, `config-${l.name}.json`) }))
-for (const r of runs) if (startupSize(r)) await startupFixtures(startupSize(r))
+for (const r of runs) {
+  const own = ownStore(r.workload)
+  if (own?.[1] === 'startup') await startupFixtures(Number(own[2]))
+  if (own?.[1] === 'home') await homeFixtures(Number(own[2]))
+}
 for (const l of launches) {
   await Bun.write(l.config, JSON.stringify({ out, label, settleMs: 1500, runs: l.runs }, null, 2))
   console.log(`config: ${l.config} (${l.runs.length} runs)`)
