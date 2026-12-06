@@ -220,17 +220,10 @@ watch(
           :session="session"
           class="view-in"
         />
-        <div
+        <NewSessionStart
           v-else-if="empty"
-          class="view-in flex flex-1 flex-col justify-center gap-2"
-        >
-          <h1 class="text-3xl font-bold text-highlighted sm:text-4xl">
-            {{ session.target.cwd.split("/").at(-1) }}
-          </h1>
-          <p class="text-muted">
-            {{ session.planning.value ? "Plan mode is on. Describe what to plan." : "What should omp do here?" }}
-          </p>
-        </div>
+          :session="session"
+        />
 
         <Transcript
           v-else

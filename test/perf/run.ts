@@ -114,7 +114,7 @@ async function homeFixtures(n: number): Promise<void> {
   console.log(`fixture: ${n} projects of 20 sessions in ${store.workspace}`)
 }
 
-type Run = { name: string, open?: { cwd: string, file?: string }, preset: string, off: string[], workload: string, seconds: number, files?: string[], workspace?: string }
+type Run = { name: string, open?: { cwd: string, file?: string }, preset: string, off: string[], markdown?: boolean, workload: string, seconds: number, files?: string[], workspace?: string }
 const secondsOf = (workload: string) =>
   workload === 'soak' ? soakMinutes * 60 : workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20
 const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string[] } = {}): Run => {
@@ -154,11 +154,14 @@ const suites: Record<string, () => Run[]> = {
   soak: () => [run('soak@t40')],
 }
 const glob = args.only ? new Bun.Glob(args.only) : undefined
-// `workload@tN[#preset][+switch…]`, e.g. `idle-cpu@t200#technical`, `type@t200+chat`.
+// `workload@tN[#preset][+switch…][~md]`, e.g. `idle-cpu@t200#technical`, `type@t200+chat`,
+// `type@t200~md` (the Markdown composer on).
 const adhoc = args.runs?.split(',').map((s) => {
-  const [head, ...off] = s.trim().split('+')
+  const [body, md] = s.trim().split('~')
+  const [head, ...off] = body!.split('+')
   const [spec, preset] = head!.split('#')
-  return run(spec!, { suffix: `${preset ? `.${preset}` : ''}${off.length ? `.off-${off.join('-')}` : ''}`, off, preset })
+  const r = run(spec!, { suffix: `${preset ? `.${preset}` : ''}${off.length ? `.off-${off.join('-')}` : ''}${md ? `.${md}` : ''}`, off, preset })
+  return md === 'md' ? { ...r, markdown: true } : r
 })
 const runs = (adhoc ?? (suites[args.suite!] ?? die(`--suite is ${Object.keys(suites).join(', ')}`))()).filter(r => !glob || glob.match(r.name))
 if (!runs.length) die(`no run matches --only ${args.only}`)

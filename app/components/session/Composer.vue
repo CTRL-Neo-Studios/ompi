@@ -2,7 +2,10 @@
 // The composer (UI-OVERHAUL §7, Island): Enter sends (steers while streaming), ⌘Enter queues a
 // follow-up, Esc aborts. `/` autocompletes slash commands; TUI-only commands map to ompi features
 // or are refused. With a request waiting in the slot above (`requests`), Enter and Esc in an empty
-// composer answer it instead. `fused` squares the top corners to join the slot's card.
+// composer answer it instead. `fused` squares the top corners to join the slot's card. With
+// Settings › Appearance › Composer › "Format Markdown as you type" on, the text box is
+// `ComposerEditor` (its own chunk, never loaded otherwise); either way the arrows in the corner
+// make the box tall for a long message, until it's sent.
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { readImage } from '@tauri-apps/plugin-clipboard-manager'
 import type { Session } from '~/composables/useSession'
@@ -13,18 +16,24 @@ import { needsArgs, routeSlash, slashSuggestions } from '~/utils/omp/slash'
 import { imageBlock } from '~/utils/omp/schema'
 import type { ImageBlock } from '~/utils/omp/schema'
 
+const ComposerEditor = defineAsyncComponent(() => import('./ComposerEditor.vue'))
+
 const props = defineProps<{ session: Session, fused?: boolean, requests?: { primary: () => boolean, dismiss: () => boolean } }>()
 const emit = defineEmits<{ tuiCommand: [name: string, args: string] }>()
 const ui = useUi()
 const drop = useDropRouter()
 const toast = useToast()
-
+const { settings } = useSettings()
+const markdown = computed(() => settings.value.composer.markdown)
+const tall = ref(false)
 const text = ref('')
 const files = ref<string[]>([])
 const images = ref<ImageBlock[]>([])
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
+const editor = useTemplateRef<{ focus: () => void }>('editor')
+const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()
@@ -55,6 +64,7 @@ const agentBusy = computed(() => !!agent.value && isActive(agent.value))
 async function send(mode: 'send' | 'followUp') {
   const s = props.session
   const raw = text.value.trim()
+  tall.value = false
   if (agent.value) {
     const message = compose()
     if (!message || !agentBusy.value) return
@@ -172,7 +182,7 @@ watch(
   (v) => {
     if (!v || tabs.activeSession.value !== props.session) return
     text.value = v.text
-    prompt.value?.textareaRef?.focus()
+    focusInput()
   },
 )
 
@@ -183,11 +193,11 @@ onMounted(() => {
     priority: 10,
     onDrop: paths => (files.value = [...new Set([...files.value, ...paths])]),
   })
-  prompt.value?.textareaRef?.focus()
+  focusInput()
 })
 onBeforeUnmount(() => unregister?.())
 
-defineExpose({ focus: () => prompt.value?.textareaRef?.focus() })
+defineExpose({ focus: focusInput })
 
 const status = computed(() => (props.session.streaming.value ? 'streaming' : 'ready'))
 const placeholder = computed(() =>
@@ -201,8 +211,18 @@ const placeholder = computed(() =>
   <div
     ref="root"
     class="composer soft-edge"
-    :class="{ fused, dropping: drop.hovered.value?.priority === 10 }"
+    :class="{ fused, tall, dropping: drop.hovered.value?.priority === 10 }"
   >
+    <UButton
+      :icon="tall ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
+      color="neutral"
+      variant="ghost"
+      size="xs"
+      class="absolute top-1.5 right-1.5 z-1 text-dimmed"
+      :aria-label="tall ? 'Make the prompt box short' : 'Make the prompt box tall'"
+      :aria-pressed="tall"
+      @click="tall = !tall; focusInput()"
+    />
     <div
       v-if="slash?.length"
       class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
@@ -307,10 +327,22 @@ const placeholder = computed(() =>
       :placeholder="placeholder"
       :submit-on-enter="false"
       variant="naked"
-      :ui="{ root: 'gap-1.5 rounded-none p-0 before:hidden', body: 'min-h-10', base: 'px-0' }"
+      :ui="{ root: 'gap-1.5 rounded-none p-0 before:hidden', body: 'min-h-10 pe-6', base: 'px-0' }"
       @keydown="onKeydown"
       @paste="onPaste"
     >
+      <template
+        v-if="markdown"
+        #body
+      >
+        <ComposerEditor
+          ref="editor"
+          v-model="text"
+          :placeholder="placeholder"
+          :on-key="onKeydown"
+          :on-paste="onPaste"
+        />
+      </template>
       <template #footer>
         <div class="flex w-full min-w-0 items-center gap-1">
           <SessionControls
@@ -344,6 +376,9 @@ const placeholder = computed(() =>
   transition: border-radius .22s var(--ease-out), box-shadow .22s var(--ease-out);
 }
 .composer.fused { border-radius: 0 0 12px 12px; }
+/* About 60% of the panel: room to write a long message and see it whole. The textarea sizes
+   itself inline as it grows, hence the !important. */
+.composer.tall :deep(:is(textarea, .composer-editor)) { height: 55vh !important; max-height: none; }
 .composer.dropping { box-shadow: 0 0 0 2px var(--ui-primary); }
 /* Default: frosted, with a hairline of light along the top (the field shows through in Phase 7). */
 :root[data-preset="default"] .composer {

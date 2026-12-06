@@ -216,6 +216,23 @@ async fn reopening_a_file_waits_for_its_closing_process() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_file_never_written_starts_a_new_session() {
+    // omp writes the file with the first message: a session reopened before one was sent has
+    // a file name and no file, and `--resume` on it would fail.
+    let host = Arc::new(Host::default());
+    let log = std::env::temp_dir().join(format!("ompi-host-argv-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let mut args = fake("idle.jsonl");
+    args.env.insert("FAKE_OMP_LOG".into(), log.to_string_lossy().into_owned());
+    args.resume = Some("/work/sessions/never-written.jsonl".into());
+    let h = host.open(Arc::new(Seen::default()), args).await.unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(!logged.contains("--resume"), "omp was asked to resume a missing file: {logged}");
+    host.close(h).await;
+    let _ = std::fs::remove_file(&log);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_session_is_guarded_by_the_file_omp_names_at_close() {
     // A session started in this run has no file when it opens; omp names one after the first turn.
     let host = Arc::new(Host::default());

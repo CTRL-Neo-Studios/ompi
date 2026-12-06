@@ -1,6 +1,6 @@
 # QoL1 — plan
 
-Written 6 December 2026. Status: P1 and P2 done; P3 next. Six requests from the user, kept under
+Written 6 December 2026. Status: P1–P3 done; P4 or P5 next. Six requests from the user, kept under
 the numbers they gave them. Decisions D1–D4 (§4): the user ruled on D2, D3 and the sidebar's
 count on 6 December; D1 and D4 proceed on their defaults.
 
@@ -18,6 +18,8 @@ count on 6 December; D1 and D4 proceed on their defaults.
    (<https://ui.nuxt.com/docs/components/chat-messages#with-indicator-slot>): a 4×4 dot matrix
    stepping through patterns, beside a status line in mono that scrambles from one phrase to the
    next.
+7. **Context menus** (added 6 December 2026): "the lack of use of right-click context menus
+   throughout the app. As if they don't exist."
 
 ## 2. Today
 
@@ -246,17 +248,94 @@ with 20 sessions each.
 - Exit: screenshots of the three presets, light and dark, and of reduced motion; the entrance
   has no frame over 34 ms; `idle-cpu@t0` reads as it does today (nothing loops); starting a
   session (`start:open`) is no slower.
+- **Done 6 December 2026.**
+  - `NewSessionStart.vue` in place of the name and "What should omp do here?": the name resolves
+    out of a 6 px dot mask (a registered `--dot` growing until the dots close, 450 ms); a facts
+    line (path with `~`, sessions, last active, or "first session here"); the seven-row strip
+    drawing in column by column; "Continue" with the last three conversations (title, last
+    prompt when it differs, age); the keys (Enter, `/`, ⇧⌘P), or the plan-mode line. Each block
+    steps in after the name; all done within about 700 ms.
+  - Not on the facts line, unlike §3.4: the model and the access level. The composer's row just
+    below already shows both.
+  - `useField().pulse()`: a decaying `kick` (1 to 0 over about a second) brightens the composer's
+    patch by up to half and runs the clock faster in Default, and lifts the glow in Technical;
+    skipped with reduced motion.
+  - Minimal: no strip, no dot mask. Technical: the "Continue" label in mono capitals.
+  - Production build (`test/perf/results/qol1-p3/`, against `qol1-p3-before`, the same build with
+    the old empty state): opening a new session, longest frame 26 ms in both, nothing over
+    33 ms; `start:open` 220 ms against 280; `idle-cpu@t0` 1.4 / 1.2 / 1.0 % (app / WebContent /
+    GPU) against 4.1 / 4.1 / 4.3 (that run was unfocused and had 82 Overview updates: noisy, but
+    nothing on the new page loops).
+  - e2e harness: Default light and dark, Technical dark, Minimal light, mid-entrance and settled.
+    Not checked: reduced motion (the harness's browser can't emulate it).
 
 **P4 — Markdown in the composer (item 3).**
 - P4.0, the check: the corpus of §3.5 typed and pasted into `UEditor` in a scratch page, in
   WKWebView; what it serialises to; its chunk's size; typing latency at 200 turns. Outcome
   written down here before P4.1 starts: build it, or take what fails back to the user.
+- **P4.0 done 6 December 2026** (TipTap 3.35.1 with `@tiptap/markdown`, in the e2e harness's
+  WebKit; 18 literal strings and 7 formatted ones, typed key by key through the input rules
+  and pasted with `view.pasteText`). The stock pairing fails as feared:
+  - Typing: `__init__.py` turned bold, `a * b * c` and `use _foo_` turned italic (the
+    underscore and loose-star input rules).
+  - Paste: parsed as Markdown, with the same results.
+  - `getMarkdown()` escapes and rewrites: `src/\*\*/\*.ts`, `snake\_case\_name`, `&lt;div&gt;`,
+    `C:\\path`, `\[x\](y)`, `&gt; not a quote`; a pasted stack trace gains a blank line between
+    every line.
+  - Fine: `#123`, `$HOME`, `/plan fix it`, `local://…`, `1) one`, `# not a title`, and the
+    seven formats themselves.
+  - All three are ompi's choices, not limits, so P4.1 builds it with three changes: (1) the
+    message is serialised by ompi, not `getMarkdown()`: text as typed, never escaped, marks
+    wrapped in their delimiters, a line per paragraph, list items as `- ` and `1. `, a code
+    block fenced; (2) input rules only for `**x**`, `*x*`, `~~x~~` and `` `x` `` with no space
+    just inside the delimiters, never underscores, plus `- `, `1. ` and a fence at a line's
+    start; (3) paste is always plain text, a paragraph per line. The corpus becomes a test of
+    the serialiser.
+  - The editor goes in through `UChatPrompt`'s `#body` slot with `UEditor`, Nuxt UI's own
+    pattern (the "With an editor" example, which the user pointed to), so the composer's
+    footer, files and submit stay as they are.
 - P4.1: the setting; the editor path in `Composer.vue` behind it; the larger box, in both
   paths; the probe's `type`, `paste-50k` and `slash-menu` workloads able to drive either path;
   sent messages as Markdown.
 - Exit: every line of §3.5's list passes with the option on; with it off the editor's chunk is
   never requested and `type@t200` reads as before; with it on, typing stays under 20 ms p95 and
   a 50,000-character paste costs at most twice the textarea's.
+- **Done 6 December 2026.**
+  - Settings › Appearance › Composer › "Format Markdown as you type" (`composer.markdown`, off
+    by default; in the settings search).
+  - `ComposerEditor.vue`: `UEditor` (JSON content) in `UChatPrompt`'s `#body`, loaded with
+    `defineAsyncComponent` only when the option is on. Starter kit without headings, quotes,
+    rules, links and underline; input rules only for the lists, code blocks and
+    `composerMarks`; no paste rules.
+  - Keys reach the composer's own handler first (`handleKeyDown`), so Enter sends, ⌘Enter
+    queues, Esc stops, the `/` menu's arrows, Tab and Esc and the request slot's keys work
+    unchanged. Shift+Enter is the editor's Enter: a new paragraph, the next list item, a new line
+    in code; it leaves an empty list item, leaves a code block after two blank lines, and turns
+    a line holding just ```` ``` ```` or ```` ```ts ```` into a code block.
+  - `utils/composer-markdown.ts`: `promptText` (the message, as typed), `plainDoc` and
+    `plainParagraphs` (text the app inserts, and every paste), `INPUT_RULES`, and
+    `bubbleMarkdown`, which escapes what the composer doesn't format (`_`, `<`, `[`, `#`, `>`,
+    `|`, `1)`, `---` lines) so a sent bubble shows `__init__.py` as typed. 25 tests.
+  - The arrows in the composer's corner make either box 55vh tall; sending makes it short again.
+  - Sent messages, and the pending one, render through `OmpMarkdown` with the option on.
+  - The probe's `type`, `paste-50k` and `slash-menu` drive whichever box is shown; `~md` on a
+    run turns the option on (`type@t200~md`).
+  - e2e harness: the corpus typed and pasted comes back exactly; Default light, Technical dark,
+    Minimal light. With the option off no TipTap or `ComposerEditor` module is requested.
+  - Prod (`qol1-p4`):
+
+    | run | textarea | editor |
+    |---|---|---|
+    | type@t200 input p95 | 17.0 ms | 19.7 ms |
+    | type@t200 max frame | 19 ms | 41 ms (one frame) |
+    | paste-50k → next frame p95 | 16 ms | 39 ms |
+    | paste-50k max frame | 260 ms | 52 ms |
+    | slash-menu key p95 | 15 ms | 17 ms |
+
+  - Exit: typing holds. The paste's frame is 2.4× the textarea's, over the 2× bound: laying
+    out a paragraph per line is what a rich editor costs (in the dev build the paste and its
+    update take 11–19 ms, serialising under 1 ms). Its longest frame is a fifth of the
+    textarea's; put to the user.
 
 **P5 — Thinking indicator (item 6).** `ThinkingIndicator.vue`; the status from the live turn (a
 pure function with a test: segments and running tools → the line); the thought's own fold in
@@ -265,8 +344,38 @@ pure function with a test: segments and running tools → the line); the thought
   fold behaviours (Folded, Preview, Expanded, user toggle) as before; `thinking@t40` and
   `prose-200@t40` hold their frame times; nothing animates once the turn settles (`idle-cpu`).
 
+**P6 — Context menus (item 7).** Right-click gives the menu a row already has, on every row
+that has one, and a few that have none:
+- Sidebar: a session row (its "…" items), a project row (its "…" items); Home's cards.
+- Transcript: a message (Copy, Edit and resend or Edit, Rewind to here, Show in tree, Fork from
+  here: the hover row's actions), a tool row (Copy command or path, Copy output), an artifact
+  card (Open, Reveal in Finder, Copy path).
+- Text selected anywhere in the transcript: Copy, and "Ask omp about this" (the selection quoted
+  into the composer).
+- Right sidebar: a changed file (Reveal, Copy path), an artifact (Open, Save as…, Reveal).
+- Built on Nuxt UI's `UContextMenu`, which mounts on the right-click, never per row (a menu per
+  transcript row would cost what the hover menus cost before they were made lazy). Elsewhere
+  WebKit's own menu stays (inputs: cut, copy, paste, spelling).
+- Exit: each of the above in the e2e harness; `scroll@t200` and `open@t200` unchanged.
+
 P1–P3 don't depend on each other beyond P3 using P2's strip. P4 is the largest and the only one
-that may change shape after its check. P5 stands alone and can go in any order.
+that may change shape after its check. P5 and P6 stand alone and can go in any order.
+
+### Fixes along the way
+
+- **Icons blank in the built app.** `@nuxt/icon` fetched any icon outside Nuxt UI's own set from
+  the Iconify API, which the app's CSP blocks, so Home, All projects, Open a folder and others
+  were blank in the built app (fine in the e2e harness, which has network). `nuxt.config.ts` now
+  bundles every `i-…` name the app's sources use and never fetches: 136 icons, 58 kB; all 118
+  names found in `app/` are in the built bundle.
+- **Sidebar project rows** end in nothing now: the chevron sat 30 px in from the right edge
+  (room for the "…"), out of line with the shortcuts, counts and times below it. The folder
+  icon opens and closes with the project instead.
+- **"omp stopped … No such file or directory".** A session nothing was sent to has a file name
+  but no file (omp writes it with the first message). Reopened after a restart or the idle
+  reaper, ompi resumed the missing file: the e2e harness's store guard (`e2e.rs`) failed on it
+  (the message seen), and the app passed `--resume` on it. Both now start it as a new session
+  (`host.rs`, with a test on the fake omp's arguments; `e2e.rs` checks only files that exist).
 
 ## 6. Risks
 

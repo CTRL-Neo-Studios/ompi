@@ -3,6 +3,7 @@
 // through `OMPI_PERF`. The plugin loads this module only when the probe is on.
 import type { NuxtApp } from '#app'
 import { invoke } from '@tauri-apps/api/core'
+import type { Editor } from '@tiptap/core'
 import type { ComponentPublicInstance } from 'vue'
 import { useSettings } from '~/composables/useSettings'
 import { useTabs } from '~/composables/useTabs'
@@ -19,6 +20,8 @@ export interface RunConfig {
   open?: { cwd: string, file?: string }
   preset?: Preset
   off?: string[]
+  /** The composer formats Markdown as it's typed (Settings › Composer). */
+  markdown?: boolean
   workload: string
   seconds?: number
   settleMs?: number
@@ -196,24 +199,51 @@ async function waitFor(done: () => boolean, what: string, timeoutMs = 60_000): P
   }
 }
 
+/** The composer's text box in front: its textarea, or with Settings › Composer › "Format
+ *  Markdown as you type" on, its editor. `insert` puts text at the cursor as typing or a paste the
+ *  app didn't take would; `clear` empties it as sending does. */
+interface Box { el: HTMLElement, insert: (text: string) => void, clear: () => void }
+
 /** The composer in front, focused. */
-function composer(): HTMLTextAreaElement {
+function composer(): Box {
+  const pm = shown('.composer .ProseMirror') as (HTMLElement & { editor?: Editor }) | undefined
+  const editor = pm?.editor
+  if (pm && editor) {
+    editor.commands.focus('end')
+    const view = editor.view
+    return {
+      el: pm,
+      // Through the input rules, as a typed character goes.
+      insert: (text) => {
+        const { from, to } = view.state.selection
+        if (!view.someProp('handleTextInput', f => f(view, from, to, text, () => view.state.tr.insertText(text, from, to)))) view.dispatch(view.state.tr.insertText(text, from, to))
+      },
+      clear: () => editor.commands.clearContent(true),
+    }
+  }
   const ta = shown('.composer textarea')
   if (!(ta instanceof HTMLTextAreaElement)) throw new Error('no composer')
   ta.focus()
-  return ta
-}
-const input = (ta: HTMLTextAreaElement) => ta.dispatchEvent(new Event('input', { bubbles: true }))
-
-/** One key as typing sends it: `keydown`, then (for a character the app didn't take) the text
- *  and `input`, then `keyup`. Its latency, from `due` to the next frame, goes to `into`. */
-function press(ta: HTMLTextAreaElement, key: string, due: number, into: number[]): void {
-  const taken = !ta.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-  if (!taken && key.length === 1) {
-    ta.value += key
-    input(ta)
+  const input = () => ta.dispatchEvent(new Event('input', { bubbles: true }))
+  return {
+    el: ta,
+    insert: (text) => {
+      ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end')
+      input()
+    },
+    clear: () => {
+      ta.value = ''
+      input()
+    },
   }
-  ta.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }))
+}
+
+/** One key as typing sends it: `keydown`, then (for a character the app didn't take) the text,
+ *  then `keyup`. Its latency, from `due` to the next frame, goes to `into`. */
+function press(box: Box, key: string, due: number, into: number[]): void {
+  const taken = !box.el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  if (!taken && key.length === 1) box.insert(key)
+  box.el.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }))
   requestAnimationFrame(() => into.push(performance.now() - due))
 }
 
@@ -223,16 +253,15 @@ const TYPED = 'Refactor the reducer so a text delta only touches the live turn, 
  *  key's latency runs from when it was due, not when its timer fired: a main thread busy with a
  *  stream delays the timer too, and that wait is what a user typing would feel. */
 async function type(chars = 200, perSecond = 12): Promise<void> {
-  const ta = composer()
+  const box = composer()
   const t0 = performance.now()
   let k = 0
   for (const key of TYPED.repeat(Math.ceil(chars / TYPED.length)).slice(0, chars)) {
     const due = t0 + (k++ * 1000) / perSecond
     await sleep(Math.max(0, due - performance.now()))
-    press(ta, key, due, inputs)
+    press(box, key, due, inputs)
   }
-  ta.value = ''
-  input(ta)
+  box.clear()
 }
 
 /** Scroll `el` (the transcript in front by default) to one end at `step` px per frame for at most
@@ -314,7 +343,7 @@ async function manyTabs(files: string[], cwd: string, seconds: number, switches 
 /** Paste 50,000 characters into the composer `times` times: paste → next frame, then the frames
  *  of the 2 s after it, then clearing it → next frame. */
 async function paste(times = 5): Promise<void> {
-  const ta = composer()
+  const box = composer()
   const text = pasteText(50_000)
   const pasted: number[] = []
   const cleared: number[] = []
@@ -334,18 +363,14 @@ async function paste(times = 5): Promise<void> {
     }
     // A script's paste event reaches the app's handler but never inserts the text: do as the
     // browser would unless the app took it.
-    if (ta.dispatchEvent(ev)) {
-      ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end')
-      input(ta)
-    }
+    if (box.el.dispatchEvent(ev)) box.insert(text)
     await nextFrame()
     pasted.push(performance.now() - start)
     const from = frames.length
     await sleep(2000)
     after.push(...frames.slice(from))
     const clear = performance.now()
-    ta.value = ''
-    input(ta)
+    box.clear()
     await nextFrame()
     cleared.push(performance.now() - clear)
     await sleep(1000)
@@ -359,23 +384,22 @@ async function paste(times = 5): Promise<void> {
 /** Open the `/` menu `times` times: `/` and the first two letters of the first command, down
  *  four, up two, Esc; each key's latency to the next frame. The text is cleared after each. */
 async function slashMenu(times = 5): Promise<void> {
-  const ta = composer()
-  const items = () => ta.closest('.composer')?.querySelectorAll(':scope > .bottom-full > button').length ?? 0
+  const box = composer()
+  const items = () => box.el.closest('.composer')?.querySelectorAll(':scope > .bottom-full > button').length ?? 0
   const keys: number[] = []
   let escCloses = true
   for (let i = 0; i < times; i++) {
     const t0 = performance.now()
-    press(ta, '/', t0, keys)
+    press(box, '/', t0, keys)
     await painted(t0, () => items() > 0, 'the / menu did not open (no commands?)')
-    const first = ta.closest('.composer')!.querySelector(':scope > .bottom-full > button .font-mono')?.textContent?.slice(1, 3) ?? ''
+    const first = box.el.closest('.composer')!.querySelector(':scope > .bottom-full > button .font-mono')?.textContent?.slice(1, 3) ?? ''
     for (const key of [...first, 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'Escape']) {
       await sleep(150)
-      press(ta, key, performance.now(), keys)
+      press(box, key, performance.now(), keys)
     }
     await sleep(150)
     if (items() > 0) escCloses = false
-    ta.value = ''
-    input(ta)
+    box.clear()
     await sleep(500)
   }
   detail.key = stats(keys)
@@ -813,8 +837,9 @@ async function run(cfg: RunConfig) {
   const { settings, ready } = useSettings()
   await ready
   // Applied without saving, and put back after: a run must not change the user's settings.
-  const appearance = settings.value.appearance
+  const { appearance, composer: composerSettings } = settings.value
   if (cfg.preset) settings.value = { ...settings.value, appearance: { ...appearance, preset: cfg.preset } }
+  if (cfg.markdown !== undefined) settings.value = { ...settings.value, composer: { markdown: cfg.markdown } }
   off(cfg.off ?? [])
   current = cfg
   let id: string | undefined
@@ -852,7 +877,7 @@ async function run(cfg: RunConfig) {
   finally {
     current = undefined
     off([])
-    settings.value = { ...settings.value, appearance }
+    settings.value = { ...settings.value, appearance, composer: composerSettings }
     if (id) await t.close(id)
   }
 }

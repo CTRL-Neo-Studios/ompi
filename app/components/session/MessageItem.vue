@@ -6,6 +6,7 @@ import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
+import { bubbleMarkdown } from '~/utils/composer-markdown'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
@@ -21,6 +22,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ rewind: [] }>()
 const toast = useToast()
+const { settings } = useSettings()
 const overlay = useOverlay()
 
 const editing = ref(false)
@@ -216,8 +218,13 @@ async function arm(e: Event) {
         class="max-h-48 rounded-md border border-default"
         alt="Attached image"
       >
+      <OmpMarkdown
+        v-if="item.text && settings.composer.markdown"
+        :value="bubbleMarkdown(item.text)"
+        class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
+      />
       <p
-        v-if="item.text"
+        v-else-if="item.text"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
       >
         {{ item.text }}

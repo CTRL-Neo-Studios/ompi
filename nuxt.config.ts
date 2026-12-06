@@ -57,4 +57,12 @@ export default defineNuxtConfig({
       stylistic: true,
     },
   },
+
+  // The app has no server and its CSP allows no network fetch, so an icon that isn't bundled
+  // shows as a blank in the built app (Home, All projects and Open a folder were blank). Every
+  // `i-…` name in the app's sources goes into the client bundle; nothing is fetched.
+  icon: {
+    clientBundle: { scan: { globInclude: ['app/**/*.{vue,ts}'] } },
+    fallbackToApi: false,
+  },
 })

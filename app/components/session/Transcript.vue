@@ -13,6 +13,7 @@
 import type { Session } from '~/composables/useSession'
 import type { ItemGroup } from '~/utils/omp/transcript'
 import { groupItems, rewindable } from '~/utils/omp/transcript'
+import { bubbleMarkdown } from '~/utils/composer-markdown'
 
 const props = defineProps<{
   session: Session
@@ -25,6 +26,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ rewind: [index: number] }>()
 const ui = useUi()
+const { settings } = useSettings()
 
 /** Blocks mounted at first, and added each time the top comes near. */
 const WINDOW = 30
@@ -292,6 +294,11 @@ watch(() => ui.revealRequest.value, async (r) => {
             :cut-from="cutFrom"
             :rewindable="canRewind"
             @rewind="emit('rewind', $event)"
+          />
+          <OmpMarkdown
+            v-else-if="b.id === 'pending' && settings.composer.markdown"
+            :value="bubbleMarkdown(session.pendingPrompt.value?.text ?? '')"
+            class="you ms-auto w-fit max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
           />
           <p
             v-else-if="b.id === 'pending'"

@@ -297,16 +297,13 @@ onBeforeUnmount(() => unregister?.())
               :aria-expanded="!folded[p.w.id]"
               @click="folded[p.w.id] = !folded[p.w.id]"
             >
+              <!-- The folder opens and closes with the project, so nothing on the right competes
+                   with the shortcuts, counts and times the other rows end in. -->
               <UIcon
-                name="i-lucide-folder"
+                :name="folded[p.w.id] ? 'i-lucide-folder' : 'i-lucide-folder-open'"
                 class="size-4"
               />
               <span class="label">{{ p.w.name }}</span>
-              <UIcon
-                name="i-lucide-chevron-down"
-                class="size-3.5 text-dimmed transition-transform duration-150 ease-out"
-                :class="{ '-rotate-90': folded[p.w.id] }"
-              />
             </button>
             <UDropdownMenu
               :items="workspaceActions(p.w)"

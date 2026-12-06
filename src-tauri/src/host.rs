@@ -152,9 +152,14 @@ impl Host {
         if let Some(file) = &args.resume {
             self.wait_closed(file).await;
         }
+        // omp writes a session's file with its first message. A session nothing was sent to (a
+        // new one reopened after a restart, or stopped by the idle reaper) has no file to resume,
+        // and `--resume` on a missing file fails: it starts as a new session instead. Checked
+        // after the wait, which a closing process may end by writing the file.
+        let resume = args.resume.as_deref().filter(|f| std::path::Path::new(f).exists());
         let mut cmd = Command::new(&args.program);
         cmd.args(["--mode", "rpc-ui"]);
-        if let Some(f) = &args.resume {
+        if let Some(f) = resume {
             cmd.args(["--resume", f]);
         }
         // With `--resume`, an explicit model replaces the session's own: how a session whose
@@ -197,7 +202,7 @@ impl Host {
                 status_frames: HashMap::new(),
                 channel: None,
                 phase: Phase::Starting,
-                session_file: args.resume.clone(),
+                session_file: resume.map(str::to_owned),
                 stderr: VecDeque::new(),
                 stderr_done: Some(stderr_rx),
                 visible: false,

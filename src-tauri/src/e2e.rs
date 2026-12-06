@@ -307,8 +307,9 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "session_open" => {
             let open: OpenArgs = arg(&args, "args")?;
             // A page restored from an earlier run may name a session in another store, such as
-            // the user's own; resuming it there would write to it.
-            if let Some(file) = &open.resume {
+            // the user's own; resuming it there would write to it. A file not written yet (a
+            // session nothing was sent to) isn't resumed at all (`Host::open`).
+            if let Some(file) = open.resume.as_deref().filter(|f| Path::new(f).exists()) {
                 let agent = crate::omp::get().await?.info.agent_dir.clone();
                 crate::sessions::owned_session_file(&agent, file)?;
             }

@@ -178,6 +178,23 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
     </div>
 
     <h3 class="mt-2 text-sm font-medium text-highlighted">
+      Composer
+    </h3>
+    <div class="set-card">
+      <SettingRow
+        id="composer-markdown"
+        label="Format Markdown as you type"
+        description="Bold, italic, strikethrough, inline code, code blocks and lists take their look as you write their Markdown, and sent messages show as Markdown. The message goes out as you typed it, and pasted text stays plain."
+      >
+        <USwitch
+          :model-value="settings.composer.markdown"
+          aria-label="Format Markdown as you type"
+          @update:model-value="v => save(update('composer', { markdown: v }))"
+        />
+      </SettingRow>
+    </div>
+
+    <h3 class="mt-2 text-sm font-medium text-highlighted">
       Artifacts
     </h3>
     <div class="set-card">

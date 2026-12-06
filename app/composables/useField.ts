@@ -35,6 +35,8 @@ export interface FieldApi {
   sample: (x: number, y: number) => number
   /** Draw into `canvas`, sized to `panel`. Returns a stop function. */
   mount: (canvas: HTMLCanvasElement, panel: HTMLElement) => () => void
+  /** Wake the field once, as a view enters (QoL1 §3.4): brighter and quicker for about a second. */
+  pulse: () => void
 }
 
 const FRAME_MS = 40
@@ -67,6 +69,9 @@ export function useField(): FieldApi {
   const beat = ref(0)
   const colours = shallowRef<string[]>(palette([128, 128, 128], true))
   let motion: Motion = { energy: 0, clock: 0 }
+  /** A one-off wake (`pulse`), 1 falling to 0 over about a second: brighter, quicker. */
+  let kick = 0
+  let wakeMounted: (() => void) | undefined
   const tabs = useTabs()
 
   const api: FieldApi = {
@@ -240,10 +245,10 @@ export function useField(): FieldApi {
       const moving = () =>
         !still.matches
         && (root.dataset.preset === 'default' || root.dataset.preset === 'technical')
-        && (busy() || motion.energy >= 0.02 || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))
+        && (busy() || motion.energy >= 0.02 || kick > 0.01 || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))
 
       /** How long a frame lasts at the current rate. */
-      const frameMs = () => (still.matches ? STILL_MS : !busy() && motion.energy < 0.02 ? REST_MS : FRAME_MS)
+      const frameMs = () => (still.matches ? STILL_MS : !busy() && motion.energy < 0.02 && kick <= 0.01 ? REST_MS : FRAME_MS)
 
       // A drawing fault is reported once and the loop carries on: the field is decoration.
       let reported = false
@@ -279,6 +284,9 @@ export function useField(): FieldApi {
         if (dirty) measure(technical)
         on.value = root.dataset.preset === 'default'
         motion = still.matches ? { energy: streaming ? 1 : 0, clock: motion.clock } : advance(motion, streaming, dt)
+        // With reduced motion a pulse is skipped; otherwise it runs the clock on a little faster.
+        kick = still.matches || kick <= 0.01 ? 0 : kick * Math.exp(-dt * 3)
+        motion.clock += dt * 0.05 * kick
         if (technical) {
           rim(undefined, '')
           paintWindow(now)
@@ -332,7 +340,7 @@ export function useField(): FieldApi {
           // to the right there, under the controls, and a little fainter (UI-POLISH F5).
           const light = !root.classList.contains('dark')
           const at = light ? [bx + b.width * 0.62, by + b.height * 0.92, Math.min(b.width * 0.42, 300), b.height * 0.45] : [bx + b.width / 2, by + b.height * 0.56, Math.min(b.width * 0.5, 340), b.height * 0.52]
-          patch(p, at as [number, number, number, number], light ? 0.95 : 1.25, 0.4, motion.clock, toWindow, dot)
+          patch(p, at as [number, number, number, number], (light ? 0.95 : 1.25) * (1 + 0.5 * kick), 0.4, motion.clock, toWindow, dot)
           ctx!.restore()
 
           // 2 · The rim takes the field's colour along the box, strongest over a crest. The stops
@@ -369,7 +377,7 @@ export function useField(): FieldApi {
         ctx!.globalAlpha = root.classList.contains('dark') ? 1 : 0.5
         const src = islandRect
         const source: [number, number] = src ? [src.left + src.width / 2, src.bottom - 30] : [W / 2, H - 60]
-        glowField({ width: W, height: H }, calm, motion.clock, motion.energy, now, source, (x, y, band) => {
+        glowField({ width: W, height: H }, calm, motion.clock, Math.max(motion.energy, 0.6 * kick), now, source, (x, y, band) => {
           ctx!.fillStyle = colours.value[band]!
           ctx!.beginPath()
           ctx!.arc(x, y, 1.1 + (2.2 * band) / 14, 0, Math.PI * 2)
@@ -378,8 +386,10 @@ export function useField(): FieldApi {
       }
 
       wake()
+      wakeMounted = wake
       if (import.meta.dev) Object.assign(window, { __ompiField: { canvas, frames: () => frame, motion: () => motion, on: () => on.value } })
       return () => {
+        wakeMounted = undefined
         cancelAnimationFrame(raf)
         raf = 0
         clearTimeout(timer)
@@ -390,6 +400,10 @@ export function useField(): FieldApi {
         theme.disconnect()
         probe.remove()
       }
+    },
+    pulse() {
+      kick = 1
+      wakeMounted?.()
     },
   }
   shared = api

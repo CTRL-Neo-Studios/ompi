@@ -51,6 +51,11 @@ export interface Settings {
     /** How many of the most recently active projects the sidebar lists (QoL1 §3.2). */
     projects: number
   }
+  composer: {
+    /** Format bold, italic, strikethrough, code and lists as they are typed, and show sent
+     *  messages as Markdown (QoL1 §3.5). */
+    markdown: boolean
+  }
 }
 
 /** The range the sidebar's project count is kept in. */
@@ -62,6 +67,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: { needsInput: true, finished: false },
   artifacts: { make: true },
   sidebar: { projects: 12 },
+  composer: { markdown: false },
 }
 
 const field = <T extends z.ZodTypeAny>(schema: T, fallback: z.infer<T>) => schema.catch(fallback)
@@ -86,11 +92,14 @@ const Schema = z.object({
   sidebar: z.object({
     projects: field(z.number().int().min(SIDEBAR_PROJECTS.min).max(SIDEBAR_PROJECTS.max), d.sidebar.projects),
   }).catch(d.sidebar),
+  composer: z.object({
+    markdown: field(z.boolean(), d.composer.markdown),
+  }).catch(d.composer),
 })
 
 /** Read stored settings. Unknown values fall back one field at a time, so one bad value (say, a
  *  preset a later version removed) doesn't reset everything else. */
 export function parseSettings(raw: unknown): Settings {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  return Schema.parse({ appearance: obj.appearance ?? {}, transcript: obj.transcript ?? {}, notifications: obj.notifications ?? {}, artifacts: obj.artifacts ?? {}, sidebar: obj.sidebar ?? {} }) as Settings
+  return Schema.parse({ appearance: obj.appearance ?? {}, transcript: obj.transcript ?? {}, notifications: obj.notifications ?? {}, artifacts: obj.artifacts ?? {}, sidebar: obj.sidebar ?? {}, composer: obj.composer ?? {} }) as Settings
 }
