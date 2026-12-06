@@ -6,7 +6,9 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Workspace } from '~/composables/useWorkspaces'
 import type { SessionMeta } from '~/utils/omp/types'
+import { UDropdownMenu, UTooltip } from '#components'
 import LabelModal from '~/components/LabelModal.vue'
+import { Bare } from '~/utils/bare'
 import { background } from '~/utils/background'
 import { nestSessions, shortAgo } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
@@ -19,8 +21,12 @@ const toast = useToast()
 const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
 
 const SHOWN_PER_WORKSPACE = 8
+/** Rows each "Show more" adds: a project with thousands of sessions mounted at once froze the
+ *  window for seconds (PERFORMANCE.md, startup-5000). */
+const MORE_STEP = 100
 const recheckAction = computed(() => [{ label: 'Check again', color: 'neutral' as const, variant: 'outline' as const, size: 'xs' as const, loading: ws.loading.value, onClick: () => void ws.recheck() }])
-const expanded = ref<Record<string, boolean>>({})
+/** How many top-level sessions each project lists, when more than SHOWN_PER_WORKSPACE. */
+const limits = ref<Record<string, number>>({})
 /** Sessions whose copies are listed under them, by the shown file. */
 const showCopies = ref<Record<string, boolean>>({})
 const folded = useLocalStorage<Record<string, boolean>>('ompi:folded-projects', {})
@@ -60,7 +66,8 @@ interface Row {
 const projects = computed(() =>
   ws.workspaces.value.map((w) => {
     const roots = nestSessions(w.sessions)
-    const shown = expanded.value[w.id] ? roots : roots.slice(0, SHOWN_PER_WORKSPACE)
+    const limit = limits.value[w.id] ?? SHOWN_PER_WORKSPACE
+    const shown = roots.slice(0, limit)
     const state = (files: SessionMeta[]) => {
       const viewIds = files.map(f => openFiles.value.get(f.file)).filter(v => v !== undefined)
       const st = files.map(f => tabs.liveStatus(f.file)).find(Boolean) ?? viewIds.map(v => tabs.statusOf(v)).find(Boolean)
@@ -73,7 +80,7 @@ const projects = computed(() =>
       ...(showCopies.value[n.meta.file] ? n.copies.map(c => ({ meta: c, label: c.title, depth: depth + 1, kind: 'copy' as const, copies: 0, ...state([c]) })) : []),
       ...n.children.flatMap(c => flatten(c, depth + 1)),
     ]
-    return { w, rows: shown.flatMap(n => flatten(n, 0)), more: roots.length - SHOWN_PER_WORKSPACE }
+    return { w, rows: shown.flatMap(n => flatten(n, 0)), more: roots.length - limit, limit, fewer: limit > SHOWN_PER_WORKSPACE && roots.length > SHOWN_PER_WORKSPACE }
   }),
 )
 
@@ -120,6 +127,21 @@ function sessionActions(r: Row): DropdownMenuItem[][] {
     ],
     [{ label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = s) }],
   ]
+}
+
+// A row's "…" menu and its copies tooltip are each a Reka popper tree with a portal, so they mount
+// once the row is first hovered or focused, as on transcript messages (MessageItem's `arm`).
+// Until then the button stands bare: same look and label; pointer and focus arrive before a click.
+const armed = reactive(new Set<string>())
+async function arm(file: string, e?: FocusEvent) {
+  if (armed.has(file)) return
+  armed.add(file)
+  // Arming gives the "…" button a new parent, so Vue re-creates it: whoever tabbed onto it gets
+  // the focus back on its replacement.
+  const row = e?.currentTarget
+  if (!(row instanceof HTMLElement) || !(e?.target instanceof Element) || !e.target.closest('.more')) return
+  await nextTick()
+  row.querySelector<HTMLElement>('.more')?.focus()
 }
 
 function workspaceActions(w: Workspace): DropdownMenuItem[][] {
@@ -283,6 +305,8 @@ onBeforeUnmount(() => unregister?.())
               v-for="r in p.rows"
               :key="r.meta.file"
               class="row group"
+              @pointerenter="arm(r.meta.file)"
+              @focusin="arm(r.meta.file, $event)"
             >
               <button
                 type="button"
@@ -301,12 +325,13 @@ onBeforeUnmount(() => unregister?.())
                   class="label"
                   :class="{ 'font-medium text-highlighted': r.waiting }"
                 >{{ r.label ?? 'Untitled' }}</span>
-                <UTooltip
+                <component
+                  :is="armed.has(r.meta.file) ? UTooltip : Bare"
                   v-if="r.copies"
                   :text="`omp kept ${r.copies === 1 ? 'a copy' : `${r.copies} copies`} of this conversation, written when it was open in two places. This row opens the newest.`"
                 >
                   <span class="copies num">+{{ r.copies }}</span>
-                </UTooltip>
+                </component>
                 <span
                   v-if="r.agents"
                   class="copies num"
@@ -327,30 +352,41 @@ onBeforeUnmount(() => unregister?.())
                   class="num group-hover:invisible group-has-data-[state=open]:invisible"
                 >{{ shortAgo(r.meta.lastActivityMs, now.getTime()) }}</small>
               </button>
-              <UDropdownMenu
-                :items="sessionActions(r)"
+              <component
+                :is="armed.has(r.meta.file) ? UDropdownMenu : Bare"
+                :items="armed.has(r.meta.file) ? sessionActions(r) : undefined"
                 :content="{ align: 'end' }"
               >
                 <button
                   type="button"
                   class="more"
                   aria-label="Session actions"
+                  aria-haspopup="menu"
                 >
                   <UIcon
                     name="i-lucide-ellipsis"
                     class="size-4"
                   />
                 </button>
-              </UDropdownMenu>
+              </component>
             </div>
             <button
               v-if="p.more > 0"
               type="button"
               class="item text-dimmed"
               style="padding-left: 31px"
-              @click="expanded[p.w.id] = !expanded[p.w.id]"
+              @click="limits[p.w.id] = p.limit + MORE_STEP"
             >
-              <span class="label">{{ expanded[p.w.id] ? 'Show fewer' : `Show ${p.more} more` }}</span>
+              <span class="label">Show {{ Math.min(p.more, MORE_STEP) }} more</span>
+            </button>
+            <button
+              v-if="p.fewer"
+              type="button"
+              class="item text-dimmed"
+              style="padding-left: 31px"
+              @click="delete limits[p.w.id]"
+            >
+              <span class="label">Show fewer</span>
             </button>
           </div>
         </section>

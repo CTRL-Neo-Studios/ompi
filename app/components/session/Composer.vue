@@ -26,7 +26,9 @@ const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
 
-const slash = computed(() => (props.session.openAgent.value ? undefined : slashSuggestions(text.value, props.session.commands.value)))
+/** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
+const dismissed = ref<string>()
+const slash = computed(() => (props.session.openAgent.value || text.value === dismissed.value ? undefined : slashSuggestions(text.value, props.session.commands.value)))
 watch(slash, () => (selected.value = 0))
 
 const queued = computed(() => {
@@ -92,6 +94,11 @@ async function send(mode: 'send' | 'followUp') {
 function onKeydown(e: KeyboardEvent) {
   const list = slash.value
   if (list?.length) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      dismissed.value = text.value
+      return
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       selected.value = (selected.value + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length

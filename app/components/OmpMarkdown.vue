@@ -29,9 +29,11 @@ type Doc = Awaited<ReturnType<typeof parse>>
 const EMPTY: Doc = { nodes: [], frontmatter: {}, meta: {} }
 
 // Shiki is one highlighter for every parser on the page, created on first use: loading its themes
-// and grammars and compiling the first grammar takes ~400 ms (bun), and each further language
-// pays its own first compile (JavaScript ~80 ms). That lands in whichever frame first parses a
-// fenced block, so it is paid up front in idle time, one language per idle slot.
+// and grammars and compiling the first grammar takes ~400 ms (bun, ~0.9 s in WKWebView), and each
+// further language pays its own first compile (JavaScript ~80 ms). That lands in whichever frame
+// first parses a fenced block, so it is paid up front once the app is idle, one language per
+// quiet spell. WebKit has no requestIdleCallback, so idle is tracked here: no input, no stream
+// and no late timer (a long task: a session opening) for QUIET_MS.
 const WARM: [lang: string, code: string][] = [
   ['ts', 'import { a } from \'b\'\nexport const x: Map<string, number> = new Map()\nasync function f(y?: number) { return `${y}` } // c'],
   ['js', 'const { a, b } = require(\'c\')\nexport default async (x) => { await a(x, [1, "2"], /re/g) } // d'],
@@ -41,15 +43,24 @@ const WARM: [lang: string, code: string][] = [
   ['json', '{ "a": [1, true, null], "b": { "c": "d" } }'],
   ['yaml', 'a:\n  - b: 1\n    c: "d" # e'],
 ]
-function warm(i = 0) {
-  const [lang, code] = WARM[i] ?? []
-  if (!lang) return
-  const next = () => void parse(`\`\`\`${lang}\n${code}\n\`\`\``).then(() => warm(i + 1))
-  // Older WKWebView builds lack requestIdleCallback; then the first language waits until after start.
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(next, { timeout: 5000 })
-  else setTimeout(next, i ? 50 : 2000)
+const QUIET_MS = 2000
+/** OmpMarkdown instances streaming now; the warm-up waits for them. */
+let streams = 0
+if (typeof window !== 'undefined') {
+  const done = new AbortController()
+  let quietSince = performance.now()
+  const input = () => (quietSince = performance.now())
+  for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const) addEventListener(type, input, { capture: true, passive: true, signal: done.signal })
+  const tick = (i: number, due: number) => {
+    const [lang, code] = WARM[i] ?? []
+    if (!lang) return done.abort()
+    const now = performance.now()
+    if (streams || now - due > 50) quietSince = now
+    if (now - quietSince < QUIET_MS) return void setTimeout(tick, 250, i, now + 250)
+    void parse(`\`\`\`${lang}\n${code}\n\`\`\``).then(() => setTimeout(tick, 250, i + 1, performance.now() + 250))
+  }
+  setTimeout(tick, 250, 0, performance.now() + 250)
 }
-if (typeof window !== 'undefined') warm()
 
 // `nodes` with `body` as the text of the last fenced block's code (a fenced block in a list item
 // included), copying only the path to it so every other node keeps its identity. The body goes in
@@ -69,6 +80,8 @@ function withBody(nodes: unknown[], body: string): unknown[] | undefined {
 <script setup lang="ts">
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ value: string, streaming?: boolean }>()
+watch(() => props.streaming, (on, was) => (streams += Number(!!on) - Number(!!was)), { immediate: true })
+onBeforeUnmount(() => props.streaming && streams--)
 
 // While streaming, each closed block is its own Markdown whose document never changes, so a delta
 // re-parses only the open tail. Keys are indices: when the tail closes, its instance stays (it

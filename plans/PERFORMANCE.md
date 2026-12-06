@@ -354,11 +354,19 @@ Everything else in the suite matches the first run, except:
 - The sidebar's "Show more" mounts every row with its tooltip and menu (5,028 `Teleport`s): the
   one interaction measured here that freezes the app.
 
+### Fixes after run 2 (`test/perf/results/fix-3/`)
+- **Sidebar:** "Show more" adds 100 sessions at a time, and each row's "…" menu and copies
+  tooltip mount when the row is first hovered or focused. startup-5000: expand 14.8 s → 23 ms
+  (100 rows), collapse 15.7 s → 17 ms, 807 DOM nodes expanded.
+- **Shiki warm-up** waits until the app is idle: no input, nothing streaming and no late timer
+  for 2 s. `open@t40` as the first run: longest frame 943 → 126 ms; the warm-up landed in the
+  following `idle@t40` (920 ms, then 248 and 198 ms for the next languages); `long-reply@t0`
+  after it: longest 135 ms.
+- **Esc closes the `/` menu** (slash-menu `escCloses true`); editing the text reopens it.
+
 # Plan
 
-Next, from the results: the sidebar's "Show more" for thousands of sessions (window it like the
-transcript, or mount rows' tooltips and menus on hover), the shiki warm-up landing during use,
-the overlays' close times, resize at 59 ms p95, Esc in the `/` menu (a bug), the field's
+Next, from the results: the overlays' close times, resize at 59 ms p95, the field's
 once-a-second wake at rest, and a 30-minute soak (`--suite soak`).
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 

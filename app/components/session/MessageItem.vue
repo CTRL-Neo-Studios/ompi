@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { FunctionalComponent } from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { UDropdownMenu, UTooltip } from '#components'
 import LabelModal from '~/components/LabelModal.vue'
+import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 
@@ -109,9 +109,6 @@ const step = (d: -1 | 1) => {
 // (PERFORMANCE.md P2.3). Until then the buttons stand bare: same look, clicks and labels. Pointer
 // and focus both arrive before a click or a key press, so the menu opens on the first one.
 const armed = ref(false)
-const Bare: FunctionalComponent = (_, { slots }) => slots.default?.()
-// The tooltip's and menu's props must not land on the button as attributes.
-Bare.inheritAttrs = false
 
 async function arm(e: Event) {
   if (armed.value) return
