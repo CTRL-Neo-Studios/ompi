@@ -1,7 +1,7 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from './artifacts'
-import type { ToolView } from './transcript'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, firstCalls, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from './artifacts'
+import type { Item, ToolView } from './transcript'
 
 const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
   ({ id: 'c', name, args: args as Record<string, unknown>, status, result: { content: [], isError } })
@@ -49,6 +49,13 @@ describe('tool calls', () => {
     expect(artifactOfStep({ tool: 'write', target: 'local://artifacts/sub.html', error: false, at: 1 })).toBe('sub.html')
     expect(artifactOfStep({ tool: 'edit', target: 'local://artifacts/sub.html', error: true, at: 1 })).toBeUndefined()
     expect(artifactOfStep({ tool: 'read', target: 'local://artifacts/sub.html', error: false, at: 1 })).toBeUndefined()
+  })
+
+  test('the first call that succeeded made the artifact; a failed one made nothing', () => {
+    const reply = (calls: ToolView[]): Item => ({ kind: 'assistant', entryId: 'e', parts: calls.map(call => ({ kind: 'tool', call })), model: 'm', aborted: false, siblings: { index: 0, count: 1, ids: [] }, time: '' })
+    const write = (id: string, status: ToolView['status'] = 'done') => ({ ...view('write', { path: 'local://artifacts/a.html', content: 'x' }, status, status === 'error'), id })
+    const items = [reply([write('failed', 'error')]), reply([write('w1'), view('edit', { input: '[local://artifacts/b.md#1]\nCUT 1' })]), reply([write('w2')])]
+    expect([...firstCalls(items)]).toEqual([['a.html', 'w1'], ['b.md', 'c']])
   })
 })
 

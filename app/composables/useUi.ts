@@ -20,8 +20,9 @@ export interface UiState {
   sidePanelOpen: Ref<boolean>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
-  /** Set to show a section of the right sidebar; the active session's panel follows it. */
-  sideTabRequest: Ref<{ tab: SideTab, entryId?: string, seq: number } | undefined>
+  /** Set to show a section of the right sidebar; the active session's panel follows it. With
+   *  `artifact`, that artifact opens on the stage. */
+  sideTabRequest: Ref<{ tab: SideTab, entryId?: string, artifact?: string, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
@@ -56,6 +57,13 @@ export function showSideTab(tab: SideTab, entryId?: string): void {
   const u = useUi()
   u.sidePanelOpen.value = true
   u.sideTabRequest.value = { tab, entryId, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
+}
+
+/** Open an artifact of the active session on the stage, by its name in `local/artifacts/`. */
+export function showArtifact(name: string): void {
+  const u = useUi()
+  u.sidePanelOpen.value = true
+  u.sideTabRequest.value = { tab: 'artifacts', artifact: name, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
 }
 
 /** Scroll the active session's transcript to an entry. The transcript mounts only its newest

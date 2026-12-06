@@ -14,8 +14,27 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 5
+const VERSION = 6
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
+
+/** What omp is told about artifacts (plans/ARTIFACTS.md §3.2): the files ompi shows beside the
+ *  chat. ompi turns it off with `artifacts.set`. */
+const ARTIFACTS = `# Artifacts
+
+Some answers are a thing the user will keep, look at or reuse: a page, a document, a drawing, a chart, a table of data, a standalone program. Make each one an artifact: one file written with the \`write\` tool to \`local://artifacts/<name>.<ext>\`. The path always starts with \`local://artifacts/\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`, \`local://artifacts/http-status-codes.csv\`. The user sees it beside the chat.
+
+Not an artifact: short answers, explanations, snippets, and changes to the project's own files (edit those where they are).
+
+Pick the kind by extension:
+- \`.html\` page: one self-contained file with its CSS and JS inline. It has no network: no CDN scripts or styles, no web fonts, no remote images; write what you need yourself. It has no storage either (localStorage, cookies): keep state in variables.
+- \`.md\` document.
+- \`.svg\` or \`.png\` image.
+- \`.csv\` or \`.tsv\` table.
+- any other text extension: code.
+
+To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file.
+
+Reply with one line saying what you made or changed. Don't repeat its content in the reply.`
 
 interface ContentBlock {
   type: string
@@ -36,6 +55,7 @@ interface Entry {
   id: string
   parentId: string | null
   message?: AgentMessage
+  customType?: string
 }
 
 interface PlanModeState {
@@ -225,15 +245,35 @@ export default function ompiBridge(pi: ExtensionApi): void {
   let mode: { name: string, instructions: string } | undefined
   /** What the next turn is told about a mode change, once. */
   let announce: string | undefined
+  /** Whether omp is told about artifacts; ompi turns it off at start when the user has. */
+  let artifacts = true
+  /** The artifacts message went out in this process, or the session already had it. */
+  let artifactsTold = false
 
   // Two channels, because models differ in what they honour: the instructions join the system
   // prompt of every request while the mode is active (they outlive compaction), and the first
   // turn after a change also carries them as a hidden context message (some local models, such
-  // as gemma through Ollama, ignore system-prompt additions but follow context).
+  // as gemma through Ollama, ignore system-prompt additions but follow context). Artifacts go
+  // out the same way: in every system prompt, and as a message once per session (A0 took gemma
+  // from 11 to 14 of 15 with it).
   pi.on?.('before_agent_start', (e) => {
-    const message = announce === undefined ? undefined : { customType: 'ompi-mode', content: announce, display: false }
+    let tell: string | undefined
+    if (artifacts && !artifactsTold) {
+      artifactsTold = true
+      // ponytail: looks at every entry in the file, so a branch from before the message doesn't
+      // get it again; the system prompt still carries it there.
+      const had = main()?.sessionManager?.getEntries?.().some(x => x.type === 'custom_message' && x.customType === 'ompi-artifacts')
+      if (!had) tell = ARTIFACTS
+    }
+    // One message per turn: a mode change that comes at the same time rides along.
+    const content = [tell, announce].filter(Boolean).join('\n\n')
+    const message = content ? { customType: tell ? 'ompi-artifacts' : 'ompi-mode', content, display: false } : undefined
     announce = undefined
-    const systemPrompt = mode && [...e.systemPrompt, `# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`]
+    const added = [
+      ...(artifacts ? [ARTIFACTS] : []),
+      ...(mode ? [`# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`] : []),
+    ]
+    const systemPrompt = added.length ? [...e.systemPrompt, ...added] : undefined
     return systemPrompt || message ? { ...(systemPrompt ? { systemPrompt } : {}), ...(message ? { message } : {}) } : undefined
   })
 
@@ -257,6 +297,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
         announce = `The user left the ${previous.name} mode. Its instructions no longer apply.`
       }
       return { mode: mode?.name ?? null }
+    },
+
+    async 'artifacts.set'(a) {
+      artifacts = a.on === true
+      return { on: artifacts }
     },
 
     async 'plan.enter'(a) {

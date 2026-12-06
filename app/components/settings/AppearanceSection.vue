@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Settings › Appearance: preset, theme and accent (`useSettings`).
+// Settings › Appearance: preset, theme and accent, the transcript, artifacts (`useSettings`).
 import { errorText } from '~/utils/background'
 import { ACCENTS, FOLDS, PRESETS, THEMES } from '~/utils/settings'
 import type { Accent, Fold, Preset, Theme } from '~/utils/settings'
@@ -152,6 +152,23 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
             {{ f.label }}
           </button>
         </div>
+      </SettingRow>
+    </div>
+
+    <h3 class="mt-2 text-sm font-medium text-highlighted">
+      Artifacts
+    </h3>
+    <div class="set-card">
+      <SettingRow
+        id="artifacts-make"
+        label="Ask omp for artifacts"
+        description="Pages, documents, images, tables and programs omp makes as files that open beside the chat. Off, omp isn't told about them; ones it already made still show."
+      >
+        <USwitch
+          :model-value="settings.artifacts.make"
+          aria-label="Ask omp for artifacts"
+          @update:model-value="v => save(update('artifacts', { make: v }))"
+        />
       </SettingRow>
     </div>
   </SettingsSection>

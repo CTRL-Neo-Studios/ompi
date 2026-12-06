@@ -1,4 +1,4 @@
-// ompi's own settings (`settings.json`): appearance and notifications. Appearance is applied to
+// ompi's own settings (`settings.json`, see utils/settings.ts). Appearance is applied to
 // the document as soon as it is known: the theme through Nuxt's color mode, the accent as Nuxt UI's
 // primary color, and the preset as `data-preset` on <html> for the stylesheet to key off.
 import { load } from '@tauri-apps/plugin-store'
@@ -32,8 +32,9 @@ export function useSettings(): SettingsApi {
   let store: Store | undefined
 
   const ready = (async () => {
-    store = await load('settings.json', { autoSave: false, defaults: {} })
-    settings.value = parseSettings({ appearance: await store.get('appearance'), notifications: await store.get('notifications') })
+    const s = await load('settings.json', { autoSave: false, defaults: {} })
+    store = s
+    settings.value = parseSettings(Object.fromEntries(await Promise.all(Object.keys(DEFAULT_SETTINGS).map(async k => [k, await s.get(k)] as const))))
   })().catch(() => undefined)
 
   async function update<K extends keyof Settings>(section: K, patch: Partial<Settings[K]>): Promise<void> {

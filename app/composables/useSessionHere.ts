@@ -1,13 +1,16 @@
 // The session a part of the transcript belongs to, for components deep in a message (a task
-// call's agents, a tool row's approval) that would otherwise need it handed down through every level.
+// call's agents, a tool row's approval, an artifact card) that would otherwise need it handed
+// down through every level.
 import type { ComputedRef, InjectionKey } from 'vue'
 import type { Session } from './useSession'
+import { changedArtifacts, firstCalls } from '~/utils/omp/artifacts'
 import { approvalsByCall } from '~/utils/omp/live'
 import type { ApprovalDialog } from '~/utils/omp/requests'
 import { pendingCalls } from '~/utils/omp/transcript'
 
 const KEY: InjectionKey<Session> = Symbol('session')
 const APPROVAL: InjectionKey<(callId: string) => ApprovalDialog | undefined> = Symbol('approval')
+const CREATED: InjectionKey<(name: string, callId: string) => boolean> = Symbol('created')
 const none = new Map<string, ApprovalDialog>()
 
 export function provideSession(s: Session) {
@@ -17,6 +20,29 @@ export function provideSession(s: Session) {
   // Live calls are read only while a dialog is open, so streamed frames don't reach the rows.
   const byCall = computed(() => (s.dialogs.value.length ? approvalsByCall(s.dialogs.value, [...pendingCalls(s.items.value), ...s.live.value.tools.values()]) : none))
   provide(APPROVAL, id => byCall.value.get(id))
+
+  // Saved calls only: a call of the turn still running made its artifact if no saved one did.
+  const firsts = computed(() => firstCalls(s.items.value))
+  const created = (name: string, callId: string) => (firsts.value.get(name) ?? callId) === callId
+  provide(CREATED, created)
+
+  // D5 (plans/ARTIFACTS.md): the first artifact a turn creates opens on the stage, if this
+  // session is in front; later ones in the turn, and updates, don't take the view.
+  const tabs = useTabs()
+  let opened = false
+  watch(s.settled, (settled) => {
+    if (!settled) opened = false
+  })
+  watch(() => s.live.value.tools, (tools) => {
+    if (opened) return
+    for (const call of tools.values()) {
+      const name = changedArtifacts(call).find(n => created(n, call.id))
+      if (!name) continue
+      opened = true
+      if (tabs.activeSession.value === s) showArtifact(name)
+      return
+    }
+  })
 }
 export const useSessionHere = () => inject(KEY, undefined)
 /** The approval this tool call waits on. Each row reads its own, so only the row it concerns updates. */
@@ -24,3 +50,5 @@ export function useApproval(callId: () => string): ComputedRef<ApprovalDialog | 
   const of = inject(APPROVAL, () => undefined)
   return computed(() => of(callId()))
 }
+/** Whether a call made an artifact (rather than changed one). */
+export const useArtifactCreated = () => inject(CREATED, () => true)

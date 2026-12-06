@@ -1,5 +1,6 @@
-// App settings that belong to ompi, not omp: appearance and notifications. Stored in
-// `settings.json`; anything missing or unreadable falls back to the defaults field by field.
+// App settings that belong to ompi, not omp: appearance, the transcript, notifications and
+// artifacts. Stored in `settings.json`; anything missing or unreadable falls back to the
+// defaults field by field.
 import { z } from 'zod'
 
 export const PRESETS = [
@@ -42,12 +43,17 @@ export interface Settings {
     /** A session that isn't in front finishes its turn. */
     finished: boolean
   }
+  artifacts: {
+    /** omp is told to make artifacts (plans/ARTIFACTS.md §3.2). */
+    make: boolean
+  }
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   appearance: { preset: 'default', theme: 'system', accent: 'orange' },
   transcript: { tools: 'preview', thinking: 'folded' },
   notifications: { needsInput: true, finished: false },
+  artifacts: { make: true },
 }
 
 const field = <T extends z.ZodTypeAny>(schema: T, fallback: z.infer<T>) => schema.catch(fallback)
@@ -66,11 +72,14 @@ const Schema = z.object({
     needsInput: field(z.boolean(), d.notifications.needsInput),
     finished: field(z.boolean(), d.notifications.finished),
   }).catch(d.notifications),
+  artifacts: z.object({
+    make: field(z.boolean(), d.artifacts.make),
+  }).catch(d.artifacts),
 })
 
 /** Read stored settings. Unknown values fall back one field at a time, so one bad value (say, a
  *  preset a later version removed) doesn't reset everything else. */
 export function parseSettings(raw: unknown): Settings {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  return Schema.parse({ appearance: obj.appearance ?? {}, transcript: obj.transcript ?? {}, notifications: obj.notifications ?? {} }) as Settings
+  return Schema.parse({ appearance: obj.appearance ?? {}, transcript: obj.transcript ?? {}, notifications: obj.notifications ?? {}, artifacts: obj.artifacts ?? {} }) as Settings
 }

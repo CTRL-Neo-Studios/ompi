@@ -1,6 +1,6 @@
 # Ompi Artifacts — plan
 
-Written 6 December 2026. Status: A0–A3 done (§6, A0's results in §8); D1–D6 decided; A4 next.
+Written 6 December 2026. Status: A0–A4 done (§6, A0's results in §8); D1–D6 decided; A5 next.
 Catalogue entry: `sidenotes/missing-features.md` §1.
 
 ## 1. What this is
@@ -69,9 +69,10 @@ safeguard here: `local://` writes never ask, so the sandbox (§4) is what protec
 ### 3.2 How omp comes to make one
 
 The bridge adds the section below in both channels it already uses for modes: the system prompt
-on every request, and a hidden message on the process's first turn (the second channel took the
-small local model from 11/15 to 14/15 and stopped its CDN pages). A setting turns it off. The
-text is A0's v3 plus the storage line from §8.3 (untested on a model):
+on every request, and a hidden message once per session, on the first turn of a session without
+one (the second channel took the small local model from 11/15 to 14/15 and stopped its CDN
+pages). A setting turns it off. The text is A0's v3 plus the storage line from §8.3 (checked
+on Claude in A4):
 
 > # Artifacts
 >
@@ -310,6 +311,34 @@ version 6), the card in the chat, the writing state, the end-of-turn re-list, op
 creation.
 - Exit: "make me a page that…" produces a card, the stage opens, a follow-up "change X" makes
   version 2, on a real omp with the default model; the storage line checked on one prompt.
+- **Done 6 December 2026.**
+  - Bridge version 6: the §3.2 text in every system prompt, and once per session as a hidden
+    `ompi-artifacts` message (not once per process, as first planned: the bridge skips it when
+    the session file already has one, so restarts don't pile them up; a mode change in the same
+    turn rides in that message). `artifacts.set` turns both off; Settings › Appearance ›
+    Artifacts, "Ask omp for artifacts", on by default, applied at start and to running
+    sessions.
+  - `ArtifactCard.vue` in place of the tool row for a `write` or `edit` of an artifact (a failed
+    one stays a row with its error): title, kind, "Created" (the first saved call that made it,
+    `firstCalls`) or "Updated", "Writing… N lines" while a write runs, Open. `useSessionHere`
+    opens the first artifact a turn creates, in the session in front (`showArtifact`, through
+    the side-tab request so a panel that mounts later still gets it).
+  - The end-of-turn re-list was already there: the Artifacts tab and the stage reload when a
+    turn settles, and a change made by `bash` shows as one more version, "changed outside a
+    write". Not built: an "Updated" mark in the sidebar list, and cards for subagents' writes
+    (they stay rows in the agent's thread); the plan's exit doesn't need them.
+  - Default model, Claude Opus 5.5 (`:low`), through `test/omp-rpc.ts` with the bridge: "a
+    pomodoro timer page that remembers how many pomodoros I finished" wrote
+    `local://artifacts/pomodoro-timer.html` with no storage and no URLs and said the count
+    resets on reload; "make the start button green" was one `edit` of that file; one-line
+    replies; the hidden message went out once.
+  - e2e harness, gemma4 (the only model it can reach): "a page with a dice roller" showed the
+    card and opened the stage mid-turn; "make the roll button green" left a failed edit as a
+    row and two "Updated" cards, and the stage moved to version 3 of 3 with the green button
+    when the turn ended. The settings switch turns off and on.
+  - Found on the way: `useSettings` never read the transcript section back from
+    `settings.json`, so Tool calls and Thinking went back to their defaults on every start; it
+    now reads every section.
 
 **A5 — Changing, speed, and the rest.** Ask for a change; send the error; keys; README.
 Performance, on the terms of `PERFORMANCE.md`: two workloads in the suite (`artifact-open`,

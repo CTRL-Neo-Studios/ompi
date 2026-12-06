@@ -2,7 +2,7 @@
 // `local://artifacts/` folder with `write` and `edit`. Which files are artifacts, their kind and
 // title, and which tool calls made or changed one. Versions come from Rust (`artifact_history`).
 import type { AgentStep } from './agents'
-import type { ToolView } from './transcript'
+import type { Item, ToolView } from './transcript'
 
 export type ArtifactKind = 'page' | 'document' | 'image' | 'table' | 'code'
 
@@ -137,4 +137,18 @@ export function changedArtifacts(call: ToolView): string[] {
  *  tool and its path. */
 export function artifactOfStep(step: AgentStep): string | undefined {
   return (step.tool === 'write' || step.tool === 'edit') && !step.error ? artifactOfUrl(step.target) : undefined
+}
+
+/** The call that first made each artifact on the conversation's path: its card says "Created",
+ *  later ones "Updated". */
+export function firstCalls(items: readonly Item[]): Map<string, string> {
+  const first = new Map<string, string>()
+  for (const i of items) {
+    if (i.kind !== 'assistant') continue
+    for (const p of i.parts) {
+      if (p.kind !== 'tool') continue
+      for (const name of changedArtifacts(p.call)) if (!first.has(name)) first.set(name, p.call.id)
+    }
+  }
+  return first
 }

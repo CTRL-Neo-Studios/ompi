@@ -37,6 +37,8 @@ export interface SessionTarget {
   /** `provider/model` for a new session. Resumed sessions keep their own model. */
   model?: string
   extraDirs?: string[]
+  /** Whether omp is told to make artifacts (Settings); read at every start. On when absent. */
+  artifacts?: () => boolean
 }
 
 export type { Notice }
@@ -50,6 +52,7 @@ const Hello = PlanReply.extend({
   capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false) }),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
+const ArtifactsReply = z.object({ on: z.boolean() })
 /** `new_session` and `fork` answer `{cancelled: true}` when an extension vetoes the switch. */
 const Switched = z.object({ cancelled: z.boolean().catch(false) }).catch({ cancelled: false })
 function notCancelled(r: { cancelled: boolean }, what: string): void {
@@ -678,6 +681,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
         // The bridge forgets the mode with its process: give it the instructions again.
         if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
+        // The bridge tells omp about artifacts unless told not to; it forgets that with its process.
+        if (caps.value.modes && target.artifacts?.() === false) await bridge.call('artifacts.set', { on: false }, ArtifactsReply)
         // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
         dispatch({ type: 'started', activity: status?.phase === 'streaming' ? 'streaming' : 'idle' })
       })
@@ -804,6 +809,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await api.setScope(runKey, next, planning.value)
     },
     setPlanning: afterStart(setPlanning),
+    /** Tell a running process whether omp should make artifacts; one that starts later reads it then. */
+    async setArtifacts(on: boolean): Promise<void> {
+      if (handle.value === undefined || !caps.value.modes) return
+      await bridge.call('artifacts.set', { on }, ArtifactsReply)
+    },
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,

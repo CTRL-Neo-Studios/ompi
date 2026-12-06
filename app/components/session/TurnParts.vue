@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // The parts of one assistant message: thinking, text, images and tool calls. Consecutive tool
 // calls form one block of rows. Used for saved messages and for the turn that is streaming.
+import ArtifactCard from '~/components/session/ArtifactCard.vue'
 import AgentsBlock from '~/components/session/agents/AgentsBlock.vue'
 import ToolCard from '~/components/session/ToolCard.vue'
+import { artifactTargets } from '~/utils/omp/artifacts'
 import type { Part, ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ parts: Part[], streaming?: boolean }>()
@@ -31,6 +33,8 @@ const { settings } = useSettings()
 const thinking = computed(() => settings.value.transcript.thinking)
 const opened = ref<Record<number, boolean>>({})
 const isOpen = (i: number) => opened.value[i] ?? thinking.value === 'expanded'
+/** A `write` or `edit` of an artifact is a card; failed, it stays a row with its error. */
+const isArtifact = (c: ToolView) => c.status !== 'error' && artifactTargets(c).length > 0
 </script>
 
 <template>
@@ -81,13 +85,21 @@ const isOpen = (i: number) => opened.value[i] ?? thinking.value === 'expanded'
       class="flex flex-col gap-0.5 self-stretch text-[13px]"
     >
       <!-- A task call shows the agents it started (it falls back to a row when there are none). -->
-      <component
-        :is="c.name === 'task' && c.status !== 'error' ? AgentsBlock : ToolCard"
+      <template
         v-for="c in s.calls"
         :key="c.id"
-        :call="c"
-        :streaming="streaming"
-      />
+      >
+        <ArtifactCard
+          v-if="isArtifact(c)"
+          :call="c"
+        />
+        <component
+          :is="c.name === 'task' && c.status !== 'error' ? AgentsBlock : ToolCard"
+          v-else
+          :call="c"
+          :streaming="streaming"
+        />
+      </template>
     </div>
   </template>
 </template>

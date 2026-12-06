@@ -12,6 +12,7 @@ import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
+import { useSettings } from './useSettings'
 import { useWorkspaces, workspaceId } from './useWorkspaces'
 import type { Workspace } from './useWorkspaces'
 
@@ -110,7 +111,8 @@ export function useTabs(): Tabs {
       const ws = useWorkspaces().byPath(tab.target.cwd)
       const saved = tab.target.file ? accessByFile[tab.target.file] : undefined
       const modes = useModes()
-      s = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+      const settings = useSettings().settings
+      s = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
       sessions.set(tab.id, s)
       watch(s.scope, () => void persist())
       const sess = s
@@ -118,6 +120,7 @@ export function useTabs(): Tabs {
       watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
         if (file) void modes.recordActive(file, id).catch(() => undefined)
       })
+      watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch(() => undefined))
     }
     return s
   }

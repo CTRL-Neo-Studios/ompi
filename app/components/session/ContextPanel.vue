@@ -2,7 +2,8 @@
 // The right sidebar for one session (UI-OVERHAUL §7): Overview, Artifacts, Tree and Browser, on
 // the ground beside the panel. `showSideTab` opens a section; with an entry it picks out that turn
 // in the tree. Usage is its own dialog (`UsageDialog.vue`). An artifact opened from the Artifacts
-// tab takes the whole sidebar, which the shell widens into a stage (`staged`, kept by app.vue).
+// tab, a card in the chat or by itself (`showArtifact`) takes the whole sidebar, which the shell
+// widens into a stage (`staged`, kept by app.vue).
 import type { Session } from '~/composables/useSession'
 import { sideTabHandled } from '~/composables/useUi'
 import type { SideTab, StagedArtifact } from '~/composables/useUi'
@@ -30,6 +31,9 @@ watch(() => ui.sideTabRequest.value?.seq, () => {
   sideTabHandled.seq = r.seq
   tab.value = r.tab
   if (r.entryId) pick.value = { entryId: r.entryId, seq: r.seq }
+  const file = props.session.sessionFile.value
+  // The session's folder is its file without `.jsonl` (omp's layout).
+  if (r.artifact && file) emit('stage', { name: r.artifact, path: `${file.replace(/\.jsonl$/, '')}/local/artifacts/${r.artifact}` })
 }, { immediate: true })
 </script>
 
