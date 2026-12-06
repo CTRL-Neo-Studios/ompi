@@ -123,6 +123,22 @@ Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
   front instead. `idle-cpu` stops the probe's own frame loop for its 30 s and reports what still
   requests frames or animates; `idle-cpu-blur` does the same with nothing focused. The probe is
   `app/utils/perf/probe.ts`; the runs and their names are in `test/perf/run.ts`.
+- **Interactions and the app** (in `full`): `tabs-8` opens seven more 40-turn sessions beside the
+  first and, once they settle, streams prose-200 into the two newest hidden ones while typing in
+  front, then switches views ten times (`switch`). `paste-50k` pastes 50,000 characters five
+  times (`paste`, the frames of the 2 s after, `clear`). `slash-menu` types `/` and two letters,
+  arrows through the menu and presses Esc (`key`; `escCloses` says whether Esc closed it).
+  `overlays` opens and closes the palette, the model picker and the usage dialog five times each
+  (trigger → the frame that shows it, and back). `resize` steps the window between 900×700,
+  1600×1000 and 1280×820 every 300 ms for 15 s (`perf_resize`). `startup-5000` gets a launch and
+  an omp store of its own with 5,000 small sessions in one workspace
+  (`$TMPDIR/ompi-perf/startup-5000`): first rows in the sidebar and the DOM quiet, both since the
+  page started (`registered: true` on the first run, when the probe had to add the workspace and
+  counts from there), `session_list` as a span, then "Show more" and a scroll through all rows.
+  A run's own measures are under `detail` in its JSON and in the table's notes column.
+- **Soak:** `--suite soak [--soak-minutes N]` (default 30) streams prose-200 for 20 s and idles
+  10 s, over and over, into 40 turns. The report has frame p95, the longest frame and DOM nodes per
+  cycle; the runner adds WebContent RSS over the run (start, end, peak, growth per minute).
 - **Chromium:** `bun run e2e`, open the printed URL with `&perf` (or `&perf=hud`), then
   `__ompiPerf.run({...})` or `__ompiPerf.stream('prose-200', 10)` and `__ompiPerf.report()`.
 
@@ -309,11 +325,41 @@ one core for app / WebKit content / WebKit GPU / omp over the workload.
   streaming in the background, pasting 50k characters, the `/` menu, the palette, model picker
   and usage dialog, window resize, and the 30-minute soak.
 
+## Results, full suite with the new workloads (2026-12-06)
+`test/perf/results/full-2/`. An open fence now streams as plain text inside the same `pre`
+(comark renders the block once per opening line; deltas only change its text, in 64-line
+pieces) and highlights when it closes. Shiki is warmed once after launch.
+
+| Run | fps | p95 frame | Longest | Measures |
+| --- | --- | --- | --- | --- |
+| code-5000 | 1.4 → 40 | 2,458 → 48 ms | 2,778 → 130 ms | 195 DOM nodes (93k before) |
+| tabs-8 (8 sessions, 2 streaming behind, typing in front) | 56.6 | 19 ms | 116 ms | key p95 18 ms, switch p95 115 ms, 8 opened in 2.9 s |
+| paste-50k | 59.9 | 19 ms | 65 ms | paste → frame p95 14 ms |
+| slash-menu | 60 | 19 ms | 31 ms | key p95 16 ms; Esc doesn't close the menu |
+| overlays | 55.4 | 19 ms | 158 ms | open / close p95: palette 155 / 274, model picker 103 / 171, usage 79 / 297 ms |
+| resize (41 sizes in 15 s) | 51.3 | 59 ms | 92 ms | |
+| **startup-5000** | | | **15.7 s** | first rows 482 ms; **"Show more" with 5,000 rows 14.8 s, collapsing it 15.7 s** (30k nodes) |
+| soak, 2 min (in `--suite soak`) | 59.9 | 19 ms | 92 ms | DOM 4,950 → 4,950; WebContent RSS +11 MB/min (too short to call) |
+
+Everything else in the suite matches the first run, except:
+- **Shiki's warm-up is one ~0.9 s task about 2 s after launch.** WebKit has no
+  `requestIdleCallback`, so it runs on a timer; in this run it landed in the first workload
+  (`open@t40`, one 943 ms frame). Before, the same cost came with the first code block streamed
+  (536 ms in run 1, ~1 s once the streaming path parsed per block).
+- **prose-1000** (1,000 deltas a second) dropped from 57 to 51 fps, with 712 / 436 / 341 ms
+  frames (267 / 211 / 170 ms in run 1). Not traced; the likely cause is the full parse of the
+  tail each time a fence closes, which at that rate happens more often.
+- code-5000 still costs ~48 ms frames: laying out the growing `pre`, not the text update
+  (splitting the text into pieces didn't change it).
+- The sidebar's "Show more" mounts every row with its tooltip and menu (5,028 `Teleport`s): the
+  one interaction measured here that freezes the app.
+
 # Plan
 
-Next, from the results: the one failing run is a long open code block while streaming
-(code-5000, 1.4 fps): stream an open fence as plain text and highlight it when it closes. Then
-the M1 workloads not in the suite yet, the field's once-a-second wake at rest, and P5.
+Next, from the results: the sidebar's "Show more" for thousands of sessions (window it like the
+transcript, or mount rows' tooltips and menus on hover), the shiki warm-up landing during use,
+the overlays' close times, resize at 59 ms p95, Esc in the `/` menu (a bug), the field's
+once-a-second wake at rest, and a 30-minute soak (`--suite soak`).
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships

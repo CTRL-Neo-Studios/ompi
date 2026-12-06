@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { splitBlocks } from './markdown-blocks'
+import { codePieces, openFence, splitBlocks } from './markdown-blocks'
 
 describe('splitBlocks', () => {
   test('splits paragraphs once the next block has started', () => {
@@ -70,5 +70,70 @@ describe('splitBlocks', () => {
         expect(blocks.slice(0, -1)).toEqual(full.slice(0, blocks.length - 1))
       }
     }
+  })
+})
+
+describe('openFence', () => {
+  test('finds a backtick or tilde fence still open at the end, with the text before it', () => {
+    expect(openFence('Some code:\n```ts\nconst a = 1\nconst b')).toEqual({ head: 'Some code:\n```ts\n', fence: '```', body: 'const a = 1\nconst b' })
+    expect(openFence('~~~\nx\n')).toEqual({ head: '~~~\n', fence: '~~~', body: 'x' })
+    expect(openFence('```js\n')).toEqual({ head: '```js\n', fence: '```', body: '' })
+  })
+
+  test('nothing while the opening line is unfinished, outside a fence, or once it closed', () => {
+    expect(openFence('```ts [file')).toBeUndefined()
+    expect(openFence('plain text')).toBeUndefined()
+    expect(openFence('```js\nx\n```\n\nafter')).toBeUndefined()
+    expect(openFence('```js\nx\n```\n')).toBeUndefined()
+    // The last of several fences counts.
+    expect(openFence('```\na\n```\ntext\n~~~py\nb')).toEqual({ head: '```\na\n```\ntext\n~~~py\n', fence: '~~~', body: 'b' })
+  })
+
+  test('a longer fence holds shorter fences and inline backticks as code', () => {
+    const text = '````md\n```js\nlet s = `t`\n```\n'
+    expect(openFence(text)).toEqual({ head: '````md\n', fence: '````', body: '```js\nlet s = `t`\n```' })
+    expect(openFence(`${text}\`\`\`\`\n`)).toBeUndefined()
+    expect(openFence('~~~\n```\n')).toEqual({ head: '~~~\n', fence: '~~~', body: '```' })
+  })
+
+  test('holds back an unfinished last line that may become the closer', () => {
+    expect(openFence('```\na\n``')!.body).toBe('a')
+    // Closed only once its newline arrives: it could still become "```js", a line of code.
+    expect(openFence('```\na\n```')!.body).toBe('a')
+    expect(openFence('```\na\n```\n')).toBeUndefined()
+    expect(openFence('~~~\na\n``')!.body).toBe('a\n``')
+    expect(openFence('```\na\n`x')!.body).toBe('a\n`x')
+  })
+
+  test('takes an info string with spaces and a backtick only on tilde fences', () => {
+    expect(openFence('```ts [a.ts] {1,2} meta\nx')!.head).toBe('```ts [a.ts] {1,2} meta\n')
+    expect(openFence('~~~ a`b\nx')!.body).toBe('x')
+    expect(openFence('``` a`b\nx')).toBeUndefined()
+  })
+
+  test('an indent of up to 3 spaces opens a fence and is removed from the body', () => {
+    expect(openFence('  ```\n  a\n    b\nc')).toEqual({ head: '  ```\n', fence: '  ```', body: 'a\n  b\nc' })
+    expect(openFence('    ```\nx')).toBeUndefined()
+  })
+
+  test('handles CRLF', () => {
+    expect(openFence('p\r\n```js\r\na\r\nb\r\n')).toEqual({ head: 'p\r\n```js\r\n', fence: '```', body: 'a\nb' })
+    expect(openFence('```\r\na\r\n```\r\n')).toBeUndefined()
+  })
+})
+
+describe('codePieces', () => {
+  test('cuts every 64 lines, and earlier pieces never change as the code grows', () => {
+    const code = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n')
+    const full = codePieces(code)
+    expect(full).toHaveLength(4)
+    expect(full[0]!.split('\n')).toHaveLength(65)
+    expect(full.join('')).toBe(code)
+    for (let n = 0; n <= code.length; n += 7) {
+      const pieces = codePieces(code.slice(0, n))
+      expect(pieces.join('')).toBe(code.slice(0, n))
+      expect(pieces.slice(0, -1)).toEqual(full.slice(0, pieces.length - 1))
+    }
+    expect(codePieces('')).toEqual([''])
   })
 })

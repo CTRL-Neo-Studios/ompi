@@ -183,3 +183,6 @@ export function streamOf(workload: string, seconds: number): Stream | undefined 
       return over(seconds, bash())
   }
 }
+
+/** `chars` characters of a reply's markdown, for pasting into the composer. */
+export const pasteText = (chars: number): string => PROSE.repeat(Math.ceil(chars / PROSE.length)).slice(0, chars)

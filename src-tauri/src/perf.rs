@@ -6,6 +6,7 @@
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use tauri::Manager;
 
 /// `OMPI_PERF` parsed once: `None` when unset; an error when it names no readable JSON, so a
 /// broken config fails the probe's first call instead of leaving the run to time out silently.
@@ -53,6 +54,14 @@ pub fn perf_exit(app: tauri::AppHandle) -> Result<(), String> {
     enabled()?;
     app.exit(0);
     Ok(())
+}
+
+/// Resize the main window (the `resize` workload), in logical pixels like the config's 1280×820.
+#[tauri::command]
+pub fn perf_resize(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+    enabled()?;
+    let window = app.get_webview_window("main").ok_or("no main window")?;
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -6,11 +6,12 @@ import { invoke } from '@tauri-apps/api/core'
 import type { ComponentPublicInstance } from 'vue'
 import { useSettings } from '~/composables/useSettings'
 import { useTabs } from '~/composables/useTabs'
-import { workspaceId } from '~/composables/useWorkspaces'
+import { useUi } from '~/composables/useUi'
+import { useWorkspaces, workspaceId } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
-import { enablePerf } from '~/utils/perf'
+import { enablePerf, perfSpan } from '~/utils/perf'
 import type { Preset } from '~/utils/settings'
-import { streamOf } from './streams'
+import { pasteText, streamOf } from './streams'
 import type { Stream } from './streams'
 
 export interface RunConfig {
@@ -21,6 +22,10 @@ export interface RunConfig {
   workload: string
   seconds?: number
   settleMs?: number
+  /** `tabs-N`: the other sessions to open, beside `open`. */
+  files?: string[]
+  /** `startup-N`: the workspace holding the N sessions. */
+  workspace?: string
 }
 
 export interface PerfConfig {
@@ -86,6 +91,8 @@ let current: RunConfig | undefined
 let idleWho: { raf: Record<string, number>, animations: string[], focus?: string } | undefined
 /** Each attached session's frame callback, by host handle, for the synthetic streams. */
 const feeds = new Map<number, (raw: unknown) => void>()
+/** What a workload measured beyond the common fields (latencies by step, counts), by name. */
+let detail: Record<string, unknown> = {}
 
 function reset(): void {
   frames.length = 0
@@ -97,14 +104,13 @@ function reset(): void {
   since = performance.now()
   sinceWall = Date.now()
   idleWho = undefined
+  detail = {}
 }
 
 function report() {
   const f = stats(frames)
   const over = (ms: number) => frames.filter(x => x > ms).length
   const durationMs = performance.now() - since
-  // Chromium only: the heap size behind a non-standard field.
-  const memory = 'memory' in performance ? performance.memory as { usedJSHeapSize: number } : undefined
   return {
     name: current?.name ?? 'manual',
     label,
@@ -119,13 +125,14 @@ function report() {
     spans: Object.fromEntries([...spans].map(([name, xs]) => [name, { count: xs.length, total: round(xs.reduce((a, b) => a + b, 0)), p95: stats(xs).p95 }])),
     updates: Object.fromEntries([...updates].sort((a, b) => b[1] - a[1])),
     ...(longTasks && { longTasks: { count: longTasks.length, total: round(longTasks.reduce((a, b) => a + b, 0)) } }),
-    dom: { nodes: document.getElementsByTagName('*').length },
-    ...(memory && { heap: { usedMB: round(memory.usedJSHeapSize / 2 ** 20) } }),
+    dom: { nodes: nodes() },
+    ...(heapMB() !== undefined && { heap: { usedMB: heapMB() } }),
     fps: round(frames.length / (durationMs / 1000)),
     durationMs: round(durationMs),
     wall: { start: sinceWall, end: Date.now() },
     focused: document.hasFocus(),
     ...(idleWho && { idle: idleWho }),
+    ...(Object.keys(detail).length && { detail }),
   }
 }
 
@@ -158,13 +165,56 @@ async function play(feed: (raw: unknown) => void, s: Stream): Promise<void> {
   }
 }
 
-async function stream(shape: string, seconds = 20): Promise<void> {
+/** Stream `shape` into the session with host handle `handle`, the one in front by default. */
+async function stream(shape: string, seconds = 20, handle = useTabs().activeSession.value?.handle.value): Promise<void> {
   const s = streamOf(shape, seconds)
   if (!s) throw new Error(`no stream named ${shape}`)
-  const handle = useTabs().activeSession.value?.handle.value
   const feed = handle === undefined ? undefined : feeds.get(handle)
-  if (!feed) throw new Error('the active view has no attached session')
+  if (!feed) throw new Error('the session has no attached process')
   await play(feed, s)
+}
+
+const nodes = () => document.getElementsByTagName('*').length
+/** Chromium only: the JS heap behind a non-standard field. */
+const heapMB = (): number | undefined => 'memory' in performance ? round((performance.memory as { usedJSHeapSize: number }).usedJSHeapSize / 2 ** 20) : undefined
+
+/** Wait for `done`, checking each frame; resolves with the time from `start` to the first frame
+ *  that has it, which is the frame that paints it. */
+async function painted(start: number, done: () => boolean, what: string, timeoutMs = 5000): Promise<number> {
+  for (;;) {
+    await nextFrame()
+    const now = performance.now()
+    if (done()) return now - start
+    if (now - start > timeoutMs) throw new Error(what)
+  }
+}
+
+async function waitFor(done: () => boolean, what: string, timeoutMs = 60_000): Promise<void> {
+  for (const until = performance.now() + timeoutMs; !done();) {
+    if (performance.now() > until) throw new Error(what)
+    await sleep(50)
+  }
+}
+
+/** The composer in front, focused. */
+function composer(): HTMLTextAreaElement {
+  const ta = shown('.composer textarea')
+  if (!(ta instanceof HTMLTextAreaElement)) throw new Error('no composer')
+  ta.focus()
+  return ta
+}
+const input = (ta: HTMLTextAreaElement) => ta.dispatchEvent(new Event('input', { bubbles: true }))
+
+/** One key as typing sends it: `keydown`, then (for a character the app didn't take) the text
+ *  and `input`, then `keyup`. Its latency, from `due` to the next frame, goes to `into`. */
+function press(ta: HTMLTextAreaElement, key: string, due: number, into: number[]): void {
+  const taken = !ta.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  if (!taken && key.length === 1) {
+    ta.value += key
+    input(ta)
+  }
+  ta.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }))
+  requestAnimationFrame(() => into.push(performance.now() - due))
 }
 
 const TYPED = 'Refactor the reducer so a text delta only touches the live turn, keep settled groups equal between frames, and add identity tests for items and agents. Then measure again on WebKit, production build. '
@@ -173,36 +223,32 @@ const TYPED = 'Refactor the reducer so a text delta only touches the live turn, 
  *  key's latency runs from when it was due, not when its timer fired: a main thread busy with a
  *  stream delays the timer too, and that wait is what a user typing would feel. */
 async function type(chars = 200, perSecond = 12): Promise<void> {
-  const ta = shown('.composer textarea')
-  if (!(ta instanceof HTMLTextAreaElement)) throw new Error('no composer')
-  ta.focus()
-  const input = () => ta.dispatchEvent(new Event('input', { bubbles: true }))
+  const ta = composer()
   const t0 = performance.now()
   let k = 0
   for (const key of TYPED.repeat(Math.ceil(chars / TYPED.length)).slice(0, chars)) {
     const due = t0 + (k++ * 1000) / perSecond
     await sleep(Math.max(0, due - performance.now()))
-    ta.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
-    ta.value += key
-    input()
-    ta.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }))
-    requestAnimationFrame(() => inputs.push(performance.now() - due))
+    press(ta, key, due, inputs)
   }
   ta.value = ''
-  input()
+  input(ta)
 }
 
-/** Scroll the transcript up at `step` px per frame for at most half of `seconds`, then back down. */
-async function scroll(seconds: number, step = 60): Promise<void> {
-  const el = shown('.island')?.closest<HTMLElement>('.overflow-y-auto')
+/** Scroll `el` (the transcript in front by default) to one end at `step` px per frame for at most
+ *  half of `seconds`, then all the way back: up first from the end, down first from the top. */
+async function scroll(seconds: number, el = shown('.island')?.closest<HTMLElement>('.overflow-y-auto'), step = 60): Promise<void> {
   if (!el || el.scrollHeight <= el.clientHeight) throw new Error('nothing to scroll')
+  const atTop = () => el.scrollTop <= 0
+  const atEnd = () => el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+  const down = atTop()
   const until = performance.now() + seconds * 500
-  while (el.scrollTop > 0 && performance.now() < until) {
-    el.scrollTo({ top: el.scrollTop - step, behavior: 'instant' })
+  while (!(down ? atEnd() : atTop()) && performance.now() < until) {
+    el.scrollTo({ top: el.scrollTop + (down ? step : -step), behavior: 'instant' })
     await nextFrame()
   }
-  while (el.scrollTop + el.clientHeight < el.scrollHeight - 1) {
-    el.scrollTo({ top: el.scrollTop + step, behavior: 'instant' })
+  while (!(down ? atTop() : atEnd())) {
+    el.scrollTo({ top: el.scrollTop + (down ? -step : step), behavior: 'instant' })
     await nextFrame()
   }
 }
@@ -222,6 +268,222 @@ async function tabSwitch(times = 10): Promise<void> {
     await sleep(500)
   }
   t.activate(here)
+}
+
+/** Open `files` beside the session in front, stream prose-200 into the two shown most recently
+ *  before it (the host stops quiet hidden sessions beyond the newest few, so older ones have no
+ *  process to feed) while typing in front, then switch across all of them `switches` times. */
+async function manyTabs(files: string[], cwd: string, seconds: number, switches = 10): Promise<void> {
+  const t = useTabs()
+  const front = t.activeId.value
+  if (!front) throw new Error('no view')
+  const ids: string[] = []
+  try {
+    const start = performance.now()
+    for (const file of files) {
+      const id = t.openSession({ cwd, workspaceId: workspaceId(cwd), file })
+      ids.push(id)
+      await waitFor(() => !!t.sessionOf(id) && t.sessionOf(id)!.phase.value !== 'starting', `session ${ids.length} did not start`)
+    }
+    t.activate(front)
+    // Opening is measured by the open runs; this one starts once all of them have settled.
+    const { settledMs } = await settle(start, 1500, () => true)
+    reset()
+    detail.openedMs = settledMs
+    const background = ids.slice(-2).map(id => t.sessionOf(id)?.handle.value)
+    if (background.some(h => h === undefined)) throw new Error('a background session has no process')
+    await Promise.all([...background.map(h => stream('prose-200', seconds, h)), type()])
+    const order = [...ids, front]
+    const took: number[] = []
+    for (let i = 0; i < switches; i++) {
+      const start = performance.now()
+      t.activate(order[i % order.length]!)
+      await nextFrame()
+      took.push(performance.now() - start)
+      await sleep(500)
+    }
+    t.activate(front)
+    detail.switch = stats(took)
+    detail.sessions = ids.length + 1
+  }
+  finally {
+    await Promise.all(ids.map(id => t.close(id)))
+  }
+}
+
+/** Paste 50,000 characters into the composer `times` times: paste → next frame, then the frames
+ *  of the 2 s after it, then clearing it → next frame. */
+async function paste(times = 5): Promise<void> {
+  const ta = composer()
+  const text = pasteText(50_000)
+  const pasted: number[] = []
+  const cleared: number[] = []
+  const after: number[] = []
+  let withData = true
+  for (let i = 0; i < times; i++) {
+    const start = performance.now()
+    let ev: Event
+    try {
+      const data = new DataTransfer()
+      data.setData('text/plain', text)
+      ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
+    }
+    catch {
+      withData = false
+      ev = new Event('paste', { bubbles: true, cancelable: true })
+    }
+    // A script's paste event reaches the app's handler but never inserts the text: do as the
+    // browser would unless the app took it.
+    if (ta.dispatchEvent(ev)) {
+      ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end')
+      input(ta)
+    }
+    await nextFrame()
+    pasted.push(performance.now() - start)
+    const from = frames.length
+    await sleep(2000)
+    after.push(...frames.slice(from))
+    const clear = performance.now()
+    ta.value = ''
+    input(ta)
+    await nextFrame()
+    cleared.push(performance.now() - clear)
+    await sleep(1000)
+  }
+  detail.paste = stats(pasted)
+  detail.afterPaste = stats(after)
+  detail.clear = stats(cleared)
+  detail.clipboardData = withData
+}
+
+/** Open the `/` menu `times` times: `/` and the first two letters of the first command, down
+ *  four, up two, Esc; each key's latency to the next frame. The text is cleared after each. */
+async function slashMenu(times = 5): Promise<void> {
+  const ta = composer()
+  const items = () => ta.closest('.composer')?.querySelectorAll(':scope > .bottom-full > button').length ?? 0
+  const keys: number[] = []
+  let escCloses = true
+  for (let i = 0; i < times; i++) {
+    const t0 = performance.now()
+    press(ta, '/', t0, keys)
+    await painted(t0, () => items() > 0, 'the / menu did not open (no commands?)')
+    const first = ta.closest('.composer')!.querySelector(':scope > .bottom-full > button .font-mono')?.textContent?.slice(1, 3) ?? ''
+    for (const key of [...first, 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'Escape']) {
+      await sleep(150)
+      press(ta, key, performance.now(), keys)
+    }
+    await sleep(150)
+    if (items() > 0) escCloses = false
+    ta.value = ''
+    input(ta)
+    await sleep(500)
+  }
+  detail.key = stats(keys)
+  detail.escCloses = escCloses
+}
+
+/** Open and close the palette, the model picker and the usage dialog `times` times each:
+ *  trigger → the frame that shows the dialog, and closing → the frame without it. */
+async function overlays(times = 5): Promise<void> {
+  const ui = useUi()
+  const dialogs = () => document.querySelectorAll('[role="dialog"]').length
+  // Popovers close on Esc from wherever focus is.
+  const esc = () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  const kinds: [string, () => void, () => void][] = [
+    ['palette', () => (ui.paletteOpen.value = true), () => (ui.paletteOpen.value = false)],
+    ['model', () => ui.modelPickerRequest.value++, esc],
+    ['usage', () => (ui.usageOpen.value = true), () => (ui.usageOpen.value = false)],
+  ]
+  for (const [name, open, close] of kinds) {
+    const base = dialogs()
+    const opened: number[] = []
+    const closed: number[] = []
+    for (let i = 0; i < times; i++) {
+      let start = performance.now()
+      open()
+      opened.push(await painted(start, () => dialogs() > base, `${name} did not open`))
+      await sleep(500)
+      start = performance.now()
+      close()
+      closed.push(await painted(start, () => dialogs() <= base, `${name} did not close`))
+      await sleep(300)
+    }
+    detail[name] = stats(opened)
+    detail[`${name}Close`] = stats(closed)
+  }
+}
+
+/** Step the window through three sizes every 300 ms for `seconds`, then back to 1280×820. */
+async function resize(seconds: number): Promise<void> {
+  const sizes = [[900, 700], [1600, 1000], [1280, 820]] as const
+  let n = 0
+  try {
+    for (const until = performance.now() + seconds * 1000; performance.now() < until; n++) {
+      const [width, height] = sizes[n % sizes.length]!
+      await invoke('perf_resize', { width, height })
+      await sleep(300)
+    }
+  }
+  finally {
+    await invoke('perf_resize', { width: 1280, height: 820 })
+  }
+  detail.resizes = n
+}
+
+/** Stream prose-200 for 20 s and idle 10 s, over and over for `seconds`; each turn ends and syncs.
+ *  Per cycle: frame p95 and longest, DOM nodes, and the heap where the engine exposes it. */
+async function soak(seconds: number): Promise<void> {
+  const cycles: { at: number, p95: number, max: number, nodes: number, heapMB?: number }[] = []
+  const domStart = nodes()
+  for (const until = performance.now() + seconds * 1000; performance.now() < until;) {
+    const from = frames.length
+    const at = Date.now()
+    await stream('prose-200', 20)
+    await sleep(10_000)
+    const s = stats(frames.slice(from))
+    cycles.push({ at, p95: s.p95, max: s.max, nodes: nodes(), heapMB: heapMB() })
+  }
+  detail.soak = { cycles, domStart, domEnd: nodes() }
+}
+
+/** Startup with a workspace of thousands of sessions. The report covers the launch: the sidebar's
+ *  first rows of `path` (ms since the page started, or since registering the workspace when it
+ *  wasn't yet), the DOM quiet again, then "Show N more" → painted and a scroll through them. */
+async function startup(path: string, seconds: number): Promise<void> {
+  const ws = useWorkspaces()
+  const ui = useUi()
+  // The workspace lives under the temp folder, which the sidebar hides unless it was added.
+  const registered = !ws.byPath(path)
+  const from = registered ? performance.now() : 0
+  if (registered) await ws.addFolder(path)
+  const collapsed = ui.sidebarCollapsed.value
+  ui.sidebarCollapsed.value = false
+  try {
+    const section = () => [...document.querySelectorAll('section')].find(s => s.querySelector(`[title="${CSS.escape(path)}"]`))
+    const rows = () => (section()?.querySelectorAll('.row').length ?? 1) - 1
+    await painted(from, () => !!section(), 'the workspace is not in the sidebar', 120_000)
+    const header = section()!.querySelector<HTMLElement>(`[title="${CSS.escape(path)}"]`)!
+    if (header.getAttribute('aria-expanded') === 'false') header.click()
+    const firstRowsMs = await painted(from, () => rows() > 0, 'no session rows', 120_000)
+    const settled = await settle(from, 1500, () => !ws.loading.value)
+    Object.assign(detail, { firstRowsMs, settledMs: settled.settledMs, registered, sessions: ws.byPath(path)?.sessions.length, settling: stats(frames), nodesSettled: nodes() })
+    const more = [...section()!.querySelectorAll('button')].find(b => /^Show \d+ more$/.test(b.textContent?.trim() ?? ''))
+    if (!more) return
+    const shownBefore = rows()
+    const start = performance.now()
+    more.click()
+    detail.expand = round(await painted(start, () => rows() > shownBefore, 'Show more did not add rows', 60_000))
+    detail.rows = rows()
+    detail.nodesExpanded = nodes()
+    await scroll(seconds, section()!.closest<HTMLElement>('.overflow-y-auto') ?? undefined)
+    const fewer = [...section()!.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Show fewer')
+    const back = performance.now()
+    fewer?.click()
+    detail.collapse = round(await painted(back, () => rows() <= shownBefore, 'Show fewer did not remove rows', 60_000))
+  }
+  finally {
+    ui.sidebarCollapsed.value = collapsed
+  }
 }
 
 async function workload(name: string, seconds: number): Promise<void> {
@@ -263,6 +525,11 @@ async function workload(name: string, seconds: number): Promise<void> {
       await Promise.all([stream('prose-200', seconds), type()])
       return
     case 'tab-switch': return tabSwitch()
+    case 'paste-50k': return paste()
+    case 'slash-menu': return slashMenu()
+    case 'overlays': return overlays()
+    case 'resize': return resize(seconds)
+    case 'soak': return soak(seconds)
     default: return stream(name, seconds)
   }
 }
@@ -291,14 +558,13 @@ async function settle(start: number, settleMs: number, ready: () => boolean): Pr
   finally {
     mo.disconnect()
   }
-  if (first !== undefined) performance.measure('open:first-content', { start, duration: first })
-  performance.measure('open:settled', { start, end: last })
   return { firstContentMs: first === undefined ? null : round(first), settledMs: round(last - start) }
 }
 
-/** One run: preset and kill-switches, open (or the empty view), settle, workload, report. */
+/** One run: preset and kill-switches, open (or the empty view), settle, workload, report.
+ *  `startup-N` opens nothing and keeps everything since the page started in its report. */
 async function run(cfg: RunConfig) {
-  // app.vue creates both singletons in its setup; the probe acts after mount and shares them.
+  // app.vue creates the singletons in its setup; the probe acts after mount and shares them.
   const t = useTabs()
   const { settings, ready } = useSettings()
   await ready
@@ -309,6 +575,12 @@ async function run(cfg: RunConfig) {
   current = cfg
   let id: string | undefined
   try {
+    const seconds = cfg.seconds ?? 20
+    if (/^startup-\d+$/.test(cfg.workload)) {
+      if (!cfg.workspace) throw new Error('startup runs need a workspace')
+      await startup(cfg.workspace, seconds)
+      return report()
+    }
     if (cfg.workload === 'open') reset()
     const start = performance.now()
     let open: OpenTimes | undefined
@@ -321,13 +593,16 @@ async function run(cfg: RunConfig) {
         if (s?.phase.value === 'exited') throw new Error(s.exit.value ?? 'the session exited')
         return !!s && s.phase.value !== 'starting'
       })
+      if (open.firstContentMs !== null) performance.measure('open:first-content', { start, duration: open.firstContentMs })
+      performance.measure('open:settled', { start, duration: open.settledMs })
     }
     else {
       t.open({ kind: 'empty' })
       await settle(start, cfg.settleMs ?? 1500, () => true)
     }
     if (cfg.workload !== 'open') reset()
-    await workload(cfg.workload, cfg.seconds ?? 20)
+    if (/^tabs-\d+$/.test(cfg.workload)) await manyTabs(cfg.files ?? [], cfg.open?.cwd ?? '', seconds)
+    else await workload(cfg.workload, seconds)
     return { ...report(), ...(open && { open }) }
   }
   finally {
@@ -377,6 +652,9 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
   build = opts.build
   enablePerf()
 
+  // The session index the sidebar is built from, at startup and on every refresh.
+  const sessionList = host.sessionList
+  host.sessionList = () => perfSpan('session_list', sessionList)
   // Sessions attach after the plugins ran, so every session's callback is captured here.
   const attach = host.attach
   host.attach = (handle, onFrame) => {

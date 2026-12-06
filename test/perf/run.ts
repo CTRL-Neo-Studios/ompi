@@ -1,11 +1,13 @@
 // Performance runs in the Tauri window (plans/PERFORMANCE.md M0, M1, M2).
 //
-//   bun test/perf/run.ts --build dev|prod [--label L] [--suite quick|full|paint] [--only GLOB]
-//                        [--cwd REPO] [--no-build] [--dry]
+//   bun test/perf/run.ts --build dev|prod [--label L] [--suite quick|full|paint|soak] [--only GLOB]
+//                        [--runs SPECS] [--soak-minutes N] [--cwd REPO] [--no-build] [--dry]
+//                        [--background]
 //
-// Writes a run config, launches the app once with `OMPI_PERF` pointing at it and waits for the
-// page's probe to report every run and quit (src-tauri/src/perf.rs). Reports land in
+// Writes a run config, launches the app with `OMPI_PERF` pointing at it and waits for the page's
+// probe to report every run and quit (src-tauri/src/perf.rs). Reports land in
 // test/perf/results/<label>/, with CPU and memory samples in proc.json; a summary table follows.
+// `startup-N` runs measure a launch, so each gets a launch and an omp store of its own.
 //
 // Isolation: omp gets its own agent folder ($TMPDIR/ompi-perf/agent) and the app its own
 // identifier (dev.ompi.perf), so the user's sessions, settings and app data are never touched.
@@ -16,6 +18,8 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import type { Subprocess } from 'bun'
+import { generate } from './gen-session'
 
 const { values: args } = parseArgs({
   options: {
@@ -25,6 +29,8 @@ const { values: args } = parseArgs({
     'only': { type: 'string' },
     // Ad-hoc runs instead of a suite: `idle@t200,type@t200+chat` (after `+`: kill-switches).
     'runs': { type: 'string' },
+    // How long `soak` loops; 2 is enough to see that it works.
+    'soak-minutes': { type: 'string', default: '30' },
     'cwd': { type: 'string', default: resolve(import.meta.dir, '../..') },
     'no-build': { type: 'boolean', default: false },
     'dry': { type: 'boolean', default: false },
@@ -41,47 +47,78 @@ const build = args.build!
 if (build !== 'dev' && build !== 'prod') die('--build is dev or prod')
 const label = args.label ?? `${build}-${args.suite}`
 const repo = resolve(args.cwd!)
+const soakMinutes = Number(args['soak-minutes'])
+if (!(soakMinutes > 0)) die('--soak-minutes is a number of minutes')
 
 const base = join(tmpdir(), 'ompi-perf')
 const agent = join(base, 'agent')
 // Not canonicalised (as in src-tauri/src/e2e.rs): on macOS that adds `/private`, which omp leaves out.
 const workspace = join(base, 'workspace')
 // omp names the folder of a cwd under the temp folder `-tmp-<path below it, slashes as dashes>`.
-const sessions = join(agent, 'sessions', `-tmp-${relative(tmpdir(), workspace).replaceAll('/', '-')}`)
+const sessionsOf = (agentDir: string, cwd: string) => join(agentDir, 'sessions', `-tmp-${relative(tmpdir(), cwd).replaceAll('/', '-')}`)
+const sessions = sessionsOf(agent, workspace)
 mkdirSync(sessions, { recursive: true })
 mkdirSync(workspace, { recursive: true })
 
-// One file per history length, found again by its timestamp prefix.
-const fixtures: Record<number, string> = {}
-for (const [i, turns] of [40, 200, 1000].entries()) {
-  const stamp = `2026-11-20T1${i}-00-00-000Z`
+const TURNS = [40, 200, 1000]
+/** Session `k` of `turns` turns, found again by its timestamp prefix or generated. `tabs-N` uses
+ *  k = 1…N-1 for sessions that are distinct files with the same shape. */
+function fixture(turns: number, k = 0): string {
+  const i = TURNS.indexOf(turns)
+  if (i < 0 || k > 9) die(`no ${turns}-turn fixture #${k} (turns: ${TURNS.join(', ')}; at most 10 of each)`)
+  const stamp = `2026-11-${20 + k}T1${i}-00-00-000Z`
   const have = readdirSync(sessions).find(f => f.startsWith(`${stamp}_`) && f.endsWith('.jsonl'))
-  if (have) {
-    fixtures[turns] = join(sessions, have)
-    continue
-  }
-  const gen = Bun.spawnSync(['bun', join(import.meta.dir, 'gen-session.ts'), String(turns), sessions, stamp, workspace, `perf ${turns} turns`])
+  if (have) return join(sessions, have)
+  const gen = Bun.spawnSync(['bun', join(import.meta.dir, 'gen-session.ts'), String(turns), sessions, stamp, workspace, `perf ${turns} turns${k ? ` #${k}` : ''}`])
   if (!gen.success) die(`gen-session ${turns}: ${gen.stderr.toString()}`)
   console.log(`fixture: ${gen.stdout.toString().trim()}`)
-  fixtures[turns] = gen.stdout.toString().split(' ')[0]!
+  return gen.stdout.toString().split(' ')[0]!
 }
 
-type Run = { name: string, open?: { cwd: string, file: string }, preset: string, off: string[], workload: string, seconds: number }
+/** `startup-N`: N small sessions in a store and workspace of their own, so no other run lists them. */
+const startupStore = (n: number) => ({ agent: join(base, `startup-${n}`, 'agent'), workspace: join(base, `startup-${n}`, 'workspace') })
+async function startupFixtures(n: number): Promise<void> {
+  const store = startupStore(n)
+  const dir = sessionsOf(store.agent, store.workspace)
+  mkdirSync(dir, { recursive: true })
+  mkdirSync(store.workspace, { recursive: true })
+  const have = readdirSync(dir).filter(f => f.endsWith('.jsonl')).length
+  // Ten minutes apart, so they sort by activity like a long-used workspace.
+  const t0 = Date.parse('2026-10-01T00:00:00Z')
+  for (let i = have; i < n; i++) {
+    const start = t0 + i * 600_000
+    await generate({ turns: 3, small: true, dir, stamp: new Date(start).toISOString().replace(/[:.]/g, '-'), cwd: store.workspace, title: `perf session ${i}`, start })
+  }
+  if (have < n) console.log(`fixture: ${n - have} small sessions in ${dir}`)
+}
+
+type Run = { name: string, open?: { cwd: string, file?: string }, preset: string, off: string[], workload: string, seconds: number, files?: string[], workspace?: string }
+const secondsOf = (workload: string) =>
+  workload === 'soak' ? soakMinutes * 60 : workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20
 const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string[] } = {}): Run => {
   const [workload, t] = spec.split('@t') as [string, string]
   const turns = Number(t)
+  const startup = /^startup-(\d+)$/.exec(workload)
+  const tabs = /^tabs-(\d+)$/.exec(workload)
   return {
     name: spec + (opt.suffix ?? ''),
-    // t0: a new, empty session in the workspace (a stream needs a session to feed).
-    open: turns ? { cwd: workspace, file: fixtures[turns] ?? die(`no ${turns}-turn fixture`) } : { cwd: workspace },
+    // t0: a new, empty session in the workspace (a stream needs a session to feed). Startup
+    // runs open nothing.
+    open: startup ? undefined : turns ? { cwd: workspace, file: fixture(turns) } : { cwd: workspace },
     preset: opt.preset ?? 'default',
     off: opt.off ?? [],
     workload,
-    seconds: workload === 'idle' || workload === 'open' ? 15 : workload.startsWith('idle-cpu') ? 30 : 20,
+    seconds: secondsOf(workload),
+    ...(tabs && { files: Array.from({ length: Number(tabs[1]) - 1 }, (_, k) => fixture(turns, k + 1)) }),
+    ...(startup && { workspace: startupStore(Number(startup[1])).workspace }),
   }
 }
 const quick = ['open@t40', 'open@t200', 'prose-200@t0', 'prose-200@t40', 'prose-200@t200', 'type@t200', 'type-during-stream@t40', 'scroll@t200', 'idle@t40']
-const full = [...quick, 'prose-50@t40', 'prose-1000@t40', 'long-reply@t0', 'code-5000@t0', 'table-200@t0', 'thinking@t40', 'tools-200@t40', 'bash-1mb@t40', 'agents-8@t40', 'agents-32@t40', 'open@t1000', 'prose-200@t1000']
+const full = [
+  ...quick,
+  'prose-50@t40', 'prose-1000@t40', 'long-reply@t0', 'code-5000@t0', 'table-200@t0', 'thinking@t40', 'tools-200@t40', 'bash-1mb@t40', 'agents-8@t40', 'agents-32@t40', 'open@t1000', 'prose-200@t1000',
+  'tabs-8@t40', 'paste-50k@t40', 'slash-menu@t40', 'overlays@t40', 'resize@t40', 'startup-5000@t0',
+]
 // `.default` is the default preset with nothing off, the baseline for both the switches and the presets.
 const paint = (spec: string) => [
   run(spec, { suffix: '.default' }),
@@ -92,6 +129,7 @@ const suites: Record<string, () => Run[]> = {
   quick: () => quick.map(s => run(s)),
   full: () => full.map(s => run(s)),
   paint: () => ['prose-200@t40', 'type@t40', 'scroll@t200'].flatMap(paint),
+  soak: () => [run('soak@t40')],
 }
 const glob = args.only ? new Bun.Glob(args.only) : undefined
 // `workload@tN[#preset][+switch…]`, e.g. `idle-cpu@t200#technical`, `type@t200+chat`.
@@ -104,16 +142,23 @@ const runs = (adhoc ?? (suites[args.suite!] ?? die(`--suite is ${Object.keys(sui
 if (!runs.length) die(`no run matches --only ${args.only}`)
 
 const out = join(repo, 'test/perf/results', label)
-const configPath = join(base, `config-${label}.json`)
-await Bun.write(configPath, JSON.stringify({ out, label, settleMs: 1500, runs }, null, 2))
-console.log(`config: ${configPath} (${runs.length} runs)`)
+type Launch = { name: string, agent: string, runs: Run[], config: string }
+const startupSize = (r: Run) => Number(/^startup-(\d+)$/.exec(r.workload)?.[1])
+const launches: Launch[] = [
+  { name: label, agent, runs: runs.filter(r => !startupSize(r)) },
+  ...runs.filter(startupSize).map(r => ({ name: `${label}-${r.name}`, agent: startupStore(startupSize(r)).agent, runs: [r] })),
+].filter(l => l.runs.length).map(l => ({ ...l, config: join(base, `config-${l.name}.json`) }))
+for (const r of runs) if (startupSize(r)) await startupFixtures(startupSize(r))
+for (const l of launches) {
+  await Bun.write(l.config, JSON.stringify({ out, label, settleMs: 1500, runs: l.runs }, null, 2))
+  console.log(`config: ${l.config} (${l.runs.length} runs)`)
+}
 if (args.dry) process.exit(0)
 
-const env = { ...process.env, OMPI_PERF: configPath, PI_CODING_AGENT_DIR: agent }
 // The app takes omp's environment from a login shell (src-tauri/src/omp.rs); one that sets the
 // variable itself would send the app to the user's own store.
 {
-  const shell = Bun.spawnSync([process.env.SHELL ?? '/bin/zsh', '-l', '-i', '-c', 'printf "\\nOMPI_PERF_AGENT=%s\\n" "$PI_CODING_AGENT_DIR"'], { env, stdin: 'ignore', timeout: 15_000 })
+  const shell = Bun.spawnSync([process.env.SHELL ?? '/bin/zsh', '-l', '-i', '-c', 'printf "\\nOMPI_PERF_AGENT=%s\\n" "$PI_CODING_AGENT_DIR"'], { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, stdin: 'ignore', timeout: 15_000 })
   const seen = /OMPI_PERF_AGENT=(.*)/.exec(shell.stdout.toString())?.[1]
   if (seen !== agent) die(`the login shell sets PI_CODING_AGENT_DIR to ${seen}; refusing to run against that store`)
 }
@@ -139,8 +184,6 @@ rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 // `--no-watch`: other edits in the repo must not restart the app mid-run.
 const cmd = build === 'dev' ? ['bun', 'run', 'tauri', 'dev', '--no-watch', '--config', identity] : [bin]
-const child = Bun.spawn(cmd, { cwd: repo, env, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })
-const launchedAt = Date.now()
 
 type Proc = { pid: number, ppid: number, age: number, cpuS: number, rss: number, comm: string }
 /** `[[dd-]hh:]mm:ss[.cc]` in seconds (ps's etime and time). */
@@ -164,8 +207,9 @@ const descendants = (all: Proc[], root: number) => {
 // Every process ever seen under the launcher: once it exits, survivors (the Nuxt dev server) are
 // reparented to launchd and no longer found by walking the tree.
 const spawned = new Set<number>()
+let child: Subprocess | undefined
 const killAll = (signal: NodeJS.Signals) => {
-  for (const p of descendants(ps(), child.pid)) spawned.add(p.pid)
+  if (child) for (const p of descendants(ps(), child.pid)) spawned.add(p.pid)
   for (const pid of spawned) {
     try {
       process.kill(pid, signal)
@@ -182,45 +226,61 @@ process.on('SIGINT', () => {
 
 // The clock starts when the app process appears; a first dev build takes a while before that.
 const LAUNCH_LIMIT = 15 * 60_000
-const budget = runs.reduce((s, r) => s + r.seconds * 1000 + 120_000, 0)
-type Sample = { t: number, procs: { pid: number, role: string, cpuS: number, rssMB: number }[] }
+/** `t` is wall-clock ms; `launch` indexes `launches`. */
+type Sample = { t: number, launch: number, procs: { pid: number, role: string, cpuS: number, rssMB: number }[] }
 const samples: Sample[] = []
-let appSeenAt: number | undefined
 let timedOut = false
 const shells = ['zsh', 'bash', 'sh', 'fish', 'env']
-const sampler = setInterval(() => {
-  const now = Date.now()
-  const all = ps()
-  const tree = descendants(all, child.pid)
-  for (const p of tree) spawned.add(p.pid)
-  const app = tree.find(p => p.comm === 'ompi')
-  if (app && !appSeenAt) {
-    appSeenAt = now
-    // In front by default, as when in use; `--background` puts Finder in front instead.
-    Bun.spawnSync(['osascript', '-e', args.background ? 'tell application "Finder" to activate' : `tell application "System Events" to set frontmost of (first process whose unix id is ${app.pid}) to true`])
-  }
-  if (!timedOut && (appSeenAt ? now - appSeenAt > budget : now - launchedAt > LAUNCH_LIMIT)) {
-    timedOut = true
-    console.error(`perf: timed out after ${Math.round((now - launchedAt) / 1000)} s; stopping the app`)
-    killAll('SIGTERM')
-    setTimeout(() => killAll('SIGKILL'), 3000)
-  }
-  if (!app) return
-  // WebKit's processes are launchd's children, not the app's: take the ones started since launch.
-  // ponytail: another WebKit app opening a page mid-run is counted too; check proc.json's pids.
-  const since = (now - launchedAt) / 1000 + 1
-  const webkit = all.filter(p => p.age <= since && (p.comm === 'com.apple.WebKit.WebContent' || p.comm === 'com.apple.WebKit.GPU'))
-  const procs = [
-    { p: app, role: 'app' },
-    ...webkit.map(p => ({ p, role: p.comm.endsWith('GPU') ? 'gpu' : 'webcontent' })),
-    ...descendants(all, app.pid).filter(p => p !== app && !shells.includes(p.comm)).map(p => ({ p, role: 'omp' })),
-  ]
-  samples.push({ t: now - launchedAt, procs: procs.map(({ p, role }) => ({ pid: p.pid, role, cpuS: p.cpuS, rssMB: Math.round(p.rss / 1024) })) })
-}, 1000)
 
-const code = await child.exited
-clearInterval(sampler)
-killAll('SIGTERM')
+/** Launch the app on one config, sample its processes each second until it quits. */
+async function launch(l: Launch, index: number): Promise<number> {
+  const env = { ...process.env, OMPI_PERF: l.config, PI_CODING_AGENT_DIR: l.agent }
+  const proc = Bun.spawn(cmd, { cwd: repo, env, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })
+  child = proc
+  const launchedAt = Date.now()
+  const budget = l.runs.reduce((s, r) => s + r.seconds * 1000 + 120_000, 0)
+  let appSeenAt: number | undefined
+  const sampler = setInterval(() => {
+    const now = Date.now()
+    const all = ps()
+    const tree = descendants(all, proc.pid)
+    for (const p of tree) spawned.add(p.pid)
+    const app = tree.find(p => p.comm === 'ompi')
+    if (app && !appSeenAt) {
+      appSeenAt = now
+      // In front by default, as when in use; `--background` puts Finder in front instead.
+      Bun.spawnSync(['osascript', '-e', args.background ? 'tell application "Finder" to activate' : `tell application "System Events" to set frontmost of (first process whose unix id is ${app.pid}) to true`])
+    }
+    if (!timedOut && (appSeenAt ? now - appSeenAt > budget : now - launchedAt > LAUNCH_LIMIT)) {
+      timedOut = true
+      console.error(`perf: timed out after ${Math.round((now - launchedAt) / 1000)} s; stopping the app`)
+      killAll('SIGTERM')
+      setTimeout(() => killAll('SIGKILL'), 3000)
+    }
+    if (!app) return
+    // WebKit's processes are launchd's children, not the app's: take the ones started since launch.
+    // ponytail: another WebKit app opening a page mid-run is counted too; check proc.json's pids.
+    const since = (now - launchedAt) / 1000 + 1
+    const webkit = all.filter(p => p.age <= since && (p.comm === 'com.apple.WebKit.WebContent' || p.comm === 'com.apple.WebKit.GPU'))
+    const procs = [
+      { p: app, role: 'app' },
+      ...webkit.map(p => ({ p, role: p.comm.endsWith('GPU') ? 'gpu' : 'webcontent' })),
+      ...descendants(all, app.pid).filter(p => p !== app && !shells.includes(p.comm)).map(p => ({ p, role: 'omp' })),
+    ]
+    samples.push({ t: now, launch: index, procs: procs.map(({ p, role }) => ({ pid: p.pid, role, cpuS: p.cpuS, rssMB: Math.round(p.rss / 1024) })) })
+  }, 1000)
+  const code = await proc.exited
+  clearInterval(sampler)
+  killAll('SIGTERM')
+  return code
+}
+
+const codes: number[] = []
+for (const [i, l] of launches.entries()) {
+  if (launches.length > 1) console.log(`launch ${i + 1}/${launches.length}: ${l.name} (${l.runs.length} runs)`)
+  codes.push(await launch(l, i))
+  if (timedOut) break
+}
 
 const ROLES = ['app', 'webcontent', 'gpu', 'omp']
 /** CPU % per role between two samples: CPU time used by its processes over wall time. A process
@@ -234,21 +294,37 @@ function cpuBetween(a: Sample, b: Sample): Record<string, number> {
   }
   return out
 }
-const summary: Record<string, { cpuAvg: number, cpuMax: number, rssMaxMB: number }> = {}
-const steps = samples.slice(1).map((s, i) => cpuBetween(samples[i]!, s))
-for (const role of ROLES) {
-  const rss = samples.map(s => s.procs.filter(p => p.role === role).reduce((a, p) => a + p.rssMB, 0))
-  if (!rss.some(Boolean)) continue
-  const cpu = steps.map(x => x[role]!)
-  summary[role] = { cpuAvg: samples.length > 1 ? cpuBetween(samples[0]!, samples.at(-1)!)[role]! : 0, cpuMax: Math.max(0, ...cpu), rssMaxMB: Math.max(...rss) }
+const rssOf = (s: Sample, role: string) => s.procs.filter(p => p.role === role).reduce((a, p) => a + p.rssMB, 0)
+/** Per launch: CPU % over the whole launch, the highest one-second CPU, and peak RSS, by role. */
+const summary: Record<string, Record<string, { cpuAvg: number, cpuMax: number, rssMaxMB: number }>> = {}
+for (const [i, l] of launches.entries()) {
+  const mine = samples.filter(s => s.launch === i)
+  const steps = mine.slice(1).map((s, k) => cpuBetween(mine[k]!, s))
+  const roles: (typeof summary)[string] = {}
+  for (const role of ROLES) {
+    const rss = mine.map(s => rssOf(s, role))
+    if (!rss.some(Boolean)) continue
+    roles[role] = { cpuAvg: mine.length > 1 ? cpuBetween(mine[0]!, mine.at(-1)!)[role]! : 0, cpuMax: Math.max(0, ...steps.map(x => x[role]!)), rssMaxMB: Math.max(...rss) }
+  }
+  summary[l.name] = roles
 }
 await Bun.write(join(out, 'proc.json'), JSON.stringify({ label, build, summary, samples }, null, 2))
+const within = (wall?: { start: number, end: number }) => wall ? samples.filter(s => s.t >= wall.start && s.t <= wall.end) : []
 /** CPU % per role over one run's workload, from the samples inside its wall-clock window. */
 function runCpu(wall?: { start: number, end: number }): string {
-  const inside = wall ? samples.filter(s => launchedAt + s.t >= wall.start && launchedAt + s.t <= wall.end) : []
+  const inside = within(wall)
   if (inside.length < 2) return ''
   const c = cpuBetween(inside[0]!, inside.at(-1)!)
   return ROLES.map(r => c[r]).join(' / ')
+}
+/** WebKit content RSS over one run's window (MB), for the soak: start, end, peak, growth. */
+function rssOver(wall?: { start: number, end: number }) {
+  const inside = within(wall)
+  if (inside.length < 2) return undefined
+  const mb = inside.map(s => rssOf(s, 'webcontent'))
+  const minutes = (inside.at(-1)!.t - inside[0]!.t) / 60_000
+  const growthMB = mb.at(-1)! - mb[0]!
+  return { startMB: mb[0]!, endMB: mb.at(-1)!, peakMB: Math.max(...mb), growthMB, perMinuteMB: Math.round((10 * growthMB) / minutes) / 10, series: inside.map((s, k) => [Math.round((s.t - inside[0]!.t) / 1000), mb[k]!]) }
 }
 
 type Report = {
@@ -260,33 +336,53 @@ type Report = {
   updates: Record<string, number>
   wall?: { start: number, end: number }
   focused?: boolean
+  detail?: Record<string, unknown> & { soak?: { cycles: { p95: number, nodes: number }[], domStart: number, domEnd: number } }
 }
 const f = (n: number | undefined) => n === undefined ? '' : n.toFixed(1)
+/** A workload's own measures in a few words: latencies as p95, counts and flags as they are. */
+const notes = (d: Record<string, unknown> = {}) => Object.entries(d).flatMap(([k, v]) => {
+  if (typeof v === 'number') return [`${k} ${Math.round(v)}`]
+  if (typeof v === 'boolean') return [`${k} ${v}`]
+  if (v && typeof v === 'object' && 'p95' in v && typeof v.p95 === 'number') return [`${k} p95 ${f(v.p95)}`]
+  return []
+}).join(', ')
 const rows = [
-  '| run | fps | p50 | p95 | max frame | %>33ms | input p95 | open first / settled | DOM nodes | CPU % app / web / gpu / omp | top updates |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| run | fps | p50 | p95 | max frame | %>33ms | input p95 | open first / settled | DOM nodes | CPU % app / web / gpu / omp | notes | top updates |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
 ]
+const soaks: string[] = []
 let missing = 0
 for (const r of runs) {
-  const file = Bun.file(join(out, `${r.name}.json`))
+  const path = join(out, `${r.name}.json`)
+  const file = Bun.file(path)
   if (!await file.exists()) {
     missing++
-    rows.push(`| ${r.name} | missing | | | | | | | | | |`)
+    rows.push(`| ${r.name} | missing | | | | | | | | | | |`)
     continue
   }
   const j: Report & { error?: string } = await file.json()
   if (j.error) {
     missing++
-    rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | | |`)
+    rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | | | |`)
     continue
   }
   const top = Object.entries(j.updates ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${v}`).join(', ')
   const open = j.open ? `${Math.round(j.open.firstContentMs)} / ${Math.round(j.open.settledMs)}` : ''
   const over = j.frames.count ? f((100 * j.frames.over33) / j.frames.count) : ''
   const cpu = `${runCpu(j.wall)}${j.focused === false ? ' (unfocused)' : ''}`
-  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${top} |`)
+  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${notes(j.detail)} | ${top} |`)
+  const soak = j.detail?.soak
+  if (soak) {
+    // The probe can't see process memory: the runner's samples add it to the report.
+    const rss = rssOver(j.wall)
+    await Bun.write(path, JSON.stringify({ ...j, rss }, null, 2))
+    const c = soak.cycles
+    soaks.push(`${r.name}: ${c.length} cycles; frame p95 first / last ${f(c[0]?.p95)} / ${f(c.at(-1)?.p95)} ms; DOM nodes ${soak.domStart} → ${soak.domEnd}`
+      + (rss ? `; WebContent RSS ${rss.startMB} → ${rss.endMB} MB, peak ${rss.peakMB}, growth ${rss.growthMB} MB (${rss.perMinuteMB} MB/min)` : ''))
+  }
 }
-console.log(`\n${label} (${build}), app exited ${code}${timedOut ? ' after a timeout' : ''}: ${out}\n`)
+console.log(`\n${label} (${build}), app exited ${codes.join(', ')}${timedOut ? ' after a timeout' : ''}: ${out}\n`)
 console.log(rows.join('\n'))
+if (soaks.length) console.log(`\n${soaks.join('\n')}`)
 console.log(`\nprocesses: ${JSON.stringify(summary)}`)
 process.exit(timedOut || missing ? 1 : 0)

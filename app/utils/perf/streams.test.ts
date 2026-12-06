@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseFrame } from '../omp/frames'
-import { streamOf } from './streams'
+import { pasteText, streamOf } from './streams'
 
 const STREAMS = ['prose-50', 'prose-200', 'thinking', 'long-reply', 'code-5000', 'table-200', 'tools-200', 'bash-1mb', 'agents-8']
 
@@ -30,5 +30,11 @@ describe('synthetic streams', () => {
 
   test('other workloads have no stream', () => {
     expect(streamOf('scroll', 5)).toBeUndefined()
+  })
+
+  test('paste text is exactly the size asked for, with many lines', () => {
+    const text = pasteText(50_000)
+    expect(text).toHaveLength(50_000)
+    expect(text.split('\n').length).toBeGreaterThan(500)
   })
 })

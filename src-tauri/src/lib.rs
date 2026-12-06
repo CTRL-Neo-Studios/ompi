@@ -98,6 +98,7 @@ pub fn run() {
             perf::perf_config,
             perf::perf_report,
             perf::perf_exit,
+            perf::perf_resize,
         ]);
     let app = builder
         .setup(move |app| {

@@ -6,8 +6,9 @@ import alert from '@comark/vue/plugins/alert'
 import security from '@comark/vue/plugins/security'
 import shiki from '@comark/plugin-shiki'
 import taskList from '@comark/vue/plugins/task-list'
+import { createMarkdownParser } from 'comark'
 import { caret, fade } from 'comark/effects'
-import { splitBlocks } from '~/utils/markdown-blocks'
+import { codePieces, openFence, splitBlocks } from '~/utils/markdown-blocks'
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
 // same objects keep a block's props equal between renders so it is never patched.
@@ -21,13 +22,55 @@ const options = { registerDefaultPlugins: false } as const
 // (UI-OVERHAUL §7). Code blocks never fade (comark's default exclusions); reduced motion turns
 // the fade off in comark's own stylesheet. Fade state lives in each Markdown, not in these objects.
 const streamEffects = [fade({ duration: 160, easing: 'ease-out' }), caret({ class: 'stream-caret' })]
+// Streaming blocks are parsed here, not by Markdown, so a block keeps showing its last document
+// until the next one is ready (Markdown would blank a new instance or a swapped-in block).
+const parse = createMarkdownParser({ ...options, plugins })
+type Doc = Awaited<ReturnType<typeof parse>>
+const EMPTY: Doc = { nodes: [], frontmatter: {}, meta: {} }
+
+// Shiki is one highlighter for every parser on the page, created on first use: loading its themes
+// and grammars and compiling the first grammar takes ~400 ms (bun), and each further language
+// pays its own first compile (JavaScript ~80 ms). That lands in whichever frame first parses a
+// fenced block, so it is paid up front in idle time, one language per idle slot.
+const WARM: [lang: string, code: string][] = [
+  ['ts', 'import { a } from \'b\'\nexport const x: Map<string, number> = new Map()\nasync function f(y?: number) { return `${y}` } // c'],
+  ['js', 'const { a, b } = require(\'c\')\nexport default async (x) => { await a(x, [1, "2"], /re/g) } // d'],
+  ['tsx', 'export const A = ({ b }: { b: string }) => <div className="c">{b}</div>'],
+  ['vue', '<template>\n  <div :a="b" @click="c(1)">{{ d }}</div>\n</template>'],
+  ['bash', 'for f in *.ts; do echo "$f" | grep -q x && rm -rf "$HOME/tmp"; done # c'],
+  ['json', '{ "a": [1, true, null], "b": { "c": "d" } }'],
+  ['yaml', 'a:\n  - b: 1\n    c: "d" # e'],
+]
+function warm(i = 0) {
+  const [lang, code] = WARM[i] ?? []
+  if (!lang) return
+  const next = () => void parse(`\`\`\`${lang}\n${code}\n\`\`\``).then(() => warm(i + 1))
+  // Older WKWebView builds lack requestIdleCallback; then the first language waits until after start.
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(next, { timeout: 5000 })
+  else setTimeout(next, i ? 50 : 2000)
+}
+if (typeof window !== 'undefined') warm()
+
+// `nodes` with `body` as the text of the last fenced block's code (a fenced block in a list item
+// included), copying only the path to it so every other node keeps its identity. The body goes in
+// as stable pieces, so a delta rewrites only the last text node, not the whole code.
+function withBody(nodes: unknown[], body: string): unknown[] | undefined {
+  const last = nodes.at(-1)
+  if (!Array.isArray(last)) return
+  if (last[0] === 'pre') {
+    const code = last[2]
+    return Array.isArray(code) ? [...nodes.slice(0, -1), ['pre', last[1], [code[0], code[1], ...codePieces(body)]]] : undefined
+  }
+  const inner = withBody(last.slice(2), body)
+  return inner && [...nodes.slice(0, -1), [last[0], last[1], ...inner]]
+}
 </script>
 
 <script setup lang="ts">
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ value: string, streaming?: boolean }>()
 
-// While streaming, each closed block is its own Markdown whose value never changes, so a delta
+// While streaming, each closed block is its own Markdown whose document never changes, so a delta
 // re-parses only the open tail. Keys are indices: when the tail closes, its instance stays (it
 // re-parses once without streaming, finishing its fade) and a new instance takes the new tail.
 // The block wrappers are `display: contents`, so the blocks' elements lay out as siblings and
@@ -35,7 +78,58 @@ const props = defineProps<{ value: string, streaming?: boolean }>()
 // When streaming ends the root swaps to one Markdown of the whole text (blocks split a document
 // slightly differently: loose lists across a split, link definitions in a later block). Suspense
 // keeps the blocks on screen until that parse resolves, so the swap never shows an empty frame.
-const blocks = computed(() => (props.streaming ? splitBlocks(props.value) : []))
+const docs = shallowRef<Doc[]>([])
+// Per block: the text and liveness last asked for, whether a parse is running, and for an open
+// fence the parsed document of its head (text before the body, plus a closing fence).
+interface Slot { text: string, live: boolean, busy: boolean, head?: string, template?: Doc }
+const slots: Slot[] = []
+
+function show(i: number, doc: Doc) {
+  const next = docs.value.slice()
+  for (let j = next.length; j < i; j++) next[j] = EMPTY
+  next[i] = doc
+  docs.value = next
+}
+
+// Parses block `i` until its document matches its latest text; deltas that land meanwhile are
+// coalesced into the next round. An open fence at the end of the tail is not re-parsed: its head
+// is parsed once, highlighted, and the body goes in as plain text, so a delta costs one text node
+// update however long the code grows. When the fence closes, the block keeps showing that until
+// the full parse lands, highlighting it in place.
+async function run(slot: Slot, i: number) {
+  slot.busy = true
+  try {
+    for (;;) {
+      const { text, live } = slot
+      const fence = live ? openFence(text) : undefined
+      if (fence && slot.head !== fence.head) {
+        slot.template = await parse(`${fence.head}${fence.fence}`.trim())
+        slot.head = fence.head
+      }
+      const nodes = fence && withBody(slot.template!.nodes, fence.body)
+      show(i, nodes ? { ...slot.template!, nodes: nodes as Doc['nodes'] } : await parse(text.trim(), { streaming: live }))
+      if (slot.text === text && slot.live === live) return
+    }
+  }
+  finally {
+    slot.busy = false
+  }
+}
+
+watch(() => props.streaming && splitBlocks(props.value), (list) => {
+  if (!list) return
+  slots.length = Math.min(slots.length, list.length)
+  if (docs.value.length > list.length) docs.value = docs.value.slice(0, list.length)
+  list.forEach((text, i) => {
+    const live = i === list.length - 1
+    let slot = slots[i]
+    if (slot?.text === text && slot.live === live) return
+    slot ??= slots[i] = { text, live, busy: false }
+    slot.text = text
+    slot.live = live
+    if (!slot.busy) void run(slot, i)
+  })
+}, { immediate: true })
 
 // Only fenced code is highlighted, so a message without a fence never needs the second parse. A
 // message that streamed here is on screen, so it keeps highlighting when the stream ends. The
@@ -76,12 +170,10 @@ onBeforeUnmount(() => observer?.disconnect())
       class="max-w-none [&>:first-child>:first-child]:mt-0 [&>:last-child>:last-child]:mb-0"
     >
       <Markdown
-        v-for="(block, i) in blocks"
+        v-for="(doc, i) in docs"
         :key="i"
-        :value="block"
-        :streaming="i === blocks.length - 1"
-        :plugins="plugins"
-        :options="options"
+        :value="doc"
+        :streaming="i === docs.length - 1"
         :effects="streamEffects"
         class="contents"
       />
