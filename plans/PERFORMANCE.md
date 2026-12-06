@@ -275,12 +275,45 @@ chain of animation frames (that woke the webview 60 times a second to draw 10).
   doesn't happen in Chromium.
 - Streaming at 200 turns is unchanged (56.7 fps).
 
+## Results, full suite (2026-12-06)
+`--suite full`, WKWebView, production frontend, 21 runs (`test/perf/results/full-1/`). CPU is % of
+one core for app / WebKit content / WebKit GPU / omp over the workload.
+
+| Run | fps | p95 frame | Longest | Other | CPU |
+| --- | --- | --- | --- | --- | --- |
+| prose-50 into 40 turns | 60 | 18 ms | 23 ms | | 9 / 32 / 20 / 0 |
+| prose-200 into 0 / 40 / 200 / 1,000 turns | 57 / 60 / 60 / 59 | 18–19 ms | 536 / 27 / 24 / 365 ms | | 15 / 51 / 28 / 0 |
+| prose-1000 into 40 turns | 57 | 22 ms | 267 ms | | 25 / 90 / 33 / 1 |
+| long-reply (100k chars, 40 fences) | 60 | 18 ms | 73 ms | | 20 / 49 / 32 / 0 |
+| **code-5000 (one 5,000-line block)** | **1.4** | **2,458 ms** | **2,778 ms** | 93k DOM nodes | 1 / 101 / 1 / 0 |
+| table-200 | 56 | 23 ms | 89 ms | | 9 / 79 / 18 / 0 |
+| thinking into 40 turns | 60 | 18 ms | 27 ms | | 6 / 45 / 12 / 0 |
+| tools-200 (200 calls in one turn) | 60 | 19 ms | 28 ms | | 5 / 20 / 21 / 1 |
+| bash-1mb (output grows to 1 MB) | 60 | 19 ms | 25 ms | | 4 / 15 / 14 / 1 |
+| agents-8 / agents-32 | 60 / 60 | 19 ms | 19 ms | | 3 / 26–34 / 15–19 / 0 |
+| type at 200 turns | 60 | 18 ms | 25 ms | key p95 17 ms | 4 / 12 / 7 / 1 |
+| type while streaming into 40 turns | 60 | 18 ms | 26 ms | key p95 21 ms | 11 / 51 / 24 / 0 |
+| scroll 200 turns | 60 | 18 ms | 34 ms | | 4 / 17 / 9 / 1 |
+| open 40 / 200 / 1,000 turns: first content / settled | | | | 87 / 490, 36 / 411, 34 / 1,349 ms | |
+
+- Everything holds the display rate except **code-5000**: 1.4 fps, frames growing from 2.1 to
+  2.8 s as the block grows. `reduce` and `flush` are 3 ms and 17 ms over the whole run; the cost
+  is the open code block in the streaming tail being
+  parsed, highlighted and rebuilt in full on every delta (93k nodes by the end). Closed blocks
+  don't re-parse (P1.8), so only a block that stays open this long shows it. A fix: render the
+  open fence as plain text while it streams (append-only), highlight it once it closes.
+- table-200 holds 56 fps but re-renders every row of the open table per delta (981k `ProseTd`
+  updates); the same open-block cost, smaller.
+- Peak WebKit content memory over the run set: 3.1 GB, with code-5000 in it.
+- Not in the suite yet (M1 list): 5,000 session files at start, 8 open sessions with two
+  streaming in the background, pasting 50k characters, the `/` menu, the palette, model picker
+  and usage dialog, window resize, and the 30-minute soak.
+
 # Plan
 
-Next, from the results: in front at rest the app now costs about what a focused text field does
-(5–6 %; 3 % with nothing focused), and under 1 % behind another app. The < 1 % target only holds
-in the background; in front, the caret is most of what is left. Remaining: the field's once-a-
-second wake in Default and Technical, and P5's extremes.
+Next, from the results: the one failing run is a long open code block while streaming
+(code-5000, 1.4 fps): stream an open fence as plain text and highlight it when it closes. Then
+the M1 workloads not in the suite yet, the field's once-a-second wake at rest, and P5.
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships
