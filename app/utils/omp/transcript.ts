@@ -206,11 +206,21 @@ function event(e: Entry): { icon: string, text: string } | undefined {
   }
 }
 
+/** Equal as JSON data. Shared objects (an entry's arguments, a result's content) match at once. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a)
+  return ka.length === Object.keys(b).length && ka.every(k => same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+}
+
 /**
  * Transcript items for the active path. Tool results pair with calls by id (adjacency isn't
  * enough on a branched path). The model/thinking entries every session opens with are hidden.
+ * An item equal to one in `prev` (by entry id) is that object, and when all of them are, `prev`
+ * itself: a sync or a branch switch re-renders only what it changed.
  */
-export function buildItems(tree: Tree, leafId: string | null): Item[] {
+export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): Item[] {
   const path = activePath(tree, leafId)
   const results = new Map<string, ToolResult>()
   for (const e of path) {
@@ -251,7 +261,17 @@ export function buildItems(tree: Tree, leafId: string | null): Item[] {
     const ev = event(e)
     if (ev) items.push({ kind: 'event', entryId: e.id, ...ev })
   }
-  return items
+  if (!prev) return items
+  const before = new Map(prev.map(i => [i.entryId, i]))
+  let reused = 0
+  items.forEach((item, i) => {
+    const old = before.get(item.entryId)
+    if (old && same(old, item)) {
+      items[i] = old
+      if (prev[i] === old) reused++
+    }
+  })
+  return reused === items.length && items.length === prev.length ? prev : items
 }
 
 export interface RewindPlan {
@@ -274,6 +294,20 @@ export function rewindPlan(tree: Tree, items: readonly Item[], index: number): R
   const next = items[index + 1]
   const target = next && tree.byId.get(next.entryId)?.parentId
   return after > 0 && target ? { target, drops: after, draft: false } : undefined
+}
+
+/** The indices `rewindPlan` has a plan for, in one pass from the end. */
+export function rewindable(tree: Tree, items: readonly Item[]): ReadonlySet<number> {
+  const out = new Set<number>()
+  let after = 0
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!
+    if (item.kind === 'event') continue
+    const next = items[i + 1]
+    if (item.kind === 'user' || (after > 0 && next && tree.byId.get(next.entryId)?.parentId)) out.add(i)
+    after++
+  }
+  return out
 }
 
 /** Labels by target entry id; later label entries win, an absent label removes it. */
@@ -319,7 +353,9 @@ export const planSlug = (planFilePath: string): string | undefined => /^local:\/
  *  message; shown apart, one answer reads as many. `start` is the first item's index. */
 export interface ItemGroup { id: string, role: 'user' | 'assistant', start: number, steps: Item[] }
 
-export function groupItems(items: readonly Item[]): ItemGroup[] {
+/** A group equal to one in `prev` (same id, role, start and step objects) is that object, and
+ *  when all of them are, `prev` itself. */
+export function groupItems(items: readonly Item[], prev?: ItemGroup[]): ItemGroup[] {
   const out: ItemGroup[] = []
   items.forEach((item, i) => {
     const last = out.at(-1)
@@ -329,7 +365,17 @@ export function groupItems(items: readonly Item[]): ItemGroup[] {
     }
     out.push({ id: item.kind === 'event' ? `ev-${item.entryId}` : item.entryId, role: item.kind === 'user' ? 'user' : 'assistant', start: i, steps: [item] })
   })
-  return out
+  if (!prev) return out
+  const before = new Map(prev.map(g => [g.id, g]))
+  let reused = 0
+  out.forEach((g, i) => {
+    const old = before.get(g.id)
+    if (old && old.role === g.role && old.start === g.start && old.steps.length === g.steps.length && old.steps.every((s, k) => s === g.steps[k])) {
+      out[i] = old
+      if (prev[i] === old) reused++
+    }
+  })
+  return reused === out.length && out.length === prev.length ? prev : out
 }
 
 /** Where a step sits in its block, for spacing and which step carries the header and actions. */

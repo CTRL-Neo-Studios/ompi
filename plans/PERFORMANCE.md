@@ -152,11 +152,45 @@ added; P1 is batching, structural sharing, `Transcript`/`LiveTurn` and block-spl
 - Not settled: `open@t40` once failed to settle within 180 s (the probe's quiet check), and the
   open runs' frame stats include the probe's own wait.
 
+## Results, P2 + field (2026-12-05)
+Same setup. P2 is the windowed transcript (newest 30 blocks, more mounted on the way up, the view
+anchored on the first step in view), action rows mounted on hover, code highlighted near the
+viewport, stable items and groups across syncs, one-pass `rewindable`, and hidden tabs unmounting
+their transcript. The field reads layout only when its geometry changed, writes `--rim` only when
+it changed, and idles at 10 fps.
+
+| Run | P1 | P2 |
+| --- | --- | --- |
+| Open 40 turns: first content / settled | 1.4 s / 3.2 s | 0.48 s / 0.58 s |
+| Open 200 turns | 23 s / 34 s | 0.96 s / 1.0 s |
+| Open 1,000 turns | not measured | 1.0 s / 1.1 s |
+| Stream into 40 turns | 59.8 fps | 56.8 fps (one 843 ms frame at the stream's start) |
+| Stream into 200 turns | 14.7 fps, p95 89 ms | 60 fps, p95 19 ms |
+| Stream into 1,000 turns | not measured | 59.8 fps, p95 19 ms |
+| Type at 200 turns, key → paint p95 | 28 ms | 18 ms |
+| Type while streaming into 200 turns, p95 | not measured | 22 ms |
+| Scroll 200 turns | 27.5–52 fps | 60 fps, p95 19 ms |
+| Switch tabs, click → painted p95 | not measured | 150 ms |
+| DOM nodes, 200 turns | 153k | 4.9k (10k while streaming) |
+| WebContent RSS, peak over the run set | 6.6 GB | 1.3 GB |
+
+- Opening is now flat in the session's length: the ~1 s at 200 and 1,000 turns is omp starting
+  and `get_entries`, not rendering.
+- `content-visibility` was tried and dropped: until a block first rendered, its placeholder
+  height was a guess (off by a third of a reply in the fixture), and the view jumped by the
+  difference when it rendered. With the window, it had nothing left to save.
+- Checked in the browser (e2e, real omp): open at the end; scroll from end to top through all
+  403 blocks without the view moving; stick to the end while streaming, let go on scrolling up,
+  the scroll-to-end button; a new prompt below the header with the Thinking line; tooltips and
+  the More menu on first click; rewind marker, dimming and confirm; Show in the chat from the
+  tree for turn 3; tab switching back to the same step (1 px) or the end; an approval on a call
+  after a reload; edit and resend making a 2/2 branch; an opened agent and Esc back; Technical.
+- Left: tab switching at 150 ms (target < 100 ms), and the first content at ~1 s (P4).
+
 # Plan
 
-Next, from the results: P2 first (200-turn streaming, opening, scrolling), with the field's
-layout reads (P3.2) alongside it, since they are the one paint cost both engines show while
-scrolling.
+Next, from the results: P4 (the start sequence, now most of opening a session) and tab switching.
+P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships
 on. **Fix** (P1–P5) runs in the order those numbers give; until M3 is in, Chromium's ranking
@@ -286,8 +320,7 @@ Check: identity tests (a text delta leaves `items`, settled groups and `agents` 
 equal); update counts of 0 for MessageItem and Composer over prose-200.
 
 ## P2. Render only what's near the viewport
-1. **`content-visibility: auto`** with `contain-intrinsic-size` on message groups. One rule,
-   first, because it cuts layout and paint at once. It doesn't cut mounting, nodes or heap.
+1. ~~**`content-visibility: auto`**~~ Dropped: see "Results, P2".
 2. **Window the transcript.** Mount the newest ~30 groups; extend upward in chunks when the user
    scrolls near the top (scroll position anchored), and on demand for jumps (Show in tree,
    rewind, search). Chosen over a full virtual list: heights vary widely and change while
@@ -302,17 +335,15 @@ equal); update counts of 0 for MessageItem and Composer over prose-200.
    so `turn_end` doesn't re-render the history.
 
 ## P3. Paint (order set by M2)
-1. **`--rim`:** register it with `@property` and `inherits: false`, or draw the rim on the
-   canvas. One rule.
-2. **Field:** stop the loop when nothing changes (no pointer, no live turn); cache rects with a
-   ResizeObserver and the scroll event instead of reading layout each tick; skip writes whose
-   value didn't change.
+1. **`--rim`:** done. Registered with `inherits: false`; written only when it changes.
+2. **Field:** done. Geometry cached from ResizeObserver, scroll and resize; read at most once a
+   frame when dirty; 10 fps at rest, stopped while hidden or unfocused at rest.
 3. **Glass:** one `backdrop-filter` on the composer; ProgressiveBlur from six layers to two, or
    a mask and a tint. If the field under the glass is the cost, draw the composer's patch
    already softened, above the filter instead of under it. Each option is checked against the
    mockups and picked on M2's numbers.
-4. **Layers:** `will-change` only while the entry animation runs; the tab cross-fade drops
-   `filter: blur` on large panes if tab-switch frames say so.
+4. **Layers:** done for `.view-in` (no `will-change`). The tab cross-fade's `filter: blur` is
+   the next suspect for tab switching.
 5. **Word fade:** the open block only, or off above a token rate.
 
 ## P4. Loading

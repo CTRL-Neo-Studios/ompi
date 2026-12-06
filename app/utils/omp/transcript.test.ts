@@ -4,8 +4,8 @@ import { applyFrame, approvalsByCall, emptyLive } from './live'
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
-import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindPlan, splitMentions, stepPlace } from './transcript'
-import type { Item, ToolView } from './transcript'
+import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, splitMentions, stepPlace } from './transcript'
+import type { Item, ToolView, Tree } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
   type: 'message',
@@ -200,6 +200,87 @@ describe('transcript', () => {
     expect(rewindPlan(tree, items, 3)).toEqual({ target: 'u2', drops: 2, draft: true })
     expect(rewindPlan(tree, items, 4)).toBeUndefined()
     expect(items[0]!.kind !== 'event' && items[0]!.time).toBe('t')
+    expect(sorted(rewindable(tree, items))).toEqual(planned(tree, items))
+  })
+})
+
+const sorted = (s: ReadonlySet<number>) => [...s].sort((a, b) => a - b)
+const planned = (tree: Tree, items: readonly Item[]) => items.flatMap((_, i) => (rewindPlan(tree, items, i) ? [i] : []))
+
+describe('identity across rebuilds', () => {
+  const call = (id: string) => [{ type: 'toolCall', id, name: 'read', arguments: { path: id } }]
+  const result = (id: string, parent: string, callId: string) => msg(id, parent, 'toolResult', [{ type: 'text', text: 'ok' }], { toolCallId: callId, toolName: 'read', isError: false })
+  const base = () => parseEntries([
+    { type: 'model_change', id: 'm0', parentId: null, timestamp: 't', model: 'a/b' },
+    msg('u1', 'm0', 'user', 'first'),
+    msg('a1', 'u1', 'assistant', call('c1')),
+    result('r1', 'a1', 'c1'),
+    msg('a2', 'r1', 'assistant', [{ type: 'text', text: 'read it' }]),
+  ])
+
+  test('a sync that appends a turn keeps every earlier item and group', () => {
+    const entries = base()
+    const items = buildItems(buildTree(entries), 'a2')
+    const groups = groupItems(items)
+    const synced = [...entries, ...parseEntries([msg('u2', 'a2', 'user', 'second'), msg('a3', 'u2', 'assistant', call('c2'))])]
+    const next = buildItems(buildTree(synced), 'a3', items)
+    expect(next).toHaveLength(items.length + 2)
+    items.forEach((item, i) => expect(next[i]).toBe(item))
+    const nextGroups = groupItems(next, groups)
+    groups.forEach((g, i) => expect(nextGroups[i]).toBe(g))
+    // Nothing changed: the same arrays, also after a reload parsed every entry afresh.
+    expect(buildItems(buildTree(synced), 'a3', next)).toBe(next)
+    expect(buildItems(buildTree(parseEntries(JSON.parse(JSON.stringify(synced)))), 'a3', next)).toBe(next)
+    expect(groupItems(next, nextGroups)).toBe(nextGroups)
+  })
+
+  test('a result for a running call replaces only that item and its group', () => {
+    const entries = parseEntries([msg('u1', null, 'user', 'first'), msg('a1', 'u1', 'assistant', call('c1'))])
+    const items = buildItems(buildTree(entries), 'a1')
+    const groups = groupItems(items)
+    const next = buildItems(buildTree([...entries, ...parseEntries([result('r1', 'a1', 'c1')])]), 'r1', items)
+    expect(next[0]).toBe(items[0]!)
+    expect(next[1]).not.toBe(items[1]!)
+    expect(pendingCalls(next)).toEqual([])
+    const nextGroups = groupItems(next, groups)
+    expect(nextGroups[0]).toBe(groups[0]!)
+    expect(nextGroups[1]).not.toBe(groups[1]!)
+  })
+
+  test('a resend replaces only the items whose siblings changed', () => {
+    const entries = [...base(), ...parseEntries([msg('u2', 'a2', 'user', 'second'), msg('a3', 'u2', 'assistant', [{ type: 'text', text: 'done' }])])]
+    const items = buildItems(buildTree(entries), 'a3')
+    const resent = [...entries, ...parseEntries([msg('u3', 'a2', 'user', 'second, edited')])]
+    const next = buildItems(buildTree(resent), 'a3', items)
+    expect(next.map((item, i) => item === items[i])).toEqual([true, true, true, false, true])
+    expect(next[3]!.kind === 'user' && next[3]!.siblings).toEqual({ index: 0, count: 2, ids: ['u2', 'u3'] })
+  })
+
+  test('rewindable agrees with rewindPlan on generated branchy trees', () => {
+    let seed = 7
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31
+      return seed % n
+    }
+    for (let run = 0; run < 50; run++) {
+      const raw: unknown[] = []
+      const ids: string[] = []
+      for (let k = 0; k < 40; k++) {
+        const id = `e${k}`
+        const parent = ids.length ? ids[Math.max(0, ids.length - 1 - rand(4))]! : null
+        const kind = rand(6)
+        if (kind === 0) raw.push({ type: 'model_change', id, parentId: parent, timestamp: 't', model: 'a/b' })
+        else if (kind === 1 && parent) raw.push(result(id, parent, `c${k - 1}`))
+        else if (kind === 2) raw.push(msg(id, parent, 'assistant', call(`c${k}`)))
+        else raw.push(msg(id, parent, kind % 2 ? 'user' : 'assistant', [{ type: 'text', text: id }]))
+        ids.push(id)
+      }
+      const tree = buildTree(parseEntries(raw))
+      for (const leaf of [ids.at(-1)!, ids[rand(ids.length)]!, ids[rand(ids.length)]!]) {
+        const items = buildItems(tree, leaf)
+        expect(sorted(rewindable(tree, items))).toEqual(planned(tree, items))
+      }
+    }
   })
 })
 

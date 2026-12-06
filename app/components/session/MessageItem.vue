@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import type { FunctionalComponent } from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { UDropdownMenu, UTooltip } from '#components'
 import LabelModal from '~/components/LabelModal.vue'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
@@ -101,6 +103,27 @@ const step = (d: -1 | 1) => {
   const id = sib?.ids[sib.index + d]
   if (id) void run('switch branch', () => props.session.switchBranch(id))
 }
+
+// The row is invisible until hover or focus, so its tooltips and More menu (each a Reka popper
+// tree with a portal) mount only once the message is first hovered or focused, and then stay
+// (PERFORMANCE.md P2.3). Until then the buttons stand bare: same look, clicks and labels. Pointer
+// and focus both arrive before a click or a key press, so the menu opens on the first one.
+const armed = ref(false)
+const Bare: FunctionalComponent = (_, { slots }) => slots.default?.()
+// The tooltip's and menu's props must not land on the button as attributes.
+Bare.inheritAttrs = false
+
+async function arm(e: Event) {
+  if (armed.value) return
+  armed.value = true
+  // Arming gives the buttons a new parent, so Vue re-creates them: whoever tabbed onto one gets
+  // the focus back on its replacement (whose tooltip then opens, as it would have).
+  const root = e.currentTarget as HTMLElement
+  const i = [...root.querySelectorAll('.act')].indexOf(e.target as Element)
+  if (i < 0) return
+  await nextTick()
+  root.querySelectorAll<HTMLElement>('.act')[i]?.focus()
+}
 </script>
 
 <template>
@@ -123,6 +146,8 @@ const step = (d: -1 | 1) => {
     :id="`entry-${item.entryId}`"
     class="msg group relative flex w-full flex-col transition-opacity duration-200 ease-out"
     :class="[item.kind === 'user' ? 'user items-end gap-1' : 'items-start gap-2.5', `step-${place ?? 'only'}`, { 'opacity-30': dropped }]"
+    @pointerenter="arm"
+    @focusin="arm"
   >
     <!-- Technical only (main.css): a log-style header, who and when. -->
     <div
@@ -225,7 +250,8 @@ const step = (d: -1 | 1) => {
       :class="{ shown: (siblings?.count ?? 0) > 1 }"
     >
       <template v-if="siblings && siblings.count > 1">
-        <UTooltip
+        <component
+          :is="armed ? UTooltip : Bare"
           text="Previous branch"
           :content="{ side: 'bottom' }"
         >
@@ -238,9 +264,10 @@ const step = (d: -1 | 1) => {
           >
             <UIcon name="i-lucide-chevron-left" />
           </button>
-        </UTooltip>
+        </component>
         <span class="num px-0.5">{{ siblings.index + 1 }}/{{ siblings.count }}</span>
-        <UTooltip
+        <component
+          :is="armed ? UTooltip : Bare"
           text="Next branch"
           :content="{ side: 'bottom' }"
         >
@@ -253,9 +280,10 @@ const step = (d: -1 | 1) => {
           >
             <UIcon name="i-lucide-chevron-right" />
           </button>
-        </UTooltip>
+        </component>
       </template>
-      <UTooltip
+      <component
+        :is="armed ? UTooltip : Bare"
         :text="copied ? 'Copied' : 'Copy'"
         :content="{ side: 'bottom' }"
       >
@@ -267,8 +295,9 @@ const step = (d: -1 | 1) => {
         >
           <UIcon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" />
         </button>
-      </UTooltip>
-      <UTooltip
+      </component>
+      <component
+        :is="armed ? UTooltip : Bare"
         v-if="canEdit"
         :text="item.kind === 'user' ? 'Edit and resend' : 'Edit'"
         :content="{ side: 'bottom' }"
@@ -281,8 +310,9 @@ const step = (d: -1 | 1) => {
         >
           <UIcon name="i-lucide-pencil" />
         </button>
-      </UTooltip>
-      <UTooltip
+      </component>
+      <component
+        :is="armed ? UTooltip : Bare"
         v-if="canRewind"
         text="Rewind to here"
         :content="{ side: 'bottom' }"
@@ -295,8 +325,9 @@ const step = (d: -1 | 1) => {
         >
           <UIcon name="i-lucide-history" />
         </button>
-      </UTooltip>
-      <UTooltip
+      </component>
+      <component
+        :is="armed ? UTooltip : Bare"
         text="Show in tree"
         :content="{ side: 'bottom' }"
       >
@@ -308,20 +339,21 @@ const step = (d: -1 | 1) => {
         >
           <UIcon name="i-lucide-git-branch" />
         </button>
-      </UTooltip>
-      <UDropdownMenu
-        v-if="menu.flat().length"
-        :items="menu"
+      </component>
+      <component
+        :is="armed ? UDropdownMenu : Bare"
+        :items="armed ? menu : undefined"
       >
         <button
           type="button"
           class="act"
           aria-label="More"
+          aria-haspopup="menu"
           title="More"
         >
           <UIcon name="i-lucide-ellipsis" />
         </button>
-      </UDropdownMenu>
+      </component>
       <time
         v-if="time"
         class="num px-1.5"

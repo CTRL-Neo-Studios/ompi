@@ -25,6 +25,8 @@ export interface UiState {
   settingsSection: Ref<SettingsSection>
   /** Text to place in the active composer (e.g. a slash command with a hint to fill in). */
   composerInsert: Ref<{ text: string, seq: number } | undefined>
+  /** Set to scroll the active session's transcript to an entry (`revealEntry`). */
+  revealRequest: Ref<{ entryId: string, seq: number } | undefined>
 }
 
 let ui: UiState | undefined
@@ -37,6 +39,7 @@ export function useUi(): UiState {
     sideTabRequest: ref(),
     modelPickerRequest: ref(0),
     composerInsert: ref(),
+    revealRequest: ref(),
     settingsSection: ref('appearance'),
   }
   return ui
@@ -50,4 +53,11 @@ export function showSideTab(tab: SideTab, entryId?: string): void {
   const u = useUi()
   u.sidePanelOpen.value = true
   u.sideTabRequest.value = { tab, entryId, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
+}
+
+/** Scroll the active session's transcript to an entry. The transcript mounts only its newest
+ *  blocks, so it handles this itself: it mounts the block first, then scrolls. */
+export function revealEntry(entryId: string): void {
+  const u = useUi()
+  u.revealRequest.value = { entryId, seq: (u.revealRequest.value?.seq ?? 0) + 1 }
 }

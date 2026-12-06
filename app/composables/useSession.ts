@@ -18,6 +18,7 @@ import { EntriesPage, EntriesTail, Model, PickerResult, PickerRow, SessionState,
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
+import type { Item } from '~/utils/omp/transcript'
 import { browserActivity, changedFiles } from '~/utils/omp/insights'
 import { SessionStats } from '~/utils/omp/usage'
 import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
@@ -138,7 +139,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   let visible = true
 
   const tree = computed(() => buildTree(entries.value))
-  const items = computed(() => perfSpan('items:build', () => buildItems(tree.value, leafId.value)))
+  /** Items keep their identity across syncs (see `buildItems`), so only changed ones re-render. */
+  const items = computed<Item[]>(prev => perfSpan('items:build', () => buildItems(tree.value, leafId.value, prev)))
   const entryLabels = computed(() => labels(entries.value))
   const path = computed(() => activePath(tree.value, leafId.value))
   /** Files the agent changed on the current branch. */

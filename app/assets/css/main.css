@@ -253,9 +253,13 @@ html:is([data-preset="default"], [data-preset="technical"]) .field-under { displ
 html[data-preset="technical"] .field-under { position: fixed; }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
-/* The island's rim is lit, dimly, by whatever part of the field is passing beneath it (`--rim`). */
+/* The island's rim is lit, dimly, by whatever part of the field is passing beneath it (`--rim`).
+   Registered as non-inheriting so the field's writes restyle the island and its rim, not
+   everything inside it; the rim takes it explicitly. */
+@property --rim { syntax: '*'; inherits: false; }
 .island { position: relative; }
 html[data-preset="default"] .island::after {
+  --rim: inherit;
   content: '';
   position: absolute;
   inset: 0;
@@ -292,8 +296,10 @@ html[data-preset="default"] .island::after {
 .set-card.list > * + * { border-top: 0; }
 
 /* Changing what the panel shows (a view, a Settings section, a session once it has loaded): the
-   new content comes into focus over 200 ms, the old blurs out faster. Only on the change. */
-.view-enter-active, .view-in { will-change: opacity, filter; }
+   new content comes into focus over 200 ms, the old blurs out faster. Only on the change. A
+   running opacity/filter animation gets its own layer anyway, so `.view-in` asks for none: a
+   standing `will-change` kept the whole transcript on its own layer for good. */
+.view-enter-active { will-change: opacity, filter; }
 .view-enter-active { transition: opacity .2s var(--ease-out), filter .2s var(--ease-out), transform .2s var(--ease-out); }
 .view-leave-active { transition: opacity .11s ease-out, filter .11s ease-out; pointer-events: none; }
 .view-enter-from { opacity: 0; filter: blur(6px); transform: translateY(4px); }

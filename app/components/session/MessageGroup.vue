@@ -4,7 +4,7 @@
 // re-render it; the step streaming now (`LiveTurn`) joins the reply it continues.
 import type { Session } from '~/composables/useSession'
 import type { Item, ItemGroup } from '~/utils/omp/transcript'
-import { rewindPlan, stepPlace } from '~/utils/omp/transcript'
+import { stepPlace } from '~/utils/omp/transcript'
 
 const props = defineProps<{
   session: Session
@@ -13,6 +13,10 @@ const props = defineProps<{
   live?: boolean
   /** The first item a pending rewind would drop. */
   cutFrom: number
+  /** Items "Rewind to here" applies to (`rewindable`), by index. Not gated on streaming: that
+   *  would re-render every group when a stream starts and ends; the button hides itself while
+   *  streaming (MessageItem's CSS). */
+  rewindable: ReadonlySet<number>
 }>()
 const emit = defineEmits<{ rewind: [index: number] }>()
 
@@ -21,9 +25,6 @@ const replyText = computed(() => props.group.steps.length > 1
   ? props.group.steps.flatMap(s => (s.kind === 'assistant' ? s.parts.flatMap(p => (p.kind === 'text' ? [p.text] : [])) : [])).join('\n\n')
   : undefined)
 const stepKey = (s: Item) => (s.kind === 'event' ? `ev-${s.entryId}` : s.entryId)
-// Not gated on streaming: that would re-render every group when a stream starts and ends. The
-// button hides itself while streaming (MessageItem's CSS).
-const canRewind = (i: number) => !!rewindPlan(props.session.tree.value, props.session.items.value, i)
 </script>
 
 <template>
@@ -43,7 +44,7 @@ const canRewind = (i: number) => !!rewindPlan(props.session.tree.value, props.se
         :item="step"
         :place="stepPlace(k, group.steps.length, live)"
         :reply-text="replyText"
-        :can-rewind="canRewind(group.start + k)"
+        :can-rewind="rewindable.has(group.start + k)"
         :dropped="group.start + k >= cutFrom"
         @rewind="emit('rewind', group.start + k)"
       />

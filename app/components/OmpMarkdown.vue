@@ -12,6 +12,10 @@ import { splitBlocks } from '~/utils/markdown-blocks'
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
 // same objects keep a block's props equal between renders so it is never patched.
 const plugins = [alert(), taskList(), shiki(), security()]
+// Highlighting is nearly all of a message's parse time (98% over the 40-turn perf fixture), so
+// settled messages first render without it and highlight once they come near the viewport.
+const plainPlugins = [alert(), taskList(), security()]
+const FENCE = /^ {0,3}(?:```|~~~)/m
 const options = { registerDefaultPlugins: false } as const
 // While a reply streams, each word fades in over 160 ms and a caret marks where text is landing
 // (UI-OVERHAUL §7). Code blocks never fade (comark's default exclusions); reduced motion turns
@@ -32,10 +36,39 @@ const props = defineProps<{ value: string, streaming?: boolean }>()
 // slightly differently: loose lists across a split, link definitions in a later block). Suspense
 // keeps the blocks on screen until that parse resolves, so the swap never shows an empty frame.
 const blocks = computed(() => (props.streaming ? splitBlocks(props.value) : []))
+
+// Only fenced code is highlighted, so a message without a fence never needs the second parse. A
+// message that streamed here is on screen, so it keeps highlighting when the stream ends. The
+// scroller clips an observer rooted at the viewport, so the root is the scroller itself.
+const highlight = ref(false)
+watchEffect(() => {
+  if (props.streaming) highlight.value = true
+})
+const whole = useTemplateRef<{ $el: Element }>('whole')
+let observer: IntersectionObserver | undefined
+// Called on mount and whenever the Suspense resolves: before both, the element may still sit in
+// a Suspense's detached container, where it has no scroller to find.
+function observe() {
+  const el = whole.value?.$el
+  if (highlight.value || observer || !el?.isConnected || !FENCE.test(props.value)) return
+  observer = new IntersectionObserver((entries) => {
+    if (!entries.some(e => e.isIntersecting)) return
+    highlight.value = true
+    observer!.disconnect()
+  }, { root: el.closest('.overflow-y-auto'), rootMargin: '1000px 0px' })
+  observer.observe(el)
+}
+onMounted(observe)
+onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
-  <Suspense suspensible>
+  <!-- The highlighted render is a new root (its key), so Suspense keeps the plain one on screen
+       until the highlighted parse resolves; plain and highlighted `pre` share font and padding. -->
+  <Suspense
+    suspensible
+    @resolve="observe"
+  >
     <div
       v-if="streaming"
       key="blocks"
@@ -55,10 +88,11 @@ const blocks = computed(() => (props.streaming ? splitBlocks(props.value) : []))
     </div>
     <Markdown
       v-else
-      key="whole"
+      ref="whole"
+      :key="highlight ? 'highlighted' : 'plain'"
       v-bind="$attrs"
       :value="value"
-      :plugins="plugins"
+      :plugins="highlight ? plugins : plainPlugins"
       :options="options"
       class="max-w-none *:first:mt-0 *:last:mb-0"
     />

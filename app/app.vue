@@ -86,10 +86,6 @@ watch(
   { immediate: true },
 )
 
-function reveal(entryId: string) {
-  void nextTick(() => document.getElementById(`entry-${entryId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
-}
-
 // The field draws under the panel's content while the Default preset is on.
 const panel = useTemplateRef<HTMLElement>('panel')
 const fieldCanvas = useTemplateRef<HTMLCanvasElement>('field')
@@ -179,7 +175,7 @@ onBeforeUnmount(() => unlisten?.())
               v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
               v-show="t.id === tabs.activeId.value"
               :session="tabs.sessionOf(t.id)!"
-              @reveal="reveal"
+              @reveal="revealEntry"
             />
           </template>
         </aside>

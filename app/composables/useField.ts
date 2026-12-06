@@ -1,15 +1,22 @@
-// The field (UI-OVERHAUL §5). One canvas, drawn at about 24 fps and paused while the window is
-// hidden. In Technical it covers the whole window (`glowField`): dots lit at the crests of the
-// wave, dimmed behind every column of text, lifting while a reply streams; idle, it redraws at
-// 10 fps. In Default it sits under the panel's content and shows in four places and nowhere else:
+// The field (UI-OVERHAUL §5). One canvas, drawn at about 24 fps while a reply streams and at 10 fps
+// at rest. In Technical it covers the whole window (`glowField`): dots lit at the crests of the
+// wave, dimmed behind every column of text, lifting while a reply streams. In Default it sits
+// under the panel's content and shows in four places and nowhere else:
 //   1. inside the composer, a patch clipped to its outline that the frosted glass diffuses;
 //   2. the composer's rim, lit dimly by the field beneath each point (`--rim` on `.island`);
 //   3. the context meter's dots, which take the field's colour (`beat`, `colourAt`);
 //   4. behind a streaming reply (`[data-live-turn]`), a faint patch that rises and fades.
 // It drifts slowly at rest (the one standing exception to "motion answers a state change") and
-// runs about five times faster, slightly brighter, while a reply streams. With reduced motion the
-// clock stops: a still frame, redrawn only to follow the layout.
-import { ref, shallowRef } from 'vue'
+// runs about five times faster, slightly brighter, while a reply streams. The loop stops while the
+// window is hidden, while it is in the background with nothing streaming, and with reduced motion
+// (the clock stops there: a still frame, redrawn only to follow the layout).
+//
+// Layout is never read on a timer (PERFORMANCE.md P3.2): reading it right after Vue patched the
+// transcript forced a synchronous layout of all of it. Element sizes come from a ResizeObserver,
+// and anything that can move an element (a resize, a scroll, a theme change) marks the geometry
+// dirty; it is then read once, at the start of the next drawn frame, before this frame writes
+// anything. The rAF callback is registered first in the frame, so layout is usually still clean.
+import { ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import { advance, glowField, palette, patch, smooth, tint, wave } from '~/utils/field'
 import type { Calm, Motion } from '~/utils/field'
@@ -29,8 +36,15 @@ export interface FieldApi {
 }
 
 const FRAME_MS = 40
+/** At rest the field only drifts, so 10 fps is enough. */
+const REST_MS = 100
+/** With reduced motion the clock is stopped: frames only follow the layout. */
+const STILL_MS = 500
+const BEAT_MS = 240
 /** The brightest the streaming pulse gets: the burnt middle of the palette, well below the accent. */
 const PULSE_MAX = 0.45
+/** Elements whose arrival or removal changes what the field draws around. */
+const TRACKED = '.island, .composer, [data-live-turn]'
 let shared: FieldApi | undefined
 
 /** The accent as sRGB bytes, read through a probe element and a 1×1 canvas so any CSS colour
@@ -42,8 +56,6 @@ function accentRgb(probe: HTMLElement, scratch: CanvasRenderingContext2D): [numb
   const [r, g, b] = scratch.getImageData(0, 0, 1, 1).data
   return [r ?? 128, g ?? 128, b ?? 128]
 }
-
-const visible = (els: Iterable<Element>): HTMLElement | undefined => [...els].find((e): e is HTMLElement => e instanceof HTMLElement && e.offsetParent !== null)
 
 export function useField(): FieldApi {
   if (shared) return shared
@@ -61,74 +73,228 @@ export function useField(): FieldApi {
     mount(canvas, panel) {
       const ctx = canvas.getContext('2d')
       if (!ctx) return () => {}
+      const root = document.documentElement
       const probe = document.createElement('span')
       probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;color:var(--ui-primary)'
       probe.setAttribute('aria-hidden', 'true')
       panel.append(probe)
       const scratch = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
       const still = matchMedia('(prefers-reduced-motion: reduce)')
+      const shell = panel.closest('.shell')
+      const left = shell?.querySelector<HTMLElement>('.side:first-child') ?? undefined
+      const right = shell?.querySelector<HTMLElement>('.side.right') ?? undefined
+      const busy = () => !!tabs.activeSession.value?.streaming.value
       let paletteKey = ''
+      let paletteDue = true
       let frame = 0
       let last = 0
+      let beatAt = 0
       let raf = 0
+
+      // Cached geometry. `refs`: the set of islands and live turns may have changed; `dirty`: some
+      // rect may have moved. `shown` is each element's last ResizeObserver size: a pane hidden by
+      // `v-show` reports 0 × 0, which picks the active tab's island without touching layout.
+      let refs = true
+      let dirty = true
+      let W = innerWidth
+      let H = innerHeight
+      let islands: HTMLElement[] = []
+      let lives: HTMLElement[] = []
+      const watched = new Set<Element>()
+      const shown = new WeakMap<Element, boolean>()
+      let p = new DOMRect()
+      let island: HTMLElement | undefined
+      let composer: HTMLElement | undefined
+      let islandRect: DOMRect | undefined
+      let composerRect: DOMRect | undefined
       let liveRect: DOMRect | undefined
+      let leftRect: DOMRect | undefined
+      let rightRect: DOMRect | undefined
+
+      function wake() {
+        if (!raf) raf = requestAnimationFrame(draw)
+      }
+      function moved() {
+        dirty = true
+        wake()
+      }
+      const ro = new ResizeObserver((entries) => {
+        for (const e of entries) shown.set(e.target, e.contentRect.width > 0 || e.contentRect.height > 0)
+        moved()
+      })
+      function observe(el: Element | null) {
+        if (el && !watched.has(el)) {
+          watched.add(el)
+          ro.observe(el)
+        }
+      }
+      for (const el of [panel, left, right]) observe(el ?? null)
+
+      // Streaming adds nodes every frame; only an added or removed island, composer or live turn
+      // matters, and checking the added subtrees is cheap next to querying the whole panel.
+      const structure = new MutationObserver((records) => {
+        if (refs) return
+        let removed = false
+        for (const r of records) {
+          for (const n of r.addedNodes) {
+            if (n instanceof Element && (n.matches(TRACKED) || n.querySelector(TRACKED))) {
+              refs = true
+              return moved()
+            }
+          }
+          removed ||= r.removedNodes.length > 0
+        }
+        if (removed && [...watched].some(e => !e.isConnected)) {
+          refs = true
+          moved()
+        }
+      })
+      structure.observe(panel, { childList: true, subtree: true })
+      // Preset, theme and accent: the accent's CSS variables land in a `<style>` in the head a
+      // moment after `data-accent` changes, so the head is watched too.
+      const theme = new MutationObserver(() => {
+        paletteDue = true
+        moved()
+      })
+      theme.observe(root, { attributes: true, attributeFilter: ['class', 'data-preset', 'data-accent'] })
+      theme.observe(document.head, { childList: true, subtree: true, characterData: true })
+
+      const listening = new AbortController()
+      const signal = listening.signal
+      panel.addEventListener('scroll', moved, { capture: true, passive: true, signal })
+      addEventListener('resize', () => {
+        W = innerWidth
+        H = innerHeight
+        moved()
+      }, { passive: true, signal })
+      addEventListener('focus', wake, { signal })
+      document.addEventListener('visibilitychange', wake, { signal })
+      still.addEventListener('change', wake, { signal })
+      const stopBusy = watch(busy, wake)
+
+      function collect() {
+        refs = false
+        for (const el of watched) {
+          if (!el.isConnected) {
+            ro.unobserve(el)
+            watched.delete(el)
+          }
+        }
+        islands = [...panel.querySelectorAll<HTMLElement>('.island')]
+        lives = [...panel.querySelectorAll<HTMLElement>('[data-live-turn]')]
+        for (const el of islands) {
+          observe(el)
+          observe(el.querySelector('.composer'))
+        }
+        for (const el of lives) observe(el)
+      }
+
+      /** The one layout read: only when something moved, before this frame writes anything. */
+      function measure(technical: boolean) {
+        if (refs) collect()
+        dirty = false
+        island = islands.find(e => shown.get(e))
+        composer = island?.querySelector<HTMLElement>('.composer') ?? undefined
+        const live = lives.find(e => shown.get(e))
+        p = panel.getBoundingClientRect()
+        islandRect = island?.getBoundingClientRect()
+        composerRect = composer?.getBoundingClientRect()
+        if (live) liveRect = live.getBoundingClientRect()
+        leftRect = technical ? left?.getBoundingClientRect() : undefined
+        rightRect = technical ? right?.getBoundingClientRect() : undefined
+      }
 
       function refreshPalette() {
-        const dark = document.documentElement.classList.contains('dark')
+        paletteDue = false
+        const dark = root.classList.contains('dark')
         const key = `${getComputedStyle(probe).color}|${dark}`
         if (key === paletteKey) return
         paletteKey = key
         colours.value = palette(accentRgb(probe, scratch), dark)
       }
 
+      // `--rim` is written only when its value or its island changes.
+      let rimOn: HTMLElement | undefined
+      let rimValue = ''
+      function rim(el: HTMLElement | undefined, value: string) {
+        if (el === rimOn && value === rimValue) return
+        if (rimOn && (rimOn !== el || !value)) rimOn.style.removeProperty('--rim')
+        if (el && value) el.style.setProperty('--rim', value)
+        rimOn = value ? el : undefined
+        rimValue = value
+      }
+
+      /** The field keeps moving on its own: shown, not reduced motion, and in front or streaming. */
+      const moving = () =>
+        !still.matches
+        && (root.dataset.preset === 'default' || root.dataset.preset === 'technical')
+        && (document.hasFocus() || busy() || motion.energy >= 0.02)
+
       // A drawing fault is reported once and the loop carries on: the field is decoration.
       let reported = false
       function draw(now: number) {
-        raf = requestAnimationFrame(draw)
+        raf = 0
+        if (document.hidden) return
+        let drawn = true
         try {
-          paint(now)
+          drawn = paint(now)
         }
         catch (e) {
           if (!reported) console.error('[field]', e)
           reported = true
         }
+        // Between frames of a throttled rate the request is kept until a frame is drawn.
+        if (!drawn || moving()) wake()
       }
 
-      function paint(now: number) {
+      /** Draws a frame unless it is too soon for the current rate; returns whether it drew. */
+      function paint(now: number): boolean {
         // `field` kill-switch (PERFORMANCE.md M2): no drawing and no layout reads at all.
-        if (document.hidden || perfOff('field')) return
-        const technical = document.documentElement.dataset.preset === 'technical'
-        // Technical's window-wide field is the costly one: at rest it drifts slowly, so 10 fps is enough.
-        const wait = still.matches ? 500 : technical && motion.energy < 0.02 && !tabs.activeSession.value?.streaming.value ? 100 : FRAME_MS
-        if (last && now - last < wait) return
+        if (perfOff('field')) return true
+        const streaming = busy()
+        const wait = still.matches ? STILL_MS : !streaming && motion.energy < 0.02 ? REST_MS : FRAME_MS
+        if (last && now - last < wait) return false
         const dt = last && !still.matches ? Math.min(0.1, (now - last) / 1000) : 0
         last = now
-        on.value = document.documentElement.dataset.preset === 'default'
-        const island = visible(panel.querySelectorAll('.island'))
+        frame++
+        const technical = root.dataset.preset === 'technical'
+        // Reads first, writes after.
+        if (paletteDue) refreshPalette()
+        if (dirty) measure(technical)
+        on.value = root.dataset.preset === 'default'
+        motion = still.matches ? { energy: streaming ? 1 : 0, clock: motion.clock } : advance(motion, streaming, dt)
         if (technical) {
-          island?.style.removeProperty('--rim')
-          paintWindow(now, dt, island)
-          return
+          rim(undefined, '')
+          paintWindow(now)
         }
-        if (!on.value) {
+        else if (!on.value) {
           ctx!.clearRect(0, 0, canvas.width, canvas.height)
-          island?.style.removeProperty('--rim')
-          return
+          rim(undefined, '')
         }
-        if (frame++ % 12 === 0) refreshPalette()
-        const busy = !!tabs.activeSession.value?.streaming.value
-        motion = still.matches ? { energy: busy ? 1 : 0, clock: motion.clock } : advance(motion, busy, dt)
-        if (frame % 6 === 0) beat.value++
+        else {
+          if (now - beatAt >= BEAT_MS) {
+            beatAt = now
+            beat.value++
+          }
+          paintPanel(streaming)
+        }
+        return true
+      }
 
-        // The canvas follows the panel, which changes size with the sidebars.
-        const p = panel.getBoundingClientRect()
+      function fit(width: number, height: number) {
         const k = devicePixelRatio || 1
-        if (canvas.width !== Math.round(p.width * k) || canvas.height !== Math.round(p.height * k)) {
-          canvas.width = Math.round(p.width * k)
-          canvas.height = Math.round(p.height * k)
+        if (canvas.width !== Math.round(width * k) || canvas.height !== Math.round(height * k)) {
+          canvas.width = Math.round(width * k)
+          canvas.height = Math.round(height * k)
         }
         ctx!.setTransform(k, 0, 0, k, 0, 0)
-        ctx!.clearRect(0, 0, p.width, p.height)
+        ctx!.clearRect(0, 0, width, height)
+      }
+
+      /** Default: the composer, its rim and a streaming reply, inside the panel. */
+      function paintPanel(streaming: boolean) {
+        // The canvas follows the panel, which changes size with the sidebars.
+        fit(p.width, p.height)
         const toWindow = (x: number, y: number): [number, number] => [x + p.left, y + p.top]
         const dot = (x: number, y: number, t: number) => {
           ctx!.fillStyle = tint(colours.value, t)
@@ -138,9 +304,8 @@ export function useField(): FieldApi {
         }
 
         // 1 · Inside the composer only: clipped to its outline and faded before its edges.
-        const composer = island?.querySelector<HTMLElement>('.composer')
-        if (island && composer) {
-          const b = composer.getBoundingClientRect()
+        if (island && composer && islandRect && composerRect) {
+          const b = composerRect
           const bx = b.left - p.left
           const by = b.top - p.top
           const fused = composer.classList.contains('fused')
@@ -150,75 +315,51 @@ export function useField(): FieldApi {
           ctx!.clip()
           // On a light ground the glow behind the placeholder costs it contrast, so it sits low and
           // to the right there, under the controls, and a little fainter (UI-POLISH F5).
-          const light = !document.documentElement.classList.contains('dark')
+          const light = !root.classList.contains('dark')
           const at = light ? [bx + b.width * 0.62, by + b.height * 0.92, Math.min(b.width * 0.42, 300), b.height * 0.45] : [bx + b.width / 2, by + b.height * 0.56, Math.min(b.width * 0.5, 340), b.height * 0.52]
           patch(p, at as [number, number, number, number], light ? 0.95 : 1.25, 0.4, motion.clock, toWindow, dot)
           ctx!.restore()
 
-          // 2 · The rim takes the field's colour along the box, strongest over a crest.
-          const r = island.getBoundingClientRect()
-          const stops = Array.from({ length: 13 }, (_, i) => {
-            const x = r.left + (r.width * i) / 12
-            const fall = 1 - Math.abs(x - r.left - r.width / 2) / Math.min(r.width * 0.5, 340)
-            const t = Math.min(1, smooth(0, 0.7, fall) * (0.4 + 0.75 * smooth(0.36, 0.78, wave(x, b.top + b.height * 0.56, motion.clock))))
-            return `color-mix(in srgb, ${tint(colours.value, 0.4 + 0.6 * t)} ${Math.round(t * 62)}%, transparent)`
-          })
-          if (!perfOff('rim')) island.style.setProperty('--rim', `linear-gradient(90deg, ${stops.join(', ')})`)
+          // 2 · The rim takes the field's colour along the box, strongest over a crest. The stops
+          // are already quantised (a palette band, a whole percent), so most frames write nothing.
+          if (!perfOff('rim')) {
+            const r = islandRect
+            const stops = Array.from({ length: 13 }, (_, i) => {
+              const x = r.left + (r.width * i) / 12
+              const fall = 1 - Math.abs(x - r.left - r.width / 2) / Math.min(r.width * 0.5, 340)
+              const t = Math.min(1, smooth(0, 0.7, fall) * (0.4 + 0.75 * smooth(0.36, 0.78, wave(x, b.top + b.height * 0.56, motion.clock))))
+              return `color-mix(in srgb, ${tint(colours.value, 0.4 + 0.6 * t)} ${Math.round(t * 62)}%, transparent)`
+            })
+            rim(island, `linear-gradient(90deg, ${stops.join(', ')})`)
+          }
         }
 
-        // 4 · Behind the reply that is streaming: rises with the energy, fades when it ends.
-        const live = visible(panel.querySelectorAll('[data-live-turn]'))
-        if (live) liveRect = live.getBoundingClientRect()
+        // 4 · Behind the reply that is streaming: rises with the energy, fades when it ends. Its
+        // rect is from the last measured layout, so it may trail the text by a frame.
         if (liveRect && motion.energy > 0.01) {
           const m = liveRect
           // Text sits on top of this, so it stays in the dim, burnt bands (§2 rule 6: never wallpaper).
           const faint = (x: number, y: number, t: number) => dot(x, y, Math.min(PULSE_MAX, t))
           patch(p, [m.left + m.width * 0.4 - p.left, m.bottom - m.height / 2 - p.top + 26 * (1 - motion.energy), m.width * 0.6, Math.max(110, m.height * 1.6)], motion.energy * 0.45, 0, motion.clock, toWindow, faint)
         }
-        else if (!busy) liveRect = undefined
+        else if (!streaming) liveRect = undefined
       }
 
       /** Technical: the whole window, under the sidebars and the session (ui-direction.html, `glow`). */
-      function paintWindow(now: number, dt: number, island: HTMLElement | undefined) {
-        if (frame++ % 12 === 0) refreshPalette()
-        const busy = !!tabs.activeSession.value?.streaming.value
-        motion = still.matches ? { energy: busy ? 1 : 0, clock: motion.clock } : advance(motion, busy, dt)
-        const W = innerWidth
-        const H = innerHeight
-        const k = devicePixelRatio || 1
-        if (canvas.width !== Math.round(W * k) || canvas.height !== Math.round(H * k)) {
-          canvas.width = Math.round(W * k)
-          canvas.height = Math.round(H * k)
-        }
-        ctx!.setTransform(k, 0, 0, k, 0, 0)
-        ctx!.clearRect(0, 0, W, H)
+      function paintWindow(now: number) {
+        fit(W, H)
         // Everything you read keeps the light off it (UI-POLISH: the mockup's levels let the dots
         // through the interface): the transcript above the composer, each open sidebar, and on
         // views without a composer (Settings, a new session) the whole panel. What is left glows:
         // the gutters, and the space around the composer.
         const calm: Calm[] = []
-        const shell = panel.closest('.shell')
-        if (island) {
-          const r = island.getBoundingClientRect()
-          calm.push([r.left, r.right, -99, r.top - 24, 0.94])
-        }
-        else {
-          const r = panel.getBoundingClientRect()
-          calm.push([r.left + 24, r.right - 24, -99, H + 99, 0.97])
-        }
-        const right = shell?.querySelector<HTMLElement>('.side.right')
-        if (right && !shell?.classList.contains('no-right')) {
-          const r = right.getBoundingClientRect()
-          calm.push([r.left, r.right, -99, H + 99, 0.94])
-        }
-        const left = shell?.querySelector<HTMLElement>('.side:first-child')
-        if (left && !shell?.classList.contains('no-left')) {
-          const r = left.getBoundingClientRect()
-          calm.push([r.left, r.right, -99, H + 99, 0.9])
-        }
+        if (islandRect) calm.push([islandRect.left, islandRect.right, -99, islandRect.top - 24, 0.94])
+        else calm.push([p.left + 24, p.right - 24, -99, H + 99, 0.97])
+        if (rightRect && !shell?.classList.contains('no-right')) calm.push([rightRect.left, rightRect.right, -99, H + 99, 0.94])
+        if (leftRect && !shell?.classList.contains('no-left')) calm.push([leftRect.left, leftRect.right, -99, H + 99, 0.9])
         // On a light ground the dots are dark ink on paper: half strength.
-        ctx!.globalAlpha = document.documentElement.classList.contains('dark') ? 1 : 0.5
-        const src = island?.getBoundingClientRect()
+        ctx!.globalAlpha = root.classList.contains('dark') ? 1 : 0.5
+        const src = islandRect
         const source: [number, number] = src ? [src.left + src.width / 2, src.bottom - 30] : [W / 2, H - 60]
         glowField({ width: W, height: H }, calm, motion.clock, motion.energy, now, source, (x, y, band) => {
           ctx!.fillStyle = colours.value[band]!
@@ -228,10 +369,16 @@ export function useField(): FieldApi {
         })
       }
 
-      raf = requestAnimationFrame(draw)
+      wake()
       if (import.meta.dev) Object.assign(window, { __ompiField: { canvas, frames: () => frame, motion: () => motion, on: () => on.value } })
       return () => {
         cancelAnimationFrame(raf)
+        raf = 0
+        listening.abort()
+        stopBusy()
+        ro.disconnect()
+        structure.disconnect()
+        theme.disconnect()
         probe.remove()
       }
     },
