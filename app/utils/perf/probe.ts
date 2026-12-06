@@ -73,6 +73,11 @@ const spans = new Map<string, number[]>()
 const updates = new Map<string, number>()
 let longTasks: number[] | undefined
 let since = performance.now()
+/** `since` on the wall clock, so the runner can match its CPU samples to this run. */
+let sinceWall = Date.now()
+/** The frame recorder is off: its own rAF loop would keep an idle webview busy (`idle-cpu`). */
+let recording = true
+let resumeFrames = () => {}
 let build: 'dev' | 'prod' = 'prod'
 let label = ''
 let offNow: string[] = []
@@ -88,6 +93,7 @@ function reset(): void {
   updates.clear()
   if (longTasks) longTasks.length = 0
   since = performance.now()
+  sinceWall = Date.now()
 }
 
 function report() {
@@ -114,6 +120,8 @@ function report() {
     ...(memory && { heap: { usedMB: round(memory.usedJSHeapSize / 2 ** 20) } }),
     fps: round(frames.length / (durationMs / 1000)),
     durationMs: round(durationMs),
+    wall: { start: sinceWall, end: Date.now() },
+    focused: document.hasFocus(),
   }
 }
 
@@ -216,6 +224,14 @@ async function workload(name: string, seconds: number): Promise<void> {
   switch (name) {
     case 'open': return
     case 'idle': return sleep(seconds * 1000)
+    // Idle with the probe's frame loop stopped: what the app alone costs at rest (CPU from the
+    // runner's samples; no frame stats).
+    case 'idle-cpu': {
+      recording = false
+      await sleep(seconds * 1000)
+      recording = true
+      return resumeFrames()
+    }
     case 'scroll': return scroll(seconds)
     case 'type': return type()
     case 'type-during-stream':
@@ -346,9 +362,10 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
   const tick = (now: number, last: number) => {
     frames.push(now - last)
     frameAt.push(now - since)
-    requestAnimationFrame(next => tick(next, now))
+    if (recording) requestAnimationFrame(next => tick(next, now))
   }
-  requestAnimationFrame(now => requestAnimationFrame(next => tick(next, now)))
+  resumeFrames = () => requestAnimationFrame(now => requestAnimationFrame(next => tick(next, now)))
+  resumeFrames()
 
   // Key → the frame after it, for keys typed into the composer by hand (`type` times its own).
   document.addEventListener('keydown', (e) => {

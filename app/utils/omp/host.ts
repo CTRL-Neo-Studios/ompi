@@ -93,9 +93,11 @@ export const host = {
   refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
   deleteSession: (file: string) => invoke('session_delete', { file }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),
-  /** The newest entries of a session file, read from its end (`{ entries, leafId, total }`).
-   *  With `maxEntries`, at most that many and `total` is null (not counted): a quick preview. */
-  sessionTail: (file: string, maxEntries?: number) => invoke<unknown>('session_tail', { file, maxEntries }),
+  /** Complete entry lines of a session file read backwards from byte `before` (default: its end),
+   *  up to `maxBytes` (default 4 MiB, at least one line). `start` is where the first returned
+   *  line begins (the next older page's `before`; 0 means nothing older); `size` the file's
+   *  length when read. */
+  sessionPage: (file: string, before?: number, maxBytes?: number) => invoke<unknown>('session_page', { file, before, maxBytes }),
   setScope: (runKey: string, scope: Scope, planning: boolean) => invoke('scope_set', { runKey, scope, planning }),
   setWorkspaceRules: (workspaceId: string, rules: Record<string, Policy>) => invoke('workspace_rules_set', { workspaceId, rules }),
 
@@ -122,4 +124,4 @@ export const host = {
 }
 
 /** What a session needs from the host; tests pass a fake. */
-export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionTail' | 'setScope' | 'send' | 'request'>
+export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'>

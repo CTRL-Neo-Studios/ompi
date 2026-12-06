@@ -198,14 +198,13 @@ watch(
           :on-pick="model => session.resumeWith(model)"
         />
 
-        <!-- Only the newest part of a very large session is loaded (useSession `loadTail`). -->
+        <!-- Only the newest part of a very large session is loaded (useSession `walkBack`). -->
         <p
           v-if="session.partial.value && !empty && session.phase.value !== 'starting'"
           class="pt-(--ui-header-height) text-center text-xs text-dimmed"
         >
           This session is too large to load in full. Showing the latest
-          <span class="num">{{ session.partial.value.shown.toLocaleString() }}</span> of
-          <span class="num">{{ session.partial.value.total.toLocaleString() }}</span> entries; omp still has all of it.
+          <span class="num">{{ session.partial.value.shown.toLocaleString() }}</span> entries; omp still has all of it.
         </p>
         <!-- A resumed session shows its newest entries from the file while omp starts. -->
         <SessionLoading

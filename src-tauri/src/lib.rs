@@ -84,7 +84,7 @@ pub fn run() {
             commands::session_close,
             commands::session_delete,
             commands::plan_read,
-            commands::session_tail,
+            commands::session_page,
             commands::plan_save,
             commands::scope_set,
             commands::workspace_rules_set,

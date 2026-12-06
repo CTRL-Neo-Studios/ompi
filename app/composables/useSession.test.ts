@@ -12,10 +12,12 @@ interface Options {
   opened?: Partial<Opened>
   status?: Phase
   hello?: { plan?: { enabled: boolean, planFilePath?: string } } | Error
-  entries?: () => Promise<unknown>
+  entries?: (cmd: Record<string, unknown>) => Promise<unknown>
   state?: () => Promise<unknown>
-  /** What a tail read of the session file returns. */
-  tail?: unknown
+  /** The session file's entries, one line each, oldest first. */
+  file?: unknown[]
+  /** How many bytes each line of `file` counts as (pages are cut by bytes). */
+  lineBytes?: number
   /** Command types that fail. */
   fail?: string[]
 }
@@ -29,11 +31,11 @@ function fakeHost(o: Options = {}) {
   const requests: Record<string, unknown>[] = []
   /** `>type` when a request is sent, `<type` when it is answered. */
   const log: string[] = []
-  const tails: (number | undefined)[] = []
+  const pages: { before?: number, maxBytes?: number }[] = []
   const ops: string[] = []
 
   const answer: Record<string, (cmd: Record<string, unknown>) => unknown> = {
-    get_entries: () => (o.entries ? o.entries() : { entries: [], leafId: null }),
+    get_entries: cmd => (o.entries ? o.entries(cmd) : { entries: [], leafId: null }),
     get_state: () => (o.state ? o.state() : { sessionId: 's1' }),
     navigate_tree: cmd => ({ cancelled: false, ...(cmd.entryId === 'u1' ? { editorText: 'first question' } : {}) }),
     set_label: () => undefined,
@@ -75,9 +77,15 @@ function fakeHost(o: Options = {}) {
     setVisible: async () => undefined,
     refreshFile: async () => undefined,
     readPlan: async () => '',
-    async sessionTail(_file, maxEntries) {
-      tails.push(maxEntries)
-      return o.tail ?? { entries: [], leafId: null, total: 0 }
+    // Whole lines read backwards from `before`, at least one, as `session_page` does.
+    async sessionPage(_file, before, maxBytes = 4 * 1024 * 1024) {
+      pages.push({ before, maxBytes })
+      const lines = o.file ?? []
+      const bytes = o.lineBytes ?? 1000
+      const end = before === undefined ? lines.length : before / bytes
+      let start = end
+      while (start > 0 && (start === end || (end - start + 1) * bytes <= maxBytes)) start--
+      return { entries: lines.slice(start, end), start: start * bytes, size: lines.length * bytes }
     },
     async setScope(_key, scope, planning) {
       scopes.push({ scope, planning })
@@ -93,7 +101,7 @@ function fakeHost(o: Options = {}) {
     }) as HostApi['request'],
   }
   const count = (type: string) => requests.filter(r => r.type === type).length
-  return { api, calls, prompts, scopes, requests, ops, log, tails, count, frame: (raw: unknown) => deliver!(raw) }
+  return { api, calls, prompts, scopes, requests, ops, log, pages, count, frame: (raw: unknown) => deliver!(raw) }
 }
 
 const target = { cwd: '/work/project', workspaceId: 'ws' }
@@ -135,41 +143,65 @@ describe('session lifecycle', () => {
     expect(h.scopes).toEqual([])
   })
 
-  /** A host whose `get_entries` answers only once `release` is called. */
-  function slowEntries(o: Options = {}) {
+  const KiB = 1024
+  const MiB = 1024 * KiB
+  const msg = (id: string, parentId: string | null, role: string) => ({ type: 'message', id, parentId, timestamp: 't', message: { role, content: [{ type: 'text', text: id }], model: 'm', provider: 'p' } })
+  /** A chain e0…e{n-1} of user and assistant messages. */
+  const chain = (n: number, from = 0) => Array.from({ length: n }, (_, i) => msg(`e${from + i}`, from + i ? `e${from + i - 1}` : null, (from + i) % 2 ? 'assistant' : 'user'))
+  const ids = (s: { entries: { value: { id: string }[] } }) => s.entries.value.map(e => e.id)
+  const until = async (ok: () => boolean) => {
+    for (let i = 0; i < 200 && !ok(); i++) await settle()
+  }
+  /** Long enough for a walk in progress to read its next pages. */
+  const quiet = async () => {
+    for (let i = 0; i < 10; i++) await settle()
+  }
+
+  /** A resumed session whose file holds `n` entries of `lineBytes` each, and whose omp has one
+   *  more (`e{n}`). `get_entries` answers only once `release` is called (unless `open`). */
+  function pagedHost(o: Options & { n?: number, open?: boolean } = {}) {
+    const n = o.n ?? 50
+    const file = chain(n)
+    const newer = chain(1, n)
     let release: () => void = () => {}
-    const gate = new Promise<void>(r => (release = r))
-    const msg = (id: string, parentId: string | null, role: string) => ({ type: 'message', id, parentId, timestamp: 't', message: { role, content: [{ type: 'text', text: id }], model: 'm', provider: 'p' } })
-    const all = [msg('u1', null, 'user'), msg('a1', 'u1', 'assistant'), msg('u2', 'a1', 'user'), msg('a2', 'u2', 'assistant')]
+    const gate = o.open ? Promise.resolve() : new Promise<void>(r => (release = r))
     const h = fakeHost({
+      lineBytes: 200 * KiB,
       ...o,
-      tail: { entries: all.slice(2), leafId: 'a2', total: null },
-      entries: async () => {
+      file,
+      entries: o.entries ?? (async (cmd) => {
         await gate
-        return { entries: all, leafId: 'a2' }
-      },
+        return cmd.since === `e${n - 1}` ? { entries: newer, leafId: `e${n}` } : { entries: [...file, ...newer], leafId: `e${n}` }
+      }),
     })
     return { h, release: () => release() }
   }
   const resumed = { ...target, file: '/store/-p/s.jsonl' }
+  const all = (n: number) => chain(n + 1).map(e => e.id)
 
-  test('a resumed session shows its newest entries from the file while omp starts', async () => {
-    const { h, release } = slowEntries()
-    const s = createSession(resumed, 'write', 'k-tail', h.api)
+  test('a resumed session shows its newest page while omp starts, then omp\'s newer entries and the older pages', async () => {
+    const { h, release } = pagedHost()
+    const s = createSession(resumed, 'write', 'k-page', h.api)
     const started = s.ensureRunning()
     await settle()
-    expect(h.tails).toEqual([400])
     expect(s.phase.value).toBe('starting')
-    expect(s.items.value.map(i => i.entryId)).toEqual(['u2', 'a2'])
-    expect(s.partial.value).toBeUndefined()
+    expect(h.pages).toEqual([{ before: undefined, maxBytes: 512 * KiB }])
+    expect(ids(s)).toEqual(['e48', 'e49'])
     release()
     await started
     expect(s.phase.value).toBe('idle')
-    expect(s.items.value.map(i => i.entryId)).toEqual(['u1', 'a1', 'u2', 'a2'])
+    expect(h.requests.filter(r => r.type === 'get_entries').map(r => r.since)).toEqual(['e49'])
+    expect(s.leafId.value).toBe('e50')
+    await until(() => s.entries.value.length === 51)
+    // Newest to oldest, 20 lines a page, each prepended once.
+    expect(h.pages.map(p => p.before && p.before / (200 * KiB))).toEqual([undefined, 48, 28, 8])
+    expect(ids(s)).toEqual(all(50))
+    expect(s.items.value).toHaveLength(51)
+    expect(s.partial.value).toBeUndefined()
   })
 
   test('the start steps that don\'t depend on each other overlap', async () => {
-    const { h, release } = slowEntries()
+    const { h, release } = pagedHost()
     const s = createSession(resumed, 'write', 'k-overlap', h.api)
     const started = s.ensureRunning()
     await settle()
@@ -182,8 +214,53 @@ describe('session lifecycle', () => {
     expect(s.phase.value).toBe('idle')
   })
 
+  test('a file omp doesn\'t know the newest entry of is loaded from omp in full', async () => {
+    const { h } = pagedHost({
+      entries: async (cmd) => {
+        if (cmd.since) throw new Error('unknown_since')
+        return { entries: chain(51), leafId: 'e50' }
+      },
+    })
+    const s = createSession(resumed, 'write', 'k-unknown', h.api)
+    await s.ensureRunning()
+    await quiet()
+    expect(h.requests.filter(r => r.type === 'get_entries').map(r => r.since)).toEqual(['e49', undefined])
+    expect(ids(s)).toEqual(all(50))
+    expect(h.pages).toHaveLength(1)
+  })
+
+  test('a reload during the walk through older pages stops it and starts over', async () => {
+    const { h } = pagedHost({ open: true })
+    const s = createSession(resumed, 'write', 'k-again', h.api)
+    await s.ensureRunning()
+    await s.reloadEntries()
+    await until(() => s.entries.value.length === 51)
+    await quiet()
+    expect(ids(s)).toEqual(all(50))
+    // Two first pages; the older ones read once, by the second walk.
+    expect(h.pages.map(p => p.before && p.before / (200 * KiB))).toEqual([undefined, undefined, 48, 28, 8])
+  })
+
+  test('past 64 MiB the walk stops and says the history is partial', async () => {
+    const { h } = pagedHost({ open: true, n: 20, lineBytes: 8 * MiB })
+    const s = createSession(resumed, 'write', 'k-cap', h.api)
+    await s.ensureRunning()
+    await until(() => !!s.partial.value)
+    expect(h.pages).toHaveLength(8)
+    expect(ids(s)).toEqual([...chain(8, 12), ...chain(1, 20)].map(e => e.id))
+    expect(s.partial.value).toEqual({ shown: 9 })
+  })
+
+  test('an earlier run\'s agent is read from its own file', async () => {
+    const { h } = pagedHost({ open: true, lineBytes: 1000 })
+    const s = createSession(resumed, 'write', 'k-agent', h.api)
+    await s.ensureRunning()
+    const page = await s.agentEntries('Alpha')
+    expect(page.entries).toEqual(chain(50))
+  })
+
   test('a prompt sent while starting goes out once the start is done; a failed start rejects it', async () => {
-    const { h, release } = slowEntries()
+    const { h, release } = pagedHost()
     const s = createSession(resumed, 'write', 'k-early', h.api)
     void s.ensureRunning()
     const sent = s.prompt('hello there')
@@ -193,7 +270,7 @@ describe('session lifecycle', () => {
     await sent
     expect(h.prompts).toMatchObject([{ message: 'hello there' }])
 
-    const failing = slowEntries({ hello: new Error('bridge extension did not load') })
+    const failing = pagedHost({ hello: new Error('bridge extension did not load') })
     const f = createSession(resumed, 'write', 'k-early-fail', failing.h.api)
     void f.ensureRunning()
     const refused = f.prompt('hello there')
@@ -448,24 +525,5 @@ describe('session lifecycle', () => {
     await s.setMode({ id: 'plan', name: 'Plan', plan: true })
     expect(s.planning.value).toBe(true)
     expect(s.currentMode.value.name).toBe('Plan')
-  })
-
-  test('a history too large for omp to send loads its newest part from the file', async () => {
-    const entry = (id: string, parentId: string | null) => ({ type: 'message', id, parentId, timestamp: 't', message: { role: 'user', content: id } })
-    const h = fakeHost({
-      // The whole history is refused; asking for what follows the file's last entry works.
-      entries: async () => {
-        if (!h.requests.at(-1)?.since) throw new Error('RPC response exceeded the transport limit')
-        return { entries: [entry('u4', 'u3')], leafId: 'u4' }
-      },
-      tail: { entries: [entry('u2', 'u1'), entry('u3', 'u2')], leafId: 'u3', total: 3 },
-    })
-    const s = createSession({ ...target, file: '/store/-p/big.jsonl' }, 'write', 'k-big', h.api)
-    await s.ensureRunning()
-    expect(s.phase.value).not.toBe('exited')
-    expect(s.entries.value.map(e => e.id)).toEqual(['u2', 'u3', 'u4'])
-    expect(s.leafId.value).toBe('u4')
-    expect(s.partial.value).toEqual({ shown: 2, total: 3 })
-    expect(h.requests.filter(r => r.type === 'get_entries').map(r => r.since)).toEqual([undefined, 'u3'])
   })
 })

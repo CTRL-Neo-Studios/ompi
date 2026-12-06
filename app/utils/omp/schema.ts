@@ -79,9 +79,9 @@ export type Entry = z.infer<typeof Entry>
 export type MessageEntry = Extract<Entry, { type: 'message' }>
 
 export const EntriesPage = z.object({ entries: z.array(z.unknown()), leafId: z.string().nullable() })
-/** A tail read of the session file (`session_tail`): the newest entries and how many there are
- *  (null when the read was capped by count and didn't count them). */
-export const EntriesTail = EntriesPage.extend({ total: z.number().nullable() })
+/** A page of a session file read from its end (`session_page`). */
+export const SessionPage = z.object({ entries: z.array(z.unknown()), start: z.number(), size: z.number() })
+export type SessionPage = z.infer<typeof SessionPage>
 
 /** Parse entries one by one so a single malformed record never hides the transcript. */
 export function parseEntries(raw: unknown[]): Entry[] {

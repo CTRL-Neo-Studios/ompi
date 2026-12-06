@@ -14,7 +14,7 @@ import { errorText } from '~/utils/background'
 import { perfEnabled, perfSpan } from '~/utils/perf'
 import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
-import { EntriesPage, EntriesTail, Model, PickerResult, PickerRow, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
+import { EntriesPage, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
@@ -70,6 +70,10 @@ const Breakdown = z.object({
 
 /** Compaction and branch summaries answer only when they have finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
+/** The first page of a resumed session's file: small, so the first content shows fast. */
+const FIRST_PAGE_BYTES = 512 * 1024
+/** How much of a session's file is loaded at most; omp refuses replies past this size too. */
+const MAX_HISTORY_BYTES = 64 * 1024 * 1024
 
 /** The next animation frame, or 50 ms if that comes first: a hidden window gets none. Without
  *  rAF (bun tests), the next macrotask. */
@@ -98,7 +102,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
   /** Set when only the newest part of the history is loaded, because all of it is too large. */
-  const partial = ref<{ shown: number, total: number }>()
+  const partial = ref<{ shown: number }>()
   const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false })
   const scope = ref<Scope>(initialScope)
 
@@ -170,41 +174,86 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   // ── Entries and state ──────────────────────────────────────────────────────────────────
 
-  const getEntries = (since?: string) => perfSpan('entries:ipc', () => api.request(need(), { type: 'get_entries', ...(since ? { since } : {}) }, EntriesPage))
+  const getEntries = (h: number, since?: string) => perfSpan('entries:ipc', () => api.request(h, { type: 'get_entries', ...(since ? { since } : {}) }, EntriesPage))
   const parse = (raw: unknown[]) => perfSpan('entries:parse', () => parseEntries(raw))
+  const readPage = async (file: string, before?: number, maxBytes?: number) => SessionPage.parse(await perfSpan('entries:page', () => api.sessionPage(file, before, maxBytes)))
 
-  async function reloadEntries(): Promise<void> {
-    try {
-      const page = await getEntries()
-      entries.value = parse(page.entries)
-      leafId.value = page.leafId
+  /** Bumped by every reload: a history walk from an older one stops at its next page. */
+  let loadGen = 0
+  /** The background walk through older pages, while one runs. */
+  let walking: Promise<void> | undefined
+
+  function reloadEntries(): Promise<void> {
+    return loadHistory(async () => need())
+  }
+
+  /** Load the history: a resumed session from its file, newest page first (see `loadPaged`),
+   *  a new one from omp. `handleOf` resolves once the process is there to ask. */
+  function loadHistory(handleOf: () => Promise<number>): Promise<void> {
+    const gen = ++loadGen
+    walking = undefined
+    const file = sessionFile.value
+    return file ? loadPaged(file, gen, handleOf) : handleOf().then(h => loadAll(h, gen))
+  }
+
+  /** The whole history in one `get_entries` reply. */
+  async function loadAll(h: number, gen: number): Promise<void> {
+    const page = await getEntries(h)
+    if (gen !== loadGen) return
+    entries.value = parse(page.entries)
+    leafId.value = page.leafId
+    partial.value = undefined
+  }
+
+  /** omp's `get_entries` sends the whole history in one reply (tens of MB for a long session)
+   *  and has no paging. The file holds the same records: show its newest page at once (before
+   *  omp has even started), ask omp only for what came after it (which also gives the real
+   *  leaf), then read older pages in the background. Anything off falls back to the full reply. */
+  async function loadPaged(file: string, gen: number, handleOf: () => Promise<number>): Promise<void> {
+    const first = await readPage(file, undefined, FIRST_PAGE_BYTES).catch(() => undefined)
+    if (gen !== loadGen) return
+    const shown = first ? parse(first.entries) : []
+    const last = shown.at(-1)?.id
+    if (last) {
+      entries.value = shown
+      leafId.value = last
       partial.value = undefined
     }
-    catch (e) {
-      if (!sessionFile.value || !/transport limit/.test(errorText(e))) throw e
-      await loadTail(sessionFile.value)
+    const h = await handleOf()
+    if (gen !== loadGen) return
+    // omp answers `unknown_since` when the file's newest entry isn't in its memory.
+    const newer = last ? await perfSpan('entries:since', () => api.request(h, { type: 'get_entries', since: last }, EntriesPage)).catch(() => undefined) : undefined
+    if (gen !== loadGen) return
+    if (!first || !newer) return loadAll(h, gen)
+    const known = new Set(entries.value.map(e => e.id))
+    const fresh = parse(newer.entries).filter(e => !known.has(e.id))
+    if (fresh.length) entries.value = [...entries.value, ...fresh]
+    leafId.value = newer.leafId
+    if (first.start > 0) {
+      walking = walkBack(file, gen, h, first).catch(() => {
+        if (gen === loadGen) partial.value = { shown: entries.value.length }
+      })
     }
   }
 
-  /** omp sends the whole history in one reply and refuses replies over 64 MiB, so a session past
-   *  that can't be loaded over RPC. Its file holds the same records: show the newest ones from
-   *  there, then ask omp for anything after them, which also gives the real leaf. */
-  async function loadTail(file: string): Promise<void> {
-    const tail = EntriesTail.parse(await api.sessionTail(file))
-    const loaded = parse(tail.entries)
-    entries.value = loaded
-    leafId.value = tail.leafId
-    partial.value = { shown: loaded.length, total: tail.total ?? loaded.length }
-    const last = loaded.at(-1)?.id
-    if (!last) return
-    try {
-      const page = await getEntries(last)
-      const fresh = parse(page.entries)
-      if (fresh.length) entries.value = [...loaded, ...fresh]
-      leafId.value = page.leafId
-    }
-    catch {
-      // The file's last entry stands in as the leaf.
+  /** Prepend older pages, newest to oldest, one per frame so the UI keeps up. Stops at the
+   *  file's start, or past `MAX_HISTORY_BYTES` (the rest stays in omp: `partial`). */
+  async function walkBack(file: string, gen: number, h: number, first: SessionPage): Promise<void> {
+    let before = first.start
+    while (before > 0) {
+      if (first.size - before >= MAX_HISTORY_BYTES) {
+        partial.value = { shown: entries.value.length }
+        return
+      }
+      await nextFrame()
+      if (gen !== loadGen) return
+      const page = await readPage(file, before)
+      if (gen !== loadGen) return
+      // Shorter than at the first read: rewritten, so the offsets no longer hold.
+      if (page.size < first.size) return loadAll(h, gen)
+      const known = new Set(entries.value.map(e => e.id))
+      entries.value = [...parse(page.entries).filter(e => !known.has(e.id)), ...entries.value]
+      before = page.start
     }
   }
 
@@ -217,7 +266,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       const last = entries.value.at(-1)?.id
       if (!last) return reloadEntries()
       try {
-        const page = await getEntries(last)
+        const page = await getEntries(need(), last)
         const known = new Set(entries.value.map(e => e.id))
         const fresh = parse(page.entries).filter(e => !known.has(e.id))
         if (fresh.length) entries.value = [...entries.value, ...fresh]
@@ -401,8 +450,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     const file = agentFile(id)
     if (!file) throw new Error(`${id}'s conversation isn't saved.`)
     if (fromByte > 0) return { entries: [], nextByte: fromByte, reset: false }
-    const tail = EntriesTail.parse(await api.sessionTail(file))
-    return { entries: tail.entries, nextByte: 1, reset: false }
+    return { entries: (await readPage(file)).entries, nextByte: 1, reset: false }
   }
 
   const factsAsked = new Set<string>()
@@ -516,7 +564,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     applyPlanState({ enabled: false })
     if (mode === 'new') {
       await api.refreshFile(need())
-      await Promise.all([reloadEntries(), refreshState()])
+      // The state names the new file, which the history is read from.
+      await refreshState()
+      await reloadEntries()
       return prompt(`Implement this approved plan:\n\n${planText}`)
     }
     await syncEntries()
@@ -559,9 +609,6 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
 
-  /** How many entries the preview shown while omp starts holds: enough to fill the window. */
-  const PREVIEW_ENTRIES = 400
-
   /** Start (or join the start in progress). */
   function start(): Promise<void> {
     startPromise ??= runStart().finally(() => {
@@ -573,22 +620,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   async function runStart(): Promise<void> {
     dispatch({ type: 'starting' })
     titleAsked = false
-    // A resumed session's newest entries come straight from its file while omp starts, unless
-    // omp's own reply (which replaces them) is already in.
-    const before = entries.value
     const file = sessionFile.value
-    if (file && !before.length) {
-      perfSpan('start:tail', () => api.sessionTail(file, PREVIEW_ENTRIES)).then((raw) => {
-        if (entries.value !== before) return
-        const tail = EntriesTail.parse(raw)
-        entries.value = parse(tail.entries)
-        leafId.value = tail.leafId
-      }).catch(() => undefined)
-    }
     let h: number | undefined
     try {
       startStage.value = 'process'
-      const opened = await perfSpan('start:open', () => api.open({
+      const opening = perfSpan('start:open', () => api.open({
         cwd: target.cwd,
         resume: file,
         model: modelOverride ?? (file ? undefined : target.model),
@@ -599,6 +635,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         scope: scope.value,
         planning: false,
       }))
+      // A resumed session's newest page needs only its file: it shows while omp starts.
+      const history = loadHistory(() => opening.then(o => o.handle))
+      history.catch(() => undefined)
+      const opened = await opening
       const own = opened.handle
       h = own
       handle.value = own
@@ -613,7 +653,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
           bridge.call('hello', {}, Hello),
           api.request(own, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) })),
           api.status(own),
-          reloadEntries().then(() => {
+          history.then(() => {
             startStage.value = 'tools'
           }),
           refreshState(),
@@ -625,6 +665,15 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         const onPath = planModeOnPath(tree.value, leafId.value)
         if (caps.value.plan && onPath.enabled && !hello.plan.enabled) await setPlanning(true, onPath.planFilePath)
         else applyPlanState(hello.plan)
+        // Older pages may still be loading: when the loaded part has no mode change, look again
+        // once the rest is in.
+        const walk = walking
+        if (caps.value.plan && walk && !path.value.some(e => e.type === 'mode_change')) {
+          void walk.then(() => {
+            const later = planModeOnPath(tree.value, leafId.value)
+            return later.enabled && !planning.value ? setPlanning(true, later.planFilePath) : undefined
+          }).catch((e: unknown) => notify('error', errorText(e)))
+        }
         // The overlay must match plan mode: planning clamps Full access and gates executable tools.
         if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
         // The bridge forgets the mode with its process: give it the instructions again.
@@ -831,7 +880,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await ready()
       notCancelled(await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) }, Switched), 'The fork')
       await api.refreshFile(need())
-      await Promise.all([reloadEntries(), refreshState()])
+      await refreshState()
+      await reloadEntries()
     },
     async setLabel(entryId: string, label?: string): Promise<void> {
       await ready()

@@ -299,7 +299,11 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         }
         "session_delete" => to_value(commands::session_delete(arg(&args, "file")?).await?),
         "plan_read" => to_value(commands::plan_read(arg(&args, "file")?, arg(&args, "slug")?).await?),
-        "session_tail" => to_value(commands::session_tail(arg(&args, "file")?, arg(&args, "maxEntries")?).await?),
+        "session_page" => {
+            let agent = crate::omp::get().await?.info.agent_dir.clone();
+            let page = crate::sessions::read_page(&agent, &arg::<String>(&args, "file")?, arg(&args, "before")?, arg(&args, "maxBytes")?)?;
+            serde_json::from_str(&page).map_err(|e| e.to_string())
+        }
         "plan_save" => to_value(commands::plan_save(arg(&args, "path")?, arg(&args, "content")?).await?),
         "scope_set" => {
             let scope: Scope = arg(&args, "scope")?;

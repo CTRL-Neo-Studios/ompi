@@ -28,6 +28,9 @@ const { values: args } = parseArgs({
     'cwd': { type: 'string', default: resolve(import.meta.dir, '../..') },
     'no-build': { type: 'boolean', default: false },
     'dry': { type: 'boolean', default: false },
+    // Put the app behind another one once it is up (default: bring it to the front), to measure
+    // what it costs while you work elsewhere.
+    'background': { type: 'boolean', default: false },
   },
 })
 const die = (msg: string): never => {
@@ -74,7 +77,7 @@ const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string
     preset: opt.preset ?? 'default',
     off: opt.off ?? [],
     workload,
-    seconds: workload === 'idle' || workload === 'open' ? 15 : 20,
+    seconds: workload === 'idle' || workload === 'open' ? 15 : workload === 'idle-cpu' ? 30 : 20,
   }
 }
 const quick = ['open@t40', 'open@t200', 'prose-200@t0', 'prose-200@t40', 'prose-200@t200', 'type@t200', 'type-during-stream@t40', 'scroll@t200', 'idle@t40']
@@ -91,9 +94,11 @@ const suites: Record<string, () => Run[]> = {
   paint: () => ['prose-200@t40', 'type@t40', 'scroll@t200'].flatMap(paint),
 }
 const glob = args.only ? new Bun.Glob(args.only) : undefined
+// `workload@tN[#preset][+switch…]`, e.g. `idle-cpu@t200#technical`, `type@t200+chat`.
 const adhoc = args.runs?.split(',').map((s) => {
-  const [spec, ...off] = s.trim().split('+')
-  return run(spec!, { suffix: off.length ? `.off-${off.join('-')}` : '', off })
+  const [head, ...off] = s.trim().split('+')
+  const [spec, preset] = head!.split('#')
+  return run(spec!, { suffix: `${preset ? `.${preset}` : ''}${off.length ? `.off-${off.join('-')}` : ''}`, off, preset })
 })
 const runs = (adhoc ?? (suites[args.suite!] ?? die(`--suite is ${Object.keys(suites).join(', ')}`))()).filter(r => !glob || glob.match(r.name))
 if (!runs.length) die(`no run matches --only ${args.only}`)
@@ -137,14 +142,18 @@ const cmd = build === 'dev' ? ['bun', 'run', 'tauri', 'dev', '--no-watch', '--co
 const child = Bun.spawn(cmd, { cwd: repo, env, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })
 const launchedAt = Date.now()
 
-type Proc = { pid: number, ppid: number, age: number, cpu: number, rss: number, comm: string }
-const ps = (): Proc[] => Bun.spawnSync(['ps', '-axo', 'pid=,ppid=,etime=,pcpu=,rss=,comm=']).stdout.toString().split('\n').flatMap((line) => {
-  const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(.+)$/.exec(line)
+type Proc = { pid: number, ppid: number, age: number, cpuS: number, rss: number, comm: string }
+/** `[[dd-]hh:]mm:ss[.cc]` in seconds (ps's etime and time). */
+const clock = (s: string) => {
+  const [d, hms] = s.includes('-') ? s.split('-') as [string, string] : ['0', s]
+  return Number(d) * 86400 + hms.split(':').reduce((a, x) => a * 60 + Number(x), 0)
+}
+// CPU as cumulative time (`time`), not ps's `pcpu`, which on macOS is a decaying average over up
+// to a minute and smears one run into the next.
+const ps = (): Proc[] => Bun.spawnSync(['ps', '-axo', 'pid=,ppid=,etime=,time=,rss=,comm=']).stdout.toString().split('\n').flatMap((line) => {
+  const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(.+)$/.exec(line)
   if (!m) return []
-  // etime is [[dd-]hh:]mm:ss.
-  const [d, hms] = m[3]!.includes('-') ? m[3]!.split('-') as [string, string] : ['0', m[3]!]
-  const age = Number(d) * 86400 + hms.split(':').reduce((a, x) => a * 60 + Number(x), 0)
-  return [{ pid: Number(m[1]), ppid: Number(m[2]), age, cpu: Number(m[4]), rss: Number(m[5]), comm: basename(m[6]!) }]
+  return [{ pid: Number(m[1]), ppid: Number(m[2]), age: clock(m[3]!), cpuS: clock(m[4]!), rss: Number(m[5]), comm: basename(m[6]!) }]
 })
 const descendants = (all: Proc[], root: number) => {
   const found = all.filter(p => p.pid === root)
@@ -174,7 +183,7 @@ process.on('SIGINT', () => {
 // The clock starts when the app process appears; a first dev build takes a while before that.
 const LAUNCH_LIMIT = 15 * 60_000
 const budget = runs.reduce((s, r) => s + r.seconds * 1000 + 120_000, 0)
-type Sample = { t: number, procs: { pid: number, role: string, cpu: number, rssMB: number }[] }
+type Sample = { t: number, procs: { pid: number, role: string, cpuS: number, rssMB: number }[] }
 const samples: Sample[] = []
 let appSeenAt: number | undefined
 let timedOut = false
@@ -185,7 +194,11 @@ const sampler = setInterval(() => {
   const tree = descendants(all, child.pid)
   for (const p of tree) spawned.add(p.pid)
   const app = tree.find(p => p.comm === 'ompi')
-  if (app) appSeenAt ??= now
+  if (app && !appSeenAt) {
+    appSeenAt = now
+    // In front by default, as when in use; `--background` puts Finder in front instead.
+    Bun.spawnSync(['osascript', '-e', args.background ? 'tell application "Finder" to activate' : `tell application "System Events" to set frontmost of (first process whose unix id is ${app.pid}) to true`])
+  }
   if (!timedOut && (appSeenAt ? now - appSeenAt > budget : now - launchedAt > LAUNCH_LIMIT)) {
     timedOut = true
     console.error(`perf: timed out after ${Math.round((now - launchedAt) / 1000)} s; stopping the app`)
@@ -202,21 +215,41 @@ const sampler = setInterval(() => {
     ...webkit.map(p => ({ p, role: p.comm.endsWith('GPU') ? 'gpu' : 'webcontent' })),
     ...descendants(all, app.pid).filter(p => p !== app && !shells.includes(p.comm)).map(p => ({ p, role: 'omp' })),
   ]
-  samples.push({ t: now - launchedAt, procs: procs.map(({ p, role }) => ({ pid: p.pid, role, cpu: p.cpu, rssMB: Math.round(p.rss / 1024) })) })
+  samples.push({ t: now - launchedAt, procs: procs.map(({ p, role }) => ({ pid: p.pid, role, cpuS: p.cpuS, rssMB: Math.round(p.rss / 1024) })) })
 }, 1000)
 
 const code = await child.exited
 clearInterval(sampler)
 killAll('SIGTERM')
 
+const ROLES = ['app', 'webcontent', 'gpu', 'omp']
+/** CPU % per role between two samples: CPU time used by its processes over wall time. A process
+ *  missing from the first sample started in between and counts from zero. */
+function cpuBetween(a: Sample, b: Sample): Record<string, number> {
+  const wall = (b.t - a.t) / 1000
+  const out: Record<string, number> = {}
+  for (const role of ROLES) {
+    const used = b.procs.filter(p => p.role === role).reduce((s, p) => s + p.cpuS - (a.procs.find(q => q.pid === p.pid)?.cpuS ?? 0), 0)
+    out[role] = wall > 0 ? Math.round((1000 * used) / wall) / 10 : 0
+  }
+  return out
+}
 const summary: Record<string, { cpuAvg: number, cpuMax: number, rssMaxMB: number }> = {}
-for (const role of ['app', 'webcontent', 'gpu', 'omp']) {
-  // Per sample, the role's processes added up.
-  const per = samples.map(s => s.procs.filter(p => p.role === role).reduce((a, p) => ({ cpu: a.cpu + p.cpu, rss: a.rss + p.rssMB }), { cpu: 0, rss: 0 }))
-  if (!per.length) continue
-  summary[role] = { cpuAvg: Math.round(per.reduce((a, x) => a + x.cpu, 0) / per.length), cpuMax: Math.max(...per.map(x => x.cpu)), rssMaxMB: Math.max(...per.map(x => x.rss)) }
+const steps = samples.slice(1).map((s, i) => cpuBetween(samples[i]!, s))
+for (const role of ROLES) {
+  const rss = samples.map(s => s.procs.filter(p => p.role === role).reduce((a, p) => a + p.rssMB, 0))
+  if (!rss.some(Boolean)) continue
+  const cpu = steps.map(x => x[role]!)
+  summary[role] = { cpuAvg: samples.length > 1 ? cpuBetween(samples[0]!, samples.at(-1)!)[role]! : 0, cpuMax: Math.max(0, ...cpu), rssMaxMB: Math.max(...rss) }
 }
 await Bun.write(join(out, 'proc.json'), JSON.stringify({ label, build, summary, samples }, null, 2))
+/** CPU % per role over one run's workload, from the samples inside its wall-clock window. */
+function runCpu(wall?: { start: number, end: number }): string {
+  const inside = wall ? samples.filter(s => launchedAt + s.t >= wall.start && launchedAt + s.t <= wall.end) : []
+  if (inside.length < 2) return ''
+  const c = cpuBetween(inside[0]!, inside.at(-1)!)
+  return ROLES.map(r => c[r]).join(' / ')
+}
 
 type Report = {
   fps: number
@@ -225,30 +258,33 @@ type Report = {
   open?: { firstContentMs: number, settledMs: number }
   dom: { nodes: number }
   updates: Record<string, number>
+  wall?: { start: number, end: number }
+  focused?: boolean
 }
 const f = (n: number | undefined) => n === undefined ? '' : n.toFixed(1)
 const rows = [
-  '| run | fps | p50 | p95 | max frame | %>33ms | input p95 | open first / settled | DOM nodes | top updates |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| run | fps | p50 | p95 | max frame | %>33ms | input p95 | open first / settled | DOM nodes | CPU % app / web / gpu / omp | top updates |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
 ]
 let missing = 0
 for (const r of runs) {
   const file = Bun.file(join(out, `${r.name}.json`))
   if (!await file.exists()) {
     missing++
-    rows.push(`| ${r.name} | missing | | | | | | | | |`)
+    rows.push(`| ${r.name} | missing | | | | | | | | | |`)
     continue
   }
   const j: Report & { error?: string } = await file.json()
   if (j.error) {
     missing++
-    rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | |`)
+    rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | | |`)
     continue
   }
   const top = Object.entries(j.updates ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${v}`).join(', ')
   const open = j.open ? `${Math.round(j.open.firstContentMs)} / ${Math.round(j.open.settledMs)}` : ''
   const over = j.frames.count ? f((100 * j.frames.over33) / j.frames.count) : ''
-  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${top} |`)
+  const cpu = `${runCpu(j.wall)}${j.focused === false ? ' (unfocused)' : ''}`
+  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${top} |`)
 }
 console.log(`\n${label} (${build}), app exited ${code}${timedOut ? ' after a timeout' : ''}: ${out}\n`)
 console.log(rows.join('\n'))

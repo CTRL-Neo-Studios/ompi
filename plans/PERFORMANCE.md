@@ -116,9 +116,12 @@ Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
 - **WKWebView (the numbers that count):** `bun run perf:run --build prod --label <name>` builds a
   debug `.app` with the production frontend, runs it against an isolated omp store
   (`$TMPDIR/ompi-perf`) and app identifier (`dev.ompi.perf`), and writes one JSON per run to
-  `test/perf/results/<name>/`. `--suite quick|full|paint`, or `--runs 'prose-200@t40,type@t200+chat'`
-  (workload `@t` turns, `+` kill-switches). The probe is `app/utils/perf/probe.ts`; the runs and
-  their names are in `test/perf/run.ts`.
+  `test/perf/results/<name>/`. `--suite quick|full|paint`, or `--runs` with specs
+  `workload@tN[#preset][+switch…]` (e.g. `prose-200@t40,idle-cpu@t200#technical,type@t200+chat`).
+  CPU per run comes from cumulative CPU time of the app, WebKit and omp processes over the run's
+  wall-clock window. The app is brought to the front at launch; `--background` puts Finder in
+  front instead. `idle-cpu` stops the probe's own frame loop for its 30 s. The probe is
+  `app/utils/perf/probe.ts`; the runs and their names are in `test/perf/run.ts`.
 - **Chromium:** `bun run e2e`, open the printed URL with `&perf` (or `&perf=hud`), then
   `__ompiPerf.run({...})` or `__ompiPerf.stream('prose-200', 10)` and `__ompiPerf.report()`.
 
@@ -214,11 +217,48 @@ DevTools are off unless `NUXT_DEVTOOLS=1`.
   at 481 ms, held at the end throughout; switching away from and back to a scrolled-up tab
   returns to the same step.
 
+## Results, paged history + idle CPU (2026-12-06)
+omp's `get_entries` has no paging (only `{since}`, checked in 19.4.5), so the history now comes
+from the session file: `session_page` returns complete entry lines read backwards from a byte
+offset (raw, not parsed in Rust). The newest 512 KiB shows first, `get_entries {since}` adds what
+the file doesn't have yet and the real leaf, and older 4 MiB pages are prepended one per frame
+until the start of the file or 64 MiB. A full `get_entries` is only the fallback.
+
+| Run | P4 | Paged |
+| --- | --- | --- |
+| Open 40 turns: first content / settled | 0.15 s / 0.41 s | 0.09 s / 0.40 s |
+| Open 200 turns | 0.14 s / 0.92 s | 0.04 s / 0.41 s |
+| Open 1,000 turns | 0.15 s / 1.6 s | 0.03 s / 1.3 s |
+| `session_page`, one 4 MiB page (Rust, release) | — | 2.2 ms; a 103 MB file walks in 53 ms |
+
+- Whole history at 200 turns: 5 pages, 226 ms of IPC in all, spread over frames, against one
+  630 ms `get_entries` reply before. Streaming at 200 turns is unchanged (57 fps).
+- Each page re-renders the mounted groups once (their `start` index shifts; 137 `MessageGroup`
+  updates at 200 turns, 471 at 1,000); their messages don't re-render.
+- Checked in the browser: a fresh 200-turn session held the end while pages arrived, and
+  scrolling from the end to turn 0 through all 400 groups moved the view by 0 px.
+
+Idle CPU, one 200-turn session open and nothing happening, % of one core:
+
+| State | app | WebKit content | WebKit GPU | omp | Total |
+| --- | --- | --- | --- | --- | --- |
+| Default, window in front | 3.6 | 5.6 | 6.1 | 0.7 | 16 |
+| Technical, in front | 3.6 | 8.2 | 4.9 | 0.7 | 17.4 |
+| Minimal, in front | 1.4 | 1.4 | 1.0 | 0.7 | 4.5 |
+| Empty session, Default, in front | 3.3 | 5.1 | 6.1 | 0.6 | 15.1 |
+| Default, another app in front | 0.1 | 0.1 | 0 | 0.6 | 0.8 |
+| Technical, another app in front | 0 | 0.4 | 0 | 0.7 | 1.1 |
+
+- In the background the app is at rest (under 1 % with omp). In front it isn't: the field's
+  drift at 10 fps costs about 11 points of the 16 in Default and Technical (Minimal has no
+  field). The remaining ~4 % in Minimal is not attributed yet.
+
 # Plan
 
-Next, from the results: every target measured so far holds; idle CPU (< 1 %) isn't measured yet.
-Left on the list: `get_entries` for a large session (paging it, or raw JSON over IPC) if
-"settled" matters, and P5's extremes.
+Next, from the results: idle CPU in front misses its target (16 % vs < 1 %), and it is the
+field's drift, a design decision (UI-OVERHAUL §5: "the one standing exception"). Options: drift
+at a lower rate, stop it after some seconds without input or streaming, or keep it. Then find
+the ~4 % left in Minimal. P5's extremes stay on the list.
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships
@@ -379,7 +419,8 @@ equal); update counts of 0 for MessageItem and Composer over prose-200.
 1. Done: the start sequence runs in parallel after `attach`; actions wait for the start.
 2. Done: `session_list` caches by mtime and size, reads in parallel.
 3. Done: `devtools` off unless `NUXT_DEVTOOLS=1`. Icons were already client-bundled (45 icons).
-4. Done: tail first, 400 entries, read backwards from the file's end.
+4. Done: the history pages backwards from the session file (`session_page`); see "Results, paged
+   history".
 
 ## P5. Extremes (only what M3 shows failing)
 - Tool partial output: keep the last N lines live; ask omp for deltas if it sends cumulatively.

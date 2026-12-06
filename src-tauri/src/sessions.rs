@@ -301,96 +301,82 @@ fn readable_file(agent_dir: &str, file: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The most a tail read returns: the newest entries that fit in this many bytes and this count.
-pub const TAIL_BYTES: usize = 16 * 1024 * 1024;
-pub const TAIL_ENTRIES: usize = 3000;
+/// A page of history holds at most this many bytes of entries, unless one entry alone is larger.
+pub const PAGE_BYTES: usize = 4 * 1024 * 1024;
 
-/// A tail read's first read from the end of the file, doubled each time it needs more.
-const TAIL_CHUNK: u64 = 256 * 1024;
+/// Read past a page's limit on the first read, so the line that ends the page is usually in it.
+const PAGE_SLACK: u64 = 64 * 1024;
 
-/// The title and session records at the top of a session file, which aren't entries.
+/// The title and session records of a session file, which aren't entries.
 fn is_header(line: &[u8]) -> bool {
     line.starts_with(br#"{"type":"title""#) || line.starts_with(br#"{"type":"session""#)
 }
 
-/// The newest entries of a session, read backwards from the end of its file so the cost follows
-/// what is returned, not the file's size. omp answers `get_entries` in one reply and refuses
-/// replies over 64 MiB, so a session past that size can't be loaded over RPC at all; its file
-/// holds the same records, one per line. Returns `{ entries, leafId, total }`: the last entries
-/// that fit the limits (always at least one), the id of the last entry, and, with `count`, how
-/// many entries the file holds (else `null`, as counting reads the whole file).
-pub fn read_tail(agent_dir: &str, file: &str, max_bytes: usize, max_entries: usize, count: bool) -> Result<serde_json::Value, String> {
+/// A page of a session's history, read backwards from its file: the entries that end by byte
+/// `before` (default: the end of the file), oldest first, as many as fit in `max_bytes` (default
+/// `PAGE_BYTES`, always at least one). omp's `get_entries` has no paging and sends a long session
+/// in one reply of tens of MB; the file holds the same records, one per line.
+///
+/// The reply is JSON built from the lines as they are, as parsing megabytes here only to
+/// serialise them again is the cost paging avoids: `{"entries":[…],"start":N,"size":N}`.
+/// `start` is the offset of the oldest entry returned, the `before` of the page before it, or 0
+/// when nothing older is left; `size` is the file's length when read, so a caller can tell a
+/// rewritten file.
+pub fn read_page(agent_dir: &str, file: &str, before: Option<u64>, max_bytes: Option<usize>) -> Result<String, String> {
+    use std::io::Write;
     let path = readable_file(agent_dir, file)?;
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     let mut f = File::open(&path).map_err(err)?;
-    let len = f.metadata().map_err(err)?.len();
-    // Newest first until the end.
-    let mut entries: Vec<serde_json::Value> = Vec::new();
-    let (mut kept, mut bytes) = (0usize, 0usize);
-    // Keeps one line if it fits; false once the limits are reached.
-    let mut take = |line: &[u8]| {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() || is_header(line) {
-            return true;
-        }
-        if kept > 0 && (kept >= max_entries || bytes + line.len() > max_bytes) {
-            return false;
-        }
-        kept += 1;
-        bytes += line.len();
-        entries.extend(serde_json::from_slice(line).ok());
-        true
-    };
-    let (mut pos, mut chunk) = (len, TAIL_CHUNK);
-    // The start of the oldest line read so far, which began before the last read did.
-    let mut cut = Vec::new();
+    let size = f.metadata().map_err(err)?.len();
+    let max_bytes = max_bytes.unwrap_or(PAGE_BYTES);
+    let end_at = before.map_or(size, |b| b.min(size));
+    // The file's bytes from `pos` to `end_at`, grown towards the start one read at a time.
+    let (mut buf, mut pos, mut chunk) = (Vec::new(), end_at, (max_bytes as u64).saturating_add(PAGE_SLACK));
+    // The lines kept, newest first, as offsets in the file, and the end of the next line back.
+    let (mut lines, mut bytes, mut end) = (Vec::<(u64, u64)>::new(), 0usize, end_at);
+    let mut full = false;
     'read: while pos > 0 {
         let start = pos.saturating_sub(chunk);
-        let mut buf = vec![0; (pos - start) as usize];
-        f.seek(SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut buf)).map_err(err)?;
-        buf.extend_from_slice(&cut);
-        (pos, chunk) = (start, chunk * 2);
-        let mut end = buf.len();
-        while let Some(nl) = buf[..end].iter().rposition(|&b| b == b'\n') {
-            if !take(&buf[nl + 1..end]) {
+        let mut older = vec![0; (pos - start) as usize];
+        f.seek(SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut older)).map_err(err)?;
+        older.extend_from_slice(&buf);
+        (buf, pos, chunk) = (older, start, chunk.saturating_mul(2));
+        loop {
+            let line_start = match buf[..(end - pos) as usize].iter().rposition(|&b| b == b'\n') {
+                Some(nl) => pos + nl as u64 + 1,
+                None if pos == 0 => 0,
+                // The line began before this read: read further back.
+                None => continue 'read,
+            };
+            let line = &buf[(line_start - pos) as usize..(end - pos) as usize];
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            // Lines that don't parse are skipped rather than break the reply: a last line still
+            // being written, or one cut short by a crash that the next record was appended to.
+            if line.starts_with(b"{") && !is_header(line) && serde_json::from_slice::<serde::de::IgnoredAny>(line).is_ok() {
+                if !lines.is_empty() && bytes + line.len() > max_bytes {
+                    full = true;
+                    break 'read;
+                }
+                bytes += line.len();
+                lines.push((line_start, line_start + line.len() as u64));
+            }
+            if line_start == 0 {
                 break 'read;
             }
-            end = nl;
+            end = line_start - 1;
         }
-        // What precedes the first newline is whole only at the start of the file.
-        if pos == 0 {
-            take(&buf[..end]);
+    }
+    let start = if full { lines.last().map_or(0, |l| l.0) } else { 0 };
+    let mut body = Vec::with_capacity(bytes + lines.len() + 64);
+    body.extend_from_slice(br#"{"entries":["#);
+    for (i, &(from, to)) in lines.iter().rev().enumerate() {
+        if i > 0 {
+            body.push(b',');
         }
-        buf.truncate(end);
-        cut = buf;
+        body.extend_from_slice(&buf[(from - pos) as usize..(to - pos) as usize]);
     }
-    entries.reverse();
-    let leaf = entries.last().and_then(|e| e.get("id")).cloned().unwrap_or(serde_json::Value::Null);
-    let total = if count { Some(count_entries(&mut f).map_err(err)?) } else { None };
-    Ok(serde_json::json!({ "entries": entries, "leafId": leaf, "total": total }))
-}
-
-/// How many entries a file holds, from its newlines alone: every line but the title and session
-/// records at the top (omp writes no blank lines). Nothing is parsed, so this runs at disk speed.
-fn count_entries(f: &mut File) -> std::io::Result<usize> {
-    f.seek(SeekFrom::Start(0))?;
-    let mut r = BufReader::with_capacity(1 << 20, f);
-    let mut head = r.fill_buf()?;
-    let mut headers = 0;
-    while headers < 2 && is_header(head) {
-        headers += 1;
-        head = head.iter().position(|&b| b == b'\n').map_or(&[], |nl| &head[nl + 1..]);
-    }
-    let (mut lines, mut last) = (0, b'\n');
-    loop {
-        let buf = r.fill_buf()?;
-        let Some(&end) = buf.last() else { break };
-        lines += buf.iter().filter(|&&b| b == b'\n').count();
-        last = end;
-        let n = buf.len();
-        r.consume(n);
-    }
-    Ok(lines + usize::from(last != b'\n') - headers)
+    write!(body, r#"],"start":{start},"size":{size}}}"#).map_err(err)?;
+    String::from_utf8(body).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Delete a session file and its artifact folder (`<stem>/`).
@@ -459,61 +445,80 @@ mod tests {
         assert_eq!((m.last_activity_ms, m.last_prompt), (m.modified_ms, None));
     }
 
-    #[test]
-    fn a_tail_read_keeps_the_newest_entries_that_fit() {
-        let (_d, agent) = store();
-        let path = format!("{agent}/sessions/-proj/big.jsonl");
-        let mut f = File::create(&path).unwrap();
-        writeln!(f, r#"{{"type":"title","v":1,"title":"t"}}"#).unwrap();
-        writeln!(f, r#"{{"type":"session","id":"s","cwd":"/p"}}"#).unwrap();
-        for i in 0..10 {
-            writeln!(f, r#"{{"type":"message","id":"e{i}","parentId":null,"pad":"{}"}}"#, "x".repeat(100)).unwrap();
+    fn ids(page: &serde_json::Value) -> Vec<String> {
+        page["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect()
+    }
+
+    fn page(agent: &str, path: &str, before: Option<u64>, max_bytes: usize) -> serde_json::Value {
+        serde_json::from_str(&read_page(agent, path, before, Some(max_bytes)).unwrap()).unwrap()
+    }
+
+    /// Every entry of a file, paged from the end back to the start.
+    fn walk(agent: &str, path: &str, max_bytes: usize) -> Vec<String> {
+        let (mut all, mut before) = (Vec::new(), None);
+        loop {
+            let p = page(agent, path, before, max_bytes);
+            assert_eq!(p["size"], std::fs::metadata(path).unwrap().len());
+            all.splice(0..0, ids(&p));
+            match p["start"].as_u64().unwrap() {
+                0 => return all,
+                start => before = Some(start),
+            }
         }
-        let ids = |v: &serde_json::Value| v["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        let all = read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap();
-        assert_eq!((ids(&all).len(), &all["leafId"], &all["total"]), (10, &serde_json::json!("e9"), &serde_json::json!(10)));
-        let by_count = read_tail(&agent, &path, usize::MAX, 3, true).unwrap();
-        assert_eq!(ids(&by_count), ["e7", "e8", "e9"]);
-        // Each line is about 150 bytes: 400 bytes holds two, and one byte still returns the last.
-        assert_eq!(ids(&read_tail(&agent, &path, 400, usize::MAX, true).unwrap()), ["e8", "e9"]);
-        assert_eq!(ids(&read_tail(&agent, &path, 1, usize::MAX, true).unwrap()), ["e9"]);
-        assert_eq!(by_count["total"], 10);
-        assert!(read_tail(&agent, "/etc/hosts", 1, 1, true).is_err());
+    }
+
+    #[test]
+    fn paging_back_to_the_start_returns_every_entry_once() {
+        let (_d, agent) = store();
+        let path = format!("{agent}/sessions/-proj/a.jsonl");
+        let entry = |i: usize, pad: usize| format!(r#"{{"type":"message","id":"e{i}","pad":"{}"}}"#, "x".repeat(pad));
+        let mut text = String::from("{\"type\":\"title\",\"v\":1,\"title\":\"t\"}\n{\"type\":\"session\",\"id\":\"s\"}\n");
+        for i in 0..20 {
+            // A line spanning several reads, CRLF endings, and lines that aren't entries in
+            // between, one of them a record cut short by a crash with the next one appended to it.
+            text += &entry(i, if i == 7 { 200_000 } else { i * 37 % 300 });
+            text += if i % 2 == 0 { "\r\n" } else { "\n" };
+            if i == 12 {
+                text += "{\"type\":\"session\",\"id\":\"again\"}\n\nnot json\n{\"type\":\"message\",\"id\":\"cut\",\"pa{\"type\":\"message\",\"id\":\"glued\"}\n";
+            }
+        }
+        std::fs::write(&path, &text).unwrap();
+        let every: Vec<String> = (0..20).map(|i| format!("e{i}")).collect();
+        for max in [1, 400, 5000, usize::MAX] {
+            assert_eq!(walk(&agent, &path, max), every, "pages of {max} bytes");
+        }
+        // One line bigger than a page comes alone.
+        let at = |id: &str| text.find(&format!(r#"{{"type":"message","id":"{id}""#)).unwrap() as u64;
+        assert_eq!(ids(&page(&agent, &path, Some(at("e8")), 100)), ["e7"]);
+        // Mid-file: the entries before that offset, oldest first, and where they begin.
+        let p = page(&agent, &path, Some(at("e5")), 400);
+        assert_eq!(ids(&p), ["e3", "e4"]);
+        assert_eq!(p["start"], at("e3"));
+        // A last line still being written is left out until it's whole, even without its newline.
+        std::fs::write(&path, format!("{text}{{\"type\":\"message\",\"id\":\"e20\",\"pa")).unwrap();
+        assert_eq!(walk(&agent, &path, 400), every);
+        std::fs::write(&path, format!("{text}{{\"type\":\"message\",\"id\":\"e20\"}}")).unwrap();
+        assert_eq!(walk(&agent, &path, 400).last().map(String::as_str), Some("e20"));
+    }
+
+    #[test]
+    fn a_page_reads_only_session_files() {
+        let (_d, agent) = store();
+        let path = format!("{agent}/sessions/-proj/a.jsonl");
+        // Only the header records, or nothing at all: no entries and nothing older.
+        write(Path::new(&path), &[r#"{"type":"title","v":1,"title":"t"}"#, r#"{"type":"session","id":"s"}"#]);
+        let p = page(&agent, &path, None, 400);
+        assert_eq!((ids(&p).len(), &p["start"]), (0, &serde_json::json!(0)));
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(page(&agent, &path, None, 400), serde_json::json!({ "entries": [], "start": 0, "size": 0 }));
+        assert!(read_page(&agent, "/etc/hosts", None, None).is_err());
         // An agent's conversation sits one folder down, beside its session; nothing deeper is read.
         let nested = Path::new(&path).with_extension("");
         std::fs::create_dir_all(nested.join("deep")).unwrap();
         write(&nested.join("Alpha.jsonl"), &[r#"{"type":"message","id":"a1","parentId":null}"#]);
         write(&nested.join("deep").join("x.jsonl"), &[r#"{"type":"message","id":"d1","parentId":null}"#]);
-        assert_eq!(ids(&read_tail(&agent, nested.join("Alpha.jsonl").to_str().unwrap(), usize::MAX, usize::MAX, true).unwrap()), ["a1"]);
-        assert!(read_tail(&agent, nested.join("deep").join("x.jsonl").to_str().unwrap(), 1, 1, true).is_err());
-    }
-
-    #[test]
-    fn a_tail_read_from_the_end_returns_whole_lines() {
-        let (_d, agent) = store();
-        let ids = |v: &serde_json::Value| v["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        let entry = |id: &str, pad: usize| format!(r#"{{"type":"message","id":"{id}","pad":"{}"}}"#, "x".repeat(pad));
-        let path = format!("{agent}/sessions/-proj/a.jsonl");
-        // Entries bigger than the first reads, CRLF endings, and no newline after the last line.
-        let chunk = TAIL_CHUNK as usize;
-        let lines = [r#"{"type":"title","v":1,"title":"t"}"#.to_owned(), r#"{"type":"session","id":"s"}"#.to_owned(), entry("e0", 10), entry("e1", chunk * 3), entry("e2", 10), entry("e3", chunk + 7), entry("e4", 5)];
-        std::fs::write(&path, lines.join("\r\n")).unwrap();
-        let all = read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap();
-        assert_eq!(ids(&all), ["e0", "e1", "e2", "e3", "e4"]);
-        assert_eq!((&all["leafId"], &all["total"]), (&serde_json::json!("e4"), &serde_json::json!(5)));
-        // A limit on the count skips counting the file.
-        let some = read_tail(&agent, &path, usize::MAX, 3, false).unwrap();
-        assert_eq!((ids(&some), &some["total"]), (vec!["e2".to_owned(), "e3".into(), "e4".into()], &serde_json::Value::Null));
-        // The byte limit stops before the big entry.
-        assert_eq!(ids(&read_tail(&agent, &path, chunk * 2, usize::MAX, false).unwrap()), ["e2", "e3", "e4"]);
-
-        // Only the header records: no entries.
-        std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
-        let none = read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap();
-        assert_eq!((ids(&none).len(), &none["leafId"], &none["total"]), (0, &serde_json::Value::Null, &serde_json::json!(0)));
-        // A session record alone, no title and no newline.
-        std::fs::write(&path, &lines[1]).unwrap();
-        assert_eq!(read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap()["total"], 0);
+        assert_eq!(ids(&page(&agent, nested.join("Alpha.jsonl").to_str().unwrap(), None, 400)), ["a1"]);
+        assert!(read_page(&agent, nested.join("deep").join("x.jsonl").to_str().unwrap(), None, None).is_err());
     }
 
     #[test]

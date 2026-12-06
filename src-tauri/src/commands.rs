@@ -349,17 +349,15 @@ pub async fn session_delete(file: String) -> Res<()> {
     tokio::task::spawn_blocking(move || sessions::delete(&agent, &file)).await.map_err(|e| e.to_string())?
 }
 
-/// The newest entries of a session, read from its file (`sessions::read_tail`). With
-/// `maxEntries`, at most that many and no `total`: opening a session shows its end first and
-/// fills in behind. Without, as many as fit and the file's entry count, for a session too large
-/// for omp to send over RPC.
+/// A page of a session's history from its file (`sessions::read_page`), sent as the JSON it was
+/// built as rather than parsed and serialised again.
 #[tauri::command]
-pub async fn session_tail(file: String, max_entries: Option<usize>) -> Res<serde_json::Value> {
+pub async fn session_page(file: String, before: Option<u64>, max_bytes: Option<usize>) -> Res<tauri::ipc::Response> {
     let agent = omp::get().await?.info.agent_dir.clone();
-    let (limit, count) = (max_entries.unwrap_or(sessions::TAIL_ENTRIES), max_entries.is_none());
-    tokio::task::spawn_blocking(move || sessions::read_tail(&agent, &file, sessions::TAIL_BYTES, limit, count))
+    let page = tokio::task::spawn_blocking(move || sessions::read_page(&agent, &file, before, max_bytes))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(page))
 }
 
 #[tauri::command]
