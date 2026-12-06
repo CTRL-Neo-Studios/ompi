@@ -1,7 +1,7 @@
 # Ompi Artifacts — plan
 
-Written 6 December 2026. Status: A0 done (§6, results in §8); D1–D5 approved by the user as
-recommended; D6 open. No app code has changed. Catalogue entry: `sidenotes/missing-features.md` §1.
+Written 6 December 2026. Status: A0 and A1 done (§6, A0's results in §8); D1–D6 decided; A2
+next. Catalogue entry: `sidenotes/missing-features.md` §1.
 
 ## 1. What this is
 
@@ -208,19 +208,14 @@ Approved 6 December 2026, as recommended:
 - **D4. Kinds:** Page, Document, Image, Table, Code.
 - **D5. Opening by itself:** on creation only.
 
-Open:
+Decided 6 December 2026:
 
-- **D6. How far to isolate a page.** A0 found a frame can freeze or crash-reload ompi (§4
-  Limits).
-  - *a. Frame in the app's view, with the minimum measures* (recommended for the first
-    version). Simple; a runaway page costs the user a freeze or a reload, never data or access.
-  - *b. A separate webview for pages* (its own process, measured: the main window kept running).
-    Needs a Rust-served shell page that holds the sandboxed frame (the shell would get the
-    invoke key, the page still not), an app permission manifest so a webview that isn't `main`
-    gets no app commands (today every label gets all of them), and Tauri's unstable child
-    webviews to sit beside the chat, which draw over the app: menus and dialogs would open
-    behind the page unless it's hidden while they're up. Several days more.
-  - *c.* a now, b later as "Open in a window".
+- **D6. How far to isolate a page:** a frame in the app's view, with the minimum measures (§4
+  Limits). A runaway page costs the user a freeze or a reload, never data or access. Not
+  chosen, for later if pages prove troublesome: a separate webview with its own process, which
+  needs a Rust-served shell holding the sandboxed frame, an app permission manifest (today every
+  webview label gets every app command) and Tauri's unstable child webviews, which draw over the
+  app's menus and dialogs.
 
 ## 6. Phases
 
@@ -237,6 +232,18 @@ paths point at the parent, a `bash` change (disk differs from the last write), a
 that was deleted. The Artifacts tab splits into "Made by omp" and "Session files".
 - Exit: artifacts written by a real omp list with their versions in the e2e harness; replaying
   A0's sessions gives their versions exactly.
+- **Done 6 December 2026.**
+  - Rust `artifacts::history` / `version` (commands `artifact_history`, `artifact_version`;
+    tests in `artifacts.rs`). The text-side contract is `app/utils/omp/artifacts.ts` (tests
+    beside it). Edits of `local://` files no longer count as project changes in Overview.
+  - e2e harness, gemma writing and then editing `local://artifacts/demo-page.html`: the tab
+    showed "Demo page · Page · 2 versions"; after an outside append, 3 versions (`write`, `edit`,
+    `disk`), each version's text exact.
+  - A0's three sessions replayed: the original's 7 versions and the fork's 8 equal the snapshots
+    taken as they were written; the fork from an earlier message shows its copied subagent
+    edit plus the file on disk, as §3.5 expects.
+  - Not covered: an artifact folder on Windows (omp's long-path move), an artifact deleted
+    and written again (versions then run across both lives).
 
 **A2 — The stage.** The wider panel and its resize; Document, Image, Table, Code and Source;
 the header and its actions; the version stepper.

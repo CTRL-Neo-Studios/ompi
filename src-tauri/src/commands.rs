@@ -210,6 +210,18 @@ pub async fn artifact_read(file: String, name: String) -> Res<artifacts::Content
 }
 
 #[tauri::command]
+pub async fn artifact_history(file: String) -> Res<Vec<artifacts::History>> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::history(&agent, &file)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn artifact_version(file: String, name: String, index: usize) -> Res<artifacts::Content> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::version(&agent, &file, &name, index)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn session_list() -> Res<Vec<sessions::SessionMeta>> {
     let agent = omp::get().await?.info.agent_dir.clone();
     tokio::task::spawn_blocking(move || sessions::list(&agent)).await.map_err(|e| e.to_string())

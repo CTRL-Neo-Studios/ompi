@@ -32,6 +32,9 @@ describe('changedFiles', () => {
       result('c4', 'write', { resolvedPath: '/agent/sessions/p/s/local/PLAN.md' }),
       call('c5', 'write', { path: 'proc://dev' }),
       result('c5', 'write', { proc: {}, touchesNoFiles: true }),
+      // So do edits of them: an artifact or the plan, named by the edit's input header.
+      call('c9', 'edit', { input: '[local://artifacts/page.html#AB12]\nPUT 1.=1:\n+x' }),
+      result('c9', 'edit', { path: '/agent/sessions/p/s/local/artifacts/page.html', op: 'update', diff: '+1|x' }),
       call('c6', 'edit', { input: '…' }),
       result('c6', 'edit', { diff: '', perFileResults: [
         { path: '/w/new/c.ts', move: '/w/new/c.ts', sourcePath: '/w/c.ts', op: 'update', diff: '' },

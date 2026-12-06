@@ -30,6 +30,11 @@ export type ArtifactContent
     | { kind: 'image', mime: string, base64: string }
     | { kind: 'binary', size: number }
 
+/** One saved state of an artifact. `disk`: the file differs from the last write or edit. */
+export interface ArtifactVersion { at: number, agent: string, tool: 'write' | 'edit' | 'disk', size: number }
+/** An artifact (a file name in the session's `local/artifacts/`) and its versions, oldest first. */
+export interface ArtifactHistory { name: string, versions: ArtifactVersion[] }
+
 export type Policy = 'allow' | 'prompt' | 'deny'
 
 export interface Opened {
@@ -82,6 +87,10 @@ export const host = {
   ompHistory: (daysFrom: number, modelsFrom: number) => invoke<unknown>('omp_history', { daysFrom, modelsFrom }),
   artifacts: (file: string) => invoke<Artifact[]>('session_artifacts', { file }),
   readArtifact: (file: string, name: string) => invoke<ArtifactContent>('artifact_read', { file, name }),
+  /** Every artifact with its versions, most recently changed first. */
+  artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
+  /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */
+  artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
   close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),

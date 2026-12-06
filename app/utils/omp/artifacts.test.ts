@@ -1,0 +1,53 @@
+// bun test app/utils/omp
+import { describe, expect, test } from 'bun:test'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, changedArtifacts, kindOf, titleOf } from './artifacts'
+import type { ToolView } from './transcript'
+
+const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
+  ({ id: 'c', name, args: args as Record<string, unknown>, status, result: { content: [], isError } })
+
+describe('artifact names', () => {
+  test('only plain files directly in local://artifacts/ are artifacts', () => {
+    expect(artifactOfUrl('local://artifacts/pomodoro-timer.html')).toBe('pomodoro-timer.html')
+    for (const url of ['local://PLAN.md', 'local://artifacts/', 'local://artifacts/sub/x.html', 'local://artifacts/.hidden', 'artifacts/x.html', '/w/local/artifacts/x.html', 'local://artifacts/..'])
+      expect(artifactOfUrl(url)).toBeUndefined()
+    expect(artifactOfListing('local/artifacts/chart.html')).toBe('chart.html')
+    expect(artifactOfListing('local/PLAN.md')).toBeUndefined()
+    expect(artifactOfListing('local/artifacts/sub/x.html')).toBeUndefined()
+  })
+
+  test('kind by extension, title from the name', () => {
+    expect(['a.html', 'b.MD', 'c.svg', 'd.png', 'e.csv', 'f.tsv', 'g.py', 'Makefile'].map(kindOf)).toEqual(['page', 'document', 'image', 'image', 'table', 'table', 'code', 'code'])
+    expect(titleOf('theme-token-map.html')).toBe('Theme token map')
+    expect(titleOf('REST_vs_GraphQL_Comparison.md')).toBe('REST vs GraphQL comparison')
+    expect(titleOf('http-status-codes.csv')).toBe('Http status codes')
+    expect(titleOf('pomodoroTimer.html')).toBe('Pomodoro timer')
+    expect(titleOf('.html')).toBe('.html')
+  })
+})
+
+describe('tool calls', () => {
+  test('a write names its path; a hashline edit only its input headers', () => {
+    expect(artifactTargets(view('write', { path: 'local://artifacts/a.html', content: 'x' }))).toEqual(['a.html'])
+    expect(artifactTargets(view('edit', { input: '[local://artifacts/a.html#6777]\nPUT 4.=4:\n+<p>[x#y]</p>' }))).toEqual(['a.html'])
+    // One edit across a project file and two artifacts.
+    expect(artifactTargets(view('edit', { input: '[src/a.ts#1A2B]\nCUT 1\n[local://artifacts/b.md#3C4D]\nPUT 1.=1:\n+b\n[local://artifacts/c.csv#5E6F]\nCUT 2' }))).toEqual(['b.md', 'c.csv'])
+    expect(artifactTargets(view('edit', { path: 'local://artifacts/d.md', oldText: 'a', newText: 'b' }))).toEqual(['d.md'])
+    expect(artifactTargets(view('write', { path: 'local://PLAN.md', content: 'x' }))).toEqual([])
+    expect(artifactTargets(view('bash', { command: 'echo > local://artifacts/a.html' }))).toEqual([])
+  })
+
+  test('only a call that succeeded changed an artifact', () => {
+    const args = { path: 'local://artifacts/a.html', content: 'x' }
+    expect(changedArtifacts(view('write', args))).toEqual(['a.html'])
+    expect(changedArtifacts(view('write', args, 'running'))).toEqual([])
+    expect(changedArtifacts(view('write', args, 'error', true))).toEqual([])
+    expect(changedArtifacts(view('edit', { input: '[local://artifacts/a.html#FFFF]\nCUT 1' }, 'done', true))).toEqual([])
+  })
+
+  test('a subagent step carries only the tool and its path', () => {
+    expect(artifactOfStep({ tool: 'write', target: 'local://artifacts/sub.html', error: false, at: 1 })).toBe('sub.html')
+    expect(artifactOfStep({ tool: 'edit', target: 'local://artifacts/sub.html', error: true, at: 1 })).toBeUndefined()
+    expect(artifactOfStep({ tool: 'read', target: 'local://artifacts/sub.html', error: false, at: 1 })).toBeUndefined()
+  })
+})

@@ -1,5 +1,6 @@
 // What the side panel derives from a session's entries: files the agent changed, the browser's
 // activity, and search over the tree. All pure, over the parsed entries.
+import { editTargets } from './artifacts'
 import type { Entry, ImageBlock } from './schema'
 import { parseDiff } from './tools'
 import type { Tree } from './transcript'
@@ -54,6 +55,10 @@ function editChange(d: Rec): Change | undefined {
 export function changesOf(toolName: string, details: Rec | undefined, args: Rec | undefined, isError: boolean): Change[] {
   if (isError || !details || details.__synthetic) return []
   if (toolName === 'edit' || toolName === 'ast_edit') {
+    // An edit of omp's internal files only (plans, artifacts: `local://…`) changes no project file.
+    const path = str(args?.path)
+    const targets = [...(typeof args?.input === 'string' ? editTargets(args.input) : []), ...(path ? [path] : [])]
+    if (targets.length && targets.every(t => t.includes('://'))) return []
     const per = Array.isArray(details.perFileResults) ? details.perFileResults.filter(isRec) : [details]
     return per.flatMap(d => editChange(d) ?? [])
   }

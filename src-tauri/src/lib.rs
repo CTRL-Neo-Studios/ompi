@@ -71,6 +71,8 @@ pub fn run() {
             commands::omp_history,
             commands::session_artifacts,
             commands::artifact_read,
+            commands::artifact_history,
+            commands::artifact_version,
             commands::session_list,
             commands::session_open,
             commands::session_attach,

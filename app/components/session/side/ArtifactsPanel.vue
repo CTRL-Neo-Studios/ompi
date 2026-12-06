@@ -1,17 +1,21 @@
 <script setup lang="ts">
-// The session's artifact folder: full tool output omp saved, plans, subagent transcripts and
-// images. Read-only; text and images open in place, anything can be revealed in Finder.
+// The Artifacts tab: what omp made for the user in this session (Ompi Artifacts, plans/ARTIFACTS.md:
+// files in `local://artifacts/`, with their versions), then, folded, every other file in the
+// session's folder: full tool output, plans, subagent transcripts, images. Read-only; text and
+// images open in place, anything can be revealed in Finder.
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
+import { KIND_LABEL, artifactOfListing, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
-import type { Artifact, ArtifactContent } from '~/utils/omp/host'
+import type { Artifact, ArtifactContent, ArtifactHistory } from '~/utils/omp/host'
 
 const props = defineProps<{ session: Session }>()
 const toast = useToast()
 const report = (description: string) => toast.add({ title: 'Artifacts', description, color: 'error' })
 
 const list = ref<Artifact[]>([])
+const history = ref<ArtifactHistory[]>([])
 const loading = ref(false)
 const error = ref('')
 
@@ -20,7 +24,9 @@ async function load(): Promise<void> {
   if (!file) return
   loading.value = true
   try {
-    list.value = await host.artifacts(file)
+    const [files, made] = await Promise.all([host.artifacts(file), host.artifactHistory(file)])
+    list.value = files
+    history.value = made
     error.value = ''
   }
   catch (e) {
@@ -32,6 +38,12 @@ async function load(): Promise<void> {
 }
 // New artifacts appear as tools run: reload when a turn settles.
 watch([() => props.session.sessionFile.value, () => props.session.settled.value], () => void load(), { immediate: true })
+
+const made = computed(() => history.value.flatMap((h) => {
+  const a = list.value.find(f => f.name === `local/artifacts/${h.name}`)
+  return a ? [{ a, title: titleOf(h.name), kind: KIND_LABEL[kindOf(h.name)], versions: h.versions.length, at: h.versions.at(-1)?.at ?? a.modified }] : []
+}))
+const others = computed(() => list.value.filter(f => !artifactOfListing(f.name)))
 
 const open = ref(false)
 const shown = ref<{ artifact: Artifact, content: ArtifactContent }>()
@@ -58,9 +70,29 @@ function kind(name: string): string {
 
 <template>
   <div class="side-pane">
-    <div>
+    <div v-if="made.length">
       <UContextMenu
-        v-for="a in list"
+        v-for="m in made"
+        :key="m.a.name"
+        :items="[[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(m.a.path), report) }]]"
+      >
+        <button
+          type="button"
+          class="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-md px-2 py-1.5 text-left text-[13px] text-default hover:bg-elevated"
+          :title="m.a.path"
+          @click="background(() => show(m.a), report)"
+        >
+          <span class="truncate">{{ m.title }}</span>
+          <small class="text-xs text-dimmed">{{ m.kind }} · <span class="num">{{ m.versions }}</span> {{ m.versions === 1 ? 'version' : 'versions' }} · {{ when(m.at) }}</small>
+        </button>
+      </UContextMenu>
+    </div>
+    <details v-if="others.length">
+      <summary class="cursor-default pb-1 text-xs text-muted select-none">
+        Session files <span class="num">{{ others.length }}</span>
+      </summary>
+      <UContextMenu
+        v-for="a in others"
         :key="a.name"
         :items="[[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(a.path), report) }]]"
       >
@@ -74,7 +106,7 @@ function kind(name: string): string {
           <small class="text-xs text-dimmed">{{ kind(a.name) }} · <span class="num">{{ size(a.size) }}</span> · {{ when(a.modified) }}</small>
         </button>
       </UContextMenu>
-    </div>
+    </details>
     <p
       v-if="error"
       class="text-xs text-error"
@@ -82,9 +114,10 @@ function kind(name: string): string {
       {{ error }}
     </p>
     <p class="side-note flex items-center gap-1">
-      <span class="flex-1">{{ list.length
-        ? 'Files omp saved for this session. Open one to view it.'
-        : session.sessionFile.value ? 'omp hasn\'t saved any files for this session yet.' : 'The session has no file yet.' }}</span>
+      <span class="flex-1">{{ made.length
+        ? 'Pages, tables and files omp made in this session. Open one to view it.'
+        : list.length ? 'omp hasn\'t made anything for you in this session yet.'
+          : session.sessionFile.value ? 'omp hasn\'t saved any files for this session yet.' : 'The session has no file yet.' }}</span>
       <UButton
         icon="i-lucide-refresh-cw"
         size="xs"
