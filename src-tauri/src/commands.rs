@@ -222,6 +222,12 @@ pub async fn artifact_version(file: String, name: String, index: usize) -> Res<a
 }
 
 #[tauri::command]
+pub async fn artifact_save(file: String, name: String, index: usize, dest: String) -> Res<()> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn session_list() -> Res<Vec<sessions::SessionMeta>> {
     let agent = omp::get().await?.info.agent_dir.clone();
     tokio::task::spawn_blocking(move || sessions::list(&agent)).await.map_err(|e| e.to_string())

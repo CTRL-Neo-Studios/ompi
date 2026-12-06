@@ -91,6 +91,8 @@ export const host = {
   artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
   /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
+  /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path). */
+  artifactSave: (file: string, name: string, index: number, dest: string) => invoke('artifact_save', { file, name, index, dest }),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
   close: (handle: number) => invoke('session_close', { handle }),
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),

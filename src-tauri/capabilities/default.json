@@ -26,6 +26,10 @@
       "identifier": "opener:allow-reveal-item-in-dir",
       "allow": [{ "path": "$HOME/**" }]
     },
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [{ "path": "$HOME/.omp/**" }]
+    },
     "decorum:allow-show-snap-overlay"
   ]
 }

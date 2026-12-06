@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, changedArtifacts, kindOf, titleOf } from './artifacts'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, changedArtifacts, kindOf, parseTable, sourceBlock, titleOf } from './artifacts'
 import type { ToolView } from './transcript'
 
 const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
@@ -49,5 +49,24 @@ describe('tool calls', () => {
     expect(artifactOfStep({ tool: 'write', target: 'local://artifacts/sub.html', error: false, at: 1 })).toBe('sub.html')
     expect(artifactOfStep({ tool: 'edit', target: 'local://artifacts/sub.html', error: true, at: 1 })).toBeUndefined()
     expect(artifactOfStep({ tool: 'read', target: 'local://artifacts/sub.html', error: false, at: 1 })).toBeUndefined()
+  })
+})
+
+describe('showing artifacts', () => {
+  test('CSV and TSV: quoted delimiters, line breaks and quotes, CRLF, ragged rows', () => {
+    expect(parseTable('code,text\r\n200,OK\r\n418,"I\'m a ""teapot"", short"\r\n"multi\nline",x\n', ',')).toEqual([
+      ['code', 'text'],
+      ['200', 'OK'],
+      ['418', 'I\'m a "teapot", short'],
+      ['multi\nline', 'x'],
+    ])
+    expect(parseTable('a\tb\tc\n1\t\n2', '\t')).toEqual([['a', 'b', 'c'], ['1', ''], ['2']])
+    expect(parseTable('', ',')).toEqual([])
+  })
+
+  test('source is fenced longer than any backtick run in it', () => {
+    expect(sourceBlock('page.htm', '<p>x</p>')).toBe('```html\n<p>x</p>\n```')
+    expect(sourceBlock('notes.md', 'Use ```js blocks and `x`\n')).toBe('````markdown\nUse ```js blocks and `x`\n````')
+    expect(sourceBlock('Makefile', 'all:')).toBe('```\nall:\n```')
   })
 })

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // The right sidebar for one session (UI-OVERHAUL §7): Overview, Artifacts, Tree and Browser, on
 // the ground beside the panel. `showSideTab` opens a section; with an entry it picks out that turn
-// in the tree. Usage is its own dialog (`UsageDialog.vue`).
+// in the tree. Usage is its own dialog (`UsageDialog.vue`). An artifact opened from the Artifacts
+// tab takes the whole sidebar, which the shell widens into a stage (`staged`, kept by app.vue).
 import type { Session } from '~/composables/useSession'
 import { sideTabHandled } from '~/composables/useUi'
-import type { SideTab } from '~/composables/useUi'
+import type { SideTab, StagedArtifact } from '~/composables/useUi'
 
-const props = defineProps<{ session: Session }>()
-const emit = defineEmits<{ reveal: [entryId: string] }>()
+const props = defineProps<{ session: Session, staged?: StagedArtifact }>()
+const emit = defineEmits<{ reveal: [entryId: string], stage: [artifact: StagedArtifact | undefined] }>()
 const ui = useUi()
 const tabs = useTabs()
 
@@ -33,7 +34,17 @@ watch(() => ui.sideTabRequest.value?.seq, () => {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col">
+  <ArtifactStage
+    v-if="staged"
+    :session="session"
+    :name="staged.name"
+    :path="staged.path"
+    @close="emit('stage', undefined)"
+  />
+  <div
+    v-else
+    class="flex h-full min-h-0 flex-col"
+  >
     <div
       class="rtabs"
       role="tablist"
@@ -63,6 +74,7 @@ watch(() => ui.sideTabRequest.value?.seq, () => {
       <ArtifactsPanel
         v-else-if="tab === 'artifacts'"
         :session="session"
+        @open="emit('stage', $event)"
       />
       <TreePanel
         v-else-if="tab === 'tree'"

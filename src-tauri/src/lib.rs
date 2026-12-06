@@ -73,6 +73,7 @@ pub fn run() {
             commands::artifact_read,
             commands::artifact_history,
             commands::artifact_version,
+            commands::artifact_save,
             commands::session_list,
             commands::session_open,
             commands::session_attach,

@@ -153,11 +153,17 @@ watchEffect(() => {
 })
 const whole = useTemplateRef<{ $el: Element }>('whole')
 let observer: IntersectionObserver | undefined
-// Called on mount and whenever the Suspense resolves: before both, the element may still sit in
-// a Suspense's detached container, where it has no scroller to find.
+// The rendered root may still sit in a Suspense's detached container on mount, where it has no
+// scroller to find, and a suspensible Suspense under another one doesn't emit `resolve` when its
+// content lands. So until the element is in the page, observing retries each frame.
+let unmounted = false
 function observe() {
   const el = whole.value?.$el
-  if (highlight.value || observer || !el?.isConnected || !FENCE.test(props.value)) return
+  if (unmounted || highlight.value || observer || !FENCE.test(props.value)) return
+  if (!el?.isConnected) {
+    requestAnimationFrame(observe)
+    return
+  }
   observer = new IntersectionObserver((entries) => {
     if (!entries.some(e => e.isIntersecting)) return
     highlight.value = true
@@ -166,16 +172,16 @@ function observe() {
   observer.observe(el)
 }
 onMounted(observe)
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  unmounted = true
+  observer?.disconnect()
+})
 </script>
 
 <template>
   <!-- The highlighted render is a new root (its key), so Suspense keeps the plain one on screen
        until the highlighted parse resolves; plain and highlighted `pre` share font and padding. -->
-  <Suspense
-    suspensible
-    @resolve="observe"
-  >
+  <Suspense suspensible>
     <div
       v-if="streaming"
       key="blocks"

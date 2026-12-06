@@ -312,6 +312,24 @@ pub fn version(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<
     }
 }
 
+/// Write version `index` of artifact `name`, in full, to `dest`: a path the user chose (Save as…).
+pub fn save(agent_dir: &str, file: &str, name: &str, index: usize, dest: &str) -> Result<(), String> {
+    let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
+    let dest = Path::new(dest);
+    if !dest.is_absolute() {
+        return Err(format!("{} is not an absolute path", dest.display()));
+    }
+    let session = owned_session_file(agent_dir, file)?;
+    let folder = session.with_extension("");
+    let hits = replay(&session, &folder, Some(name));
+    match hits.get(index) {
+        Some(h) => std::fs::write(dest, &h.text),
+        None if index == hits.len() => std::fs::copy(folder.join(ARTIFACTS).join(name), dest).map(|_| ()),
+        None => return Err(format!("{name} has no version {}", index + 1)),
+    }
+    .map_err(|e| format!("{}: {e}", dest.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,6 +452,12 @@ mod tests {
         assert_eq!(text(version(&agent, &file, "notes.md", 2).unwrap()), "n3");
         assert!(version(&agent, &file, "../s1.jsonl", 0).is_err());
         assert!(version(&agent, &file, "sub/x.html", 0).is_err());
+        let out = base.join("saved.md");
+        save(&agent, &file, "notes.md", 1, &out.to_string_lossy()).unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "n2");
+        save(&agent, &file, "notes.md", 2, &out.to_string_lossy()).unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "n3");
+        assert!(save(&agent, &file, "notes.md", 0, "relative.md").is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

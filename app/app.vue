@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import type { StagedArtifact } from '~/composables/useUi'
 import { background } from '~/utils/background'
 
 const tabs = useTabs()
@@ -76,15 +77,44 @@ const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value 
 
 /** Session views whose side panel has been shown, so it keeps its state across switches. */
 const sideVisited = reactive(new Set<string>())
+/** The artifact open on the stage, per session view. */
+const staged = reactive(new Map<string, StagedArtifact>())
 watch(
   () => [tabs.activeId.value, showRight.value, tabs.tabs.value] as const,
   ([active, show, list]) => {
     if (active && show && tabs.sessionOf(active)) sideVisited.add(active)
     const open = new Set(list.map(t => t.id))
     for (const id of sideVisited) if (!open.has(id)) sideVisited.delete(id)
+    for (const id of staged.keys()) if (!open.has(id)) staged.delete(id)
   },
   { immediate: true },
 )
+function stage(id: string, artifact: StagedArtifact | undefined): void {
+  if (artifact) staged.set(id, artifact)
+  else staged.delete(id)
+}
+
+// The stage (plans/ARTIFACTS.md §3.4): with an artifact open, the right sidebar widens to about
+// half the window, or what the user dragged it to, leaving the chat at least CHAT_MIN.
+const STAGE_MIN = 360
+const CHAT_MIN = 400
+const stageWidth = useLocalStorage('ompi:stage-width', 0)
+const { width: windowWidth } = useWindowSize()
+const stageNow = computed(() => (showRight.value && tabs.activeId.value ? staged.get(tabs.activeId.value) : undefined))
+const stageMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - CHAT_MIN)
+const stagePx = computed(() => Math.round(Math.max(STAGE_MIN, Math.min(stageMax.value, stageWidth.value || windowWidth.value * 0.45))))
+const resizing = ref(false)
+function resizeStage(e: PointerEvent): void {
+  const grip = e.currentTarget as HTMLElement
+  grip.setPointerCapture(e.pointerId)
+  resizing.value = true
+  const move = (m: PointerEvent) => (stageWidth.value = Math.max(STAGE_MIN, Math.min(stageMax.value, windowWidth.value - m.clientX)))
+  grip.addEventListener('pointermove', move)
+  grip.addEventListener('lostpointercapture', () => {
+    grip.removeEventListener('pointermove', move)
+    resizing.value = false
+  }, { once: true })
+}
 
 // The field draws under the panel's content while the Default preset is on.
 const panel = useTemplateRef<HTMLElement>('panel')
@@ -116,7 +146,8 @@ onBeforeUnmount(() => unlisten?.())
     >
       <div
         class="shell"
-        :class="{ 'no-left': !showLeft, 'no-right': !showRight }"
+        :class="{ 'no-left': !showLeft, 'no-right': !showRight, resizing }"
+        :style="stageNow ? { '--right': `${stagePx}px`, '--right-inner': `${stagePx}px` } : undefined"
       >
         <AppSidebar
           class="side"
@@ -167,6 +198,15 @@ onBeforeUnmount(() => unlisten?.())
           class="side right"
           :inert="!showRight"
         >
+          <!-- Dragging the stage's inner edge sets its width, remembered across launches. -->
+          <div
+            v-if="stageNow"
+            class="stage-grip"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the artifact"
+            @pointerdown.prevent="resizeStage"
+          />
           <template
             v-for="t in tabs.tabs.value"
             :key="t.id"
@@ -175,7 +215,9 @@ onBeforeUnmount(() => unlisten?.())
               v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
               v-show="t.id === tabs.activeId.value"
               :session="tabs.sessionOf(t.id)!"
+              :staged="staged.get(t.id)"
               @reveal="revealEntry"
+              @stage="stage(t.id, $event)"
             />
           </template>
         </aside>

@@ -1,7 +1,7 @@
 # Ompi Artifacts — plan
 
-Written 6 December 2026. Status: A0 and A1 done (§6, A0's results in §8); D1–D6 decided; A2
-next. Catalogue entry: `sidenotes/missing-features.md` §1.
+Written 6 December 2026. Status: A0–A2 done (§6, A0's results in §8); D1–D6 decided; A3 next.
+Catalogue entry: `sidenotes/missing-features.md` §1.
 
 ## 1. What this is
 
@@ -248,6 +248,25 @@ that was deleted. The Artifacts tab splits into "Made by omp" and "Session files
 **A2 — The stage.** The wider panel and its resize; Document, Image, Table, Code and Source;
 the header and its actions; the version stepper.
 - Exit: each kind opens beside the chat in Default, Minimal and Technical, dark and light.
+- **Done 6 December 2026.**
+  - `ArtifactStage.vue` in the right sidebar (`ContextPanel` swaps to it; app.vue keeps which
+    artifact each session view has open and widens the column). Width: 45% of the window by
+    default, dragged from the stage's inner edge, remembered (`ompi:stage-width`), at least
+    360 px, leaving the chat at least 400 px.
+  - Header: back, title, kind and the version's line ("Edited by Helper · time"), the stepper,
+    Preview / Source, and a menu with Copy, Save as… (Rust `artifact_save` writes that version
+    in full), Reveal in Finder, Open in default app (`opener:allow-open-path` under
+    `~/.omp`), Reload. It follows new versions while on the newest; on an older one it stays.
+  - Kinds: Markdown through `OmpMarkdown`; CSV/TSV as a native table sorted by any column
+    (first 5,000 rows); SVG and raster images as images; code and every Source view as one
+    highlighted block. Pages show their source until A3.
+  - Checked in the e2e harness with one artifact of each kind: Default light and dark, Minimal
+    light, Technical dark; the version stepper over a write, an edit and a disk change; the
+    resize. Not every kind in every preset and theme.
+  - Found on the way: settled messages weren't highlighted at all in the dev harness (the
+    observer that starts highlighting waited for a Suspense `resolve` that never came).
+    `OmpMarkdown` now retries each frame until its element is in the page. Not checked
+    whether the production build was affected.
 
 **A3 — Pages.** The scheme, CSP and guard changes (A0's patch is the starting point), the
 sandbox, the script in front, the network bar and Allow, the error count, the D6 measures. The
@@ -284,8 +303,8 @@ Performance, on the terms of `PERFORMANCE.md`: two workloads in the suite (`arti
   and omp moves `local://` to `%TEMP%/omp-local/<sessionId>` when the path would reach 180
   characters, so Rust must find it the same way there.
 - **A wider right panel narrows the chat.** Under 1000 px the window shows one side panel
-  already (`app.vue`); the stage follows that rule, and below it takes the chat's place with a
-  back control.
+  already (`app.vue`); the stage follows that rule. At the 760 px minimum window the stage
+  keeps 360 px and the chat gets about 390.
 
 ## 8. A0 results (6 December 2026)
 

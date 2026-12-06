@@ -175,6 +175,7 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell {
   --left: 248px;
   --right: 272px;
+  --right-inner: 272px;
   display: grid;
   grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
   width: 100%;
@@ -184,6 +185,8 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 }
 .shell.no-left { --left: 8px; }
 .shell.no-right { --right: 8px; }
+/* Dragging the stage's edge follows the pointer, without the columns' easing. */
+.shell.resizing { transition: none; cursor: col-resize; }
 .shell > .side {
   display: flex;
   flex-direction: column;
@@ -195,7 +198,12 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 }
 .shell > .side > * { flex: 1; min-height: 0; }
 .shell > .side:first-child > * { width: 248px; }
-.shell > .side.right > * { width: 272px; }
+.shell > .side.right > * { width: var(--right-inner); }
+.shell > .side.right { position: relative; }
+/* The stage's inner edge: a strip along the sidebar's edge, beside the panel, shown on hover. */
+.shell > .side.right > .stage-grip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 10px; flex: none; cursor: col-resize; }
+.stage-grip::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 32px; translate: 0 -50%; border-radius: 1px; background: var(--ui-border-accented); opacity: 0; transition: opacity .15s ease-out; }
+.stage-grip:hover::after, .shell.resizing .stage-grip::after { opacity: 1; }
 .shell.no-left > .side:first-child,
 .shell.no-right > .side.right { opacity: 0; pointer-events: none; }
 .shell > .panel {

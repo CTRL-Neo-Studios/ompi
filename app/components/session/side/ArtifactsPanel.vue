@@ -11,6 +11,8 @@ import { host } from '~/utils/omp/host'
 import type { Artifact, ArtifactContent, ArtifactHistory } from '~/utils/omp/host'
 
 const props = defineProps<{ session: Session }>()
+/** Open an artifact on the stage (`ArtifactStage`). */
+const emit = defineEmits<{ open: [artifact: { name: string, path: string }] }>()
 const toast = useToast()
 const report = (description: string) => toast.add({ title: 'Artifacts', description, color: 'error' })
 
@@ -41,7 +43,7 @@ watch([() => props.session.sessionFile.value, () => props.session.settled.value]
 
 const made = computed(() => history.value.flatMap((h) => {
   const a = list.value.find(f => f.name === `local/artifacts/${h.name}`)
-  return a ? [{ a, title: titleOf(h.name), kind: KIND_LABEL[kindOf(h.name)], versions: h.versions.length, at: h.versions.at(-1)?.at ?? a.modified }] : []
+  return a ? [{ a, name: h.name, title: titleOf(h.name), kind: KIND_LABEL[kindOf(h.name)], versions: h.versions.length, at: h.versions.at(-1)?.at ?? a.modified }] : []
 }))
 const others = computed(() => list.value.filter(f => !artifactOfListing(f.name)))
 
@@ -80,7 +82,7 @@ function kind(name: string): string {
           type="button"
           class="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-md px-2 py-1.5 text-left text-[13px] text-default hover:bg-elevated"
           :title="m.a.path"
-          @click="background(() => show(m.a), report)"
+          @click="emit('open', { name: m.name, path: m.a.path })"
         >
           <span class="truncate">{{ m.title }}</span>
           <small class="text-xs text-dimmed">{{ m.kind }} · <span class="num">{{ m.versions }}</span> {{ m.versions === 1 ? 'version' : 'versions' }} · {{ when(m.at) }}</small>
