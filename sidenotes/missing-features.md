@@ -2,7 +2,8 @@
 
 Written 6 December 2026, after the performance pass. The five features the user named on
 5 December as still missing from ompi: "omp computer use in ompi, hub, collab, session, Ompi
-Artifacts", under the aim that most of omp's features get an interface in ompi.
+Artifacts", under the aim that most of omp's features get an interface in ompi. §6 was added
+on 6 December from the user's screenshots of omp's terminal composer.
 
 Facts about omp are read from the docs of the installed omp (19.4.5) unless marked. Nothing
 here has been run against omp yet. "Not checked" means exactly that; each feature's plan
@@ -15,6 +16,7 @@ starts by checking it.
 | 3 | Hub | Not started | none yet |
 | 4 | Collab | Not started | none yet |
 | 5 | Sessions | Not started; scope needs the user's word | none yet |
+| 6 | Composer: `@` mentions, pastes, suggestions | Not started | none yet |
 
 ## 1. Ompi Artifacts
 
@@ -99,6 +101,67 @@ omp has around sessions that ompi doesn't, as candidates:
 
 **Open:** which of these "session" meant, or something else (the terminal UI's session
 picker, moving sessions between projects, archiving).
+
+## 6. Composer
+
+What omp's terminal composer does that ompi's doesn't, from the user's screenshots of the
+terminal UI (6 December 2026).
+
+### 6.1 `@` mentions with autocomplete
+
+- **In omp:** typing `@` opens a list of the project's files and folders. Folders show with a
+  `dir` tag, files with their parent folder (`favicon.ico  public`). Typing narrows it by fuzzy
+  match on the name (`@ap` → `app/`, `app.vue`, `AppSidebar.vue`, `api/` folders in several
+  places), and the list includes dot-folders (`.agents/`, `.github/`, `.claude/`). Picking one
+  inserts the path (`@public/favicon.ico`), which omp attaches to the prompt as a file mention.
+- **In ompi today:** files can be attached with the paperclip or dropped on the composer; they
+  show as chips and are sent as `@path` mentions after the text (`Composer.vue`, `mention`).
+  Typing `@` does nothing special, and there is no way to pick a folder.
+- **Missing:** the `@` list in the composer, with fuzzy matching on names and paths, folders,
+  and keyboard selection, as the `/` menu already has. A mention could show as a chip inside
+  the text rather than only after it.
+- **Not checked:** whether omp offers the file list over RPC (`rpc.md` names no such
+  command; the terminal uses omp's native `fuzzyFind`/`listWorkspace`), so ompi may need its
+  own index in Rust (walking the workspace, honouring `.gitignore`); which ignore rules omp
+  applies to the list (the screenshot shows `node_modules/`, `dist/` and `.output/`, so it
+  isn't plain `.gitignore`); how omp resolves a folder mention.
+
+### 6.2 Pasting images
+
+- **In omp:** an image pasted from the clipboard attaches to the prompt as `#1`, `#2`, …, with
+  a thumbnail and its size above the text and a matching `#1` marker inline where it was
+  pasted.
+- **In ompi today:** done in part. Pasting an image attaches it as a thumbnail above the text
+  (`onPaste`, with a fallback to the native clipboard when WebKit hides a screenshot).
+- **Missing:** the inline `#N` marker, so the text can say where each image belongs.
+  **Not checked:** how omp sends the marker (a text token in the prompt, or only in its editor).
+
+### 6.3 Pasting long text
+
+- **In omp:** pasting a long text ("Pasted 309 lines") opens a choice:
+  - **Attach as a wrapped block:** the text in `<attachment>` tags, collapsed to a chip;
+  - **Attach as local file:** saved as `local://paste-<number>.md`, which the prompt references;
+  - **Paste inline:** collapsed to an inline chip;
+  - **Insert as editable text:** the raw text, uncollapsed.
+- **In ompi today:** a paste goes into the text as typed (the `paste-50k` workload measures it).
+- **Missing:** the choice and the collapsed chips. **Not checked:** the line or size threshold
+  that triggers it, its settings (`paste.*` exists in omp's settings, keys not documented), how
+  each option appears in the prompt omp receives, and whether ompi can have omp write the
+  `local://paste-<number>.md` file or must write it into the session's `local/` folder itself
+  (the RPC prompt has no attachment field for text).
+
+### 6.4 A suggested next prompt
+
+- **In omp:** when the composer is empty and the session is idle, omp shows a suggested next
+  prompt as ghost text; Tab accepts it.
+- **The user's view:** the idea is good; Tab on an empty composer may not be the right way to
+  offer it. The interaction is an open design question (for example: one or more suggestions
+  shown above the composer after a turn ends, picked with a click or a key).
+- **In ompi today:** nothing.
+- **Not checked:** where the suggestion comes from and whether RPC exposes it. omp's docs
+  don't name it; the nearest RPC commands are `predict_word` / `predict_word_feedback`, which
+  give word-completion ghost text while typing (`spelling.autocomplete`), a separate feature
+  ompi doesn't use either.
 
 ## Also answering "TUI only" today
 
