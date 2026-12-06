@@ -3,10 +3,9 @@
 // calls form one block of rows. Used for saved messages and for the turn that is streaming.
 import AgentsBlock from '~/components/session/agents/AgentsBlock.vue'
 import ToolCard from '~/components/session/ToolCard.vue'
-import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Part, ToolView } from '~/utils/omp/transcript'
 
-const props = defineProps<{ parts: Part[], approvals: Map<string, ApprovalDialog>, streaming?: boolean }>()
+const props = defineProps<{ parts: Part[], streaming?: boolean }>()
 
 type Segment = { kind: 'tools', calls: ToolView[] } | Exclude<Part, { kind: 'tool' }>
 
@@ -87,7 +86,6 @@ const isOpen = (i: number) => opened.value[i] ?? thinking.value === 'expanded'
         v-for="c in s.calls"
         :key="c.id"
         :call="c"
-        :approval="approvals.get(c.id)"
         :streaming="streaming"
       />
     </div>

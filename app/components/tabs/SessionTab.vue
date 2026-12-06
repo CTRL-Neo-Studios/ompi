@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import type { UIMessage } from 'ai'
 import type { Tab } from '~/composables/useTabs'
-import type { Item, ItemGroup, RewindPlan } from '~/utils/omp/transcript'
-import { groupItems, pendingCalls, rewindPlan, stepPlace } from '~/utils/omp/transcript'
+import type { RewindPlan } from '~/utils/omp/transcript'
+import { rewindPlan } from '~/utils/omp/transcript'
 import { doingOf } from '~/utils/omp/agents'
-import { approvalsByCall } from '~/utils/omp/live'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background } from '~/utils/background'
 
@@ -30,9 +28,6 @@ defineShortcuts(chordMap('Session', {
   plan: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
 }))
 
-// Which tool calls wait on an approval, so their rows can say so; the cards are in the slot.
-// Persisted calls first: after a reload the call an approval is for is only in the entries.
-const approvals = computed(() => approvalsByCall(session.value.dialogs.value, [...pendingCalls(session.value.items.value), ...session.value.live.value.tools.values()]))
 const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>('slot')
 const requests = { primary: () => slot.value?.primary() ?? false, dismiss: () => slot.value?.dismiss() ?? false }
 const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
@@ -104,39 +99,17 @@ function showCrew() {
   showSideTab('overview')
 }
 
-const chatStatus = computed(() => (session.value.streaming.value ? (liveParts.value.length ? 'streaming' : 'submitted') : 'ready'))
-const liveParts = computed(() => session.value.live.value.messages.flatMap(m => m.parts))
-
-/** UChatMessages wants AI-SDK-shaped messages; ompi renders each one itself through the
- *  `#content` slot, so `parts` only needs to be non-empty and `metadata` carries a block of
- *  items: a user message, an event, or every step of one reply (`groupItems`). The step that is
- *  streaming joins the reply it continues; otherwise it is the one message without items. */
-interface Block extends ItemGroup { live: boolean }
-const messages = computed(() => {
-  const groups = groupItems(session.value.items.value)
-  const pending = session.value.pendingPrompt.value
-  const streaming = liveParts.value.length > 0
-  const last = groups.at(-1)
-  const joins = streaming && !pending && last?.steps.at(-1)?.kind === 'assistant'
-  const out: UIMessage<Block | undefined>[] = groups.map(g => ({
-    id: g.id,
-    role: g.role,
-    parts: [{ type: 'text', text: '' }],
-    metadata: { ...g, live: joins && g === last },
-  }))
-  if (pending) out.push({ id: 'pending', role: 'user', parts: [{ type: 'text', text: pending.text }] })
-  if (streaming && !joins) out.push({ id: 'live', role: 'assistant', parts: [{ type: 'text', text: '' }] })
-  return out
-})
-/** The whole reply's text, which the copy action on its last step copies. */
-const replyText = (b: Block) => b.steps.flatMap(s => (s.kind === 'assistant' ? s.parts.flatMap(p => (p.kind === 'text' ? [p.text] : [])) : [])).join('\n\n')
-const stepKey = (s: Item) => (s.kind === 'event' ? `ev-${s.entryId}` : s.entryId)
+/** Something of this turn has streamed in: the one live-dependent input outside the live turn,
+ *  and only a boolean, so a streamed frame doesn't re-render the transcript. */
+const hasLive = computed(() => session.value.live.value.messages.length > 0)
+const empty = computed(() => !session.value.items.value.length && !session.value.pendingPrompt.value && !hasLive.value)
 
 // Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
 // and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
 const rewinding = ref<{ index: number, plan: RewindPlan }>()
-const canRewind = (i: number) => !session.value.streaming.value && !!rewindPlan(session.value.tree.value, session.value.items.value, i)
 function askRewind(i: number) {
+  // The button is hidden while a reply streams (MessageItem's CSS); a keyboard path must not slip by.
+  if (session.value.streaming.value) return
   const plan = rewindPlan(session.value.tree.value, session.value.items.value, i)
   if (plan) rewinding.value = { index: i, plan }
 }
@@ -224,7 +197,7 @@ watch(
 
         <!-- Only the newest part of a very large session is loaded (useSession `loadTail`). -->
         <p
-          v-if="session.partial.value && messages.length && session.phase.value !== 'starting'"
+          v-if="session.partial.value && !empty && session.phase.value !== 'starting'"
           class="pt-(--ui-header-height) text-center text-xs text-dimmed"
         >
           This session is too large to load in full. Showing the latest
@@ -245,7 +218,7 @@ watch(
           class="view-in"
         />
         <div
-          v-else-if="!messages.length"
+          v-else-if="empty"
           class="view-in flex flex-1 flex-col justify-center gap-2"
         >
           <h1 class="text-3xl font-bold text-highlighted sm:text-4xl">
@@ -256,91 +229,15 @@ watch(
           </p>
         </div>
 
-        <UChatMessages
+        <Transcript
           v-else
-          should-auto-scroll
-          :auto-scroll="false"
-          :messages="messages"
-          :status="chatStatus"
-          :spacing-offset="160"
-          :user="{ variant: 'naked', ui: { root: 'mt-2', container: 'pb-7', content: 'w-full' } }"
-          :assistant="{ variant: 'naked', ui: { container: 'pb-7', content: 'w-full' } }"
-          :ui="{ root: 'px-[13px]' }"
+          :session="session"
+          :live="hasLive"
+          :cut-from="cutFrom"
           class="view-in"
           :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-(--ui-header-height) pb-4 sm:pb-6'"
-        >
-          <template #indicator>
-            <UChatShimmer
-              text="Thinking…"
-              class="text-sm"
-            />
-          </template>
-          <template #content="{ message }">
-            <!-- One block: a user message, an event, or all the steps of a reply. -->
-            <div
-              v-if="message.metadata"
-              class="reply flex flex-col gap-2.5"
-            >
-              <template
-                v-for="(step, k) in message.metadata.steps"
-                :key="stepKey(step)"
-              >
-                <div
-                  v-if="message.metadata.start + k === cutFrom"
-                  class="rewind-point"
-                >
-                  Rewind point
-                </div>
-                <MessageItem
-                  :session="session"
-                  :item="step"
-                  :approvals="approvals"
-                  :place="stepPlace(k, message.metadata.steps.length, message.metadata.live)"
-                  :reply-text="message.metadata.steps.length > 1 ? replyText(message.metadata) : undefined"
-                  :can-rewind="canRewind(message.metadata.start + k)"
-                  :dropped="message.metadata.start + k >= cutFrom"
-                  @rewind="askRewind(message.metadata.start + k)"
-                />
-              </template>
-              <!-- The step streaming now, under the steps of the reply it continues. -->
-              <div
-                v-if="message.metadata.live"
-                data-live-turn
-                class="flex flex-col items-start gap-2.5"
-              >
-                <TurnParts
-                  :parts="liveParts"
-                  :approvals="approvals"
-                  streaming
-                />
-              </div>
-            </div>
-            <p
-              v-else-if="message.id === 'pending'"
-              class="you ms-auto max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
-            >
-              {{ session.pendingPrompt.value?.text }}
-            </p>
-            <!-- The field rises behind this while it streams (useField, place 4). -->
-            <div
-              v-else
-              data-live-turn
-              class="flex flex-col items-start gap-2.5"
-            >
-              <div
-                class="msg-head"
-                aria-hidden="true"
-              >
-                omp&nbsp;&nbsp;now
-              </div>
-              <TurnParts
-                :parts="liveParts"
-                :approvals="approvals"
-                streaming
-              />
-            </div>
-          </template>
-        </UChatMessages>
+          @rewind="askRewind"
+        />
 
         <div
           v-for="c in session.commandOutput.value.slice(-3)"
@@ -450,14 +347,4 @@ watch(
 .crew:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; border-radius: 6px; }
 @keyframes crew-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .crew { animation: none; } }
-.rewind-point {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 0 8px;
-  font-size: 12px;
-  color: var(--ui-text-dimmed);
-}
-.rewind-point::before, .rewind-point::after { content: ''; flex: 1; height: 1px; background: linear-gradient(to right, transparent, var(--ui-border-accented)); }
-.rewind-point::after { background: linear-gradient(to right, var(--ui-border-accented), transparent); }
 </style>

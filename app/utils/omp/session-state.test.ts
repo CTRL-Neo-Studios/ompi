@@ -174,6 +174,65 @@ describe('session reducer', () => {
     expect(after.live.messages[0]!.parts).toEqual([{ kind: 'text', text: 'Hello' }])
   })
 
+  const text = (messageId: string, delta: string, contentIndex?: number) => ({ type: 'message_update', messageId, assistantMessageEvent: { type: 'text_delta', contentIndex, delta } })
+  const toolStart = (id: string) => ({ type: 'tool_execution_start', toolCallId: id, toolName: 'bash', args: { command: 'ls' } })
+  /** m1: thinking, text, two tool calls; m2: text. With an agent, a dialog and a status chip. */
+  const busy = () => run([...started, ...frames([
+    { type: 'agent_start' },
+    { type: 'subagent_lifecycle', payload: { id: 'A', index: 0, agent: 'task', status: 'started' } },
+    { type: 'extension_ui_request', id: 'd1', method: 'confirm', title: 'Continue?', message: 'Go on' },
+    { type: 'extension_ui_request', id: 's1', method: 'setStatus', statusKey: 'git', statusText: 'main' },
+    { type: 'message_update', messageId: 'm1', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: 'hm' } },
+    text('m1', 'Hel', 1),
+    toolStart('t1'),
+    toolStart('t2'),
+    text('m2', 'next', 0),
+  ])]).state
+
+  // The render contract: what a frame doesn't change keeps its identity, so it doesn't re-render.
+  test('a text delta copies only the message and part it lands in', () => {
+    const before = busy()
+    const snapshot = JSON.stringify(before.live.messages)
+    const after = run(frames([text('m1', 'lo', 1)]), before).state
+    expect(JSON.stringify(before.live.messages)).toBe(snapshot)
+    expect(after.live.messages[0]!.parts[1]).toEqual({ kind: 'text', text: 'Hello' })
+    for (const k of ['agents', 'dialogs', 'statusChips', 'widgets', 'notices', 'commands'] as const) expect(after[k]).toBe(before[k])
+    expect(after.agents.byId.A).toBeDefined()
+    expect(after.dialogs).toHaveLength(1)
+    expect(after.live.tools).toBe(before.live.tools)
+    expect(after.live.messages[1]).toBe(before.live.messages[1]!)
+    const [thinking, , t1, t2] = before.live.messages[0]!.parts
+    expect(after.live.messages[0]!.parts).toEqual([thinking!, { kind: 'text', text: 'Hello' }, t1!, t2!])
+    after.live.messages[0]!.parts.forEach((p, i) => i !== 1 && expect(p).toBe(before.live.messages[0]!.parts[i]!))
+  })
+
+  test('a tool update copies only its own call', () => {
+    const before = busy()
+    const after = run(frames([{ type: 'tool_execution_update', toolCallId: 't1', toolName: 'bash', partialResult: { content: [{ type: 'text', text: 'a' }] } }]), before).state
+    const t1 = after.live.tools.get('t1')!
+    expect(t1.result).toEqual({ content: [{ type: 'text', text: 'a' }] })
+    expect(before.live.tools.get('t1')!.result).toBeUndefined()
+    expect(after.live.tools.get('t2')).toBe(before.live.tools.get('t2')!)
+    expect(after.live.messages[0]!.parts[2]).toEqual({ kind: 'tool', call: t1 })
+    for (const i of [0, 1, 3]) expect(after.live.messages[0]!.parts[i]).toBe(before.live.messages[0]!.parts[i]!)
+    expect(after.live.messages[1]).toBe(before.live.messages[1]!)
+    expect(after.agents).toBe(before.agents)
+  })
+
+  // Guards against copying the whole turn per frame: that costs O(parts) allocations per delta,
+  // about 650 ms here (bun, M-series) against ~7 ms for copying only what changed.
+  test('10,000 deltas into a turn of 2,000 parts reduce quickly', () => {
+    const build: unknown[] = [{ type: 'agent_start' }]
+    for (let m = 0; m < 200; m++) build.push(text(`m${m}`, `message ${m}`, 0), ...Array.from({ length: 9 }, (_, i) => toolStart(`t${m}-${i}`)))
+    let state = run([...started, ...frames(build)]).state
+    const delta = parseFrame(text('last', 'x', 0))
+    const t0 = performance.now()
+    for (let i = 0; i < 10_000; i++) state = reduce(state, { type: 'frame', frame: delta, at: 0 }).state
+    const ms = performance.now() - t0
+    expect(state.live.messages.at(-1)!.parts).toEqual([{ kind: 'text', text: 'x'.repeat(10_000) }])
+    expect(ms).toBeLessThan(250)
+  })
+
   test('status chips, widgets and command output', () => {
     const r = run([...started, ...frames([
       { type: 'extension_ui_request', id: 's1', method: 'setStatus', statusKey: 'git', statusText: '\u001B[32mmain\u001B[0m' },

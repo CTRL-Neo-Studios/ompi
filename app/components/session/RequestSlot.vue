@@ -54,9 +54,10 @@ const reply = (d: Dialog, answer: Answer) =>
 /** Calls by the approval that waits on them, for the command or path the card shows. */
 const callByDialog = computed(() => {
   const s = props.session
-  const byCall = approvalsByCall(s.dialogs.value, [...pendingCalls(s.items.value), ...s.live.value.tools.values()])
-  const calls = new Map([...pendingCalls(s.items.value), ...s.live.value.tools.values()].map(c => [c.id, c]))
-  return new Map([...byCall].map(([callId, d]) => [d.id, calls.get(callId)]))
+  // Tool calls are read only while a dialog waits, so streamed frames don't reach the slot.
+  const calls = s.dialogs.value.length ? [...pendingCalls(s.items.value), ...s.live.value.tools.values()] : []
+  const byId = new Map(calls.map(c => [c.id, c]))
+  return new Map([...approvalsByCall(s.dialogs.value, calls)].map(([callId, d]) => [d.id, byId.get(callId)]))
 })
 const approval = computed(() => {
   const r = shown.value

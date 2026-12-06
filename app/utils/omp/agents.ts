@@ -254,10 +254,15 @@ export function withFileFacts(a: Agent, f: AgentFileFacts): Agent {
   return { ...a, output: f.output ?? a.output, spans: f.spans.length ? f.spans : a.spans }
 }
 
-/** Saved and live agents as one list, in the order they started. Live wins: it is newer. */
+/** Saved and live agents as one list, in the order they started. Live wins: it is newer. A live
+ *  agent the saved copy adds nothing to is the same object, so lists of them compare equal. */
 export function mergeAgents(saved: readonly Agent[], live: AgentsState): Agent[] {
   const byId = new Map(saved.map(a => [a.id, a]))
-  for (const a of Object.values(live.byId)) byId.set(a.id, { ...a, callId: a.callId ?? byId.get(a.id)?.callId, assignment: a.assignment || byId.get(a.id)?.assignment || '' })
+  for (const a of Object.values(live.byId)) {
+    const callId = a.callId ?? byId.get(a.id)?.callId
+    const assignment = a.assignment || byId.get(a.id)?.assignment || ''
+    byId.set(a.id, callId === a.callId && assignment === a.assignment ? a : { ...a, callId, assignment })
+  }
   return [...byId.values()]
 }
 

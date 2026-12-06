@@ -13,6 +13,7 @@ import { ref, shallowRef } from 'vue'
 import type { Ref } from 'vue'
 import { advance, glowField, palette, patch, smooth, tint, wave } from '~/utils/field'
 import type { Calm, Motion } from '~/utils/field'
+import { perfOff } from '~/utils/perf'
 
 export interface FieldApi {
   /** The field is showing in Default's places (composer, rim, meter, streaming reply). */
@@ -94,7 +95,8 @@ export function useField(): FieldApi {
       }
 
       function paint(now: number) {
-        if (document.hidden) return
+        // `field` kill-switch (PERFORMANCE.md M2): no drawing and no layout reads at all.
+        if (document.hidden || perfOff('field')) return
         const technical = document.documentElement.dataset.preset === 'technical'
         // Technical's window-wide field is the costly one: at rest it drifts slowly, so 10 fps is enough.
         const wait = still.matches ? 500 : technical && motion.energy < 0.02 && !tabs.activeSession.value?.streaming.value ? 100 : FRAME_MS
@@ -161,7 +163,7 @@ export function useField(): FieldApi {
             const t = Math.min(1, smooth(0, 0.7, fall) * (0.4 + 0.75 * smooth(0.36, 0.78, wave(x, b.top + b.height * 0.56, motion.clock))))
             return `color-mix(in srgb, ${tint(colours.value, 0.4 + 0.6 * t)} ${Math.round(t * 62)}%, transparent)`
           })
-          island.style.setProperty('--rim', `linear-gradient(90deg, ${stops.join(', ')})`)
+          if (!perfOff('rim')) island.style.setProperty('--rim', `linear-gradient(90deg, ${stops.join(', ')})`)
         }
 
         // 4 · Behind the reply that is streaming: rises with the energy, fades when it ends.

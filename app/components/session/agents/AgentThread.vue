@@ -5,7 +5,6 @@
 import type { Session } from '~/composables/useSession'
 import { doingOf, isActive } from '~/utils/omp/agents'
 import { errorText } from '~/utils/background'
-import type { ApprovalDialog } from '~/utils/omp/requests'
 import { parseEntries } from '~/utils/omp/schema'
 import type { Entry } from '~/utils/omp/schema'
 import { buildItems, buildTree } from '~/utils/omp/transcript'
@@ -47,7 +46,6 @@ watch(busy, b => (b ? resume() : (pause(), void pull())), { immediate: true })
 
 const items = computed(() => buildItems(buildTree(entries.value), entries.value.at(-1)?.id ?? null))
 const firstUser = computed(() => items.value.findIndex(i => i.kind === 'user'))
-const noApprovals = new Map<string, ApprovalDialog>()
 
 // omp wraps the assignment in a fixed opening line.
 const brief = (text: string) => text.replace(/^Complete assignment thoroughly:\s*/, '')
@@ -113,10 +111,7 @@ watch(() => items.value.length, async () => {
         v-else-if="item.kind === 'assistant'"
         class="flex flex-col items-start gap-2.5"
       >
-        <TurnParts
-          :parts="item.parts"
-          :approvals="noApprovals"
-        />
+        <TurnParts :parts="item.parts" />
         <UAlert
           v-if="item.error"
           color="error"

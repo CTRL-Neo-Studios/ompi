@@ -104,6 +104,9 @@ describe('agents from a saved conversation', () => {
     const live = feed([[5, { type: 'subagent_lifecycle', payload: { id: 'A', index: 0, agent: 'task', status: 'started' } }]])
     expect(mergeAgents(saved, live)).toMatchObject([{ id: 'A', status: 'running', callId: CALL, assignment: 'Do A' }])
     expect(mergeMail([{ from: 'A', to: 'B', body: 'x', at: 10 }], [{ from: 'A', to: 'B', body: 'x', at: 12 }, { from: 'B', to: 'A', body: 'y', at: 5 }]).map(m => m.body)).toEqual(['y', 'x'])
+    // Nothing to add: the live agent itself, so rebuilt lists compare equal member by member.
+    const own = feed([[5, lifecycle('B', 1, 'started')]])
+    expect(mergeAgents([], own)[0]).toBe(own.byId.B!)
   })
 })
 

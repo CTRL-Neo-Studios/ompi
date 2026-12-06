@@ -3,12 +3,11 @@
 // long, and what they said to each other. A row opens that agent in the sidebar. Outside Minimal
 // each row has a track of when the agent worked, and a message is an arrow from its sender's
 // track to its receiver's at the moment it was sent.
-import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Agent, AgentMail } from '~/utils/omp/agents'
 import { clockText, doingOf, isActive, runOf, workedMs } from '~/utils/omp/agents'
 import type { ToolView } from '~/utils/omp/transcript'
 
-const props = defineProps<{ call: ToolView, approval?: ApprovalDialog, streaming?: boolean }>()
+const props = defineProps<{ call: ToolView, streaming?: boolean }>()
 const session = useSessionHere()
 
 // The clock only runs while an agent of this call does.
@@ -78,7 +77,6 @@ const arrows = computed(() => {
   <ToolCard
     v-if="!run"
     :call="call"
-    :approval="approval"
     :streaming="streaming"
   />
   <div

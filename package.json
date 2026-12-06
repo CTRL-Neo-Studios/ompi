@@ -18,7 +18,9 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "tauri:build:debug": "tauri build --debug",
-    "e2e": "bun scripts/e2e.ts"
+    "e2e": "bun scripts/e2e.ts",
+    "perf:gen": "bun test/perf/run.ts --dry",
+    "perf:run": "bun test/perf/run.ts"
   },
   "dependencies": {
     "@comark/plugin-shiki": "^0.10.0",

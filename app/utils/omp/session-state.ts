@@ -15,7 +15,6 @@ import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
 import { ProposeDetails } from './schema'
 import type { Dialog, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
-import type { Part, ToolView } from './transcript'
 
 export type Activity = 'starting' | 'idle' | 'streaming' | 'exited'
 export type Status = Activity | 'waiting'
@@ -132,14 +131,6 @@ export function statusOf(s: SessionCore): Status {
   return s.activity
 }
 
-/** A copy of the live turn that `applyFrame` can mutate without touching `live`. */
-export function cloneLive(live: LiveTurn): LiveTurn {
-  const tools = new Map<string, ToolView>()
-  for (const [id, v] of live.tools) tools.set(id, { ...v })
-  const part = (p: Part): Part => (p.kind === 'tool' ? { kind: 'tool', call: tools.get(p.call.id) ?? { ...p.call } } : { ...p })
-  return { messages: live.messages.map(m => ({ id: m.id, parts: m.parts.map(part) })), tools }
-}
-
 function notice(s: SessionCore, level: Notice['level'], text: string, url?: string): SessionCore {
   const seq = s.seq + 1
   return { ...s, seq, notices: [...s.notices.slice(-(NOTICE_LIMIT - 1)), { id: seq, level, text, ...(url ? { url } : {}) }] }
@@ -191,8 +182,8 @@ function ended(s: SessionCore): SessionCore {
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
   const agents = agentsOnFrame(before.agents, f, at)
   const s = agents ? { ...before, agents } : before
-  const live = cloneLive(s.live)
-  if (applyFrame(live, f)) {
+  const live = applyFrame(s.live, f)
+  if (live) {
     const next = { ...s, live }
     // Like the TUI: a submitted plan ends the turn so the model can't keep going (or
     // re-propose in a loop) while the review is open.

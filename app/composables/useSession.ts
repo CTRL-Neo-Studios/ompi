@@ -2,7 +2,7 @@
 // Frames and lifecycle events go into the reducer; its effects (entry syncs, state refreshes,
 // aborts, bridge replies) run here, in order. Persisted entries and the bridge live here too.
 // The tab registry caches one per session tab.
-import { computed, ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
 import { z } from 'zod'
 import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, withFileFacts } from '~/utils/omp/agents'
 import type { AgentFileFacts } from '~/utils/omp/agents'
@@ -11,6 +11,7 @@ import { parseFrame } from '~/utils/omp/frames'
 import { host } from '~/utils/omp/host'
 import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
+import { perfEnabled, perfSpan } from '~/utils/perf'
 import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, EntriesTail, Model, PickerResult, PickerRow, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
@@ -69,6 +70,25 @@ const Breakdown = z.object({
 /** Compaction and branch summaries answer only when they have finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
 
+/** The next animation frame, or 50 ms if that comes first: a hidden window gets none. Without
+ *  rAF (bun tests), the next macrotask. */
+function nextFrame(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === 'undefined') {
+      setTimeout(resolve, 0)
+      return
+    }
+    const timer = setTimeout(() => {
+      cancelAnimationFrame(raf)
+      resolve()
+    }, 50)
+    const raf = requestAnimationFrame(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
 /** `key` must be stable for the tab across webview reloads: the Rust host reattaches by it.
  *  `api` is the Rust host; tests pass a fake. */
 export function createSession(target: SessionTarget, initialScope: Scope, key: string, api: HostApi = host) {
@@ -118,7 +138,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   let visible = true
 
   const tree = computed(() => buildTree(entries.value))
-  const items = computed(() => buildItems(tree.value, leafId.value))
+  const items = computed(() => perfSpan('items:build', () => buildItems(tree.value, leafId.value)))
   const entryLabels = computed(() => labels(entries.value))
   const path = computed(() => activePath(tree.value, leafId.value))
   /** Files the agent changed on the current branch. */
@@ -148,10 +168,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   // ── Entries and state ──────────────────────────────────────────────────────────────────
 
+  const getEntries = (since?: string) => perfSpan('entries:ipc', () => api.request(need(), { type: 'get_entries', ...(since ? { since } : {}) }, EntriesPage))
+  const parse = (raw: unknown[]) => perfSpan('entries:parse', () => parseEntries(raw))
+
   async function reloadEntries(): Promise<void> {
     try {
-      const page = await api.request(need(), { type: 'get_entries' }, EntriesPage)
-      entries.value = parseEntries(page.entries)
+      const page = await getEntries()
+      entries.value = parse(page.entries)
       leafId.value = page.leafId
       partial.value = undefined
     }
@@ -166,15 +189,15 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
    *  there, then ask omp for anything after them, which also gives the real leaf. */
   async function loadTail(file: string): Promise<void> {
     const tail = EntriesTail.parse(await api.sessionTail(file))
-    const loaded = parseEntries(tail.entries)
+    const loaded = parse(tail.entries)
     entries.value = loaded
     leafId.value = tail.leafId
     partial.value = { shown: loaded.length, total: tail.total }
     const last = loaded.at(-1)?.id
     if (!last) return
     try {
-      const page = await api.request(need(), { type: 'get_entries', since: last }, EntriesPage)
-      const fresh = parseEntries(page.entries)
+      const page = await getEntries(last)
+      const fresh = parse(page.entries)
       if (fresh.length) entries.value = [...loaded, ...fresh]
       leafId.value = page.leafId
     }
@@ -192,9 +215,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       const last = entries.value.at(-1)?.id
       if (!last) return reloadEntries()
       try {
-        const page = await api.request(need(), { type: 'get_entries', since: last }, EntriesPage)
+        const page = await getEntries(last)
         const known = new Set(entries.value.map(e => e.id))
-        const fresh = parseEntries(page.entries).filter(e => !known.has(e.id))
+        const fresh = parse(page.entries).filter(e => !known.has(e.id))
         if (fresh.length) entries.value = [...entries.value, ...fresh]
         leafId.value = page.leafId
       }
@@ -250,14 +273,51 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   // ── Frames ─────────────────────────────────────────────────────────────────────────────
 
-  /** Frames are handled one at a time, in arrival order, effects included. A turn_end that
+  /** omp sends one IPC message per frame, many per animation frame while a reply streams.
+   *  Frames are queued and applied together once per animation frame (see `nextFrame`), so a
+   *  run of deltas costs one `core` update and one render. */
+  let queued: { raw: unknown, at: number }[] = []
+  let scheduled: Promise<void> | undefined
+  /** Batches are handled one at a time, in arrival order, effects included. A turn_end that
    *  is still syncing must not reset the live view after the next turn's text has started. */
   let frameChain: Promise<void> = Promise.resolve()
+  /** Queue a frame; resolves once it is applied and its effects have run. */
   function enqueue(raw: unknown): Promise<void> {
-    frameChain = frameChain
-      .then(() => runEffects(dispatch({ type: 'frame', frame: parseFrame(raw), at: Date.now() })))
-      .catch((e: unknown) => notify('error', errorText(e)))
-    return frameChain
+    queued.push({ raw, at: Date.now() })
+    scheduled ??= nextFrame().then(() => {
+      scheduled = undefined
+      frameChain = frameChain.then(flush).catch((e: unknown) => notify('error', errorText(e)))
+      return frameChain
+    })
+    return scheduled
+  }
+
+  /** Apply everything queued: each run of frames without effects is one `core` update; a frame
+   *  with effects is stored, then its effects run (awaited) before the frames after it. Frames
+   *  that arrive meanwhile wait for the next batch. */
+  async function flush(): Promise<void> {
+    const batch = queued
+    queued = []
+    let i = 0
+    while (i < batch.length) {
+      let effects: Effect[] = []
+      const state = perfSpan('reduce', () => {
+        let s = core.value
+        while (i < batch.length && !effects.length) {
+          const { raw, at } = batch[i++]!
+          const r = reduce(s, { type: 'frame', frame: parseFrame(raw), at })
+          s = r.state
+          effects = r.effects
+        }
+        return s
+      })
+      if (state !== core.value) {
+        core.value = state
+        // From the update to the DOM patch it causes.
+        if (perfEnabled()) void perfSpan('flush', () => nextTick())
+      }
+      if (effects.length) await runEffects(effects).catch((e: unknown) => notify('error', errorText(e)))
+    }
   }
 
   async function runEffects(effects: Effect[]): Promise<void> {
@@ -299,10 +359,19 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   /** What each saved agent's own file adds (see `agentFileFacts`); read when its block is shown. */
   const agentFacts = shallowRef<Record<string, AgentFileFacts>>({})
   const savedAgents = computed(() => agentsFromItems(items.value).map(a => (agentFacts.value[a.id] ? withFileFacts(a, agentFacts.value[a.id]!) : a)))
+  /** Only agent frames give this a new identity, so text deltas don't reach the lists below. */
+  const liveAgents = view('agents')
+  /** A computed list that keeps its previous array while the members are the same objects:
+   *  its readers (the sidebar, the composer, every agents block) don't re-run for a rebuild
+   *  that changed nothing. */
+  const stableList = <T>(get: () => T[]) => computed<T[]>((prev) => {
+    const next = get()
+    return prev?.length === next.length && next.every((x, i) => x === prev[i]) ? prev : next
+  })
   /** Every agent this conversation started: saved ones, with what omp reports live on top. */
-  const agents = computed(() => mergeAgents(savedAgents.value, core.value.agents))
-  const agentMail = computed(() => mergeMail(core.value.agents.mail, ...Object.values(agentFacts.value).map(f => f.mail)))
-  const activeAgents = computed(() => agents.value.filter(isActive))
+  const agents = stableList(() => mergeAgents(savedAgents.value, liveAgents.value))
+  const agentMail = stableList(() => mergeMail(liveAgents.value.mail, ...Object.values(agentFacts.value).map(f => f.mail)))
+  const activeAgents = stableList(() => agents.value.filter(isActive))
   /** The agent whose own conversation is shown in place of the session's. */
   const openAgent = ref<string>()
   /** The agent picked out in the sidebar's Agents list. */

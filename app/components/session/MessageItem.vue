@@ -3,7 +3,6 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import LabelModal from '~/components/LabelModal.vue'
 import type { Session } from '~/composables/useSession'
-import type { ApprovalDialog } from '~/utils/omp/requests'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
@@ -11,7 +10,6 @@ import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 const props = defineProps<{
   session: Session
   item: Item
-  approvals: Map<string, ApprovalDialog>
   canRewind?: boolean
   dropped?: boolean
   /** Where this step sits in its reply: the header goes on the first, the actions on the last. */
@@ -205,10 +203,7 @@ const step = (d: -1 | 1) => {
     </template>
 
     <template v-else>
-      <TurnParts
-        :parts="item.parts"
-        :approvals="approvals"
-      />
+      <TurnParts :parts="item.parts" />
       <UAlert
         v-if="item.error"
         color="error"
@@ -294,7 +289,7 @@ const step = (d: -1 | 1) => {
       >
         <button
           type="button"
-          class="act"
+          class="act rewind"
           aria-label="Rewind to here"
           @click="emit('rewind')"
         >
@@ -377,4 +372,8 @@ const step = (d: -1 | 1) => {
 .act:disabled { opacity: .4; }
 .act:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
 .act :deep(svg), .act > span { width: 14px; height: 14px; }
+/* Not while a reply streams. Done in CSS: toggling it in the template re-rendered every message
+   when a stream started and ended (PERFORMANCE.md P1). The whole selector goes inside :global():
+   Vue keeps only the part in the parentheses, so `:global(a) b` would style `a` itself. */
+:global([role="log"][aria-busy] .act.rewind) { display: none; }
 </style>

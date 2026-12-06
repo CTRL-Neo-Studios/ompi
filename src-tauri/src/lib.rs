@@ -10,6 +10,7 @@ mod host_tests;
 mod omp;
 mod ompcfg;
 mod overlays;
+mod perf;
 mod sessions;
 mod watch;
 
@@ -94,6 +95,9 @@ pub fn run() {
             commands::mcp_servers,
             commands::mcp_save,
             commands::mcp_test,
+            perf::perf_config,
+            perf::perf_report,
+            perf::perf_exit,
         ]);
     let app = builder
         .setup(move |app| {

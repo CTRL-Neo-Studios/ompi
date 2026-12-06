@@ -25,3 +25,6 @@ logs
 
 # Licensed third-party assets (kept locally, never committed)
 new-outside-items/
+
+# Perf run reports (bun run perf:run)
+test/perf/results/

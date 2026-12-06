@@ -2,6 +2,7 @@
 // The session lifecycle against an in-memory host. The bridge's `/ompi` prompts are answered
 // with notify frames, as the real bridge extension does.
 import { describe, expect, test } from 'bun:test'
+import { watch } from 'vue'
 import type { z } from 'zod'
 import type { HostApi, Opened } from '~/utils/omp/host'
 import type { Phase } from '~/utils/omp/types'
@@ -175,6 +176,28 @@ describe('session lifecycle', () => {
     release()
     await settle()
     expect(s.live.value.messages.map(m => m.parts.map(p => ('text' in p ? p.text : '')).join(''))).toEqual(['now editing'])
+  })
+
+  test('frames that arrive together are applied as one update, in order, leaving agents alone', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'k-batch', h.api)
+    await s.ensureRunning()
+    h.frame({ type: 'agent_start' })
+    h.frame({ type: 'subagent_lifecycle', payload: { id: 'A', index: 0, agent: 'task', status: 'started', parentToolCallId: 'c1' } })
+    await settle()
+    const agents = s.agents.value
+    const active = s.activeAgents.value
+    expect(active.map(a => a.id)).toEqual(['A'])
+
+    let updates = 0
+    const stop = watch(s.live, () => updates++, { flush: 'sync' })
+    for (let i = 0; i < 100; i++) h.frame(delta('m1', `${i} `))
+    await settle()
+    stop()
+    expect(updates).toBe(1)
+    expect(s.live.value.messages.map(m => m.parts.map(p => ('text' in p ? p.text : '')).join(''))).toEqual([Array.from({ length: 100 }, (_, i) => `${i} `).join('')])
+    expect(s.agents.value).toBe(agents)
+    expect(s.activeAgents.value).toBe(active)
   })
 
   test('capabilities: goto and label are native, the rest come from the bridge\'s probe', async () => {

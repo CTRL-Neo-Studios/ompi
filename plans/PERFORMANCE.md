@@ -84,96 +84,263 @@ roughly 2–3× per render). Both would shift the numbers, not the ranking.
   `syncEntries` builds a Set of all ids.
 - `devtools: { enabled: true }` in `nuxt.config.ts` adds hooks in `tauri dev`.
 
+### 5. Read in the code, not measured yet
+Each gets a kill-switch in M2, so its cost is a number before anyone fixes it.
+- **The field repaints under the glass.** The canvas redraws at 24 fps (10 fps at rest in
+  Technical) beneath the composer's `backdrop-filter` and the six ProgressiveBlur layers, so all
+  seven filters re-sample on every field frame, streaming or not (`useField.ts` `paint`,
+  `SessionTab.vue` island, `Composer.vue` style).
+- **`--rim` restyles the island 24 times a second.** Custom properties inherit, so writing it on
+  `.island` invalidates style for the request slot, the composer and its controls every tick.
+- **The field forces layout.** Each tick runs `querySelectorAll('.island')`, `offsetParent` and
+  3–5 `getBoundingClientRect`. While a reply streams, each tick follows a DOM write, so layout
+  runs synchronously over the whole transcript.
+- **The composer re-renders per token.** Its `agent` reads `session.agents`, a new array every
+  frame (`Composer.vue:46`); RequestSlot rebuilds two call maps from `live`
+  (`RequestSlot.vue:57`); the sidebar's `projects` reads `activeAgents` through `tabs.statusOf`.
+  This is the likeliest reason typing lags while a reply streams.
+- **Hidden tabs keep rendering.** A background session that streams re-renders its whole
+  `v-show`n transcript.
+- **Per-word fade.** The `fade` effect wraps streamed words in animated spans
+  (`OmpMarkdown.vue`): extra nodes and compositing exactly while streaming.
+- **Live markdown is quadratic.** The whole live message re-parses per delta, so a long reply
+  costs more per token the longer it gets.
+- **`cloneLive` copies every part and tool call of the turn per frame** (`session-state.ts`).
+- **`tool_execution_update` replaces the whole partial result** (`live.ts`). If omp sends it
+  cumulatively, a long-running command's output crosses IPC quadratically. Check on a recording.
+- **`v-fade-edges`** observes `childList, subtree` on the sidebar and the details panel and reads
+  layout per mutation burst (`fade-edges.client.ts`).
+- **Images** travel as base64 in entries, in props and in `src`.
+
 ## Reproduce
-`cargo build --features e2e --bin ompi-e2e` in `src-tauri`, run it, start the `nuxt-dev` preview
-(`.claude/launch.json`), open `http://localhost:3000/?e2e=ws://127.0.0.1:<port>/<token>`. Generate
-sessions with `bun test/perf/gen-session.ts <turns> <sessions dir> <stamp> <workspace> <title>` (the title record is
-padded to 255 bytes or omp refuses the file).
+- **WKWebView (the numbers that count):** `bun run perf:run --build prod --label <name>` builds a
+  debug `.app` with the production frontend, runs it against an isolated omp store
+  (`$TMPDIR/ompi-perf`) and app identifier (`dev.ompi.perf`), and writes one JSON per run to
+  `test/perf/results/<name>/`. `--suite quick|full|paint`, or `--runs 'prose-200@t40,type@t200+chat'`
+  (workload `@t` turns, `+` kill-switches). The probe is `app/utils/perf/probe.ts`; the runs and
+  their names are in `test/perf/run.ts`.
+- **Chromium:** `bun run e2e`, open the printed URL with `&perf` (or `&perf=hud`), then
+  `__ompiPerf.run({...})` or `__ompiPerf.stream('prose-200', 10)` and `__ompiPerf.report()`.
+
+## Results, M0 + P1 (2026-12-05)
+WKWebView, production frontend, 1280×820, 60 Hz. Baseline is HEAD `7691156` with only the probe
+added; P1 is batching, structural sharing, `Transcript`/`LiveTurn` and block-split live markdown.
+
+| Run | Baseline | P1 |
+| --- | --- | --- |
+| Stream prose-200 into an empty session | 4.8 fps, longest frame 12 s | 56 fps |
+| Stream into 40 turns | 0 fps (one 58 s frame) | 59.8 fps, p95 21 ms, longest 46 ms |
+| Stream into 200 turns | 0 fps (one 340 s frame) | 14.7 fps, p95 89 ms |
+| Type while streaming into 40 turns, key → paint p95 | 125 s | 30 ms |
+| Type at 40 turns, p95 | 107 ms | 19 ms |
+| Type at 200 turns, p95 | 34 ms | 28 ms |
+| Scroll 200 turns | 56.6 fps | 27.5–52 fps (noisy, see below) |
+| Open 200 turns: first content / settled | 21.7 s / 32 s | 23 s / 34 s |
+| WebContent RSS, peak over the run set | 10.7 GB | 6.6 GB |
+
+- A text delta no longer re-renders settled messages: over a 20 s stream into 40 turns,
+  `MessageItem` updates went from 821,120 to 0. `reduce` + `flush` cost under 1 ms per frame.
+- 200 turns still streams at 15 fps: every frame lays out the 153k-node transcript. Opening it is
+  unchanged at ~33 s. Both are P2.
+- Paint, by kill-switch: no switch moves streaming or typing at 40 turns (all at the display rate),
+  and the Technical and Minimal presets match Default. Scrolling 200 turns: only `field` (58 fps)
+  and `chat` (60 fps) clearly help; the other runs spread from 33 to 52 fps with nothing changed in
+  between, so scroll numbers need repeats before they rank anything.
+- Chromium (dev) ranks paint differently: streaming into 40 turns runs at 2.7 fps, 15 with the
+  field off, 30 with the field and the `.view-in` layer off, 97 with all paint switches off. The
+  field's per-tick layout reads after each patch are the cost there; WKWebView doesn't show it.
+- Not settled: `open@t40` once failed to settle within 180 s (the probe's quiet check), and the
+  open runs' frame stats include the probe's own wait.
 
 # Plan
 
-Order follows measured impact. Each phase ends by re-running the benchmarks above and recording
-the numbers in a results table here; a phase isn't done until its target holds.
+Next, from the results: P2 first (200-turn streaming, opening, scrolling), with the field's
+layout reads (P3.2) alongside it, since they are the one paint cost both engines show while
+scrolling.
+
+Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships
+on. **Fix** (P1–P5) runs in the order those numbers give; until M3 is in, Chromium's ranking
+above is the working order. P1 can start alongside M0–M2: its cost is already measured.
+
+## Decisions
+
+- **No Pinia and no Pinia Colada for this.** State already lives in module singletons
+  (`useTabs`, `createSession`) over a pure, tested reducer. A Pinia store is the same Vue refs
+  behind `defineStore`: a write invalidates the same readers. The fan-out in §1 comes from
+  derived values that get a new identity every frame (`approvals`, `messages`, `agents`), which
+  a store doesn't change and P1 does. Colada caches request/response data (dedupe,
+  stale-while-revalidate, invalidation); the hot path here is pushed frames. Its candidates are
+  all cold: `session_list`, `omp_models`, `omp_usage`, `mcp_servers`, and `get_state`, which
+  `refreshState` already merges by hand. Revisit Colada when hub and collab add remote resources
+  that need cache invalidation; revisit Pinia for devtools or plugins, not for speed.
+- **The render contract.** A text delta re-renders the live turn and nothing else. A tool update
+  re-renders its own row. Settled messages, the composer, the header and both sidebars don't
+  update while a reply streams unless their own data changed. Every P1 item serves this; the
+  probe's update counts and the identity tests enforce it.
+- **Judged on WKWebView, production build.** Chromium and dev numbers are for attribution only.
 
 ## Targets
 
-| What | Now | Target |
+| What | Now (Chromium, dev) | Target (WKWebView, production) |
 | --- | --- | --- |
-| Streaming into 40 turns | 7.8 fps | ≥ 60 fps, no long task > 50 ms |
+| Streaming into 40 turns | 7.8 fps | display rate, no frame > 33 ms |
 | Streaming into 200 turns | frozen for minutes | same as 40 turns |
+| Main-thread work per streamed frame, p95 | ~57 ms | ≤ 8 ms |
+| Settled MessageItem and Composer updates during a stream | all, every frame | 0 |
+| Typing while streaming into 200 turns, key → paint p95 | not measured | ≤ 16 ms |
 | Open 200 turns: first content / settled | 36 s | < 0.5 s / < 2 s |
 | DOM nodes, 200 turns | 154k | < 15k |
+| JS heap, 200 turns | 1.6 GB | < 300 MB |
 | Scroll p95, 200 turns | 78 ms | < 16 ms |
+| Switch tabs, click → painted | not measured | < 100 ms |
 | Idle CPU | ~8 % | < 1 % |
 
-## P0. Make measuring repeatable (small)
-1. A dev-only probe inside the app (`app/utils/perf.ts`, on with `?perf` or a Settings toggle in
-   dev): frame times, long tasks, node count, and per-frame reducer/render time, logged and shown
-   in a small HUD. It runs in the Tauri window too, which gives WebKit numbers without Safari's
-   WebDriver.
-2. Let the e2e mode run in a production build behind an env flag, so dev-build overhead can be
-   separated out.
-3. `bun run perf:gen` wraps `test/perf/gen-session.ts`.
+## M0. The probe (small)
+`app/utils/perf.ts`, on with `?perf`, in dev, in e2e and in the Tauri debug window.
+1. **Frame times** from rAF deltas: p50, p95, p99, share over 16.7 / 33 / 50 ms, longest. This is
+   the one measure both engines have; `longtask` and long-animation-frame entries are added
+   where the engine has them.
+2. **Input latency:** `keydown` on the composer to the frame after it.
+3. **Spans** (User Timing): `reduce`, `flush` (assigning `core` to `nextTick`), `entries:ipc`,
+   `entries:parse`, `items:build`, `open:first-content`, `open:settled`.
+4. **Update counts per component name** (a global `updated` hook, only with `?perf`). "What
+   re-rendered during this stream" becomes a table instead of a profile to read.
+5. **Counters:** frames and bytes in per second, DOM nodes, heap where exposed.
+6. `__ompiPerf.report()` returns JSON. One file per run in `test/perf/results/`, named by
+   engine, build, preset and workload; summary rows go into this document.
+7. **Rust:** frames, bytes and time under the `procs` lock per second at `debug` level; CPU and
+   RSS of the webview, the host and omp sampled with `ps` by the run script.
+8. e2e mode runs against a production build behind an env flag. `bun run perf:gen` wraps
+   `test/perf/gen-session.ts`.
+
+## M1. Workloads, the same every run
+- **Histories** (`gen-session.ts`): 0, 40, 200 and 1,000 turns; one file over 64 MiB (the tail
+  path); one with ten 2 MB images; one with 30 branches and labels.
+- **Streams** without a model: `__ompiPerf.stream(shape)` (dev only) feeds synthetic frames into
+  the session's own `enqueue`, so the reducer and the render run exactly as with omp.
+  - Prose at 50, 200 and 1,000 frames/s for 60 s.
+  - One 100k-character reply with 40 fenced blocks; one 5,000-line code block; a 200-row table.
+  - Thinking only. 200 tool calls in one turn. One bash call whose partial output grows to 1 MB.
+  - 1, 8 and 32 agents at 10 progress frames/s each.
+  - Injection skips IPC, so one run per engine uses real omp (Ollama), and a recorded turn
+    (`test/recordings/`) is replayed through the host for bytes and messages per second.
+- **Interactions**, scripted in the probe: type 200 characters at 12 per second; paste 50k
+  characters; open the `/` menu; scroll end to end; switch tabs ten times; toggle each sidebar;
+  resize the window; open the palette, the model picker and the usage dialog. Each one idle and
+  again during prose-200.
+- **App:** cold start with 50, 500 and 5,000 session files. 1, 4 and 8 open sessions, two
+  streaming in the background while typing in the front one. A 30-minute stream loop, comparing
+  heap, node and listener counts at the start and the end.
+
+## M2. Kill-switches
+`?perf=off:<name>` turns one suspect off: `blur` (every `backdrop-filter`), `field` (the canvas
+loop), `rim` (the `--rim` write), `fade` (word fade), `hl` (shiki), `acts` (message action
+rows), `layer` (`will-change` on the transcript), `chat` (history hidden with
+`content-visibility: hidden`). Run prose-200 into 40 turns, typing, and scroll-200 with each
+off, one at a time, in WKWebView. The frames gained are that item's cost. This is how paint
+gets attributed: Web Inspector shows that compositing is slow, not which layer.
+
+## M3. Baseline
+
+| | dev | production |
+| --- | --- | --- |
+| Chromium (e2e) | measured above | M3 |
+| WKWebView (Tauri window) | M3 | M3, the numbers the targets use |
+
+- First row: an empty session streaming in WKWebView. That is the ceiling; check whether rAF is
+  capped at 60 Hz there.
+- Paint workloads (typing, scroll, stream into 40) also per preset (Default, Technical, Minimal)
+  and theme, at 1280×820 and full screen on a Retina display. Minimal has no field, so the gap
+  to Default is the field's and the glass's cost.
+- Once, in Web Inspector on the debug window: Timelines for stream-into-40 and scroll-200
+  (script, layout, paint, composite per frame), and Layers (count, memory, reason).
+- **Exit:** the results table, and §1–§5 re-ranked by share of frame time in WKWebView
+  production. Anything under 5 % there drops off the plan.
 
 ## P1. Streaming touches only the live turn (largest win)
-1. **Batch frames.** Queue frames in `useSession` and apply them once per animation frame: run the
-   reducer over the batch, assign `core` once. Effects still run in order. (Rust-side batching is
-   optional afterwards; the count of IPC messages is not the measured cost.)
+1. **Batch frames.** Queue frames in `useSession` and apply them once per animation frame: run
+   the reducer over the batch, assign `core` once. Effects still run in order, after the batch
+   they belong to. rAF stops in a hidden window, so a 50 ms timer flushes too; without it the
+   queue grows without bound.
 2. **Split settled from live.** `messages` in `SessionTab` must not read live state. Settled
-   groups come from `items` alone and keep their identity between frames; the live turn renders as
-   its own component after the list and is the only subscriber to `live`.
+   groups come from `items` alone and keep their identity between frames; the live turn renders
+   as its own component after the list and is the only subscriber to `live`.
 3. **Replace `UChatMessages`** with our own list (`session/Transcript.vue`). That removes the
    forced re-render of every message, the deep watch and the MutationObserver. Auto-scroll is
-   reimplemented: stick to the end unless the user scrolled up, driven by a ResizeObserver on the
-   live turn only.
+   reimplemented: stick to the end unless the user scrolled up, driven by a ResizeObserver on
+   the live turn only.
 4. **Approvals per row.** Stop passing a new Map to every item. Provide a lookup; each ToolCard
    reads its own call id, so only the affected row updates.
-5. **Agents off the token path.** The reducer keeps `agents` identical when a frame doesn't touch
-   them; `agents`, `activeAgents`, `agentMail` derive from that slice, not from `core`. Same check
-   for anything else the sidebar reads.
-6. **`cloneLive` shares structure:** copy only the message and part that changed.
-7. **Live markdown:** re-parse at most once per frame, and cache highlighted code by
-   (language, text) so finished blocks aren't re-tokenised.
+5. **Agents off the token path.** The reducer keeps `agents` identical when a frame doesn't
+   touch them; `agents`, `activeAgents` and `agentMail` derive from that slice, not from `core`.
+6. **Composer, RequestSlot and sidebar off the token path.** The composer looks up its one open
+   agent, RequestSlot reads tool calls only while a dialog is open, `statusOf` reads a count.
+7. **`cloneLive` shares structure:** copy only the message and the part that changed.
+8. **Live markdown in blocks.** Split the live text at the last blank line outside a fence.
+   Closed blocks are memoised and never re-parse; only the open one does, so the cost per token
+   stops growing with the reply. Highlighted code is cached by (language, text).
+9. **Coalescing in Rust**, only if M3 shows IPC messages costing main-thread time in WKWebView:
+   one Channel message per 8 ms carrying an array of frames.
 
-Check: unit tests for identity (a text delta leaves `items`, settled groups and `agents`
-referentially equal); the probe shows no settled MessageItem updates during a stream.
+Check: identity tests (a text delta leaves `items`, settled groups and `agents` referentially
+equal); update counts of 0 for MessageItem and Composer over prose-200.
 
 ## P2. Render only what's near the viewport
-1. **Window the transcript.** Mount the newest ~30 groups; extend upward in chunks when the user
-   scrolls near the top (scroll position anchored), and on demand for jumps (Show in tree, rewind,
-   search). Chosen over a full virtual list: heights vary widely and change while streaming, and
-   the tail is what's read. `content-visibility: auto` with an intrinsic size on mounted groups
-   keeps the rest cheap.
-2. **Action rows on demand.** Mount a message's tooltips and menu on hover/focus, not always.
-3. **Highlight when visible.** Code blocks render plain first and highlight when they enter the
+1. **`content-visibility: auto`** with `contain-intrinsic-size` on message groups. One rule,
+   first, because it cuts layout and paint at once. It doesn't cut mounting, nodes or heap.
+2. **Window the transcript.** Mount the newest ~30 groups; extend upward in chunks when the user
+   scrolls near the top (scroll position anchored), and on demand for jumps (Show in tree,
+   rewind, search). Chosen over a full virtual list: heights vary widely and change while
+   streaming, and the tail is what's read.
+3. **Action rows on demand.** Mount a message's tooltips and menu on hover or focus.
+4. **Highlight when visible.** Code blocks render plain first and highlight when they enter the
    viewport.
-4. **`canRewind` once.** Compute rewindable indices in one pass per `items` change.
-5. **Hidden tabs.** Keep a background session's state, unmount its transcript; remount on show
+5. **`canRewind` once.** Compute rewindable indices in one pass per `items` change.
+6. **Hidden tabs.** Keep a background session's state, unmount its transcript; remount on show
    (cheap once windowed).
-6. **Stable items across syncs.** `buildItems` reuses the previous Item for an unchanged entry, so
-   `turn_end` doesn't re-render the history.
+7. **Stable items across syncs.** `buildItems` reuses the previous Item for an unchanged entry,
+   so `turn_end` doesn't re-render the history.
 
-## P3. Paint
-1. Progressive blur: from six `backdrop-filter` layers to one or two, or a masked gradient;
-   decide from WebKit numbers (P0 probe in the Tauri window), keeping the look.
-2. Drop `will-change` from the transcript once its entry animation ends.
-3. Field: stop the loop when nothing changes (no pointer, no live turn), cache rects with a
-   ResizeObserver, and don't write `--rim` when the value is unchanged.
+## P3. Paint (order set by M2)
+1. **`--rim`:** register it with `@property` and `inherits: false`, or draw the rim on the
+   canvas. One rule.
+2. **Field:** stop the loop when nothing changes (no pointer, no live turn); cache rects with a
+   ResizeObserver and the scroll event instead of reading layout each tick; skip writes whose
+   value didn't change.
+3. **Glass:** one `backdrop-filter` on the composer; ProgressiveBlur from six layers to two, or
+   a mask and a tint. If the field under the glass is the cost, draw the composer's patch
+   already softened, above the filter instead of under it. Each option is checked against the
+   mockups and picked on M2's numbers.
+4. **Layers:** `will-change` only while the entry animation runs; the tab cross-fade drops
+   `filter: blur` on large panes if tab-switch frames say so.
+5. **Word fade:** the open block only, or off above a token rate.
 
 ## P4. Loading
-1. Show the tail first: `session_tail` seeks from the end of the file and the transcript paints
-   from it, while `get_entries` completes in the background and fills in.
-2. Parallelise the start sequence (commands, subagent subscription and status alongside the
+1. Parallelise the start sequence (commands, subagent subscription and status alongside the
    bridge steps).
-3. `session_list`: read files in parallel and cache by mtime and size.
-4. `devtools` off unless asked for; bundle the icons used (`icon.clientBundle`).
+2. `session_list`: read files in parallel and cache by mtime and size.
+3. `devtools` off unless asked for; bundle the icons used (`icon.clientBundle`).
+4. Tail first (`session_tail` seeks from the end, `get_entries` fills in behind it), only if
+   `entries:ipc` plus `entries:parse` still exceed 300 ms after P2. Once the transcript is
+   windowed, mounting is no longer the cost and this may not be needed.
 
-## Order and risk
-- P0 → P1 → P2 → P4.1 → P3 → rest of P4. P1 and P2 are the two that fix what was reported;
-  P3 is ordered late because Chromium showed paint as the smaller cost, and moves up if the
-  WebKit numbers from P0 say otherwise.
-- Riskiest change: replacing `UChatMessages` (scroll-to-end, the scroll button, the live
+## P5. Extremes (only what M3 shows failing)
+- Tool partial output: keep the last N lines live; ask omp for deltas if it sends cumulatively.
+- Images: object URLs made once per image instead of base64 in `src`.
+- Many agents: progress applied at most a few times a second per agent, inside the batch.
+- Thousands of sessions in the sidebar; leaks found by the soak run.
+
+## Order, gates and risk
+- M0 → M1 → M2 → M3, with P1 in parallel. Then P2, then P3 and P4 in the order M3 gives; P3
+  moves ahead of P2 if WKWebView shows paint as the larger share.
+- **Gates.** In `bun run test`: the identity tests, and `reduce` over 10,000 delta frames under
+  a time ceiling. After each phase: stream prose-200 into 40 and 200 turns, open 200, scroll
+  200, and type while streaming, in WKWebView production, with a new row in the results table.
+  A phase isn't done until its targets hold.
+- No frame-rate gate in CI: shared runners make it flaky. Add one if a regression gets through
+  twice.
+- Riskiest changes: replacing `UChatMessages` (scroll-to-end, the scroll button, the live
   indicator) and windowing (anything that addresses a message by index or scrolls to it). Both
-  get checked in the browser against: stick-to-end while streaming, scrolling up mid-stream, edit
+  get checked in the app against: stick-to-end while streaming, scrolling up mid-stream, edit
   and rewind, Show in tree, approvals on an old call, an opened agent.
 - Each phase is its own commit-sized change and leaves the app working.

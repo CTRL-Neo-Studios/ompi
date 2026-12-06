@@ -42,8 +42,8 @@ describe.each(recordings)('%s', (name) => {
   })
 
   test('the live view and the persisted transcript agree on the reply', () => {
-    const live = emptyLive()
-    for (const f of frames) applyFrame(live, parseFrame(f))
+    let live = emptyLive()
+    for (const f of frames) live = applyFrame(live, parseFrame(f)) ?? live
     const liveText = textOf(live.messages.at(-1)?.parts ?? [])
     expect(liveText.length).toBeGreaterThan(0)
 

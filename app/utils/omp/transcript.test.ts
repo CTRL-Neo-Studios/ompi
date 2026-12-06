@@ -90,7 +90,7 @@ describe('transcript', () => {
   })
 
   test('live turn accumulates deltas per content block and tracks tools', () => {
-    const live = emptyLive()
+    let live = emptyLive()
     const frames = [
       { type: 'message_update', messageId: 'm1', message: { role: 'assistant' }, assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: 'hm' } },
       { type: 'message_update', messageId: 'm1', message: { role: 'assistant' }, assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: 'Hel' } },
@@ -98,7 +98,7 @@ describe('transcript', () => {
       { type: 'tool_execution_start', toolCallId: 'c1', toolName: 'bash', args: { command: 'ls' } },
       { type: 'tool_execution_end', toolCallId: 'c1', toolName: 'bash', result: { content: [{ type: 'text', text: 'a' }] }, isError: true },
     ]
-    for (const f of frames) applyFrame(live, parseFrame(f))
+    for (const f of frames) live = applyFrame(live, parseFrame(f)) ?? live
     const parts = live.messages[0]!.parts
     const describe = (p: (typeof parts)[number]) => (p.kind === 'tool' ? `tool:${p.call.status}` : p.kind === 'image' ? 'image' : `${p.kind}:${p.text}`)
     expect(parts.map(describe)).toEqual(['thinking:hm', 'text:Hello', 'tool:error'])

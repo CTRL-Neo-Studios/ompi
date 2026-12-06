@@ -1,5 +1,7 @@
-// Synthesise a long omp session file for performance measurement.
-// bun gen.ts <turns> <out.jsonl> <cwd> <title>
+// Synthesise a long omp session file for performance measurement. Writes
+// `<sessions dir>/<stamp>_<uuid>.jsonl` and prints its path, line count and size.
+// bun test/perf/gen-session.ts <turns> <sessions dir> <stamp> <cwd> <title>
+if (process.argv.length < 7) throw new Error('usage: bun test/perf/gen-session.ts <turns> <sessions dir> <stamp> <cwd> <title>')
 const [turns, dir, stamp, cwd, title] = [Number(process.argv[2]), process.argv[3]!, process.argv[4]!, process.argv[5]!, process.argv[6]!]
 let n = 0
 const id = () => (++n).toString(16).padStart(8, '0')
@@ -8,17 +10,23 @@ const ts = () => new Date((t += 1500)).toISOString()
 const rt = { version: '19.4.5' }
 const lines: string[] = []
 const sid = crypto.randomUUID()
-{ const base = { type: 'title', v: 1, title, source: 'user', updatedAt: ts(), pad: '' }; const len = JSON.stringify(base).length; lines.push(JSON.stringify({ ...base, pad: ' '.repeat(255 - len) })) }
+const titleBase = { type: 'title', v: 1, title, source: 'user', updatedAt: ts(), pad: '' }
+lines.push(JSON.stringify({ ...titleBase, pad: ' '.repeat(255 - JSON.stringify(titleBase).length) }))
 lines.push(JSON.stringify({ type: 'session', version: 3, id: sid, timestamp: ts(), cwd }))
 let parent: string | null = null
-const push = (e: any) => { const i = id(); lines.push(JSON.stringify({ ...e, id: i, parentId: parent, timestamp: ts(), runtime: rt })); parent = i; return i }
+const push = (e: Record<string, unknown>) => {
+  const i = id()
+  lines.push(JSON.stringify({ ...e, id: i, parentId: parent, timestamp: ts(), runtime: rt }))
+  parent = i
+  return i
+}
 push({ type: 'model_change', model: 'ollama/gemma4:latest', resolvedModelIsFallback: false })
 const words = 'the session store reads each entry once and the transcript keeps its order while tools run in parallel and the composer waits for the reply so every frame is cheap to apply'.split(' ')
 const para = (k: number) => Array.from({ length: k }, (_, i) => words[(i * 7 + k) % words.length]).join(' ')
 const code = (lang: string, k: number) => '```' + lang + '\n' + Array.from({ length: k }, (_, i) => lang === 'rust' ? `    let v${i} = items.iter().map(|x| x.len() + ${i}).sum::<usize>(); // step ${i}` : `  const v${i} = items.filter(x => x.id !== ${i}).map(x => ({ ...x, n: ${i} })) // step ${i}`).join('\n') + '\n```'
 const md = (k: number) => `## Step ${k}\n\n${para(40)}.\n\n- ${para(12)}\n- ${para(9)} with \`inline code\`\n- **${para(5)}**\n\n${code(k % 2 ? 'ts' : 'rust', 14)}\n\n${para(30)}.\n\n| file | change |\n| --- | --- |\n| a.ts | ${para(4)} |\n| b.rs | ${para(5)} |\n`
 const usage = { input: 1200, output: 400, cacheRead: 12000, cacheWrite: 0, totalTokens: 13600, cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 } }
-const asst = (content: any[]) => push({ type: 'message', message: { role: 'assistant', content, api: 'openai-responses', provider: 'ollama', model: 'gemma4:latest', usage, stopReason: content.some(c => c.type === 'toolCall') ? 'toolUse' : 'stop', timestamp: t } })
+const asst = (content: { type: string, [k: string]: unknown }[]) => push({ type: 'message', message: { role: 'assistant', content, api: 'openai-responses', provider: 'ollama', model: 'gemma4:latest', usage, stopReason: content.some(c => c.type === 'toolCall') ? 'toolUse' : 'stop', timestamp: t } })
 for (let k = 0; k < turns; k++) {
   push({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: `Turn ${k}: ${para(25)}` }], attribution: 'user', timestamp: t } })
   for (let s = 0; s < 6; s++) {

@@ -4,11 +4,11 @@
 // (Settings › Appearance › Tool calls). A browser
 // row switches the right sidebar to Browser. A call waiting for approval says so; the approval
 // itself is a card in the composer's request slot.
-import type { ApprovalDialog } from '~/utils/omp/requests'
 import { toolCallView } from '~/utils/omp/tools'
 import type { ToolView } from '~/utils/omp/transcript'
 
-const props = defineProps<{ call: ToolView, approval?: ApprovalDialog, streaming?: boolean }>()
+const props = defineProps<{ call: ToolView, streaming?: boolean }>()
+const approval = useApproval(() => props.call.id)
 
 const view = computed(() => toolCallView(props.call))
 const failed = computed(() => props.call.status === 'error')

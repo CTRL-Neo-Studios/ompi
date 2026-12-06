@@ -43,7 +43,11 @@ function compose(): string {
 }
 
 /** The agent whose conversation is open: the composer then writes to it, as its user. */
-const agent = computed(() => props.session.agents.value.find(a => a.id === props.session.openAgent.value))
+const agent = computed(() => {
+  // `agents` changes as agents work; it is read only while one of them is open.
+  const id = props.session.openAgent.value
+  return id ? props.session.agents.value.find(a => a.id === id) : undefined
+})
 const agentBusy = computed(() => !!agent.value && isActive(agent.value))
 
 async function send(mode: 'send' | 'followUp') {
