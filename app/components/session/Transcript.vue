@@ -295,7 +295,7 @@ watch(() => ui.revealRequest.value, async (r) => {
           />
           <p
             v-else-if="b.id === 'pending'"
-            class="you ms-auto max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
+            class="you ms-auto w-fit max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
           >
             {{ session.pendingPrompt.value?.text }}
           </p>

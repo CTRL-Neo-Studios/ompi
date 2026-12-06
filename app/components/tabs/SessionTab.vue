@@ -239,7 +239,7 @@ watch(
           :cut-from="cutFrom"
           :active="active"
           class="view-in"
-          :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-(--ui-header-height) pb-4 sm:pb-6'"
+          :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-[calc(var(--ui-header-height)+1.75rem)] pb-4 sm:pb-6'"
           @rewind="askRewind"
         />
 

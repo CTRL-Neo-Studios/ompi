@@ -1,11 +1,13 @@
 // The field (UI-OVERHAUL §5). One canvas, drawn at about 24 fps while a reply streams and at 10 fps
 // at rest. In Technical it covers the whole window (`glowField`): dots lit at the crests of the
-// wave, dimmed behind every column of text, lifting while a reply streams. In Default it sits
-// under the panel's content and shows in four places and nowhere else:
+// wave, dimmed behind every column of text, kept out of the header and from under the composer
+// (the panel's edges), lifting while a reply streams. In Default it sits under the panel's
+// content and shows in three places and nowhere else:
 //   1. inside the composer, a patch clipped to its outline that the frosted glass diffuses;
 //   2. the composer's rim, lit dimly by the field beneath each point (`--rim` on `.island`);
-//   3. the context meter's dots, which take the field's colour (`beat`, `colourAt`);
-//   4. behind a streaming reply (`[data-live-turn]`), a faint patch that rises and fades.
+//   3. the context meter's dots, which take the field's colour (`beat`, `colourAt`).
+// A patch behind a streaming reply was a fourth place; it read as the field leaking into the
+// transcript and was removed (6 December 2026).
 // It drifts slowly at rest (the one standing exception to "motion answers a state change") and
 // runs about five times faster, slightly brighter, while a reply streams. The loop stops while the
 // window is hidden, while it is in the background with nothing streaming, and with reduced motion
@@ -23,7 +25,7 @@ import type { Calm, Motion } from '~/utils/field'
 import { perfOff } from '~/utils/perf'
 
 export interface FieldApi {
-  /** The field is showing in Default's places (composer, rim, meter, streaming reply). */
+  /** The field is showing in Default's places (composer, rim, meter). */
   on: Ref<boolean>
   /** Ticks a few times a second, for DOM that recolours on a slower beat than the canvas. */
   beat: Ref<number>
@@ -45,10 +47,8 @@ const BEAT_MS = 240
  *  comes back on the next one: drifting at 10 fps in front cost ~11 % of a core (PERFORMANCE.md,
  *  "Results, paged history + idle CPU"). Streaming always moves it. */
 const IDLE_MS = 5000
-/** The brightest the streaming pulse gets: the burnt middle of the palette, well below the accent. */
-const PULSE_MAX = 0.45
 /** Elements whose arrival or removal changes what the field draws around. */
-const TRACKED = '.island, .composer, [data-live-turn]'
+const TRACKED = '.island, .composer'
 let shared: FieldApi | undefined
 
 /** The accent as sRGB bytes, read through a probe element and a 1×1 canvas so any CSS colour
@@ -99,15 +99,14 @@ export function useField(): FieldApi {
       let timer = 0
       let inputAt = performance.now()
 
-      // Cached geometry. `refs`: the set of islands and live turns may have changed; `dirty`: some
-      // rect may have moved. `shown` is each element's last ResizeObserver size: a pane hidden by
-      // `v-show` reports 0 × 0, which picks the active tab's island without touching layout.
+      // Cached geometry. `refs`: the set of islands may have changed; `dirty`: some rect may have
+      // moved. `shown` is each element's last ResizeObserver size: a pane hidden by `v-show`
+      // reports 0 × 0, which picks the active tab's island without touching layout.
       let refs = true
       let dirty = true
       let W = innerWidth
       let H = innerHeight
       let islands: HTMLElement[] = []
-      let lives: HTMLElement[] = []
       const watched = new Set<Element>()
       const shown = new WeakMap<Element, boolean>()
       let p = new DOMRect()
@@ -115,10 +114,9 @@ export function useField(): FieldApi {
       let composer: HTMLElement | undefined
       let islandRect: DOMRect | undefined
       let composerRect: DOMRect | undefined
-      let liveRect: DOMRect | undefined
+      let headerRect: DOMRect | undefined
       let leftRect: DOMRect | undefined
       let rightRect: DOMRect | undefined
-
       function wake() {
         clearTimeout(timer)
         if (!raf) raf = requestAnimationFrame(draw)
@@ -144,8 +142,8 @@ export function useField(): FieldApi {
       }
       for (const el of [panel, left, right]) observe(el ?? null)
 
-      // Streaming adds nodes every frame; only an added or removed island, composer or live turn
-      // matters, and checking the added subtrees is cheap next to querying the whole panel.
+      // Streaming adds nodes every frame; only an added or removed island or composer matters,
+      // and checking the added subtrees is cheap next to querying the whole panel.
       const structure = new MutationObserver((records) => {
         if (refs) return
         let removed = false
@@ -197,12 +195,10 @@ export function useField(): FieldApi {
           }
         }
         islands = [...panel.querySelectorAll<HTMLElement>('.island')]
-        lives = [...panel.querySelectorAll<HTMLElement>('[data-live-turn]')]
         for (const el of islands) {
           observe(el)
           observe(el.querySelector('.composer'))
         }
-        for (const el of lives) observe(el)
       }
 
       /** The one layout read: only when something moved, before this frame writes anything. */
@@ -211,11 +207,10 @@ export function useField(): FieldApi {
         dirty = false
         island = islands.find(e => shown.get(e))
         composer = island?.querySelector<HTMLElement>('.composer') ?? undefined
-        const live = lives.find(e => shown.get(e))
         p = panel.getBoundingClientRect()
         islandRect = island?.getBoundingClientRect()
         composerRect = composer?.getBoundingClientRect()
-        if (live) liveRect = live.getBoundingClientRect()
+        headerRect = technical ? panel.querySelector(':scope > header')?.getBoundingClientRect() : undefined
         leftRect = technical ? left?.getBoundingClientRect() : undefined
         rightRect = technical ? right?.getBoundingClientRect() : undefined
       }
@@ -297,7 +292,7 @@ export function useField(): FieldApi {
             beatAt = now
             beat.value++
           }
-          paintPanel(streaming)
+          paintPanel()
         }
       }
 
@@ -311,8 +306,8 @@ export function useField(): FieldApi {
         ctx!.clearRect(0, 0, width, height)
       }
 
-      /** Default: the composer, its rim and a streaming reply, inside the panel. */
-      function paintPanel(streaming: boolean) {
+      /** Default: the composer and its rim, inside the panel. */
+      function paintPanel() {
         // The canvas follows the panel, which changes size with the sidebars.
         fit(p.width, p.height)
         const toWindow = (x: number, y: number): [number, number] => [x + p.left, y + p.top]
@@ -353,16 +348,6 @@ export function useField(): FieldApi {
             rim(island, `linear-gradient(90deg, ${stops.join(', ')})`)
           }
         }
-
-        // 4 · Behind the reply that is streaming: rises with the energy, fades when it ends. Its
-        // rect is from the last measured layout, so it may trail the text by a frame.
-        if (liveRect && motion.energy > 0.01) {
-          const m = liveRect
-          // Text sits on top of this, so it stays in the dim, burnt bands (§2 rule 6: never wallpaper).
-          const faint = (x: number, y: number, t: number) => dot(x, y, Math.min(PULSE_MAX, t))
-          patch(p, [m.left + m.width * 0.4 - p.left, m.bottom - m.height / 2 - p.top + 26 * (1 - motion.energy), m.width * 0.6, Math.max(110, m.height * 1.6)], motion.energy * 0.45, 0, motion.clock, toWindow, faint)
-        }
-        else if (!streaming) liveRect = undefined
       }
 
       /** Technical: the whole window, under the sidebars and the session (ui-direction.html, `glow`). */
@@ -370,13 +355,16 @@ export function useField(): FieldApi {
         fit(W, H)
         // Everything you read keeps the light off it (UI-POLISH: the mockup's levels let the dots
         // through the interface): the transcript above the composer, each open sidebar, and on
-        // views without a composer (Settings, a new session) the whole panel. What is left glows:
-        // the gutters, and the space around the composer.
+        // views without a composer (Settings, a new session) the whole panel. The header and the
+        // strip under the composer are dark altogether: dots there crossed the panel's edges.
+        // What is left glows: the gutters, and the space beside the composer.
         const calm: Calm[] = []
         if (islandRect) calm.push([islandRect.left, islandRect.right, -99, islandRect.top - 24, 0.94])
         else calm.push([p.left + 24, p.right - 24, -99, H + 99, 0.97])
         if (rightRect && !shell?.classList.contains('no-right')) calm.push([rightRect.left, rightRect.right, -99, H + 99, 0.94])
         if (leftRect && !shell?.classList.contains('no-left')) calm.push([leftRect.left, leftRect.right, -99, H + 99, 0.9])
+        if (headerRect) calm.push([-99, W + 99, -99, headerRect.bottom, 1])
+        if (islandRect) calm.push([p.left - 60, p.right + 60, islandRect.bottom - 12, H + 99, 1])
         // On a light ground the dots are dark ink on paper: half strength.
         ctx!.globalAlpha = root.classList.contains('dark') ? 1 : 0.5
         const src = islandRect

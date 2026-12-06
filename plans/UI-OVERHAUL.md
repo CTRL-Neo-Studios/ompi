@@ -86,7 +86,7 @@ It surfaces in four places and nowhere else:
 1. **Inside the composer.** A patch of dots clipped to the composer's outline, under a 24 px backdrop blur, so it reads as a diffused glow. It fades out before the edges; nothing is drawn outside the box.
 2. **The composer's rim.** The border is lit dimly by whatever part of the field is beneath each point along it (the "breathing light").
 3. **The context meter.** Each filled dot of the 100-dot grid takes the field's colour where it sits; the most recent dots run hottest.
-4. **Behind a streaming reply.** A faint radial patch rises behind the message while it streams and fades when it ends.
+4. ~~**Behind a streaming reply.** A faint radial patch rises behind the message while it streams and fades when it ends.~~ Removed 6 December 2026 at the user's word: it read as the field leaking into the transcript. In Technical the header and the strip under the composer stay dark for the same reason.
 
 Borders stay plain hairlines. There are no dotted seams and nothing on the window's outer edges.
 

@@ -424,8 +424,9 @@ html[data-preset="technical"] :is(.composer, .ask) {
   backdrop-filter: blur(24px) saturate(1.4);
 }
 html[data-preset="technical"] .composer.soft-edge::before { display: none; }
-html[data-preset="technical"] .composer { box-shadow: inset 0 1px 0 var(--shine), 0 16px 40px #00000030; }
-html[data-preset="technical"] .composer.fused { box-shadow: 0 16px 40px #00000030; }
+/* A short shadow: the composer sits a few pixels above the panel's bottom edge, which cut a longer one off. */
+html[data-preset="technical"] .composer { box-shadow: inset 0 1px 0 var(--shine), 0 6px 16px -6px #00000030; }
+html[data-preset="technical"] .composer.fused { box-shadow: 0 6px 16px -6px #00000030; }
 html[data-preset="technical"] .ask { position: relative; border-bottom: 0; box-shadow: inset 0 1px 0 var(--shine); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
 html[data-preset="technical"] .ask::after { content: ''; position: absolute; top: 13px; right: -1px; width: 20px; border-top: 1px solid var(--shine); transform-origin: right center; transform: rotate(45deg); }
 html[data-preset="technical"] .composer [data-slot="body"] { display: flex; }
