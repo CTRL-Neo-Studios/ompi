@@ -1,7 +1,7 @@
 # Ompi Artifacts — plan
 
-Written 6 December 2026. Status: plan only; no app code has changed. Catalogue entry:
-`sidenotes/missing-features.md` §1.
+Written 6 December 2026. Status: A0 done (§6, results in §8); D1–D5 approved by the user as
+recommended; D6 open. No app code has changed. Catalogue entry: `sidenotes/missing-features.md` §1.
 
 ## 1. What this is
 
@@ -27,68 +27,104 @@ installed; adding one is a dependency decision).
 
 ## 2. What exists
 
-Read in the source and in omp 19.4.5's docs. Nothing here has been run for this plan yet.
+Read in the source and omp 19.4.5's docs, then checked in A0 (§8).
 
 | Piece | Today | Use |
 |---|---|---|
-| The session's `local://` folder (`<session>/local/`) | omp writes plans and tool output there with its ordinary `write` and `edit` tools; one folder for the session and its subagents; copied on fork | Where artifacts live |
-| The bridge (`ompi-bridge.ts`) | An omp extension in every process ompi starts; already adds to the system prompt in `before_agent_start` (modes) and could register tools | How omp is told to make artifacts |
-| Tool frames | `tool_execution_start` carries the full `args` (a `write`'s path and content); the result carries `resolvedPath` (`insights.ts` already reads it) | How ompi sees an artifact being made |
-| `changes.jsonl` in the session folder | One record per `write` or `edit`: time, agent, tool, path, the edit's hunks | A candidate source for versions; format is not public |
-| `artifacts.rs`, `ArtifactsPanel.vue` | Lists the session folder three levels deep, reads text to 512 kB and images to 8 MB, checks that a name stays inside the folder; opens in a dialog | The listing and the containment check are reused; the dialog is replaced |
+| The session's `local://` folder (`<session file stem>/local/`) | omp's `write` creates `local/artifacts/` on first use. Writes there never ask for approval in any access level and are allowed in plan mode. Subagents write to the same folder. Fork copies the whole folder as it is at fork time, even when forking from an earlier message | Where artifacts live |
+| The bridge (`ompi-bridge.ts`) | An omp extension in every process ompi starts; already adds a mode to the system prompt in `before_agent_start` and as a hidden first-turn message | How omp is told to make artifacts |
+| Tool frames | `write`: `args.path` + `args.content` at start, `details.resolvedPath` at the end. Hashline `edit`: only `args.input` at start (the path is in its `[local://…#TAG]` header), `details.path` + whole-file `oldText`/`newText` at the end. Subagents at ompi's `progress` level: only `recentTools[{tool, args: <path>}]` | How ompi sees an artifact being made |
+| Transcripts | The session `.jsonl` and each subagent's `.jsonl` in its folder hold every `write`'s content and every `edit`'s `newText` | The version source (§3.5) |
+| `changes.jsonl` | omp's selective-commit journal; skips everything inside the session folder by design | Not usable |
+| `artifacts.rs`, `ArtifactsPanel.vue` | Lists the session folder three levels deep, reads text to 512 kB and images to 8 MB, checks that a name stays inside the folder; opens in a dialog | Listing and containment reused; the dialog is replaced |
 | The right sidebar | 272 px wide, four text tabs; `showSideTab` | Too narrow to view a page: see D2 |
 | `OmpMarkdown`, shiki | Markdown and highlighted code, measured in the performance pass | Documents and source |
-| The app's CSP | `script-src 'self'`, `frame-src 'none'` | A page with scripts cannot run inside the app's own origin, and must not: see §4 |
-| Capabilities | Window `main` only, no remote origins | A frame from another origin should get no commands; to prove in A0 |
+| The app's CSP and navigation guard | `frame-src 'none'`; `is_app_url` vets every navigation, subframes included | Both must admit `artifact:` (§4) |
+| Tauri IPC | Treats any registered custom scheme as local: a frame on `artifact:` counts as window `main` with all its permissions. Only the invoke key, which the frame can't read, keeps `invoke` out | §4 rests on the sandbox, not on capabilities |
 
 ## 3. Design
 
 ### 3.1 What an artifact is
 
-**A file in `local://artifacts/`, written by omp with the tools it already has.** One file,
+**A file in `local://artifacts/`, written by omp with the tools it already has** (D1). One file,
 self-contained, no subfolders. Its kind follows from its extension:
 
 | Kind | Files | Shown as |
 |---|---|---|
 | Page | `.html` | A sandboxed frame; scripts run (§4) |
-| Document | `.md` | `OmpMarkdown` |
+| Document | `.md` | `OmpMarkdown` (a Markdown table stays a document) |
 | Image | `.svg`, `.png`, `.jpg`, `.webp`, `.gif` | An image (`<img>`, so an SVG's scripts never run) |
 | Table | `.csv`, `.tsv` | A native table, sortable, the first 5,000 rows |
 | Code | any other text | Highlighted source |
 
-Its title is its file name, de-slugged (`theme-token-map.html` → "Theme token map"); the
-bridge's instructions ask for names that read as titles. No file is opened to list it.
+Its title is its file name made readable: split on `-`, `_` and case changes, first letter
+capital (`theme-token-map.html` and `REST_vs_GraphQL.md` → "Theme token map", "REST vs GraphQL").
+No file is opened to list it.
 
-Why a file convention and not a new `artifact` tool (D1): writes already stream, show diffs,
-go through approval, and can be edited in place; subagents share the folder; fork copies it;
-there is nothing new to keep working across omp versions. The cost is that making one
-depends on the model following an instruction, which A0 measures.
+Why a file convention and not a new `artifact` tool: writes already stream and show diffs, can be
+edited in place, subagents share the folder, fork copies it, and nothing new has to keep working
+across omp versions. A0 showed the model follows the instruction (§8.2). Approval is not a
+safeguard here: `local://` writes never ask, so the sandbox (§4) is what protects the user.
 
 ### 3.2 How omp comes to make one
 
-The bridge adds a short section to the system prompt: what an artifact is for (work the user
-will keep, look at or reuse; not a short answer or a snippet), where to write it, the kinds,
-that a page is one file with inline CSS and JS and no network, to update with `edit` rather
-than rewrite, and to say one line about it in the reply instead of repeating its content.
-A setting turns the section off.
+The bridge adds the section below in both channels it already uses for modes: the system prompt
+on every request, and a hidden message on the process's first turn (the second channel took the
+small local model from 11/15 to 14/15 and stopped its CDN pages). A setting turns it off. The
+text is A0's v3 plus the storage line from §8.3 (untested on a model):
+
+> # Artifacts
+>
+> Some answers are a thing the user will keep, look at or reuse: a page, a document, a drawing, a
+> chart, a table of data, a standalone program. Make each one an artifact: one file written with
+> the `write` tool to `local://artifacts/<name>.<ext>`. The path always starts with
+> `local://artifacts/` (not the project folder, not bare `local://`). Name it like a title:
+> `local://artifacts/pomodoro-timer.html`, `local://artifacts/http-status-codes.csv`. The user
+> sees it beside the chat.
+>
+> Not an artifact: short answers, explanations, snippets, and changes to the project's own files
+> (edit those where they are).
+>
+> Pick the kind by extension:
+> - `.html` page: one self-contained file with its CSS and JS inline. It has no network: no CDN
+>   scripts or styles, no web fonts, no remote images; write what you need yourself. It has no
+>   storage either (localStorage, cookies): keep state in variables.
+> - `.md` document.
+> - `.svg` or `.png` image.
+> - `.csv` or `.tsv` table.
+> - any other text extension: code.
+>
+> To change an artifact, use `edit` on that same file: not `bash`, not a second file.
+>
+> Reply with one line saying what you made or changed. Don't repeat its content in the reply.
 
 ### 3.3 Seeing it happen
 
-A `write` or `edit` whose path is under `local://artifacts/` is an artifact event. This is
-pure logic over tool calls (`app/utils/omp/artifacts.ts`, tested), next to `insights.ts`.
+Pure logic over tool calls (`app/utils/omp/artifacts.ts`, tested), next to `insights.ts`.
 
+- **What counts:** a `write` or `edit` that **succeeded** and touched a path under
+  `local://artifacts/` (the reply text is never trusted: small models claim writes they never
+  made). The path comes from `args.path` for `write` and from the `[local://…#TAG]` header of
+  `args.input` for `edit` (one call can hold several files), confirmed by `details.resolvedPath`
+  or `details.path` at the end.
+- **Changes without an event:** a model can still change a file with `bash`. At the end of each
+  turn ompi re-lists the folder; a file whose size or time changed with no event behind it gets
+  the "Updated" state too.
+- **Subagents:** at ompi's subscription level only the tool name and path arrive; that marks the
+  artifact as updated (no streaming).
 - **In the chat:** that tool call shows as an artifact card (title, kind, "Created" or
-  "Updated", Open) rather than a file-write card. While it runs: "Writing…" with a line count.
+  "Updated", Open) rather than a file-write card. While a `write` runs: "Writing…" with a line
+  count.
 - **In the sidebar:** the Artifacts tab lists what omp made, newest first, each with its
-  version count. The session's other files (tool output, transcripts, pasted images) move
-  under a folded "Session files" heading.
-- **Opening:** the first time an artifact is created in a turn it opens by itself (D5);
-  updates don't steal the view.
+  version count. The session's other files (tool output, transcripts, pasted images) move under
+  a folded "Session files" heading.
+- **Opening:** the first time an artifact is created in a turn it opens by itself (D5); updates
+  don't steal the view.
 
 ### 3.4 Viewing it
 
-It opens beside the chat on a **stage**: the right panel grows to about half the window
-(resizable, remembered), with the artifact in it and the tabs behind a back control (D2).
+It opens beside the chat on a **stage** (D2): the right panel grows to about half the window
+(resizable, remembered), with the artifact in it and the tabs behind a back control.
 
 - Header: title, kind, version stepper ("3 of 5"), Preview / Source, and a menu: Copy, Save
   as…, Reveal in Finder, Open outside ompi, Reload.
@@ -99,106 +135,126 @@ It opens beside the chat on a **stage**: the right panel grows to about half the
 
 ### 3.5 Versions
 
-Each completed `write` or `edit` of the file is a version, in time order. Stepping back shows
-that version; the newest is the file itself. Candidate sources, to settle in A0:
+Rust rebuilds them from the transcripts: every successful `write`'s `arguments.content` and
+every `edit`'s `details.newText`, from the session `.jsonl` and every subagent `.jsonl` in its
+folder, ordered by result time and keyed by the path under `local/` (never the absolute path:
+transcripts copied into a fork keep the parent's). A0 rebuilt 13 of 13 versions exactly. The
+newest version is always the file on disk; if it differs from the last rebuilt version (a `bash`
+change, a fork from an earlier message, an edit outside omp), it is one more version, marked
+"changed outside a write". ompi stores nothing of its own.
 
-1. replay `changes.jsonl` (omp's own record; nothing extra to store; format not public);
-2. ompi copies the file to its own app data each time a write to it completes (works only for
-   changes made while ompi was watching).
-
-Known limit either way: versions follow time, not the conversation tree. Rewinding the chat
-does not rewind the file; omp doesn't either.
+Known limits: versions follow time, not the conversation tree, so rewinding the chat does not
+rewind the file (omp doesn't either). A fork from an earlier message starts from the newest file,
+not the file as it was at that message (omp copies it that way).
 
 ### 3.6 Changing it
 
-- **Ask for a change:** focuses the composer with the artifact referenced.
-- **Errors in a page:** uncaught errors show as a count on the stage; "Send to omp" puts the
-  error text in the composer. Never sent without the user.
+- **Ask for a change:** focuses the composer with the artifact named by its absolute path
+  (`@local://…` is not attached in RPC prompts; `@/…/local/artifacts/x.html` is).
+- **Errors in a page:** uncaught errors and blocked loads show as a count on the stage; "Send
+  to omp" puts their text in the composer. Never sent without the user.
 - Reading and editing stay omp's: ompi never writes to an artifact.
 
 ## 4. Safety
 
 A page is code written by a model, possibly steered by whatever the model read. It gets
-nothing by default. This section is not negotiable scope.
+nothing by default. Everything here was checked in the production build in A0 (§8.3), except
+where marked.
 
-- **Its own origin.** Pages are served by a custom scheme registered in Rust (`artifact:`),
-  never from the app's origin, `data:`, `blob:` or `srcdoc` (those inherit the app's CSP and,
-  for some, its origin).
-- **Sandboxed frame.** `<iframe sandbox="allow-scripts">`: no same-origin, no top navigation,
-  no popups, no forms, no downloads, no modals. The app's CSP allows frames from that scheme
-  only.
-- **Its own CSP,** sent with the page: no network at all (`default-src 'none'`), inline
-  scripts and styles, images and fonts from `data:` and `blob:` only.
-- **No app commands.** The capability file names window `main` and no remote origins. A0 must
-  show an `invoke` from inside the frame failing, in the production build.
+- **Its own origin.** Pages are served by a custom scheme registered in Rust,
+  `artifact://localhost/<token>` on macOS, never from the app's origin, `data:`, `blob:` or
+  `srcdoc`. The app's CSP gets `frame-src artifact:` and the navigation guard (`is_app_url`)
+  admits `artifact:`; both are needed.
+- **Sandboxed frame, forever.** `<iframe sandbox="allow-scripts">` and nothing more. This is the
+  barrier against app commands: Tauri treats the frame as window `main`, and the only thing
+  keeping `invoke` out is the invoke key in the parent, which a sandbox without
+  `allow-same-origin` can't reach. So: never add `allow-same-origin`, never serve a page outside
+  the sandbox, never put the key or app logs where a page can read them. The sandbox also blocks
+  storage (`SecurityError`), cookies, clipboard, popups, modals, forms, downloads and top
+  navigation.
+- **Its own CSP,** sent with the page; the network barrier (the sandbox alone lets remote
+  scripts load): `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src
+  'unsafe-inline'; img-src data: blob:; font-src data:; worker-src blob:`. `'unsafe-eval'` and
+  `worker-src blob:` are added so libraries a page carries inline work; the sandbox and the lack
+  of network leave them nothing new to reach [inference, A3 checks].
 - **Only artifacts.** The scheme serves files in the session's `local/artifacts/` and nothing
-  else; the URL holds an unguessable token that Rust maps to (session, file, version); the
-  path check is the one `artifacts.rs` already tests.
-- **Talking to the app.** A small script Rust puts in front of the page reports uncaught
-  errors, blocked loads and link clicks by `postMessage`. ompi accepts messages only from that
-  frame, checks their shape, and treats every string as untrusted text. A link opens in the
-  browser only after the user confirms.
-- **Network (D3).** Off. When a page tries to load something, the stage says which hosts it
-  wants and offers Allow, for that artifact only.
-- **Limits.** Size caps as today; a page that hangs is dropped by closing the stage.
-
-If the frame route fails in WKWebView (A0.3), the fallback is a separate window with a label
-that has no capabilities. A frame inside the app's origin is not a fallback.
+  else; the URL holds an unguessable token that Rust maps to (session, file, version); the path
+  check is the one `artifacts.rs` tests, with both sides canonicalised (omp reports the folder
+  as `/var/…` and as `/private/var/…`).
+- **Talking to the app.** A small script Rust puts in front of the page reports uncaught errors,
+  unhandled rejections and blocked loads (`securitypolicyviolation` with the URL and directive)
+  by `postMessage`. The frame's origin is `"null"`, so ompi accepts a message only when
+  `e.source` is that frame's window, checks its shape, and treats every string as untrusted
+  text. Blocked frame navigations and `eval` violations surface on the app's own document; the
+  stage listens there too. A link opens in the browser only after the user confirms.
+- **Network** (D3). Off. When a page tries to load something, the stage names the hosts and
+  offers Allow, for that artifact only, which loosens that page's CSP for those hosts.
+- **Limits** (D6). A frame shares ompi's one WebContent process and its main thread: a page
+  that loops freezes ompi until it stops (a 2 s loop froze it for 2,004 ms), and one that eats
+  memory gets the whole view killed at WebKit's 16 GB limit and reloaded (~30 s). Minimum
+  measures: ompi never reopens the last open page after a reload, and Rust logs which artifact
+  was open when the WebContent process ends (`on_web_content_process_terminate`).
+- **Dev builds don't count.** `tauri dev` doesn't enforce the app's CSP on macOS (a frame
+  navigated to `tauri://localhost/`). Every safety check runs on the production build.
 
 ## 5. Decisions
 
-Each has a recommendation; A0 can start on the recommendations.
+Approved 6 December 2026, as recommended:
 
-- **D1. How omp makes one.** *A file in `local://artifacts/` with the existing tools*
-  (recommended), or a new `artifact` tool in the bridge (explicit title and kind; a second way
-  to write files, and omp-version risk).
-- **D2. Where it opens.** *A stage beside the chat* (recommended; the mockup's wording), or a
-  view of its own in place of the chat, or a separate window. "Open in a window" can be added
-  to the stage later.
-- **D3. A page's network.** *Off, with Allow per artifact* (recommended), or always off (pages
-  that use a CDN library stay broken), or on.
-- **D4. Kinds in the first version.** *Page, Document, Image, Table, Code* (recommended).
-  Mermaid and React wait.
-- **D5. Opening by itself.** *On creation only* (recommended), or never, or on every update.
+- **D1. How omp makes one:** a file in `local://artifacts/` with the existing tools.
+- **D2. Where it opens:** a stage beside the chat.
+- **D3. A page's network:** off, with Allow per artifact. A0 confirmed it's needed: the small
+  model still reached for CDNs.
+- **D4. Kinds:** Page, Document, Image, Table, Code.
+- **D5. Opening by itself:** on creation only.
+
+Open:
+
+- **D6. How far to isolate a page.** A0 found a frame can freeze or crash-reload ompi (§4
+  Limits).
+  - *a. Frame in the app's view, with the minimum measures* (recommended for the first
+    version). Simple; a runaway page costs the user a freeze or a reload, never data or access.
+  - *b. A separate webview for pages* (its own process, measured: the main window kept running).
+    Needs a Rust-served shell page that holds the sandboxed frame (the shell would get the
+    invoke key, the page still not), an app permission manifest so a webview that isn't `main`
+    gets no app commands (today every label gets all of them), and Tauri's unstable child
+    webviews to sit beside the chat, which draw over the app: menus and dialogs would open
+    behind the page unless it's hidden while they're up. Several days more.
+  - *c.* a now, b later as "Open in a window".
 
 ## 6. Phases
 
 Functions before interface, as in `FUNCTIONAL.md`. Each phase leaves the app working.
 
-**A0 — Check the ground.** No app code kept. Each result is written into this file.
-1. `local://artifacts/`: does a `write` and an `edit` work there, where does the file land,
-   what do the frames carry, does it ask for approval in each access level and in plan mode,
-   can a subagent write there, does fork copy it, does `@local://artifacts/x` in a prompt
-   resolve.
-2. The instruction: with the section in the prompt, does omp make an artifact when it should
-   and not when it shouldn't; on the default model and on a small local one.
-3. The frame, in the production build in WKWebView: scripts run; `invoke`, `fetch`, top
-   navigation, popups and form posts all fail; a blocked load is reported; the same in
-   `tauri dev` and in the e2e harness (which has no Tauri: its server must serve the same
-   route with the same headers).
-4. `changes.jsonl`: are `local://` writes recorded, and does replaying the hunks rebuild each
-   version exactly.
-- Exit: D1–D5 confirmed or changed; the route for pages and for versions chosen.
+**A0 — Check the ground. Done 6 December 2026; results in §8.**
 
 **A1 — The contract.** `app/utils/omp/artifacts.ts`: path → artifact, kind, title; tool call →
-event; versions. Rust: the artifacts folder, version read, containment. Tests for all of it
-(odd names, `..`, a file outside the folder, an edit to a file that was deleted). The
-Artifacts tab splits into "Made by omp" and "Session files".
-- Exit: an artifact placed by hand lists, with its versions, in the e2e harness.
+event (write with `args.path`; edit from the `input` header; success only; subagent
+`recentTools`). Rust: the artifacts folder, the listing, versions from the transcripts plus the
+file on disk, containment with canonical paths. Tests: odd names, `..`, a file outside the
+folder, an edit with no `path` arg, a failed edit, a subagent's edit, a forked transcript whose
+paths point at the parent, a `bash` change (disk differs from the last write), an edit to a file
+that was deleted. The Artifacts tab splits into "Made by omp" and "Session files".
+- Exit: artifacts written by a real omp list with their versions in the e2e harness; replaying
+  A0's sessions gives their versions exactly.
 
 **A2 — The stage.** The wider panel and its resize; Document, Image, Table, Code and Source;
 the header and its actions; the version stepper.
 - Exit: each kind opens beside the chat in Default, Minimal and Technical, dark and light.
 
-**A3 — Pages.** The scheme, the sandbox, the script in front, the network bar, the error
-count.
-- Exit: a hostile test page (tries `invoke`, `fetch`, navigation, a popup, a 100 MB string)
-  gets nothing, in the production build; an honest page with a chart works.
+**A3 — Pages.** The scheme, CSP and guard changes (A0's patch is the starting point), the
+sandbox, the script in front, the network bar and Allow, the error count, the D6 measures. The
+e2e harness gets an HTTP route on its host serving the same pages and headers, for rendering
+only.
+- Exit, in the production build: A0's hostile page gets nothing, and a call with a guessed
+  invoke key does nothing (the `perf_report` file check); an honest page with a chart and an
+  inline library using `eval` works; a page that loops can be recovered from.
 
-**A4 — Making and following.** The bridge's prompt section and its setting (bridge version 6),
-the card in the chat, the writing state, opening on creation.
+**A4 — Making and following.** The bridge's section in both channels and its setting (bridge
+version 6), the card in the chat, the writing state, the end-of-turn re-list, opening on
+creation.
 - Exit: "make me a page that…" produces a card, the stage opens, a follow-up "change X" makes
-  version 2, on a real omp.
+  version 2, on a real omp with the default model; the storage line checked on one prompt.
 
 **A5 — Changing, speed, and the rest.** Ask for a change; send the error; keys; README.
 Performance, on the terms of `PERFORMANCE.md`: two workloads in the suite (`artifact-open`,
@@ -208,15 +264,85 @@ Performance, on the terms of `PERFORMANCE.md`: two workloads in the suite (`arti
 
 ## 7. Risks
 
-- **The model doesn't make them, or makes them for everything.** A0.2 decides whether the
-  instruction is enough or D1 flips to a tool.
-- **Custom-scheme frames in WKWebView.** The whole of A3 rests on A0.3. Windows uses a
-  different URL shape for custom schemes (`http://artifact.localhost`); only macOS is checked
-  here.
-- **`changes.jsonl` is omp's private format.** If it is used, the bridge's `hello` reports
-  whether it still reads; otherwise versions fall back to ompi's own copies.
-- **Pages written for the web expect a CDN.** D3's Allow covers it; the instruction asks for
-  self-contained pages first.
+- **Pages share ompi's process** (D6). A loop freezes it; runaway memory reloads it.
+- **One barrier against `invoke`.** If a future change, a WebKit bug or a Tauri change let a
+  page read the parent's invoke key, the page gets every app command. A3's test with a guessed
+  key stays in the suite.
+- **Small models claim artifacts they never made,** or edit badly and say it worked. ompi shows
+  only what a successful tool call or the disk says.
+- **Pages written for the web expect a CDN.** D3's Allow covers it.
+- **The transcript format is omp's.** The version replay reads `write`/`edit` tool calls and
+  results; if it stops matching, the newest file on disk still shows.
+- **Windows** is unchecked: a different URL shape for custom schemes (`http://artifact.localhost`),
+  and omp moves `local://` to `%TEMP%/omp-local/<sessionId>` when the path would reach 180
+  characters, so Rust must find it the same way there.
 - **A wider right panel narrows the chat.** Under 1000 px the window shows one side panel
   already (`app.vue`); the stage follows that rule, and below it takes the chat's place with a
   back control.
+
+## 8. A0 results (6 December 2026)
+
+Run against omp 19.4.5, Tauri 2.13.0 on macOS arm64. Full findings, scripts and raw results:
+the session's `local://a0/` (`local-folder.md`, `instruction.md`, `frame.md`,
+`frame-spike.patch`); perf-runner results under `test/perf/results/a0-frame*/` (gitignored).
+
+### 8.1 The folder and versions (A0.1, A0.4)
+
+Driven as ompi drives omp (same args, overlays and bridge), with `ollama/gemma4`.
+
+- `write local://artifacts/demo.html` lands in `<session stem>/local/artifacts/demo.html` and
+  creates the folder. Frames as in §2.
+- Approval: no dialog for `local://` writes or edits under Ask first, Edits allowed or Full
+  access; allowed in plan mode under Ask first (not run under the other two in plan mode). A
+  workspace write under Ask first asks, as before.
+- A subagent's write and edit landed in the parent's folder.
+- Fork copies the whole folder, already complete when `get_state` returns; the copies are then
+  independent. Forking from an earlier message also copies the newest files.
+- `@local://artifacts/demo.html` in an RPC prompt is not attached; `@<absolute path>` is.
+  `read local://…` works.
+- `changes.jsonl` records none of 13 `local://` writes (omp skips its session folder on
+  purpose); its record format has also changed between omp releases. Replaying transcripts
+  rebuilt 13 of 13 artifact versions exactly (main, plan mode, subagent, after a fork).
+- Not run: an artifact changed by `bash`, `eval` or `ast_edit`; the edit tool's other modes;
+  very large files.
+
+### 8.2 The instruction (A0.2)
+
+5 prompts that should make an artifact, 5 that shouldn't, each with a follow-up change.
+
+| Model, wording | Made one when it should | None when it shouldn't |
+|---|---|---|
+| gemma, no section | 0/5 (wrote into the project) | 5/5 |
+| gemma v1 | 1/5 (wrong folder) | 5/5 |
+| gemma v2/v3, system prompt | 11/15 | 15/15 |
+| gemma v2/v3, system prompt + first-turn message | 14/15 | 15/15 |
+| Claude Opus 5.5 (`--thinking low`), v2, system prompt | 5/5 | 5/5 |
+
+- No run made an artifact it shouldn't have, or a second file on a follow-up.
+- Claude chose the right kind and a title-like name every time, kept pages self-contained,
+  and replied in one or two sentences; follow-ups used `edit` four times and `bash` once
+  (v3's "not `bash`" line answers that; not run on Claude). Cost: $0.60 for 15 calls.
+- gemma's misses were phantom writes (the reply names a file, no `write` was called); 2 of its
+  12 pages loaded from a CDN (both with the system prompt only); it sometimes named files with
+  `_` and capitals and made tables as `.md`.
+
+### 8.3 The frame (A0.3)
+
+A temporary `artifact:` scheme and probe workload in the production build (patch kept).
+
+- Works: `artifact://localhost/<path>`, inline script and style run, canvas draws, `data:`
+  images load, 404 for unknown paths, the frame's CSP header is enforced and every blocked load
+  is reported with its URL and directive. The frame's origin is `"null"`.
+- `invoke`: `__TAURI_INTERNALS__` is absent in the frame, but `webkit.messageHandlers.ipc` is
+  present; a call with a guessed key reached Rust and was rejected; `fetch` to `ipc://` is
+  blocked by the CSP and, without it, rejected for `Origin: null`. A control frame given the
+  real key ran an app command.
+- Blocked by the CSP: `fetch`, `sendBeacon` (still returns `true`), remote images, scripts,
+  `import()`, stylesheets, workers, `eval`. Without the CSP, remote scripts and stylesheets load.
+- Blocked by the sandbox: storage, cookies, clipboard, `window.open`, `alert`, forms, top
+  navigation, downloads. Frame self-navigation to `https:` or `tauri:` was blocked by the app's
+  CSP in prod; in `tauri dev` it reached `tauri://localhost/`.
+- 100 MB strings and buffers: fine. A 2 s loop froze ompi 2,004 ms. Unbounded memory: WebKit
+  killed the view at 16 GB after ~30 s and reloaded ompi.
+- A separate window has its own process, but ran every app command although its label had no
+  capabilities (ompi declares no app permission manifest).

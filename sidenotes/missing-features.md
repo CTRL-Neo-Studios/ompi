@@ -10,7 +10,7 @@ starts by checking it.
 
 | # | Feature | Status | Plan |
 |---|---|---|---|
-| 1 | Ompi Artifacts | Planning | `plans/ARTIFACTS.md` |
+| 1 | Ompi Artifacts | A0 (checks) done; D6 open; A1 next | `plans/ARTIFACTS.md` |
 | 2 | Computer use | Not started | none yet |
 | 3 | Hub | Not started | none yet |
 | 4 | Collab | Not started | none yet |
