@@ -18,7 +18,8 @@ export default defineNuxtConfig({
 
   // Component names come from the file name only (session/ToolCard.vue → <ToolCard>).
   components: [{ path: '~/components', pathPrefix: false }],
-  devtools: { enabled: true },
+  // Off unless asked for (`NUXT_DEVTOOLS=1`): its hooks cost on every render in `tauri dev`.
+  devtools: { enabled: !!process.env.NUXT_DEVTOOLS },
 
   css: ['~/assets/css/main.css'],
 
@@ -46,8 +47,6 @@ export default defineNuxtConfig({
         '@tauri-apps/api/event',
         '@tauri-apps/api/core',
         'tailwindcss/colors',
-        '@vue/devtools-core',
-        '@vue/devtools-kit',
         'zod',
       ],
     },

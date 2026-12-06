@@ -3,10 +3,13 @@
 //! last message's time and the last prompt).
 
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -46,9 +49,18 @@ pub fn root(agent_dir: &str) -> PathBuf {
     Path::new(agent_dir).join("sessions")
 }
 
+/// What the last list read from each file, by path, with the length and mtime it was read at:
+/// the session watcher lists on every change, and only the changed files need reading again.
+/// Files that aren't sessions are kept as `None` so they aren't reparsed either.
+static LISTED: Mutex<BTreeMap<PathBuf, (u64, SystemTime, Option<SessionMeta>)>> = Mutex::new(BTreeMap::new());
+
+/// Most threads a list reads files on; the reads are small and mostly wait on the disk.
+const LIST_THREADS: usize = 8;
+
 pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
-    let Ok(projects) = std::fs::read_dir(root(agent_dir)) else { return Vec::new() };
-    let mut out: Vec<SessionMeta> = projects
+    let root = root(agent_dir);
+    let Ok(projects) = std::fs::read_dir(&root) else { return Vec::new() };
+    let files: Vec<(PathBuf, u64, SystemTime)> = projects
         .flatten()
         .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|d| std::fs::read_dir(d.path()).ok())
@@ -56,8 +68,49 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
         .flatten()
         .map(|f| f.path())
         .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .filter_map(|p| read_meta(&p))
+        .filter_map(|p| {
+            let m = std::fs::metadata(&p).ok()?;
+            Some((p, m.len(), m.modified().ok()?))
+        })
         .collect();
+    let mut out = Vec::with_capacity(files.len());
+    let mut stale = Vec::new();
+    {
+        let listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+        for f in &files {
+            match listed.get(&f.0) {
+                Some((len, mtime, meta)) if (*len, *mtime) == (f.1, f.2) => out.extend(meta.clone()),
+                _ => stale.push(f),
+            }
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LIST_THREADS).min(stale.len());
+    let read: Vec<(usize, Option<SessionMeta>)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut got = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(f) = stale.get(i) else { return got };
+                        got.push((i, read_meta(&f.0)));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    });
+    let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    // A file of this store the walk didn't find was deleted.
+    let seen: HashSet<&Path> = files.iter().map(|f| f.0.as_path()).collect();
+    listed.retain(|p, _| !p.starts_with(&root) || seen.contains(p.as_path()));
+    for (i, meta) in read {
+        let (path, len, mtime) = stale[i];
+        out.extend(meta.clone());
+        listed.insert(path.clone(), (*len, *mtime, meta));
+    }
+    drop(listed);
     out.sort_by(|a, b| b.last_activity_ms.cmp(&a.last_activity_ms));
     out
 }
@@ -252,33 +305,92 @@ fn readable_file(agent_dir: &str, file: &str) -> Result<PathBuf, String> {
 pub const TAIL_BYTES: usize = 16 * 1024 * 1024;
 pub const TAIL_ENTRIES: usize = 3000;
 
-/// The newest entries of a session, read from its file. omp answers `get_entries` in one reply
-/// and refuses replies over 64 MiB, so a session past that size can't be loaded over RPC at
-/// all; its file holds the same records, one per line. Returns `{ entries, leafId, total }`:
-/// the last entries that fit the limits (always at least one), the id of the last entry, and
-/// how many entries the file holds.
-pub fn read_tail(agent_dir: &str, file: &str, max_bytes: usize, max_entries: usize) -> Result<serde_json::Value, String> {
-    use std::collections::VecDeque;
+/// A tail read's first read from the end of the file, doubled each time it needs more.
+const TAIL_CHUNK: u64 = 256 * 1024;
+
+/// The title and session records at the top of a session file, which aren't entries.
+fn is_header(line: &[u8]) -> bool {
+    line.starts_with(br#"{"type":"title""#) || line.starts_with(br#"{"type":"session""#)
+}
+
+/// The newest entries of a session, read backwards from the end of its file so the cost follows
+/// what is returned, not the file's size. omp answers `get_entries` in one reply and refuses
+/// replies over 64 MiB, so a session past that size can't be loaded over RPC at all; its file
+/// holds the same records, one per line. Returns `{ entries, leafId, total }`: the last entries
+/// that fit the limits (always at least one), the id of the last entry, and, with `count`, how
+/// many entries the file holds (else `null`, as counting reads the whole file).
+pub fn read_tail(agent_dir: &str, file: &str, max_bytes: usize, max_entries: usize, count: bool) -> Result<serde_json::Value, String> {
     let path = readable_file(agent_dir, file)?;
-    let reader = BufReader::new(File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?);
-    let mut kept: VecDeque<Vec<u8>> = VecDeque::new();
-    let (mut bytes, mut total) = (0usize, 0usize);
-    for line in reader.split(b'\n') {
-        let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
-        // The title and header records at the top aren't entries.
-        if line.is_empty() || line.starts_with(br#"{"type":"title""#) || line.starts_with(br#"{"type":"session""#) {
-            continue;
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut f = File::open(&path).map_err(err)?;
+    let len = f.metadata().map_err(err)?.len();
+    // Newest first until the end.
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let (mut kept, mut bytes) = (0usize, 0usize);
+    // Keeps one line if it fits; false once the limits are reached.
+    let mut take = |line: &[u8]| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() || is_header(line) {
+            return true;
         }
-        total += 1;
+        if kept > 0 && (kept >= max_entries || bytes + line.len() > max_bytes) {
+            return false;
+        }
+        kept += 1;
         bytes += line.len();
-        kept.push_back(line);
-        while kept.len() > 1 && (bytes > max_bytes || kept.len() > max_entries) {
-            bytes -= kept.pop_front().map_or(0, |l| l.len());
+        entries.extend(serde_json::from_slice(line).ok());
+        true
+    };
+    let (mut pos, mut chunk) = (len, TAIL_CHUNK);
+    // The start of the oldest line read so far, which began before the last read did.
+    let mut cut = Vec::new();
+    'read: while pos > 0 {
+        let start = pos.saturating_sub(chunk);
+        let mut buf = vec![0; (pos - start) as usize];
+        f.seek(SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut buf)).map_err(err)?;
+        buf.extend_from_slice(&cut);
+        (pos, chunk) = (start, chunk * 2);
+        let mut end = buf.len();
+        while let Some(nl) = buf[..end].iter().rposition(|&b| b == b'\n') {
+            if !take(&buf[nl + 1..end]) {
+                break 'read;
+            }
+            end = nl;
         }
+        // What precedes the first newline is whole only at the start of the file.
+        if pos == 0 {
+            take(&buf[..end]);
+        }
+        buf.truncate(end);
+        cut = buf;
     }
-    let entries: Vec<serde_json::Value> = kept.iter().filter_map(|l| serde_json::from_slice(l).ok()).collect();
+    entries.reverse();
     let leaf = entries.last().and_then(|e| e.get("id")).cloned().unwrap_or(serde_json::Value::Null);
+    let total = if count { Some(count_entries(&mut f).map_err(err)?) } else { None };
     Ok(serde_json::json!({ "entries": entries, "leafId": leaf, "total": total }))
+}
+
+/// How many entries a file holds, from its newlines alone: every line but the title and session
+/// records at the top (omp writes no blank lines). Nothing is parsed, so this runs at disk speed.
+fn count_entries(f: &mut File) -> std::io::Result<usize> {
+    f.seek(SeekFrom::Start(0))?;
+    let mut r = BufReader::with_capacity(1 << 20, f);
+    let mut head = r.fill_buf()?;
+    let mut headers = 0;
+    while headers < 2 && is_header(head) {
+        headers += 1;
+        head = head.iter().position(|&b| b == b'\n').map_or(&[], |nl| &head[nl + 1..]);
+    }
+    let (mut lines, mut last) = (0, b'\n');
+    loop {
+        let buf = r.fill_buf()?;
+        let Some(&end) = buf.last() else { break };
+        lines += buf.iter().filter(|&&b| b == b'\n').count();
+        last = end;
+        let n = buf.len();
+        r.consume(n);
+    }
+    Ok(lines + usize::from(last != b'\n') - headers)
 }
 
 /// Delete a session file and its artifact folder (`<stem>/`).
@@ -358,22 +470,76 @@ mod tests {
             writeln!(f, r#"{{"type":"message","id":"e{i}","parentId":null,"pad":"{}"}}"#, "x".repeat(100)).unwrap();
         }
         let ids = |v: &serde_json::Value| v["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        let all = read_tail(&agent, &path, usize::MAX, usize::MAX).unwrap();
+        let all = read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap();
         assert_eq!((ids(&all).len(), &all["leafId"], &all["total"]), (10, &serde_json::json!("e9"), &serde_json::json!(10)));
-        let by_count = read_tail(&agent, &path, usize::MAX, 3).unwrap();
+        let by_count = read_tail(&agent, &path, usize::MAX, 3, true).unwrap();
         assert_eq!(ids(&by_count), ["e7", "e8", "e9"]);
         // Each line is about 150 bytes: 400 bytes holds two, and one byte still returns the last.
-        assert_eq!(ids(&read_tail(&agent, &path, 400, usize::MAX).unwrap()), ["e8", "e9"]);
-        assert_eq!(ids(&read_tail(&agent, &path, 1, usize::MAX).unwrap()), ["e9"]);
+        assert_eq!(ids(&read_tail(&agent, &path, 400, usize::MAX, true).unwrap()), ["e8", "e9"]);
+        assert_eq!(ids(&read_tail(&agent, &path, 1, usize::MAX, true).unwrap()), ["e9"]);
         assert_eq!(by_count["total"], 10);
-        assert!(read_tail(&agent, "/etc/hosts", 1, 1).is_err());
+        assert!(read_tail(&agent, "/etc/hosts", 1, 1, true).is_err());
         // An agent's conversation sits one folder down, beside its session; nothing deeper is read.
         let nested = Path::new(&path).with_extension("");
         std::fs::create_dir_all(nested.join("deep")).unwrap();
         write(&nested.join("Alpha.jsonl"), &[r#"{"type":"message","id":"a1","parentId":null}"#]);
         write(&nested.join("deep").join("x.jsonl"), &[r#"{"type":"message","id":"d1","parentId":null}"#]);
-        assert_eq!(ids(&read_tail(&agent, nested.join("Alpha.jsonl").to_str().unwrap(), usize::MAX, usize::MAX).unwrap()), ["a1"]);
-        assert!(read_tail(&agent, nested.join("deep").join("x.jsonl").to_str().unwrap(), 1, 1).is_err());
+        assert_eq!(ids(&read_tail(&agent, nested.join("Alpha.jsonl").to_str().unwrap(), usize::MAX, usize::MAX, true).unwrap()), ["a1"]);
+        assert!(read_tail(&agent, nested.join("deep").join("x.jsonl").to_str().unwrap(), 1, 1, true).is_err());
+    }
+
+    #[test]
+    fn a_tail_read_from_the_end_returns_whole_lines() {
+        let (_d, agent) = store();
+        let ids = |v: &serde_json::Value| v["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let entry = |id: &str, pad: usize| format!(r#"{{"type":"message","id":"{id}","pad":"{}"}}"#, "x".repeat(pad));
+        let path = format!("{agent}/sessions/-proj/a.jsonl");
+        // Entries bigger than the first reads, CRLF endings, and no newline after the last line.
+        let chunk = TAIL_CHUNK as usize;
+        let lines = [r#"{"type":"title","v":1,"title":"t"}"#.to_owned(), r#"{"type":"session","id":"s"}"#.to_owned(), entry("e0", 10), entry("e1", chunk * 3), entry("e2", 10), entry("e3", chunk + 7), entry("e4", 5)];
+        std::fs::write(&path, lines.join("\r\n")).unwrap();
+        let all = read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap();
+        assert_eq!(ids(&all), ["e0", "e1", "e2", "e3", "e4"]);
+        assert_eq!((&all["leafId"], &all["total"]), (&serde_json::json!("e4"), &serde_json::json!(5)));
+        // A limit on the count skips counting the file.
+        let some = read_tail(&agent, &path, usize::MAX, 3, false).unwrap();
+        assert_eq!((ids(&some), &some["total"]), (vec!["e2".to_owned(), "e3".into(), "e4".into()], &serde_json::Value::Null));
+        // The byte limit stops before the big entry.
+        assert_eq!(ids(&read_tail(&agent, &path, chunk * 2, usize::MAX, false).unwrap()), ["e2", "e3", "e4"]);
+
+        // Only the header records: no entries.
+        std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+        let none = read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap();
+        assert_eq!((ids(&none).len(), &none["leafId"], &none["total"]), (0, &serde_json::Value::Null, &serde_json::json!(0)));
+        // A session record alone, no title and no newline.
+        std::fs::write(&path, &lines[1]).unwrap();
+        assert_eq!(read_tail(&agent, &path, usize::MAX, usize::MAX, true).unwrap()["total"], 0);
+    }
+
+    #[test]
+    fn a_list_rereads_only_changed_files() {
+        let (d, agent) = store();
+        let file = |n: &str| d.path.join(format!("sessions/-proj/{n}.jsonl"));
+        let session = |id: &str, title: &str| [format!(r#"{{"type":"title","v":1,"title":"{title}"}}"#), format!(r#"{{"type":"session","id":"{id}","cwd":"/p"}}"#)];
+        for (n, title) in [("a", "A1"), ("b", "B1"), ("c", "C1")] {
+            write(&file(n), &session(n, title).each_ref().map(String::as_str));
+        }
+        let titles = || {
+            let mut all: Vec<_> = list(&agent).into_iter().map(|m| (m.id, m.title.unwrap_or_default())).collect();
+            all.sort();
+            all
+        };
+        let pairs = |p: &[(&str, &str)]| p.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(titles(), pairs(&[("a", "A1"), ("b", "B1"), ("c", "C1")]));
+        // `a` changes behind the list's back, same length and mtime: it isn't read again.
+        let mtime = std::fs::metadata(file("a")).unwrap().modified().unwrap();
+        write(&file("a"), &session("a", "A2").each_ref().map(String::as_str));
+        File::options().write(true).open(file("a")).unwrap().set_modified(mtime).unwrap();
+        // `b` grows, and `c` goes away.
+        write(&file("b"), &session("b", "B22").each_ref().map(String::as_str));
+        std::fs::remove_file(file("c")).unwrap();
+        assert_eq!(titles(), pairs(&[("a", "A1"), ("b", "B22")]));
+        assert!(!LISTED.lock().unwrap().contains_key(&file("c")));
     }
 
     mod tempdir {

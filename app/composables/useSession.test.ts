@@ -27,6 +27,9 @@ function fakeHost(o: Options = {}) {
   const prompts: Record<string, unknown>[] = []
   const scopes: { scope: string, planning: boolean }[] = []
   const requests: Record<string, unknown>[] = []
+  /** `>type` when a request is sent, `<type` when it is answered. */
+  const log: string[] = []
+  const tails: (number | undefined)[] = []
   const ops: string[] = []
 
   const answer: Record<string, (cmd: Record<string, unknown>) => unknown> = {
@@ -72,20 +75,25 @@ function fakeHost(o: Options = {}) {
     setVisible: async () => undefined,
     refreshFile: async () => undefined,
     readPlan: async () => '',
-    sessionTail: async () => o.tail ?? { entries: [], leafId: null, total: 0 },
+    async sessionTail(_file, maxEntries) {
+      tails.push(maxEntries)
+      return o.tail ?? { entries: [], leafId: null, total: 0 }
+    },
     async setScope(_key, scope, planning) {
       scopes.push({ scope, planning })
     },
     send: async () => undefined,
     request: (async (_h: number, command: Record<string, unknown>, schema?: z.ZodType) => {
       requests.push(command)
+      log.push(`>${String(command.type)}`)
       if (o.fail?.includes(String(command.type))) throw new Error(`${String(command.type)} failed`)
       const data = await (answer[String(command.type)]?.(command) ?? {})
+      log.push(`<${String(command.type)}`)
       return schema ? schema.parse(data) : data
     }) as HostApi['request'],
   }
   const count = (type: string) => requests.filter(r => r.type === type).length
-  return { api, calls, prompts, scopes, requests, ops, count, frame: (raw: unknown) => deliver!(raw) }
+  return { api, calls, prompts, scopes, requests, ops, log, tails, count, frame: (raw: unknown) => deliver!(raw) }
 }
 
 const target = { cwd: '/work/project', workspaceId: 'ws' }
@@ -125,6 +133,73 @@ describe('session lifecycle', () => {
     expect(s.phase.value).toBe('idle')
     expect(s.scope.value).toBe('always-ask')
     expect(h.scopes).toEqual([])
+  })
+
+  /** A host whose `get_entries` answers only once `release` is called. */
+  function slowEntries(o: Options = {}) {
+    let release: () => void = () => {}
+    const gate = new Promise<void>(r => (release = r))
+    const msg = (id: string, parentId: string | null, role: string) => ({ type: 'message', id, parentId, timestamp: 't', message: { role, content: [{ type: 'text', text: id }], model: 'm', provider: 'p' } })
+    const all = [msg('u1', null, 'user'), msg('a1', 'u1', 'assistant'), msg('u2', 'a1', 'user'), msg('a2', 'u2', 'assistant')]
+    const h = fakeHost({
+      ...o,
+      tail: { entries: all.slice(2), leafId: 'a2', total: null },
+      entries: async () => {
+        await gate
+        return { entries: all, leafId: 'a2' }
+      },
+    })
+    return { h, release: () => release() }
+  }
+  const resumed = { ...target, file: '/store/-p/s.jsonl' }
+
+  test('a resumed session shows its newest entries from the file while omp starts', async () => {
+    const { h, release } = slowEntries()
+    const s = createSession(resumed, 'write', 'k-tail', h.api)
+    const started = s.ensureRunning()
+    await settle()
+    expect(h.tails).toEqual([400])
+    expect(s.phase.value).toBe('starting')
+    expect(s.items.value.map(i => i.entryId)).toEqual(['u2', 'a2'])
+    expect(s.partial.value).toBeUndefined()
+    release()
+    await started
+    expect(s.phase.value).toBe('idle')
+    expect(s.items.value.map(i => i.entryId)).toEqual(['u1', 'a1', 'u2', 'a2'])
+  })
+
+  test('the start steps that don\'t depend on each other overlap', async () => {
+    const { h, release } = slowEntries()
+    const s = createSession(resumed, 'write', 'k-overlap', h.api)
+    const started = s.ensureRunning()
+    await settle()
+    // All sent while the entries are still on their way.
+    expect(h.log).not.toContain('<get_entries')
+    for (const type of ['get_entries', 'get_state', 'get_available_commands', 'set_subagent_subscription']) expect(h.log).toContain(`>${type}`)
+    expect(h.ops).toEqual(['hello'])
+    release()
+    await started
+    expect(s.phase.value).toBe('idle')
+  })
+
+  test('a prompt sent while starting goes out once the start is done; a failed start rejects it', async () => {
+    const { h, release } = slowEntries()
+    const s = createSession(resumed, 'write', 'k-early', h.api)
+    void s.ensureRunning()
+    const sent = s.prompt('hello there')
+    await settle()
+    expect(h.prompts).toEqual([])
+    release()
+    await sent
+    expect(h.prompts).toMatchObject([{ message: 'hello there' }])
+
+    const failing = slowEntries({ hello: new Error('bridge extension did not load') })
+    const f = createSession(resumed, 'write', 'k-early-fail', failing.h.api)
+    void f.ensureRunning()
+    const refused = f.prompt('hello there')
+    failing.release()
+    await expect(refused).rejects.toThrow('bridge extension did not load')
+    expect(failing.h.prompts).toEqual([])
   })
 
   test('reattaching to a planning session re-applies the plan clamp when the overlay lost it', async () => {

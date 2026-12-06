@@ -18,6 +18,10 @@ bun run tauri:dev
 
 If `tauri dev` fails with a Cargo `edition2024` error, an old `cargo` (for example `/usr/local/bin/cargo`) is ahead of rustup's on `PATH`. Run `PATH="$HOME/.cargo/bin:$PATH" bun run tauri:dev`.
 
+Nuxt DevTools are off by default; `NUXT_DEVTOOLS=1 bun run tauri:dev` turns them on.
+
+For performance runs in the app's own webview, see "Reproduce" in [plans/PERFORMANCE.md](plans/PERFORMANCE.md).
+
 ## Test
 
 ```bash

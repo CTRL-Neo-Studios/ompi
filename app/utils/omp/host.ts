@@ -93,8 +93,9 @@ export const host = {
   refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
   deleteSession: (file: string) => invoke('session_delete', { file }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),
-  /** The newest entries of a session too large for omp to send (`{ entries, leafId, total }`). */
-  sessionTail: (file: string) => invoke<unknown>('session_tail', { file }),
+  /** The newest entries of a session file, read from its end (`{ entries, leafId, total }`).
+   *  With `maxEntries`, at most that many and `total` is null (not counted): a quick preview. */
+  sessionTail: (file: string, maxEntries?: number) => invoke<unknown>('session_tail', { file, maxEntries }),
   setScope: (runKey: string, scope: Scope, planning: boolean) => invoke('scope_set', { runKey, scope, planning }),
   setWorkspaceRules: (workspaceId: string, rules: Record<string, Policy>) => invoke('workspace_rules_set', { workspaceId, rules }),
 

@@ -1,4 +1,4 @@
-<script lang="ts">
+<script setup lang="ts">
 // The conversation: the settled blocks (`groupItems`), a prompt not yet in the entries, and the
 // turn streaming now (PERFORMANCE P1). It stands in for Nuxt UI's UChatMessages, which re-rendered
 // every message on each streamed frame. The markup is UChatMessage's, which main.css styles
@@ -7,21 +7,13 @@
 // Only the newest blocks are mounted (P2): scrolling near the top mounts older ones, and a jump
 // to an entry (`revealEntry`) mounts its block first. No `content-visibility`: its placeholder
 // heights were wrong until a block first rendered, and the view jumped by the difference.
+//
+// A hidden tab keeps this mounted (its pane is `display: none`): mounting the window again took
+// ~150 ms per tab switch in WKWebView. While hidden it renders only the live turn, if any.
 import type { Session } from '~/composables/useSession'
 import type { ItemGroup } from '~/utils/omp/transcript'
 import { groupItems, rewindable } from '~/utils/omp/transcript'
 
-/** Where a hidden tab's transcript was scrolled, so showing the tab again lands there. */
-export interface ScrollPlace {
-  /** At the end: show the newest blocks and hold the end. */
-  end: boolean
-  /** Otherwise the first block in view (`id`), the first step of it in view (`step`, an element
-   *  id), and that element's top's distance from the view's top, in px. */
-  anchor?: { id: string, step?: string, offset: number }
-}
-</script>
-
-<script setup lang="ts">
 const props = defineProps<{
   session: Session
   /** Something of this turn has streamed in. Only a boolean, so frames don't re-render the list. */
@@ -30,10 +22,8 @@ const props = defineProps<{
   cutFrom: number
   /** This tab is the one shown. */
   active: boolean
-  /** Where it was when the tab was last hidden (`away`); read when this mounts again. */
-  place: ScrollPlace
 }>()
-const emit = defineEmits<{ rewind: [index: number], away: [place: ScrollPlace] }>()
+const emit = defineEmits<{ rewind: [index: number] }>()
 const ui = useUi()
 
 /** Blocks mounted at first, and added each time the top comes near. */
@@ -52,8 +42,7 @@ const thinking = computed(() => props.session.streaming.value && !props.live)
 // The window: every block from `startId` on. Held by id, since blocks are appended as turns end.
 const indexOf = (id: string | undefined) => (id === undefined ? -1 : groups.value.findIndex(g => g.id === id))
 const newest = () => groups.value[Math.max(0, groups.value.length - WINDOW)]?.id
-const restoring = !props.place.end && props.place.anchor ? props.place.anchor : undefined
-const startId = ref(restoring && indexOf(restoring.id) >= 0 ? groups.value[Math.min(indexOf(restoring.id), Math.max(0, groups.value.length - WINDOW))]!.id : newest())
+const startId = ref(newest())
 const start = computed(() => {
   const i = indexOf(startId.value)
   return i >= 0 ? i : Math.max(0, groups.value.length - WINDOW)
@@ -73,10 +62,10 @@ const blocks = computed(() => {
 const root = useTemplateRef<HTMLElement>('root')
 const top = useTemplateRef<HTMLElement>('top')
 const scroller = shallowRef<HTMLElement | null>(null)
-let stuck = !restoring
+let stuck = true
 /** Until the user first scrolls up, the end is held whatever grows: an opened session keeps
  *  laying out for a while (markdown parses and highlights asynchronously). */
-let opening = !restoring
+let opening = true
 let lastTop = 0
 /** A jump to an entry is under way: blocks changing size must not move the view under it. */
 let jumping = false
@@ -132,7 +121,8 @@ function noteAnchor(el: HTMLElement) {
 }
 function keepAnchor() {
   const el = scroller.value
-  if (!el) return
+  // Hidden, every block measures 0: nothing to keep (showing the tab restores the place).
+  if (!el || !props.active) return
   if (stuck && (props.live || opening)) return toEnd()
   if (jumping || !anchor?.el.isConnected) return
   const moved = anchor.el.getBoundingClientRect().top - anchor.top
@@ -161,19 +151,9 @@ watch(blocks, track, { flush: 'post' })
 onMounted(() => {
   scroller.value = root.value?.closest<HTMLElement>('.overflow-y-auto') ?? null
   track()
-  // Where it was, or the end. Before the first paint, unless the pane isn't laid out yet.
-  const land = () => {
-    const el = scroller.value
-    const a = restoring && ((restoring.step && root.value?.querySelector<HTMLElement>(`#${CSS.escape(restoring.step)}`)) || root.value?.querySelector<HTMLElement>(`article[data-group="${CSS.escape(restoring.id)}"]`))
-    if (el && a) {
-      scrolledTo(el, el.scrollTop + a.getBoundingClientRect().top - el.getBoundingClientRect().top - restoring.offset)
-      return noteAnchor(el)
-    }
-    stuck = opening = true
-    toEnd()
-  }
-  if (scroller.value?.clientHeight) land()
-  else requestAnimationFrame(land)
+  // At the end, before the first paint unless the pane isn't laid out yet.
+  if (scroller.value?.clientHeight) toEnd()
+  else requestAnimationFrame(toEnd)
 })
 
 /** Mount older blocks from `index` on, keeping what is in view where it is. */
@@ -189,7 +169,7 @@ async function extendTo(index: number) {
 // blocks may leave it in range, so it checks again once those are in.
 let extending = false
 async function extend() {
-  if (extending || start.value === 0) return
+  if (extending || start.value === 0 || !props.active) return
   extending = true
   await extendTo(start.value - WINDOW)
   extending = false
@@ -228,14 +208,27 @@ watch(thinking, async (on) => {
   el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
 }, { flush: 'post' })
 
-// Hidden, the tab unmounts this (SessionTab); note where it was while it is still laid out.
+// Hidden, a pane is `display: none`, which can drop its scroller's offset. Note where the view
+// was while it is still laid out (before the update hides it), and put it back once shown.
+let place: { end: true } | { el: Element, offset: number } | undefined
 watch(() => props.active, (on) => {
   const el = scroller.value
   if (on || !el) return
-  const first = stuck ? undefined : firstInView(el)
-  const viewTop = el.getBoundingClientRect().top
-  emit('away', first ? { end: false, anchor: { id: first.block.dataset.group ?? '', step: first.target.id || undefined, offset: first.target.getBoundingClientRect().top - viewTop } } : { end: true })
+  const t = stuck ? undefined : firstInView(el)?.target
+  place = t ? { el: t, offset: t.getBoundingClientRect().top - el.getBoundingClientRect().top } : { end: true }
 })
+watch(() => props.active, (on) => {
+  const el = scroller.value
+  const p = place
+  if (!on || !el || !p) return
+  place = undefined
+  if ('end' in p || !p.el.isConnected) {
+    stuck = true
+    return toEnd()
+  }
+  scrolledTo(el, el.scrollTop + p.el.getBoundingClientRect().top - el.getBoundingClientRect().top - p.offset)
+  noteAnchor(el)
+}, { flush: 'post' })
 
 // Show in transcript (the sidebar's changed files, the browser's screenshot): mount the block,
 // then scroll to it. Blocks it passes may change size on the way (late highlighting), so it

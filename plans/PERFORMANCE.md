@@ -187,9 +187,38 @@ it changed, and idles at 10 fps.
   after a reload; edit and resend making a 2/2 branch; an opened agent and Esc back; Technical.
 - Left: tab switching at 150 ms (target < 100 ms), and the first content at ~1 s (P4).
 
+## Results, P4 + tab switching (2026-12-06)
+Opening a resumed session shows the newest 400 entries read from its file (`session_tail` now
+seeks from the end) while omp starts; `get_entries` replaces them when it lands. The start steps
+after `attach` run in parallel, and actions sent while starting wait for it. A hidden tab keeps its
+transcript mounted (`display: none`) and puts the view back where it was when shown.
+`session_list` caches by length and mtime and reads changed files on up to 8 threads. Nuxt
+DevTools are off unless `NUXT_DEVTOOLS=1`.
+
+| Run | P2 | P4 |
+| --- | --- | --- |
+| Open 40 turns: first content / settled | 0.48 s / 0.58 s | 0.15 s / 0.41 s |
+| Open 200 turns | 0.96 s / 1.0 s | 0.14 s / 0.92 s |
+| Open 1,000 turns | 1.0 s / 1.1 s | 0.15 s / 1.6 s |
+| Switch tabs, click → painted p95 | 150 ms | 67 ms |
+| `session_list`, 500 sessions (Rust, release) | 25–28 ms each call | 11 ms first, 1.5 ms after |
+
+- First content no longer depends on omp: the file's tail is on screen before the process is up.
+  "Settled" is the full history from omp; at 200 turns that is still one 21 MB `get_entries`
+  reply (630 ms `entries:ipc`), and past 64 MiB the counted tail read. Open 1,000 turns settles
+  later than before (1.6 s vs 1.1 s) with the start steps now competing; nothing is waiting on it.
+- Tab switching was the transcript remounting (P2.6): keeping it mounted removed that. What is
+  left is the shown pane's layout after `display: none` (about 45 ms with `content-visibility:
+  hidden` instead, in Chromium); not worth replacing the pane cross-fade for.
+- Checked in the browser: a fresh 200-turn session showed its tail at 89 ms and the full history
+  at 481 ms, held at the end throughout; switching away from and back to a scrolled-up tab
+  returns to the same step.
+
 # Plan
 
-Next, from the results: P4 (the start sequence, now most of opening a session) and tab switching.
+Next, from the results: every target measured so far holds; idle CPU (< 1 %) isn't measured yet.
+Left on the list: `get_entries` for a large session (paging it, or raw JSON over IPC) if
+"settled" matters, and P5's extremes.
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships
@@ -347,13 +376,10 @@ equal); update counts of 0 for MessageItem and Composer over prose-200.
 5. **Word fade:** the open block only, or off above a token rate.
 
 ## P4. Loading
-1. Parallelise the start sequence (commands, subagent subscription and status alongside the
-   bridge steps).
-2. `session_list`: read files in parallel and cache by mtime and size.
-3. `devtools` off unless asked for; bundle the icons used (`icon.clientBundle`).
-4. Tail first (`session_tail` seeks from the end, `get_entries` fills in behind it), only if
-   `entries:ipc` plus `entries:parse` still exceed 300 ms after P2. Once the transcript is
-   windowed, mounting is no longer the cost and this may not be needed.
+1. Done: the start sequence runs in parallel after `attach`; actions wait for the start.
+2. Done: `session_list` caches by mtime and size, reads in parallel.
+3. Done: `devtools` off unless `NUXT_DEVTOOLS=1`. Icons were already client-bundled (45 icons).
+4. Done: tail first, 400 entries, read backwards from the file's end.
 
 ## P5. Extremes (only what M3 shows failing)
 - Tool partial output: keep the last N lines live; ask omp for deltas if it sends cumulatively.

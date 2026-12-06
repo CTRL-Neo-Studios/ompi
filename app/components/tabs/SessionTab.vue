@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { Tab } from '~/composables/useTabs'
-import type { ScrollPlace } from '~/components/session/Transcript.vue'
 import type { RewindPlan } from '~/utils/omp/transcript'
 import { rewindPlan } from '~/utils/omp/transcript'
 import { doingOf } from '~/utils/omp/agents'
@@ -105,22 +104,8 @@ function showCrew() {
 const hasLive = computed(() => session.value.live.value.messages.length > 0)
 const empty = computed(() => !session.value.items.value.length && !session.value.pendingPrompt.value && !hasLive.value)
 
-// A hidden tab unmounts its transcript, so a session streaming in the background renders
-// nothing; it is kept a moment longer so the tab's cross-fade doesn't show it empty. Where it was
-// scrolled comes back with it.
+/** This tab is the one shown: the transcript stays mounted while hidden and notes its place. */
 const active = computed(() => tabs.activeId.value === props.tab.id)
-const shown = ref(active.value)
-const { start: hideLater, stop: keepShown } = useTimeoutFn(() => (shown.value = false), 300, { immediate: false })
-watch(active, (on) => {
-  keepShown()
-  if (on) shown.value = true
-  else hideLater()
-})
-/** Unset until the tab is first hidden: only the first showing fades the transcript in, after
- *  that the tab's own cross-fade does. */
-let place: ScrollPlace | undefined
-const remember = (p: ScrollPlace) => (place = p)
-const AT_END: ScrollPlace = { end: true }
 
 // Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
 // and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
@@ -222,8 +207,9 @@ watch(
           <span class="num">{{ session.partial.value.shown.toLocaleString() }}</span> of
           <span class="num">{{ session.partial.value.total.toLocaleString() }}</span> entries; omp still has all of it.
         </p>
+        <!-- A resumed session shows its newest entries from the file while omp starts. -->
         <SessionLoading
-          v-if="session.phase.value === 'starting'"
+          v-if="session.phase.value === 'starting' && empty"
           class="view-in"
           :stage="session.startStage.value"
           :resumed="!!session.sessionFile.value"
@@ -248,15 +234,14 @@ watch(
         </div>
 
         <Transcript
-          v-else-if="shown"
+          v-else
           :session="session"
           :live="hasLive"
           :cut-from="cutFrom"
           :active="active"
-          :place="place ?? AT_END"
-          :class="[{ 'view-in': !place }, session.partial.value ? 'pb-4 sm:pb-6' : 'pt-(--ui-header-height) pb-4 sm:pb-6']"
+          class="view-in"
+          :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-(--ui-header-height) pb-4 sm:pb-6'"
           @rewind="askRewind"
-          @away="remember"
         />
 
         <div

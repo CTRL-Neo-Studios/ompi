@@ -194,7 +194,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     const loaded = parse(tail.entries)
     entries.value = loaded
     leafId.value = tail.leafId
-    partial.value = { shown: loaded.length, total: tail.total }
+    partial.value = { shown: loaded.length, total: tail.total ?? loaded.length }
     const last = loaded.at(-1)?.id
     if (!last) return
     try {
@@ -559,46 +559,79 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
 
-  async function start(): Promise<void> {
+  /** How many entries the preview shown while omp starts holds: enough to fill the window. */
+  const PREVIEW_ENTRIES = 400
+
+  /** Start (or join the start in progress). */
+  function start(): Promise<void> {
+    startPromise ??= runStart().finally(() => {
+      startPromise = undefined
+    })
+    return startPromise
+  }
+
+  async function runStart(): Promise<void> {
     dispatch({ type: 'starting' })
     titleAsked = false
+    // A resumed session's newest entries come straight from its file while omp starts, unless
+    // omp's own reply (which replaces them) is already in.
+    const before = entries.value
+    const file = sessionFile.value
+    if (file && !before.length) {
+      perfSpan('start:tail', () => api.sessionTail(file, PREVIEW_ENTRIES)).then((raw) => {
+        if (entries.value !== before) return
+        const tail = EntriesTail.parse(raw)
+        entries.value = parse(tail.entries)
+        leafId.value = tail.leafId
+      }).catch(() => undefined)
+    }
     let h: number | undefined
     try {
       startStage.value = 'process'
-      const opened = await api.open({
+      const opened = await perfSpan('start:open', () => api.open({
         cwd: target.cwd,
-        resume: sessionFile.value,
-        model: modelOverride ?? (sessionFile.value ? undefined : target.model),
+        resume: file,
+        model: modelOverride ?? (file ? undefined : target.model),
         extraDirs: target.extraDirs,
         workspaceId: target.workspaceId,
         rules: target.rules,
         runKey,
         scope: scope.value,
         planning: false,
+      }))
+      const own = opened.handle
+      h = own
+      handle.value = own
+      await perfSpan('start:ready', async () => {
+        // A reloaded webview finds its process still running: take the scope it runs with.
+        if (opened.reattached) scope.value = opened.scope
+        await api.attach(own, raw => void enqueue(raw))
+        if (!visible) await api.setVisible(own, false)
+        startStage.value = 'session'
+        // None of these needs another's answer, so they share the round trips.
+        const [hello, commands, status] = await Promise.all([
+          bridge.call('hello', {}, Hello),
+          api.request(own, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) })),
+          api.status(own),
+          reloadEntries().then(() => {
+            startStage.value = 'tools'
+          }),
+          refreshState(),
+          watchAgents(own),
+        ])
+        caps.value = { ...hello.capabilities, goto: true, label: true }
+        dispatch({ type: 'commands', commands: commands.commands })
+        // Restore plan mode from the session's own history; this also picks up plans started in the TUI.
+        const onPath = planModeOnPath(tree.value, leafId.value)
+        if (caps.value.plan && onPath.enabled && !hello.plan.enabled) await setPlanning(true, onPath.planFilePath)
+        else applyPlanState(hello.plan)
+        // The overlay must match plan mode: planning clamps Full access and gates executable tools.
+        if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
+        // The bridge forgets the mode with its process: give it the instructions again.
+        if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
+        // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
+        dispatch({ type: 'started', activity: status?.phase === 'streaming' ? 'streaming' : 'idle' })
       })
-      h = opened.handle
-      handle.value = h
-      // A reloaded webview finds its process still running: take the scope it runs with.
-      if (opened.reattached) scope.value = opened.scope
-      await api.attach(h, raw => void enqueue(raw))
-      if (!visible) await api.setVisible(h, false)
-      startStage.value = 'session'
-      await Promise.all([reloadEntries(), refreshState()])
-      startStage.value = 'tools'
-      const hello = await bridge.call('hello', {}, Hello)
-      caps.value = { ...hello.capabilities, goto: true, label: true }
-      // Restore plan mode from the session's own history; this also picks up plans started in the TUI.
-      const onPath = planModeOnPath(tree.value, leafId.value)
-      if (caps.value.plan && onPath.enabled && !hello.plan.enabled) await setPlanning(true, onPath.planFilePath)
-      else applyPlanState(hello.plan)
-      // The overlay must match plan mode: planning clamps Full access and gates executable tools.
-      if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
-      // The bridge forgets the mode with its process: give it the instructions again.
-      if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
-      await watchAgents(h)
-      dispatch({ type: 'commands', commands: (await api.request(h, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) }))).commands })
-      // Reattached mid-turn shows the turn; frames during start win over this (see the reducer).
-      dispatch({ type: 'started', activity: (await api.status(h))?.phase === 'streaming' ? 'streaming' : 'idle' })
       // The session now records the model it runs with; later restarts use that.
       modelOverride = undefined
     }
@@ -610,6 +643,17 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       }
       dispatch({ type: 'failed', message: errorText(e) })
     }
+  }
+
+  /** What the user does while the session starts waits for it, and fails with its error. */
+  async function ready(): Promise<void> {
+    if (!startPromise) return
+    await startPromise
+    if (handle.value === undefined) throw new Error(exit.value ?? 'This session isn\'t running.')
+  }
+  const afterStart = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+    await ready()
+    return fn(...args)
   }
 
   return {
@@ -666,17 +710,14 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     },
     /** Set the session's name; omp saves it in the session file. */
     async rename(name: string): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'set_session_name', name })
       titleAsked = true
       await refreshState()
     },
     /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
     ensureRunning(): Promise<void> {
-      if (handle.value !== undefined || startPromise) return startPromise ?? Promise.resolve()
-      startPromise = start().finally(() => {
-        startPromise = undefined
-      })
-      return startPromise
+      return startPromise ?? (handle.value !== undefined ? Promise.resolve() : start())
     },
     /** Shown or hidden in the UI. Hidden idle sessions are stopped after a while, then resumed. */
     async setVisible(v: boolean): Promise<void> {
@@ -697,13 +738,15 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         dispatch({ type: 'exited', exit: s.exit === 'stopped while idle' ? undefined : (s.exit ?? undefined) })
       }
     },
-    prompt,
+    prompt: afterStart(prompt),
     async followUp(message: string): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'follow_up', message })
     },
-    abort,
+    abort: afterStart(abort),
     /** Answer an open dialog; build `answer` with utils/omp/requests. */
     async answer(dialog: Dialog, response: Answer): Promise<void> {
+      await ready()
       dispatch({ type: 'answered', dialogId: dialog.id })
       await api.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
     },
@@ -711,23 +754,25 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       scope.value = next
       await api.setScope(runKey, next, planning.value)
     },
-    setPlanning,
+    setPlanning: afterStart(setPlanning),
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,
     currentMode: computed<Mode>(() => (planning.value ? (mode.value.plan ? mode.value : PLAN) : (mode.value.plan ? BUILD : mode.value))),
-    setMode,
+    setMode: afterStart(setMode),
     readPendingPlan,
-    approvePlan,
+    approvePlan: afterStart(approvePlan),
     /** Close the review and send the user's comments; the model revises and proposes again. */
     async refinePlan(note: string): Promise<void> {
+      await ready()
       dispatch({ type: 'plan-dismissed' })
       await prompt(note)
     },
-    goto,
+    goto: afterStart(goto),
     /** Continue the conversation right after `entryId` (after a user message, its reply branch is dropped).
      *  With `summary`, omp first summarises the branch being left and attaches the summary here. */
     async continueFrom(entryId: string, summary?: { instructions?: string }): Promise<void> {
+      await ready()
       if (!tree.value.byId.has(entryId)) return
       const id = continueTarget(tree.value, entryId)
       if (!id) throw new Error('This message has no reply to continue from yet.')
@@ -738,25 +783,29 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
      *  the tree; files are not restored. Resolves with the text omp hands back when the target
      *  is a user message. */
     async rewind(entryId: string): Promise<string | undefined> {
+      await ready()
       const r = await goto(entryId)
       if (r.cancelled) throw new Error('Rewinding was cancelled.')
       return r.editorText
     },
     /** Stop a branch summary in progress; the move is cancelled. */
     async abortSummary(): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'abort_branch_summary' })
     },
     /** Message, token and cost totals for this session (omp's `/session` numbers). */
-    stats: async (): Promise<SessionStats> => SessionStats.parse(await api.request(need(), { type: 'get_session_stats' })),
+    stats: afterStart(async (): Promise<SessionStats> => SessionStats.parse(await api.request(need(), { type: 'get_session_stats' }))),
     /** Browser tabs omp manages for this session's process. */
-    browserTabs: async (): Promise<BrowserTab[]> => (await bridge.call('browser.tabs', {}, BrowserTabs)).tabs,
+    browserTabs: afterStart(async (): Promise<BrowserTab[]> => (await bridge.call('browser.tabs', {}, BrowserTabs)).tabs),
     /** Show omp's browser in a real window (it then stays visible for later sessions too), or hide it again. */
     async showBrowser(visible: boolean): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'prompt', message: `/browser ${visible ? 'visible' : 'headless'}` })
     },
 
     /** Switch to sibling `id`'s branch, landing at the newest entry in it. */
     async switchBranch(id: string): Promise<void> {
+      await ready()
       const e = tree.value.byId.get(id)
       const isUser = e?.type === 'message' && e.message.role === 'user'
       const leaf = newestLeaf(tree.value, id)
@@ -765,6 +814,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await goto(leaf)
     },
     async editUser(entryId: string, text: string, images?: ImageBlock[]): Promise<void> {
+      await ready()
       if (!tree.value.byId.has(entryId)) return
       await stopTurn()
       // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
@@ -772,39 +822,47 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await prompt(text, images)
     },
     async editAssistant(entryId: string, texts: string[]): Promise<void> {
+      await ready()
       await stopTurn()
       await bridge.call('editAssistant', { entryId, texts }, z.object({ entryId: z.string() }))
       await reloadEntries()
     },
     async fork(entryId?: string): Promise<void> {
+      await ready()
       notCancelled(await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) }, Switched), 'The fork')
       await api.refreshFile(need())
       await Promise.all([reloadEntries(), refreshState()])
     },
     async setLabel(entryId: string, label?: string): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'set_label', entryId, ...(label ? { label } : {}) })
       await syncEntries()
     },
-    contextBreakdown: () => bridge.call('context', {}, Breakdown),
+    contextBreakdown: afterStart(() => bridge.call('context', {}, Breakdown)),
     async setModel(provider: string, modelId: string): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'set_model', provider, modelId })
       await refreshState()
     },
     /** omp's fast mode (priority service tier). Resolves whether the current model honours it. */
     async setFastMode(enabled: boolean): Promise<boolean> {
+      await ready()
       const r = await api.request(need(), { type: 'set_fast_mode', enabled }, z.object({ enabled: z.boolean(), active: z.boolean() }))
       await refreshState()
       return r.active
     },
     async setThinking(level: string): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'set_thinking_level', level })
       await refreshState()
     },
     async thinkingLevels(): Promise<string[]> {
+      await ready()
       return (await api.request(need(), { type: 'get_available_thinking_levels' }, z.object({ levels: z.array(z.string()) }))).levels
     },
     /** omp's model picker: ranked like the TUI's, Recent first when `query` is empty. */
     async modelPicker(query = '', limit = 100): Promise<{ rows: PickerRow[], recent: number, total: number }> {
+      await ready()
       const r = await api.request(need(), { type: 'get_model_picker', ...(query ? { query } : {}), limit }, PickerResult)
       const rows = r.rows.flatMap((x) => {
         const p = PickerRow.safeParse(x)
@@ -813,6 +871,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       return { rows, recent: Math.min(r.recent, rows.length), total: r.total }
     },
     async models(): Promise<Model[]> {
+      await ready()
       const r = await api.request(need(), { type: 'get_available_models' }, z.object({ models: z.array(z.unknown()) }))
       return r.models.flatMap((m) => {
         const p = Model.safeParse(m)
@@ -820,10 +879,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       })
     },
     async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'remove_queued_message', message, queue })
       await refreshState()
     },
-    reloadEntries,
+    reloadEntries: afterStart(reloadEntries),
 
     agents,
     agentMail,
@@ -838,10 +898,12 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     loadAgentFacts,
     /** Send a running agent a message, as its user. */
     async steerAgent(id: string, message: string): Promise<void> {
+      await ready()
       await api.request(need(), { type: 'steer_subagent', subagentId: id, message })
     },
     /** Stop one running agent. */
     async stopAgent(id: string): Promise<void> {
+      await ready()
       const r = await api.request(need(), { type: 'cancel_subagent', subagentId: id }, z.object({ cancelled: z.boolean().catch(true) }))
       if (!r.cancelled) throw new Error(`${id} isn't running.`)
     },
