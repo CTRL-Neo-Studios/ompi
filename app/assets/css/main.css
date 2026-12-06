@@ -253,6 +253,12 @@ html:is([data-preset="default"], [data-preset="technical"]) .field-under { displ
 html[data-preset="technical"] .field-under { position: fixed; }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
+/* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited
+   change restyles every element: ~55 ms to open a dialog and ~25 to close it in WebKit. A
+   dialog's scrim already covers the page and takes the clicks outside it, so while one is up the
+   body keeps `auto` and nothing below restyles. Menus and popovers (no scrim) keep the lock. */
+body:has(> [data-slot="overlay"]) { pointer-events: auto !important; }
+
 /* The island's rim is lit, dimly, by whatever part of the field is passing beneath it (`--rim`).
    Registered as non-inheriting so the field's writes restyle the island and its rim, not
    everything inside it; the rim takes it explicitly. */

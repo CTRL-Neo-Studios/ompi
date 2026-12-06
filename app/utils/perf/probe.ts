@@ -404,11 +404,30 @@ async function overlays(times = 5): Promise<void> {
     const gone: number[] = []
     const openMax: number[] = []
     const closeMax: number[] = []
+    const mounted: number[] = []
+    const layout: number[] = []
+    const pending: number[] = []
     for (let i = 0; i < times; i++) {
+      // Whatever style and layout work is already pending lands here, not in `Layout`.
+      let t = performance.now()
+      void document.body.offsetHeight
+      pending.push(performance.now() - t)
       let start = performance.now()
       let from = frames.length
+      // Open splits into the script that mounts the dialog (`Mounted`: trigger → in the DOM), its
+      // style and layout (`Layout`, forced right then), and the paint of the first frame.
+      const watch = new MutationObserver(() => {
+        if (showing() <= base) return
+        watch.disconnect()
+        mounted.push(performance.now() - start)
+        t = performance.now()
+        void document.body.offsetHeight
+        layout.push(performance.now() - t)
+      })
+      watch.observe(document.body, { childList: true, subtree: true })
       open()
       opened.push(await painted(start, () => showing() > base, `${name} did not open`))
+      watch.disconnect()
       await sleep(500)
       openMax.push(Math.max(...frames.slice(from)))
       start = performance.now()
@@ -419,7 +438,7 @@ async function overlays(times = 5): Promise<void> {
       closeMax.push(Math.max(...frames.slice(from)))
       await sleep(300)
     }
-    Object.assign(detail, { [name]: stats(opened), [`${name}OpenMax`]: stats(openMax), [`${name}Close`]: stats(closed), [`${name}CloseMax`]: stats(closeMax), [`${name}Gone`]: stats(gone) })
+    Object.assign(detail, { [name]: stats(opened), [`${name}Pending`]: stats(pending), [`${name}Mounted`]: stats(mounted), [`${name}Layout`]: stats(layout), [`${name}OpenMax`]: stats(openMax), [`${name}Close`]: stats(closed), [`${name}CloseMax`]: stats(closeMax), [`${name}Gone`]: stats(gone) })
   }
 }
 

@@ -367,25 +367,37 @@ Everything else in the suite matches the first run, except:
   after it: longest 135 ms.
 - **Esc closes the `/` menu** (slash-menu `escCloses true`); editing the text reopens it.
 
-### Overlays and resize, taken apart (`ov-1`…`ov-5`)
+### Overlays and resize, taken apart (`ov-1`…`ov-5`, `pal-1`…`pal-13`)
 The two rows above measured something else than they seemed to.
+- **The first run after launch is slow, whatever it is.** The same overlays run measures twice as
+  slow first as in any later run of the same launch (palette p50 63–76 vs 31–35 ms), with or
+  without an `idle` run before it, the preset or a kill-switch; not yet pinned down. Comparisons
+  in this file whose baseline was the first run overstate the switches: the blur's "25–30 ms"
+  (`ov-1`) was this, and so may be some of the `ov-2`/`ov-3` resize numbers below. Put a
+  throwaway run first when comparing.
 - **Overlays close at once.** Close → the frame the dialog starts to leave: palette 20 ms, model
   picker 12, usage 15 (p95); no frame over 34 ms while closing. The rest of the 160–290 ms is the
-  exit animation (Nuxt UI's modal overlay fades out over 200 ms, the popover 100 ms). What
-  costs is opening: palette 106 ms to its first frame (longest 182), model picker 67, usage 78;
-  the scrim's `backdrop-blur` adds ~25–30 ms of it (77 / 62 / 53 ms with blur off).
+  exit animation (Nuxt UI's modal overlay fades out over 200 ms, the popover 100 ms).
+- **Opening the palette: 77 → 36 ms p95** in a warm run (106 → ~80 in the first). Two causes,
+  fixed: Reka puts `pointer-events: none` on the body under any modal, an inherited change that
+  restyles the whole window (~55 ms to open, ~25 to close in WebKit); while a dialog's scrim is
+  up, the body keeps `auto` (`main.css`), since the scrim already covers the page and takes the
+  outside clicks. And the command, skill and extension groups (half the rows, ~1.5 ms each to
+  mount) show only once there is a query. The scrim's blur costs nothing measurable (warm runs
+  with and without: 31 ms p50 both). The model picker's 55 ms is its own mount (`modelMounted`).
 - **A dragged window edge holds 60 fps** (drag p95 19 ms at 40 turns, the transcript reflowing
   every frame). The 59 ms p95 came from the workload: every step jumped across layout
   breakpoints, and each jump costs one 70–90 ms frame at 40 turns (18–35 ms empty), most of it
   before the `resize` event fires (WebKit restyles, lays out and paints the new size; 65 ms at
   40 turns vs 16 ms empty). Not JS: observer callbacks total 21 ms over the run (now timed as
   `observer:*` spans), no Vue updates. `content-visibility: auto` on messages cut a jump to
-  ~67 ms; `text-wrap: pretty` off to ~74; neither ships (placeholder heights, see P2).
+  ~67 ms and `text-wrap: pretty` off to ~74, both against a first-run baseline; neither ships.
 
 # Plan
 
-Next, from the results: the palette's open time (106 ms), the field's once-a-second wake at
-rest, and a 30-minute soak (`--suite soak`). A breakpoint jump on resize stays one ~85 ms frame.
+Next, from the results: the model picker's mount (55 ms), the first-run slowness after launch,
+the field's once-a-second wake at rest, and a 30-minute soak (`--suite soak`). A breakpoint jump
+on resize stays one ~85 ms frame.
 P3's glass and word fade showed no cost in WKWebView; they stay parked unless a run says so.
 
 Two stages. **Measure** (M0–M3) turns the lists above into numbers on the engine the app ships

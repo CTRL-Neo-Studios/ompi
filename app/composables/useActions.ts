@@ -118,7 +118,10 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         bySource.set(c.source, list)
       }
       const SOURCE_LABEL: Record<string, string> = { builtin: 'Commands', skill: 'Skills', extension: 'Extensions', custom: 'Custom commands', mcp_prompt: 'MCP prompts', file: 'File commands' }
-      for (const [src, items] of bySource) out.push({ id: `cmd-${src}`, label: SOURCE_LABEL[src] ?? src, items })
+      // Commands, skills and the rest show once there is a query: each row costs ~1.5 ms to mount,
+      // and listing them all on open more than doubled the palette's open time (PERFORMANCE.md).
+      // The composer's `/` menu lists them without a query.
+      for (const [src, items] of bySource) out.push({ id: `cmd-${src}`, label: SOURCE_LABEL[src] ?? src, items, postFilter: (term, found) => (term ? found : []) })
     }
     out.push({
       id: 'app',
