@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { notificationFor } from './notify'
 import type { NotifyContext } from './notify'
 import type { HostStatus } from './omp/types'
-import { DEFAULT_SETTINGS, parseSettings } from './settings'
+import { DEFAULT_SETTINGS, parseSettings, updateChannel } from './settings'
 
 describe('parseSettings', () => {
   test('nothing stored gives the defaults', () => {
@@ -11,14 +11,24 @@ describe('parseSettings', () => {
   })
 
   test('a bad value falls back alone; good ones are kept', () => {
-    expect(parseSettings({ appearance: { preset: 'retro', theme: 'dark', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open' }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true } })).toEqual({
+    expect(parseSettings({ appearance: { preset: 'retro', theme: 'dark', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open' }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true }, updates: { channel: 'nightly' } })).toEqual({
       appearance: { preset: 'default', theme: 'dark', accent: 'violet' },
       transcript: { tools: 'expanded', thinking: 'folded' },
       notifications: { needsInput: true, finished: true },
       artifacts: { make: true },
       sidebar: { projects: 12 },
       composer: { markdown: true },
+      updates: { channel: 'auto' },
     })
+  })
+
+  test('the update channel follows the installed version unless one is picked', () => {
+    expect(updateChannel('auto', '0.1.0-alpha.1')).toBe('alpha')
+    expect(updateChannel('auto', '1.3.0-beta.2')).toBe('beta')
+    expect(updateChannel('auto', '1.3.0')).toBe('stable')
+    expect(updateChannel('auto', '1.3.0-rc.1')).toBe('stable')
+    expect(updateChannel('auto', undefined)).toBe('stable')
+    expect(updateChannel('beta', '0.1.0-alpha.1')).toBe('beta')
   })
 })
 

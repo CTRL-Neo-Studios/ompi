@@ -59,6 +59,8 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'omp', row: 'compaction-mid-turn', label: 'Compact mid-turn', words: 'omp compaction context tool loop' },
   { section: 'omp', row: 'omp-all', label: 'All omp settings', words: 'omp config advanced every key' },
   ...shortcutGroups().flatMap(g => g.items.map(s => ({ section: 'shortcuts' as const, row: `shortcut-${s.id}`, label: s.label, words: `shortcut key ${s.keys.join(' ')}` }))),
+  { section: 'about', row: 'ompi-version', label: 'Check for updates', words: 'ompi update version install upgrade' },
+  { section: 'about', row: 'update-channel', label: 'Update channel', words: 'updates release stable beta alpha prerelease' },
   { section: 'about', row: 'omp-binary', label: 'omp to run', words: 'binary path bun homebrew npm install which version OMPI_OMP_PATH' },
   { section: 'about', row: 'omp-version', label: 'omp version', words: 'about update' },
   { section: 'about', row: 'omp-data', label: 'Data folder', words: 'agent sessions store' },

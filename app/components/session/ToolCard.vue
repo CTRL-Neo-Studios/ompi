@@ -7,6 +7,8 @@
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { toolCallView } from '~/utils/omp/tools'
+import { clockText } from '~/utils/omp/agents'
+import { jobGlyph } from '~/utils/omp/jobs'
 import type { ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ call: ToolView, streaming?: boolean }>()
@@ -29,7 +31,7 @@ const blocks = computed(() => {
   if (v.rawArgs) out.push({ text: JSON.stringify(v.rawArgs, null, 2) })
   return out
 })
-const hasBody = computed(() => !isBrowser.value && (!!view.value.diff?.length || blocks.value.length > 0))
+const hasBody = computed(() => !isBrowser.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length))
 const lineCount = computed(() => view.value.diff?.length ?? blocks.value.reduce((n, b) => n + b.text.split('\n').length, 0))
 
 // Folding (UI-POLISH, from Settings › Appearance › Tool calls): Folded shows only the row;
@@ -126,6 +128,23 @@ function contextMenu(): MenuItems {
       />
     </component>
 
+    <!-- A wait's jobs show while it waits, like omp's tiles; once it is done they fold with the rest. -->
+    <div
+      v-if="view.jobs?.length && (running || shown !== 'folded')"
+      class="jobs"
+    >
+      <div
+        v-for="j in view.jobs"
+        :key="j.id"
+      >
+        <AgentGlyph :status="jobGlyph(j)" />
+        <span class="truncate">{{ j.title }}</span>
+        <small
+          v-if="j.durationMs !== undefined"
+          class="num"
+        >{{ clockText(j.durationMs) }}</small>
+      </div>
+    </div>
     <template v-if="hasBody && shown !== 'folded'">
       <div
         v-if="view.diff?.length"
@@ -141,7 +160,7 @@ function contextMenu(): MenuItems {
         </div>
       </div>
       <div
-        v-else
+        v-else-if="shownBlocks.length"
         class="detail"
         :class="{ clipped }"
       >
@@ -208,4 +227,7 @@ function contextMenu(): MenuItems {
 .diff > div { padding: 0 12px; white-space: pre; }
 .detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; }
 .detail pre { white-space: pre-wrap; word-break: break-word; color: var(--ui-text-muted); }
+.jobs { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; padding: 6px 12px; border-radius: 8px; background: var(--ui-bg-elevated); font-size: 13px; color: var(--ui-text); }
+.jobs > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.jobs small { flex: none; margin-left: auto; font-size: 12px; color: var(--ui-text-dimmed); }
 </style>

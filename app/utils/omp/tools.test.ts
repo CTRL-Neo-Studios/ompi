@@ -52,7 +52,22 @@ describe('tool call views', () => {
 test('a write to another agent reads as a message', () => {
   const v = toolCallView({ id: 'w', name: 'write', args: { path: 'agent://Beta?progress', content: 'apple' }, status: 'done' })
   expect([v.verb, v.subject, v.content]).toEqual(['Sent a message to', 'Beta', 'apple'])
-  expect(toolCallView({ id: 'x', name: 'wait', args: {}, status: 'running' }).verb).toBe('Waiting for the agents')
+  expect(toolCallView({ id: 'x', name: 'wait', args: {}, status: 'running' }).verb).toBe('Waiting')
+})
+
+test('a wait row counts the jobs still running, and names one or two once done', () => {
+  const job = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ id, type: 'bash', status, label: `${id} cmd`, durationMs: 42_000, ...extra })
+  const wait = (status: ToolView['status'], jobs: unknown[]) => toolCallView({ id: 'w', name: 'wait', args: { op: 'wait' }, status, result: { content: [], details: { op: 'wait', jobs } } })
+  const line = (v: ReturnType<typeof toolCallView>) => [v.verb, v.subject, v.after].filter(Boolean).join(' ')
+  expect(line(wait('running', [job('a', 'running'), job('b', 'completed'), job('c', 'running')]))).toBe('Waiting on 2 of 3 jobs · 1 done')
+  expect(line(wait('done', [job('a', 'completed', { intent: 'Build the site' }), job('b', 'failed')]))).toBe('Waited for Build the site and b cmd')
+  // omp's wait can return when the first job ends, or before any does.
+  expect(line(wait('done', [job('a', 'completed'), job('b', 'running')]))).toBe('Waited for a cmd · 1 still running')
+  expect(line(wait('done', [job('a', 'running'), job('b', 'running')]))).toBe('Waited for a cmd and b cmd · still running')
+  expect(line(wait('done', [job('A', 'completed', { type: 'task' }), job('B', 'completed', { type: 'task' }), job('C', 'completed', { type: 'task' })]))).toBe('Waited for 3 agents')
+  const v = wait('running', [job('a', 'running')])
+  expect(v.jobs).toEqual([{ id: 'a', status: 'running', title: 'a cmd', durationMs: 42_000, agent: false }])
+  expect(v.rawArgs).toBeUndefined()
 })
 
 test('the live status names the newest running tool, else what the turn is writing', () => {

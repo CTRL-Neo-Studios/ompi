@@ -1,6 +1,6 @@
 # Running jobs and the to-do list — plan
 
-Written 7 December 2026. Status: P0–P2 done (§6–§8). Direction: interface first, commands second
+Written 7 December 2026. Status: done, P0–P3 (§6–§9). Direction: interface first, commands second
 (`AGENTS.md`). Today both are only reachable by typing `/jobs` or `/todo`, whose answers show as
 plain text above the composer.
 
@@ -122,3 +122,18 @@ ompi today: `SessionState` (`utils/omp/schema.ts`) parses neither `todoPhases` n
   last line); the contract test against omp 19.4.8 (8 pass, `jobs` and a failed `jobs.cancel`); in
   the e2e harness, a 30-step job counted up live, survived a page reload, and Stop ended it as
   "Stopped" with its 21 s.
+
+## 9. P3 done (7 December 2026)
+
+- **The `wait` row** (`waitRow` in `utils/omp/tools.ts`) reads its details' `jobs`, which omp
+  refreshes every half second while it waits: "Waiting on 2 of 3 jobs · 1 done", "agents" when
+  every job is a subagent. Under it, while it waits, a tile per job: status, name, time
+  (`ToolCard.vue`); once done the tiles fold with the rest. Before its first update the row says
+  only "Waiting" (it was "Waiting for the agents", wrong for jobs and messages).
+- **omp's wait can return early**, before any job ended (seen in the harness: "Uneventful result
+  elided" at 7 s). Done, the row names the jobs that finished and counts the rest: "Waited for
+  sleep 20 …", "Waited for a and b · still running", "Waited for a · 1 still running".
+- **Checked:** unit tests on the sentences and the parsed jobs; in the e2e harness, two background
+  `sleep`s and a `wait` showed "Waiting on 2 of 2 jobs" with both tiles counting, then the two
+  waits omp made read as above after a reload. No recording was saved: the unit test's details
+  are copied from omp's `JobSnapshot` and the harness run.

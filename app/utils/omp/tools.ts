@@ -41,6 +41,41 @@ export interface ToolCallView {
   /** Lines an edit added and removed. */
   added?: number
   removed?: number
+  /** The jobs a `wait` call waits on, with how far each has got. */
+  jobs?: WaitJob[]
+}
+
+/** One job in a `wait` call's details (omp's `JobSnapshot`); its live updates refresh them. */
+export interface WaitJob {
+  id: string
+  /** omp 19.4: running, completed, failed, cancelled. */
+  status: string
+  /** What it is for: the model's words, else omp's label (a command line, an agent's name). */
+  title: string
+  /** Run time at the snapshot. */
+  durationMs?: number
+  /** A subagent (`task`) rather than a command or code. */
+  agent: boolean
+}
+
+function waitJobs(details: Record<string, unknown> | undefined): WaitJob[] | undefined {
+  if (!Array.isArray(details?.jobs) || !details.jobs.length) return undefined
+  return details.jobs.flatMap((j: Record<string, unknown>) => (typeof j?.id === 'string'
+    ? [{ id: j.id, status: str(j.status) ?? 'running', title: str(j.intent) || str(j.label) || j.id, durationMs: typeof j.durationMs === 'number' ? j.durationMs : undefined, agent: j.type === 'task' }]
+    : []))
+}
+
+/** "Waiting on 2 of 3 jobs · 1 done" as omp's tiles say it. omp's wait can return before every
+ *  job ends, so once done it names the ones that finished (one or two by name) and counts the
+ *  rest. All subagents read as agents. */
+function waitRow(jobs: WaitJob[], running: boolean): { verb: string, subject: string, after?: string } {
+  const noun = (n: number) => (jobs.every(j => j.agent) ? (n === 1 ? 'agent' : 'agents') : n === 1 ? 'job' : 'jobs')
+  const ended = jobs.filter(j => j.status !== 'running')
+  const open = jobs.length - ended.length
+  if (running) return { verb: 'Waiting on', subject: `${open} of ${jobs.length} ${noun(jobs.length)}`, after: ended.length ? `· ${ended.length} done` : undefined }
+  const named = ended.length ? ended : jobs
+  const after = !open ? undefined : ended.length ? `· ${open} still running` : '· still running'
+  return { verb: 'Waited for', subject: named.length <= 2 ? named.map(j => j.title).join(' and ') : `${named.length} ${noun(named.length)}`, after }
 }
 
 /** [while running, once done] per tool. Unknown tools read as their name. */
@@ -59,7 +94,8 @@ const VERBS: Record<string, [string, string, string?]> = {
   ask: ['Asking', 'Asked'],
   eval: ['Running code', 'Ran code'],
   lsp: ['Asking the language server', 'Asked the language server'],
-  wait: ['Waiting for the agents', 'Waited for the agents'],
+  // Before its first update a wait doesn't say what it waits on: jobs, agents or messages.
+  wait: ['Waiting', 'Waited'],
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
@@ -106,24 +142,27 @@ export function toolCallView(call: ToolView): ToolCallView {
   const lines = diff ? parseDiff(diff) : undefined
   const verbs = VERBS[call.name]
   const running = call.status === 'running'
-  const todo = call.name === 'todo' ? todoRow(a, running) : undefined
+  const jobs = call.name === 'wait' ? waitJobs(call.result?.details) : undefined
+  // Tools whose sentence comes from what they did, not a fixed verb.
+  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : undefined
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
     return { verb: running ? 'Sending a message to' : 'Sent a message to', icon: 'i-lucide-send', subject: peer, content: str(a.content), output: '' }
   }
   return {
-    verb: todo?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
-    after: verbs?.[2],
+    verb: own?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
+    after: own ? own.after : verbs?.[2],
     added: lines?.filter(l => l.kind === 'add').length,
     removed: lines?.filter(l => l.kind === 'del').length,
     icon: ICONS[call.name] ?? 'i-lucide-wrench',
-    subject: todo?.subject ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
+    subject: own?.subject ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
     content: call.name === 'write' ? str(a.content) : undefined,
     diff: lines,
     output: call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? '',
-    rawArgs: ['bash', 'write', 'edit'].includes(call.name) ? undefined : a,
+    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || jobs ? undefined : a,
+    jobs,
   }
 }
 

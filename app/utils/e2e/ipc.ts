@@ -162,8 +162,10 @@ async function plugin(cmd: string, args: Args, call: (cmd: string, args?: Args) 
       return null
     // ompi's own updates. A debug build has no updater, which is what a page gets here too;
     // `localStorage['ompi-e2e:update'] = '9.9.9'` stands in for a release, whose download
-    // stops at 42% and never installs.
+    // stops at 42% and never installs. `window.__ompiUpdateCheck` holds the last check's
+    // options (the channel header).
     case 'plugin:updater|check': {
+      Object.assign(window, { __ompiUpdateCheck: args })
       const version = localStorage.getItem('ompi-e2e:update')
       if (!version) throw new Error('updater.check not allowed. Plugin not found')
       return { rid: 1, currentVersion: '0.0.0', version, rawJson: {} }

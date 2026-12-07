@@ -2,10 +2,15 @@
 // platform; Tauri downloads it, checks its signature against `plugins.updater.pubkey` in
 // tauri.conf.json and replaces the app. Debug builds don't register the updater
 // (`src-tauri/src/lib.rs`), so there the check fails with "not found" and nothing is offered.
+// The check names the channel to follow (Settings › About); without it the site answers for
+// stable. The header is the one the site is configured with (`tauriUpdater.headers.channel` in
+// CTRL-Neo-Studios/prism), not the module's default `x-updater-channel`, which it ignores.
+import { getVersion } from '@tauri-apps/api/app'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check as checkForUpdate } from '@tauri-apps/plugin-updater'
 import type { Update } from '@tauri-apps/plugin-updater'
 import { errorText } from '~/utils/background'
+import { updateChannel } from '~/utils/settings'
 
 export type UpdatePhase = 'idle' | 'checking' | 'current' | 'available' | 'installing' | 'failed' | 'unsupported'
 
@@ -22,12 +27,16 @@ const PROGRESS = 'ompi-updating'
 
 export function useUpdater() {
   const toast = useToast()
+  const { settings, ready } = useSettings()
 
   async function check(): Promise<void> {
     if (phase.value === 'checking' || phase.value === 'installing') return
     phase.value = 'checking'
     try {
-      found.value = (await checkForUpdate()) ?? undefined
+      await ready
+      const channel = updateChannel(settings.value.updates.channel, await getVersion().catch(() => undefined))
+      // Tauri sends the same headers with the download.
+      found.value = (await checkForUpdate({ headers: { 'x-neo-channel': channel } })) ?? undefined
       phase.value = found.value ? 'available' : 'current'
     }
     catch (e) {

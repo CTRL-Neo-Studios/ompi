@@ -6,6 +6,8 @@ import type { UpdatePhase } from '~/composables/useUpdater'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import type { OmpCandidate } from '~/utils/omp/types'
+import { UPDATE_CHANNELS, updateChannel } from '~/utils/settings'
+import type { UpdateChannel } from '~/utils/settings'
 
 const ws = useWorkspaces()
 const toast = useToast()
@@ -30,6 +32,17 @@ const updateNote = computed(() => {
   return notes[updater.phase.value]
 })
 const updateFound = computed(() => updater.phase.value === 'available' || updater.phase.value === 'installing')
+
+// Which releases to follow. Picking one checks again, so the note says what that channel offers.
+const { settings, update } = useSettings()
+const channels = computed(() => UPDATE_CHANNELS.map(c => ({
+  ...c,
+  label: c.value === 'auto' ? `${c.label} (${updateChannel('auto', version.value)})` : c.label,
+})))
+async function pickChannel(channel: UpdateChannel) {
+  await update('updates', { channel })
+  if (updater.phase.value !== 'unsupported' && updater.phase.value !== 'installing') await updater.check()
+}
 
 const AUTO = '·path'
 const candidates = ref<OmpCandidate[]>()
@@ -126,6 +139,18 @@ async function choose(v: string) {
           variant="outline"
           :loading="updater.phase.value === 'checking'"
           @click="updater.check()"
+        />
+      </SettingRow>
+      <SettingRow
+        id="update-channel"
+        label="Update channel"
+        description="Which releases ompi offers to install. Alpha and beta come sooner and are less tested."
+      >
+        <USelect
+          :model-value="settings.updates.channel"
+          :items="channels"
+          class="w-60"
+          @update:model-value="v => pickChannel(v as UpdateChannel)"
         />
       </SettingRow>
       <SettingRow
