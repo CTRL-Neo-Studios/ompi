@@ -59,15 +59,13 @@ const blocks = computed(() => {
   return out
 })
 
-// Scrolling: the transcript opens at its end and holds to it while a reply streams, unless the
-// user scrolled up.
+// Scrolling: the transcript opens at its end and holds to it, through streaming, settling and an
+// opened session's late layout (markdown parses and highlights asynchronously), until the user
+// scrolls up.
 const root = useTemplateRef<HTMLElement>('root')
 const top = useTemplateRef<HTMLElement>('top')
 const scroller = shallowRef<HTMLElement | null>(null)
 let stuck = true
-/** Until the user first scrolls up, the end is held whatever grows: an opened session keeps
- *  laying out for a while (markdown parses and highlights asynchronously). */
-let opening = true
 let lastTop = 0
 /** A jump to an entry is under way: blocks changing size must not move the view under it. */
 let jumping = false
@@ -89,15 +87,18 @@ useEventListener(scroller, 'scroll', () => {
   ownTop = -1
   const away = el.scrollHeight - el.scrollTop - el.clientHeight
   // Scrolling up lets go of the end; coming back near it takes hold again.
-  if (el.scrollTop < lastTop && away > 1) stuck = opening = false
+  if (el.scrollTop < lastTop && away > 1) stuck = false
   else if (away <= 100) stuck = true
   lastTop = el.scrollTop
   noteAnchor(el)
 }, { passive: true })
 
 // Blocks change size as they lay out, stream, mount above the view (`extend`), or highlight late.
-// At the end, hold the end. Otherwise keep the block being read where it is: WebKit has no CSS
-// scroll anchoring. The anchor is the first step in view, noted at every scroll.
+// At the end, hold the end, whatever is changing and whether or not a step is streaming: between
+// steps and as a turn settles, thoughts fold and the live turn becomes a saved message, and
+// following only while a step streamed let those put the view back where the user last
+// scrolled (QOL1-PATCH1 §3.8). Otherwise keep the block being read where it is: WebKit has no
+// CSS scroll anchoring. The anchor is the first step in view, noted at every scroll the user makes.
 let anchor: { el: Element, top: number } | undefined
 /** The first block in view and, inside it, the first step in view: a reply can be taller than the
  *  view, and something growing inside it above the step being read must still be compensated. */
@@ -124,9 +125,9 @@ function noteAnchor(el: HTMLElement) {
 function keepAnchor() {
   const el = scroller.value
   // Hidden, every block measures 0: nothing to keep (showing the tab restores the place).
-  if (!el || !props.active) return
-  if (stuck && (props.live || opening)) return toEnd()
-  if (jumping || !anchor?.el.isConnected) return
+  if (!el || !props.active || jumping) return
+  if (stuck) return toEnd()
+  if (!anchor?.el.isConnected) return
   const moved = anchor.el.getBoundingClientRect().top - anchor.top
   if (Math.abs(moved) >= 0.5) scrolledTo(el, el.scrollTop + moved)
 }

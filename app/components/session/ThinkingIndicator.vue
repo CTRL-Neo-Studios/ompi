@@ -2,15 +2,16 @@
 // What the streaming turn is doing (QoL1 §3.6, after Nuxt UI's ChatMessages indicator example):
 // a 4×4 dot matrix stepping through its patterns, and a status line that scrambles from one text
 // to the next. The matrix is a CSS animation (`ompi-matrix`, plugins/dots) that runs only while
-// `active`; the scramble runs only when the text changes, for SCRAMBLE frames. Settled, both are
-// still: the matrix dimmed, the line plain. Minimal shows the line alone.
+// `active`; the scramble runs only when the text changes, for SCRAMBLE frames. Settled, the line
+// is plain and there is no matrix (a still one read as a stalled spinner). Minimal shows the line
+// alone.
 import { MATRIX_MS, MATRIX_STEPS, matrixSvg } from '~/utils/dots'
 
 const props = defineProps<{ text: string, active?: boolean }>()
 
 const SCRAMBLE = 15
 const CHARS = 'abcdefghijklmnopqrstuvwxyz'
-/** The still frame: shown settled and with reduced motion. */
+/** The still frame: shown with reduced motion. */
 const still = matrixSvg(MATRIX_STEPS[0]!)
 const loop = `${MATRIX_STEPS.length * MATRIX_MS}ms`
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -72,16 +73,16 @@ onBeforeUnmount(() => cancelAnimationFrame(raf))
   width: 14px;
   height: 14px;
   background-color: var(--ui-primary);
-  opacity: .45;
   -webkit-mask: var(--still) center / contain no-repeat;
   mask: var(--still) center / contain no-repeat;
+  animation: ompi-matrix var(--loop) steps(1) infinite;
 }
-.active .matrix { opacity: 1; animation: ompi-matrix var(--loop) steps(1) infinite; }
+.thinking:not(.active) .matrix { display: none; }
 /* Technical: dim dots, and the line set like its other labels. */
 :root[data-preset="technical"] .matrix { background-color: currentColor; }
 :root[data-preset="technical"] .line { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 /* Minimal: no decoration, the line in the body face. */
 :root[data-preset="minimal"] .matrix { display: none; }
 :root[data-preset="minimal"] .line { font-family: inherit; }
-@media (prefers-reduced-motion: reduce) { .active .matrix { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .matrix { animation: none; } }
 </style>

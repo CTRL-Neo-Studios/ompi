@@ -357,12 +357,16 @@ html:not([data-preset="minimal"]) .spin {
   mask-repeat: no-repeat;
   animation: ompi-dots 880ms steps(1) infinite;
 }
-/* The streaming caret takes the same glyph, small, after the last word. */
+/* The streaming caret takes the same glyph, small, after the last word, centred on the x-height.
+   comark's caret holds a thin space, so its baseline is that text's, far below a 9 px box on a
+   28 px line: hidden overflow makes the baseline the box's bottom edge, and `vertical-align` then
+   puts its centre at half the x-height. */
 html:not([data-preset="minimal"]) .stream-caret {
   width: 9px !important;
   height: 9px !important;
   margin: 0 0 0 4px !important;
-  vertical-align: -0.05em;
+  overflow: hidden;
+  vertical-align: calc(.5ex - 4.5px);
   background-color: var(--ui-primary) !important;
   -webkit-mask-size: contain;
   mask-size: contain;

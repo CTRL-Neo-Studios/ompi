@@ -1,8 +1,9 @@
 # QoL1 — plan
 
-Written 6 December 2026. Status: P1–P3 done; P4 or P5 next. Six requests from the user, kept under
-the numbers they gave them. Decisions D1–D4 (§4): the user ruled on D2, D3 and the sidebar's
-count on 6 December; D1 and D4 proceed on their defaults.
+Written 6 December 2026. Status: P1–P6 done; faults found after and the micrographics work are
+in `QOL1-PATCH1.md`. Seven requests from the user, kept under the numbers they gave them.
+Decisions D1–D4 (§4): the user ruled on D2, D3 and the sidebar's count on 6 December; D1 and D4
+proceed on their defaults.
 
 ## 1. What was asked
 

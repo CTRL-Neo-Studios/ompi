@@ -46,11 +46,11 @@ function* cycle<T>(items: T[]): Generator<T> {
   for (;;) yield* items
 }
 
-const delta = (delta: string, kind: 'text_delta' | 'thinking_delta'): Raw =>
-  ({ type: 'message_update', messageId: MESSAGE, assistantMessageEvent: { type: kind, contentIndex: 0, delta } })
+const delta = (delta: string, kind: 'text_delta' | 'thinking_delta', messageId = MESSAGE): Raw =>
+  ({ type: 'message_update', messageId, assistantMessageEvent: { type: kind, contentIndex: 0, delta } })
 
 /** Deltas of one to four words, as models stream them, until `source` runs out or `limit`. */
-function* deltas(source: Iterator<string>, kind: 'text_delta' | 'thinking_delta', limit = Infinity): Generator<Raw> {
+function* deltas(source: Iterator<string>, kind: 'text_delta' | 'thinking_delta', limit = Infinity, messageId = MESSAGE): Generator<Raw> {
   for (let i = 0; i < limit; i++) {
     let d = ''
     for (let k = 0; k <= i % 4; k++) {
@@ -59,7 +59,7 @@ function* deltas(source: Iterator<string>, kind: 'text_delta' | 'thinking_delta'
       d += n.value
     }
     if (!d) return
-    yield delta(d, kind)
+    yield delta(d, kind, messageId)
   }
 }
 
@@ -110,6 +110,24 @@ function* tools(count: number): Generator<Raw> {
     yield { type: 'tool_execution_update', toolCallId, toolName, partialResult: { content: textOf(`partial output ${i}\n`) } }
     yield { type: 'tool_execution_end', toolCallId, toolName, result: { content: textOf(`${CODE}line ${i}\n`) } }
   }
+}
+
+/** A turn of several steps, as an agent works: each step thinks, runs a tool and ends (`turn_end`,
+ *  which syncs the session), then the last thinks and writes a reply. Between steps thoughts fold
+ *  and the live turn becomes saved messages: what the transcript must hold its end through. */
+function* steps(count: number): Generator<Raw> {
+  const thought = cycle(words(TEXT))
+  for (let i = 0; i < count; i++) {
+    const messageId = `perf-step-${i}`
+    yield* deltas(thought, 'thinking_delta', 40, messageId)
+    const toolCallId = `perf-step-tool-${i}`
+    yield { type: 'tool_execution_start', toolCallId, toolName: 'read', args: { path: `src/file-${i}.ts` } }
+    yield { type: 'tool_execution_end', toolCallId, toolName: 'read', result: { content: textOf(`line ${i}\n`) } }
+    yield { type: 'turn_end' }
+  }
+  const messageId = `perf-step-${count}`
+  yield* deltas(thought, 'thinking_delta', 40, messageId)
+  yield* deltas(cycle(words(PROSE)), 'text_delta', 200, messageId)
 }
 
 /** One bash call whose output grows by 1 KB per update to 1 MB, sent whole each time like omp. */
@@ -206,6 +224,8 @@ export function streamOf(workload: string, seconds: number): Stream | undefined 
       return over(seconds, bash())
     case 'artifact-stream':
       return over(seconds, pageWrite(2000))
+    case 'steps':
+      return over(seconds, steps(6))
   }
 }
 

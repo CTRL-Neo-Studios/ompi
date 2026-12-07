@@ -177,6 +177,29 @@ async function stream(shape: string, seconds = 20, handle = useTabs().activeSess
   await play(feed, s)
 }
 
+/** Run `streaming` from the end of the transcript in front and record how far the view strays
+ *  from the end, which it should hold throughout, settling included (`awayMax`, px;
+ *  QOL1-PATCH1 §3.8). Read whenever the transcript changes size, in a resize observer made after
+ *  the transcript's own: so after its correction and before the frame paints, which is what the
+ *  user sees (a reading in `requestAnimationFrame` comes before the correction). */
+async function heldEnd(streaming: () => Promise<void>): Promise<void> {
+  const el = shown('.island')?.closest<HTMLElement>('.overflow-y-auto')
+  const log = el?.querySelector('[role="log"]')
+  if (!el || !log) return streaming()
+  el.scrollTop = el.scrollHeight
+  let max = 0
+  const sizes = new ResizeObserver(() => (max = Math.max(max, el.scrollHeight - el.scrollTop - el.clientHeight)))
+  sizes.observe(log)
+  try {
+    await streaming()
+    await sleep(1500)
+  }
+  finally {
+    sizes.disconnect()
+  }
+  detail.awayMax = round(max)
+}
+
 const nodes = () => document.getElementsByTagName('*').length
 /** Chromium only: the JS heap behind a non-standard field. */
 const heapMB = (): number | undefined => 'memory' in performance ? round((performance.memory as { usedJSHeapSize: number }).usedJSHeapSize / 2 ** 20) : undefined
@@ -798,7 +821,7 @@ async function workload(name: string, seconds: number): Promise<void> {
     case 'artifact-stream': return artifactStream(seconds)
     case 'resize': return resize(seconds)
     case 'soak': return soak(seconds)
-    default: return stream(name, seconds)
+    default: return heldEnd(() => stream(name, seconds))
   }
 }
 

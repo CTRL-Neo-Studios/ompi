@@ -8,4 +8,5 @@ export default defineNuxtPlugin(() => {
   const style = document.createElement('style')
   style.id = 'ompi-dots'
   style.textContent = dotGlyphCss() + matrixCss()
+  document.head.append(style)
 })
