@@ -65,6 +65,12 @@ const approval = computed(() => {
   const call = callByDialog.value.get(r.dialog.id)
   return approvalView(r.dialog, call ? toolCallView(call).subject : undefined)
 })
+/** The Remember… menu (Ask and remember's grants, plans/W11). */
+const rememberItems = computed(() => {
+  const r = shown.value
+  if (r?.kind !== 'approval') return []
+  return (approval.value?.remember ?? []).map(a => ({ label: a.label, description: a.description, onSelect: () => act(r.dialog, a) }))
+})
 
 /** "Always allow <tool> here": a workspace rule, then this call approved once. */
 async function alwaysAllow(d: ApprovalDialog) {
@@ -252,21 +258,38 @@ watch(() => current.value?.key, async (k) => {
             class="detail"
           >{{ approval.detail }}</pre>
           <div class="btns">
-            <UButton
-              v-for="a in approval.actions"
+            <template
+              v-for="(a, i) in approval.actions"
               :key="a.label"
-              :label="a.label"
-              size="sm"
-              :variant="a.primary ? 'solid' : 'outline'"
-              @click="act(shown.dialog, a)"
             >
-              <template
-                v-if="a.primary || a.dismiss"
-                #trailing
+              <!-- Ask and remember's grants sit in one menu after Allow once (plans/W11 D2). -->
+              <UDropdownMenu
+                v-if="i === 1 && rememberItems.length"
+                :items="rememberItems"
+                :content="{ align: 'start' }"
+                :ui="{ content: 'max-w-96', itemDescription: 'truncate' }"
               >
-                <kbd :class="a.primary ? 'opacity-60' : 'text-xs opacity-60'">{{ a.primary ? '↵' : 'esc' }}</kbd>
-              </template>
-            </UButton>
+                <UButton
+                  label="Remember…"
+                  trailing-icon="i-lucide-chevron-down"
+                  size="sm"
+                  variant="outline"
+                />
+              </UDropdownMenu>
+              <UButton
+                :label="a.label"
+                size="sm"
+                :variant="a.primary ? 'solid' : 'outline'"
+                @click="act(shown.dialog, a)"
+              >
+                <template
+                  v-if="a.primary || a.dismiss"
+                  #trailing
+                >
+                  <kbd :class="a.primary ? 'opacity-60' : 'text-xs opacity-60'">{{ a.primary ? '↵' : 'esc' }}</kbd>
+                </template>
+              </UButton>
+            </template>
           </div>
         </template>
 

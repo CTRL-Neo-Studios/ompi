@@ -36,6 +36,25 @@ describe('approval cards', () => {
     expect(approvalView(approval(['Approve', 'Deny'], 'Allow tool: edit'), 'notes.md').detail).toBe('notes.md')
   })
 
+  test('Ask and remember: Allow once, then each grant named in the Remember menu, then Deny (W7\'s choices)', () => {
+    const folder = '/private/var/folders/w/notes'
+    const v = approvalView(approval([`Approve Directory: ${folder}`, 'Approve File', `Always Approve Directory: ${folder}`, 'Always Approve File', 'Approve Once', 'Deny'], `Allow tool: write\nReason: target not yet approved\nPath: notes/hello.txt\nFolder: ${folder}`))
+    expect(v.actions.map(a => [a.label, a.answer])).toEqual([['Allow once', 'Approve Once'], ['Deny', 'Deny']])
+    expect(v.remember.map(a => [a.label, a.answer ?? 'ompi rule', a.description])).toEqual([
+      ['This folder, for this session', `Approve Directory: ${folder}`, '…/w/notes'],
+      ['This file, for this session', 'Approve File', undefined],
+      ['This folder, always', `Always Approve Directory: ${folder}`, '…/w/notes'],
+      ['This file, always', 'Always Approve File', undefined],
+      ['Always allow write here', 'ompi rule', undefined],
+    ])
+  })
+
+  test('beside grants, a bare "Approve" remembers a target that isn\'t a file; it never answers "once"', () => {
+    const d = approval(['Approve', 'Always Approve', 'Approve Once', 'Deny'], 'Allow tool: browser\nURL: https://example.com')
+    expect(approveOnce(d)).toEqual({ value: 'Approve Once' })
+    expect(approvalView(d).remember.slice(0, 2).map(a => [a.label, a.answer])).toEqual([['This one, for this session', 'Approve'], ['This one, always', 'Always Approve']])
+  })
+
   test('the file guard keeps its own options and says what allowing does', () => {
     const d = approval(['Allow this folder', 'Switch to full access', 'Deny'], 'Allow tool: read\nOutside the workspace: /x/a.ts, /x/b.ts\nAllowing adds /x to this session\'s workspace.')
     const v = approvalView(d)

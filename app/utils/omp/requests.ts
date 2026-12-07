@@ -6,12 +6,15 @@ import type { ApprovalDialog } from './live'
 import type { AskQuestion, Dialog } from './schema'
 
 export type { ApprovalDialog }
-export type ChoiceKind = 'approve' | 'approve-session' | 'deny' | 'other'
+export type ChoiceKind = 'approve' | 'approve-session' | 'remember' | 'deny' | 'other'
 
 export interface Choice {
   /** omp's option text, sent back verbatim. */
   value: string
   kind: ChoiceKind
+  /** A `remember` choice: what it covers (`target`: a call's exact file, URL or command), for how
+   *  long, and the folder a `folder` grant names. */
+  grant?: { covers: 'folder' | 'file' | 'target', always: boolean, folder?: string }
 }
 
 /** The response body for each kind of answer (merged into `extension_ui_response`). */
@@ -22,22 +25,30 @@ export type Answer
     | { answers: { id: string, selectedOptions: string[], customInput?: string }[] }
     | { data: HtmlFormData }
 
-/** omp 19 labels the one-call option `Approve Once` when a grant exists, else `Approve`; the
- *  session-wide grant is `Approve <tool> for this session`. Any value omp doesn't know is a deny. */
-export function classify(option: string): ChoiceKind {
-  if (option === 'Approve' || option === 'Approve Once') return 'approve'
-  if (option === 'Deny') return 'deny'
-  if (option.startsWith('Approve ')) return 'approve-session'
-  return 'other'
-}
+/** omp's Ask and remember grants (`always-ask-cached`, plans/W11): `Approve Directory: <folder>`,
+ *  `Approve File`, or a bare `Approve` for a target that isn't a file; each with an `Always`
+ *  twin that lasts across sessions. */
+const GRANT = /^(Always )?Approve(?: Directory: (.+)| (File))?$/
 
-export const approvalChoices = (d: ApprovalDialog): Choice[] => d.options.map(value => ({ value, kind: classify(value) }))
+/** omp 19 labels the one-call option `Approve` alone, and `Approve Once` when grants are offered
+ *  beside it, where a bare `Approve` is a grant instead. The session-wide grant of the other modes
+ *  is `Approve <tool> for this session`. So an option is read against the whole set. */
+export function approvalChoices(d: ApprovalDialog): Choice[] {
+  const grants = d.options.includes('Approve Once')
+  return d.options.map((value): Choice => {
+    if (value === 'Deny') return { value, kind: 'deny' }
+    if (value === 'Approve Once' || (value === 'Approve' && !grants)) return { value, kind: 'approve' }
+    const m = grants ? GRANT.exec(value) : null
+    if (m) return { value, kind: 'remember', grant: { covers: m[2] ? 'folder' : m[3] ? 'file' : 'target', always: !!m[1], ...(m[2] ? { folder: m[2] } : {}) } }
+    return { value, kind: value.startsWith('Approve ') ? 'approve-session' : 'other' }
+  })
+}
 
 /** The option that approves just this call, as the dialog offers it. */
 export function approveOnce(d: ApprovalDialog): Answer {
-  const once = d.options.find(o => classify(o) === 'approve')
+  const once = approvalChoices(d).find(c => c.kind === 'approve')
   if (!once) throw new Error(`This approval has no single-call option (${d.options.join(', ')}).`)
-  return { value: once }
+  return { value: once.value }
 }
 
 /** The tool an approval is for: the title is `Allow tool: <name>` and may carry details after it. */
@@ -56,6 +67,8 @@ const GUARD_ALLOW = 'Allow this folder'
 
 export interface ApprovalAction {
   label: string
+  /** A second line, in the Remember menu: the folder a grant covers. */
+  description?: string
   /** The option sent to omp; absent for ompi's own "Always allow here". */
   answer?: string
   always?: true
@@ -71,9 +84,20 @@ export interface ApprovalView {
   /** The command, path or paths, shown as code. */
   detail: string
   actions: ApprovalAction[]
+  /** Ask and remember's grants, then ompi's own "Always allow <tool> here": the card's
+   *  "Remember…" menu. Empty in the other modes, whose actions hold "Always allow here". */
+  remember: ApprovalAction[]
 }
 
 const ASKS: Record<string, string> = { bash: 'Run this command?', eval: 'Run this code?', write: 'Write this file?', edit: 'Change this file?', browser: 'Use the browser?' }
+/** What a grant covers, as its menu item starts. */
+const COVERS: Record<NonNullable<Choice['grant']>['covers'], string> = { folder: 'This folder', file: 'This file', target: 'This one' }
+/** A folder by its last two names (`…/workspace/notes`): a menu line cut from the end would keep
+ *  only the part every folder shares. The card's detail has the whole path. */
+const folderEnd = (path: string): string => {
+  const parts = path.split('/').filter(Boolean)
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : path
+}
 
 /** `subject` is the call's one-line subject (command or path), when the call is known. */
 export function approvalView(d: ApprovalDialog, subject?: string): ApprovalView {
@@ -84,23 +108,28 @@ export function approvalView(d: ApprovalDialog, subject?: string): ApprovalView 
       what: 'Reach outside this workspace?',
       why: lines.find(l => l.startsWith('Allowing adds ')),
       detail: paths ?? subject ?? '',
-      actions: d.options.map(o => ({ label: o, answer: o, ...(o === GUARD_ALLOW ? { primary: true as const } : {}), ...(classify(o) === 'deny' ? { dismiss: true as const } : {}) })),
+      actions: d.options.map(o => ({ label: o, answer: o, ...(o === GUARD_ALLOW ? { primary: true as const } : {}), ...(o === 'Deny' ? { dismiss: true as const } : {}) })),
+      remember: [],
     }
   }
   const tool = d.approval?.toolName ?? approvalTool(d)
+  const choices = approvalChoices(d)
   const actions: ApprovalAction[] = []
-  for (const c of approvalChoices(d)) {
+  const remember: ApprovalAction[] = []
+  for (const c of choices) {
     if (c.kind === 'approve') actions.push({ label: 'Allow once', answer: c.value, primary: true })
     else if (c.kind === 'approve-session') actions.push({ label: 'Allow for this session', answer: c.value })
+    else if (c.kind === 'remember' && c.grant) remember.push({ label: `${COVERS[c.grant.covers]}, ${c.grant.always ? 'always' : 'for this session'}`, answer: c.value, description: c.grant.folder && folderEnd(c.grant.folder) })
     else if (c.kind === 'other') actions.push({ label: c.value, answer: c.value })
   }
-  if (tool && actions.some(a => a.primary)) actions.push({ label: 'Always allow here', always: true })
-  for (const c of approvalChoices(d)) if (c.kind === 'deny') actions.push({ label: 'Deny', answer: c.value, dismiss: true })
+  if (tool && actions.some(a => a.primary)) (remember.length ? remember : actions).push({ label: remember.length ? `Always allow ${tool} here` : 'Always allow here', always: true })
+  for (const c of choices) if (c.kind === 'deny') actions.push({ label: 'Deny', answer: c.value, dismiss: true })
   actions.sort((a, b) => Number(!!b.primary) - Number(!!a.primary))
   return {
     what: (tool && ASKS[tool]) ?? (tool ? `Let omp use ${tool}?` : lines[0] ?? 'Allow this?'),
     detail: approvalDetail(d) || subject || '',
     actions,
+    remember,
   }
 }
 

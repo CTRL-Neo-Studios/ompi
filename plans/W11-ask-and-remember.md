@@ -1,6 +1,6 @@
 # W11 — "Ask and remember" — plan
 
-Written 7 December 2026. Status: W11.1 done (§6). Direction: interface first, commands second
+Written 7 December 2026. Status: W11.1 and W11.2 done (§6, §7). Direction: interface first, commands second
 (`AGENTS.md`). From W7 (backlog `sidenotes/missing-features.md` §7.9, "Ask and remember").
 
 ## 1. What it is for
@@ -71,3 +71,21 @@ the card would show two buttons both reading "Allow for this session" and two in
   still shows as W7 found: two "Allow for this session", the two "Always Approve…" in omp's
   words. Denied; nothing was written. W11.2 is the card.
 - **Not tried:** the level in Settings › Projects (it lists the same `SCOPES`).
+
+## 7. W11.2 done (7 December 2026)
+
+- **Choices are read as a set** (`approvalChoices`, `utils/omp/requests.ts`): beside `Approve Once`,
+  a bare `Approve` and `Always Approve` are grants for a target that isn't a file, never "once";
+  `Approve Directory: …`, `Approve File` and their `Always` twins are grants. `approveOnce` (what
+  "Always allow here" sends with its rule) uses the same reading, so it can't pick a grant.
+- **The card**, when grants are offered: Allow once, **Remember…**, Deny. The menu, in omp's
+  order: "This folder, for this session" (with `…/workspace/notes`: a line cut from the end kept
+  only `/private/var/folders/…`), "This file, for this session", "This folder, always", "This file,
+  always", then ompi's "Always allow write here". "This one, …" for a target that isn't a file.
+  The other levels' cards are unchanged.
+- **Checked:** unit tests on W7's six choices and on a URL target's `Approve` / `Always Approve`;
+  in the e2e harness on Ask and remember, a `write` asked with Allow once / Remember… / Deny;
+  "This file, for this session" wrote it, and a second write to the same file ran without asking
+  (the file ended "hello"); a write to another file in the folder asked again, and the menu read
+  as above. No "always" grant was given, so the harness has no `approval-cache.db`.
+- **Not tried:** the folder grants and the "always" grants in a session; a URL or command target.
