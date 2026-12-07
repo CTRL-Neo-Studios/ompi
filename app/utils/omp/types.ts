@@ -103,6 +103,8 @@ export interface BridgeCapabilities {
   jobs: boolean
   /** The bridge can list what the session loads (omp's `/extensions`). */
   inventory: boolean
+  /** The bridge can list the providers omp takes an API key for. */
+  keyProviders: boolean
 }
 
 export interface ContextBreakdown {

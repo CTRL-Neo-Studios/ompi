@@ -118,6 +118,12 @@ pub async fn omp_config_set(key: String, value: String) -> Res<serde_json::Value
     ompcfg::config_set(&key, &value).await
 }
 
+/// Store an API key for `provider` through `omp auth import`, the key on stdin.
+#[tauri::command]
+pub async fn omp_auth_key(provider: String, key: String) -> Res<()> {
+    ompcfg::auth_key(&provider, &key).await
+}
+
 /// `omp config reset`: the key goes back to omp's default. Returns it as it is afterwards.
 #[tauri::command]
 pub async fn omp_config_reset(key: String) -> Res<serde_json::Value> {

@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W8 | Accounts and signing in: Settings › Accounts, sign in and out, API keys, a first-run path | [plans/W8-accounts.md](plans/W8-accounts.md); W8.0–W8.2 done, W8.3 next |
+| W8 | Accounts and signing in: Settings › Accounts, sign in and out, API keys, a first-run path | [plans/W8-accounts.md](plans/W8-accounts.md); W8.0–W8.3 done, W8.4 next |
 
 ## Next
 

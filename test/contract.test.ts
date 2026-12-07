@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { parseFrame } from '../app/utils/omp/frames'
 import { Inventory } from '../app/utils/omp/inventory'
+import { KeyProviders } from '../app/utils/omp/accounts'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
@@ -70,7 +71,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 9, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 10, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -85,6 +86,8 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(items.some(i => 'raw' in i)).toBe(false)
     expect(Inventory.parse(inventory).items.length).toBeGreaterThan(0)
     expect(Array.isArray(inventory.disabled)).toBe(true)
+    const keys = KeyProviders.parse(await omp.bridge('keyProviders')).providers
+    expect(keys.find(k => k.id === 'openai')?.env).toBe('OPENAI_API_KEY')
   })
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {

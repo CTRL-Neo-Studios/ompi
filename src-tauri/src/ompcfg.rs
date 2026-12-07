@@ -18,10 +18,23 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// `tools/list` pages followed before giving up on a server that never ends its list.
 const MAX_PAGES: usize = 20;
 
-/// `omp config <args>` in the agent folder, so no project's `.omp` layer colours the answer.
+/// `omp <args>` in the agent folder, so no project's `.omp` layer colours the answer.
 async fn cli(args: &[&str]) -> Result<omp::Ran, String> {
+    cli_with(args, None).await
+}
+
+async fn cli_with(args: &[&str], input: Option<&str>) -> Result<omp::Ran, String> {
     let o = omp::get().await?;
-    omp::exec(Path::new(&o.info.path), args, &o.env, Some(Path::new(&o.info.agent_dir))).await
+    omp::exec(Path::new(&o.info.path), args, &o.env, Some(Path::new(&o.info.agent_dir)), input).await
+}
+
+/// Store an API key for a provider `/login` doesn't offer, with `omp auth import -` (the format
+/// `omp auth export` writes). The key goes over stdin, never as an argument. omp replaces the
+/// provider's stored key, if any; sessions started afterwards use it (plans/W8 §6).
+pub async fn auth_key(provider: &str, key: &str) -> Result<(), String> {
+    let doc = json!({ "version": 1, "credentials": [{ "provider": provider, "credential": { "type": "api_key", "key": key } }] });
+    let ran = cli_with(&["auth", "import", "-"], Some(&doc.to_string())).await?;
+    if ran.ok { Ok(()) } else { Err(failure(&ran)) }
 }
 
 /// What omp said went wrong, without its `Error:` prefix or the usage hint after a blank line.

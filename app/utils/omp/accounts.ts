@@ -23,6 +23,12 @@ export const Account = z.object({
 export type Account = z.infer<typeof Account>
 export const Accounts = z.object({ accounts: z.array(Account) })
 
+/** A provider omp takes an API key for, the environment variable it reads one from, and where
+ *  the credential in use comes from (`api_key` is a stored key; `env` that variable). */
+export const KeyProvider = z.object({ id: z.string(), env: z.string().optional(), source: z.string().optional() })
+export type KeyProvider = z.infer<typeof KeyProvider>
+export const KeyProviders = z.object({ providers: z.array(KeyProvider) })
+
 export interface AccountGroup {
   /** The provider the credentials are stored under; `logout` takes it. */
   provider: string

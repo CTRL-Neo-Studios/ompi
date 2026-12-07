@@ -1,6 +1,6 @@
 # W8 — Accounts and signing in — plan
 
-Written 7 December 2026. Status: W8.0 (§6), W8.1 and W8.2 done. Direction: interface first, commands second
+Written 7 December 2026. Status: W8.0 (§6) to W8.3 done. Direction: interface first, commands second
 (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.6, "Signing in", "First run",
 "Providers in the model list", "Sign-in expiring".
 
@@ -110,3 +110,11 @@ logins were not touched.
   401 in the card. omp has no way to stop a sign-in: Cancel stops the helper and starts a new
   one, which drops the half-done sign-in. A browser sign-in that finishes on its own, and the
   leftover paste dialog that ompi then dismisses, weren't run in the app.
+- **W8.3 (contract test and e2e):** bridge version 10 adds `keyProviders`: omp's
+  `listProvidersWithEnvKey` with each provider's variable and where its key comes from. It has
+  to be imported from `@oh-my-pi/pi-ai`; `@oh-my-pi/pi-ai/env-api-key` doesn't resolve inside
+  the binary. The picker's "API key" group lists them; a made-up OpenAI key went through
+  `omp auth import -` on stdin, showed as "API key #3" under openai, and Sign out removed it
+  (`omp auth export` empty afterwards). The helper restarts after a stored key, since it only
+  sees keys another process wrote once it starts again. "From the environment" (a key omp reads
+  from a variable) wasn't seen: the harness sets none.

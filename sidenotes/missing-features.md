@@ -309,7 +309,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Signing in | `/login [provider]`: browser, device code, key entry, or pasting a redirect. `/logout`. Several accounts per provider, rotated on limits. | Settings › Accounts: the accounts omp holds with Sign out; "Sign in to a provider…" for every provider omp's `/login` offers, browser or key (W8.1–W8.2). Typed `/login` is "TUI only". | Keys for providers `/login` doesn't list, such as an OpenAI or Anthropic API key (W8.3). |
+| Signing in | `/login [provider]`: browser, device code, key entry, or pasting a redirect. `/logout`. Several accounts per provider, rotated on limits. | Settings › Accounts (W8.1–W8.3): the accounts omp holds, with Sign out; keys omp reads from the environment; "Add an account…" for every provider `/login` offers, browser or key, and an API key for any provider omp takes one for. Typed `/login` is "TUI only". | Typed `/login` and `/logout` opening Accounts (W8.4). |
 | First run | A wizard: sign in, pick a default model. `/setup`. | Nothing; ompi assumes omp is set up. | A first-run path for a machine where omp isn't signed in. |
 | Providers in the model list | Not-configured providers, "included" plan models, "using your plan". | A provider strip with counts. | Locked providers with "sign in"; the badges. |
 | Limiting providers and models | `disabledProviders`, `enabledModels`, `modelProviderOrder`. | Raw keys. | Switches and an order. |

@@ -11,8 +11,8 @@ import { parseFrame } from '~/utils/omp/frames'
 import { Jobs, jobsOf } from '~/utils/omp/jobs'
 import { Inventory } from '~/utils/omp/inventory'
 import { host } from '~/utils/omp/host'
-import { Accounts, LoginProviders } from '~/utils/omp/accounts'
-import type { Account, LoginProvider } from '~/utils/omp/accounts'
+import { Accounts, KeyProviders, LoginProviders } from '~/utils/omp/accounts'
+import type { Account, KeyProvider, LoginProvider } from '~/utils/omp/accounts'
 import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 import { perfEnabled, perfSpan } from '~/utils/perf'
@@ -53,7 +53,7 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false) }),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
@@ -110,7 +110,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const leafId = ref<string | null>(null)
   /** Set when only the newest part of the history is loaded, because all of it is too large. */
   const partial = ref<{ shown: number }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false })
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -884,6 +884,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     /** Everything this session loads (context files, skills, rules, MCP servers, extensions…)
      *  and omp's off-list. */
     inventory: afterStart(async (): Promise<Inventory> => bridge.call('inventory', {}, Inventory)),
+    /** Every provider omp takes an API key for (`[]` from an omp that can't say). */
+    keyProviders: afterStart(async (): Promise<KeyProvider[]> => (caps.value.keyProviders ? (await bridge.call('keyProviders', {}, KeyProviders)).providers : [])),
     /** Show omp's browser in a real window (it then stays visible for later sessions too), or hide it again. */
     async showBrowser(visible: boolean): Promise<void> {
       await ready()

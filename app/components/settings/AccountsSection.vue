@@ -1,26 +1,39 @@
 <script setup lang="ts">
 // Settings › Accounts (W8): the providers omp signs in to and the credentials it holds for each,
-// with Sign in and Sign out. Credentials are omp's, shared by every project, session and the omp
-// terminal, so a helper omp in the home folder answers; it starts with the section and stops when
-// it closes. It never gets a message, so it writes no session file.
+// with Sign in, API keys and Sign out. Credentials are omp's, shared by every project, session
+// and the omp terminal, so a helper omp in the home folder answers; it starts with the section
+// and stops when it closes. It never gets a message, so it writes no session file.
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { workspaceId } from '~/composables/useWorkspaces'
 import { createSession } from '~/composables/useSession'
 import { accountGroups } from '~/utils/omp/accounts'
-import type { Account, LoginProvider } from '~/utils/omp/accounts'
+import type { Account, KeyProvider, LoginProvider } from '~/utils/omp/accounts'
+import { host } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
+import type { SelectMenuItem } from '@nuxt/ui'
 
 const toast = useToast()
 
 const helper = shallowRef<ReturnType<typeof createSession>>()
 const providers = ref<LoginProvider[]>()
+/** Providers omp takes a plain API key for. Where `/login` also offers one, omp checks the key
+ *  there; a key stored from this list isn't checked. */
+const keyProviders = ref<KeyProvider[]>([])
 const accountsOf = ref<Record<string, Account[]>>({})
 const loading = ref(false)
 const loadError = ref<string>()
 const confirming = ref<string>()
 const signingOut = ref<string>()
 
-const groups = computed(() => accountGroups(providers.value ?? [], accountsOf.value))
+/** `/login`'s providers, then those only a stored key reaches, under their id. */
+const listed = computed(() => {
+  const login = providers.value ?? []
+  const ids = new Set(login.map(p => p.id))
+  return [...login, ...keyProviders.value.filter(k => !ids.has(k.id)).map(k => ({ id: k.id, name: k.id, available: true, authenticated: k.source === 'api_key' }))]
+})
+const groups = computed(() => accountGroups(listed.value, accountsOf.value))
+/** Keys omp reads from its environment: they work, and only the environment can remove them. */
+const fromEnv = computed(() => keyProviders.value.filter(k => k.source === 'env' && k.env))
 const key = (a: Account) => `${a.provider}:${a.credentialId}`
 
 /** The sign-in under way. omp shows its steps as the helper's notices (the page to open, then
@@ -34,17 +47,46 @@ const page = computed(() => steps.value.findLast(n => n.url))
 const progress = computed(() => steps.value.findLast(n => !n.url && n.level === 'info')?.text)
 const asked = computed(() => (signing.value && helper.value?.dialogs.value.find(d => d.method === 'input')) || undefined)
 const secret = computed(() => asked.value?.method === 'input' && /key|token|secret/i.test(`${asked.value.title} ${asked.value.placeholder ?? ''}`))
-const pickable = computed(() => (providers.value ?? []).map(p => ({ label: p.name, value: p.id, disabled: !p.available })))
+const pickable = computed((): SelectMenuItem[][] => [
+  [{ type: 'label', label: 'Sign in' }, ...(providers.value ?? []).map(p => ({ label: p.name, value: `login:${p.id}`, disabled: !p.available }))],
+  [{ type: 'label', label: 'API key' }, ...keyProviders.value.map(k => ({ label: k.env ? `${k.id} (${k.env})` : k.id, value: `key:${k.id}` }))],
+])
 /** The picker is an action, not a setting: it remounts empty after each pick, since the menu
  *  keeps showing its last item when the value is cleared. */
 const pick = ref<string>()
 const picker = ref(0)
-watch(pick, (id) => {
-  if (!id) return
+watch(pick, (v) => {
+  if (!v) return
   pick.value = undefined
   picker.value++
-  void signIn(id)
+  const [kind, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)]
+  if (kind === 'key') keying.value = { ...keyProviders.value.find(k => k.id === id)!, text: '' }
+  else void signIn(id)
 })
+
+/** An API key being typed for a provider `/login` doesn't take one for. */
+const keying = ref<KeyProvider & { text: string, error?: string, saving?: boolean }>()
+async function saveKey() {
+  const k = keying.value
+  if (!k?.text.trim()) return
+  k.saving = true
+  try {
+    await host.ompAuthKey(k.id, k.text.trim())
+    keying.value = undefined
+    toast.add({ title: `Saved the key for ${k.id}`, description: 'Sessions started from now use it; open ones keep what they had.', color: 'success', icon: 'i-lucide-circle-check' })
+    // The key was written by another omp process; the helper only sees it once it starts again.
+    const old = helper.value
+    helper.value = undefined
+    await old?.stop()
+    await load()
+  }
+  catch (e) {
+    k.error = errorText(e)
+  }
+  finally {
+    k.saving = false
+  }
+}
 
 async function start() {
   const home = await import('@tauri-apps/api/path').then(m => m.homeDir()).catch(() => '')
@@ -61,10 +103,11 @@ async function load() {
   loading.value = true
   try {
     const s = helper.value ?? await start()
-    const list = await s.loginProviders()
-    // Only providers holding a credential have accounts to ask for.
-    const held = await Promise.all(list.filter(p => p.authenticated).map(async p => [p.id, await s.accounts(p.id)] as const))
+    const [list, keys] = await Promise.all([s.loginProviders(), s.keyProviders()])
     providers.value = list
+    keyProviders.value = keys
+    // Only providers holding a credential have accounts to ask for.
+    const held = await Promise.all(listed.value.filter(p => p.authenticated).map(async p => [p.id, await s.accounts(p.id)] as const))
     accountsOf.value = Object.fromEntries(held)
     loadError.value = undefined
   }
@@ -149,8 +192,8 @@ async function signOut(a: Account) {
         v-model="pick"
         :items="pickable"
         value-key="value"
-        placeholder="Sign in to a provider…"
-        icon="i-lucide-log-in"
+        placeholder="Add an account…"
+        icon="i-lucide-plus"
         size="sm"
         :search-input="{ placeholder: 'Search providers' }"
         :disabled="!providers || (!!signing && !signing.error)"
@@ -254,6 +297,54 @@ async function signOut(a: Account) {
         </p>
       </template>
     </div>
+    <form
+      v-if="keying"
+      class="set-card signing"
+      @submit.prevent="saveKey"
+    >
+      <div class="flex items-center gap-2">
+        <UIcon
+          name="i-lucide-key-round"
+          class="size-4 shrink-0 text-dimmed"
+        />
+        <span class="flex-1 text-sm font-medium text-highlighted">API key for {{ keying.id }}</span>
+        <UButton
+          label="Cancel"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          @click="keying = undefined"
+        />
+      </div>
+      <label
+        for="accounts-key"
+        class="text-xs text-muted"
+      >{{ keying.env ? `The key omp would otherwise read from ${keying.env}. It replaces a key stored for ${keying.id} before.` : `It replaces a key stored for ${keying.id} before.` }}</label>
+      <div class="flex gap-2">
+        <UInput
+          id="accounts-key"
+          v-model="keying.text"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          class="flex-1 font-mono"
+          autofocus
+        />
+        <UButton
+          type="submit"
+          label="Save"
+          size="sm"
+          :loading="keying.saving"
+          :disabled="!keying.text.trim()"
+        />
+      </div>
+      <p
+        v-if="keying.error"
+        class="text-sm text-error"
+      >
+        {{ keying.error }}
+      </p>
+    </form>
     <UAlert
       v-if="loadError"
       color="error"
@@ -270,7 +361,7 @@ async function signOut(a: Account) {
     </p>
     <template v-else>
       <p
-        v-if="!groups.signedIn.length"
+        v-if="!groups.signedIn.length && !fromEnv.length"
         class="text-sm text-dimmed"
       >
         omp isn't signed in to any provider yet.
@@ -335,6 +426,27 @@ async function signOut(a: Account) {
               :aria-label="`Sign out of ${a.label}`"
               @click="confirming = key(a)"
             />
+          </div>
+        </div>
+      </div>
+      <div v-if="fromEnv.length">
+        <h3 class="mb-2 text-sm font-medium text-muted">
+          From the environment
+        </h3>
+        <div class="set-card list">
+          <div
+            v-for="k in fromEnv"
+            :key="k.id"
+            class="account"
+          >
+            <UIcon
+              name="i-lucide-variable"
+              class="size-4 shrink-0 text-dimmed"
+            />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-sm font-medium text-highlighted">{{ k.id }}</span>
+              <span class="block truncate font-mono text-xs text-dimmed">{{ k.env }}, set where omp starts. Remove it there.</span>
+            </span>
           </div>
         </div>
       </div>

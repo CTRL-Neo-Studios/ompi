@@ -132,6 +132,7 @@ pub fn run() {
             commands::omp_config_list,
             commands::omp_config_set,
             commands::omp_config_reset,
+            commands::omp_auth_key,
             commands::omp_config_options,
             commands::mcp_servers,
             commands::mcp_save,

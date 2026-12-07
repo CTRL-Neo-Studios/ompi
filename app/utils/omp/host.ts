@@ -72,6 +72,9 @@ export const host = {
   ompConfigReset: (key: string) => invoke<OmpConfigEntry>('omp_config_reset', { key }),
   /** The values an enum key accepts. Only for keys of type `enum`. */
   ompConfigOptions: (key: string) => invoke<string[]>('omp_config_options', { key }),
+  /** Store an API key for a provider omp's `/login` doesn't offer (`omp auth import`; the key
+   *  goes over stdin). Sessions started afterwards use it; open ones don't (plans/W8 §6). */
+  ompAuthKey: (provider: string, key: string) => invoke('omp_auth_key', { provider, key }),
   /** The servers in omp's own `mcp.json`, by name, in file order. */
   mcpServers: () => invoke<Record<string, McpServer>>('mcp_servers'),
   /** Add (`renameFrom: null`), replace (`renameFrom`: its name before editing) or remove

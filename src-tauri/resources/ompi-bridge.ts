@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 9
+const VERSION = 10
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2): the files ompi shows beside the
@@ -90,6 +90,8 @@ interface AgentSession {
   settings?: unknown
   /** The session's extension-package lanes, so plugin modules are listed too. */
   effectiveExtensionRoots?: unknown
+  /** Where each provider's credential comes from (`auth/cascade.ts`). */
+  modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
 }
 
 /** One thing omp loaded, as its `/extensions` lists it (`extensibility/inventory/types.ts`). */
@@ -256,6 +258,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
   const loadInventory = () => (inventoryModule ??= import('@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager'))
   let settingsModule: Promise<{ cfgDisabledExtensions?: { get(settings: unknown): string[] } }> | undefined
   const loadSettings = () => (settingsModule ??= import('@oh-my-pi/pi-coding-agent/extensibility/settings'))
+  // The providers omp reads an API key for, from the environment or its credential store. From
+  // the package root: `pi-ai/env-api-key` doesn't resolve inside omp 19.4.8's binary (why is unknown).
+  let envKeysModule: Promise<{ listProvidersWithEnvKey?(): string[], getEnvApiKeyName?(provider: string): string | undefined }> | undefined
+  const loadEnvKeys = () => (envKeysModule ??= import('@oh-my-pi/pi-ai'))
 
   /** Every capability is probed, never assumed: ompi hides what a newer omp no longer has. */
   const capabilities = async (s: AgentSession | undefined) => ({
@@ -264,6 +270,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     context: await loadContext().then(m => typeof m.computeSessionContextBreakdown === 'function', () => false),
     browser: await loadTabs().then(m => typeof m.listTabs === 'function', () => false),
     inventory: await Promise.all([loadInventory(), loadSettings()]).then(([m, c]) => typeof m.loadAllExtensions === 'function' && !!c.cfgDisabledExtensions, () => false),
+    keyProviders: await loadEnvKeys().then(m => typeof m.listProvidersWithEnvKey === 'function', () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -360,6 +367,16 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const s = main()
       const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function' }
       return { version: VERSION, capabilities: caps, ...(s ? planState(s) : { plan: { enabled: false } }) }
+    },
+
+    /** Every provider omp takes an API key for, with the variable it reads one from (absent when
+     *  omp works it out, as for Bedrock) and where the key in use comes from: `api_key` (stored),
+     *  `env`, `oauth`, `config`, or nothing. Settings › Accounts offers keys for them (plans/W8). */
+    async keyProviders() {
+      const m = await loadEnvKeys()
+      if (!m.listProvidersWithEnvKey) throw new Error('this omp version can\'t list the providers it takes keys for')
+      const keys = main()?.modelRegistry?.authStorage?.keys
+      return { providers: m.listProvidersWithEnvKey().map(id => ({ id, env: m.getEnvApiKeyName?.(id), source: keys?.source?.(id)?.kind })) }
     },
 
     /** Everything this session loads, as omp's `/extensions` lists it. Each item's raw
