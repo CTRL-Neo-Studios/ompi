@@ -279,6 +279,30 @@ the `mg` icon collection, the gallery page.
 - Exit: the script reruns to identical output; the original's folder is unchanged (`git status`
   and file dates); `i-mg-ring` renders in a button in the built app; the gallery shows every
   candidate. Then your picks (D2, D3, D5) and D1's ruling.
+- **Done 6 December 2026.**
+  - `scripts/micrographics.ts` writes `public/micrographics/` from the pack: five strips
+    (`loader` 49–56, `clock` 57–64 and `clock-filled` 16–23 in clockwise order, and ompi's own
+    `ring3` and `matrix4` drawn the same way), nine icons (`ring` from 149 and `ticks` from 12,
+    both graded from a bright head to a faint tail so they read as spinners when turned; seven
+    decoration candidates as they are), and `SOURCES.md` listing each file's components and
+    changes. Cleaned: no ids or Illustrator names, styles as attributes, black as
+    `currentColor`. About 100 kB in all.
+  - Run twice: identical output (one hash over every file). The pack's folder: still
+    git-ignored, nothing in it newer than this plan.
+  - Dropped after a look: a travelling swell made from 146; the row is ten times wider than
+    tall and a square glyph flattens it to a line.
+  - `nuxt.config.ts`: the icons are the `mg` collection (`i-mg-…`); the build logs "loaded local
+    collection `mg` with 9 icons". Not yet seen in a button: the client bundle carries an icon
+    only once the app's sources use it, which is P3.
+  - `plans/mockups/micrographics.html` (serve the repo root): each strip at 11–16 px and in a
+    sidebar row, a status line and after text, the turning glyphs in a button, the decoration
+    at 48 px; light and dark, Default, Technical and Minimal. Measured there: all 42 strip glyphs
+    change position between two reads 200 ms apart (the turning ones were only looked at).
+  - Seen there: `clock` (a 0.75-unit line on a 68-unit face) and `ticks` nearly vanish at
+    12–16 px; `loader`, `clock-filled` and `ring` hold up.
+  - **Picks, 6 December 2026:** running glyph `loader` ("the 3×3 ring looks extremely weird");
+    beside the status line, keep the 4×4 matrix (D2's alternative); button loading `ring`;
+    decoration (D3) on all four: the new-session page, empty states, Usage, About.
 
 **P3 — Indicators on the pack.** §3.3's "After" column; `plugins/dots.client.ts`,
 `dotGlyphCss`, `matrixCss` and their tests removed; a test that each strip's frame count matches

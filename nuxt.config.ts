@@ -63,6 +63,8 @@ export default defineNuxtConfig({
   // `i-…` name in the app's sources goes into the client bundle; nothing is fetched.
   icon: {
     clientBundle: { scan: { globInclude: ['app/**/*.{vue,ts}'] } },
+    // The micrographics copied from the pack (`scripts/micrographics.ts`) as `i-mg-…`.
+    customCollections: [{ prefix: 'mg', dir: './public/micrographics/icons' }],
     fallbackToApi: false,
   },
 })

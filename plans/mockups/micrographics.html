@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-look="default">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ompi — micrographics gallery</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* The candidates for QOL1-PATCH1 (§3.3, §3.10; D2, D3), each the way the app would play it: a strip
+   of frames as a CSS mask stepped along it, or a still glyph turned in steps. Serve from the repo
+   root (`python3 -m http.server`) so `/public/micrographics/` resolves; masks don't load from
+   file://. Nothing here is wired into ompi. */
+:root { --ground: #f2f2f1; --panel: #fff; --text: #1c1c1b; --text-2: #6b6b68; --text-3: #7c7c78; --line: #00000014; --hover: #0000000a; --accent: #f2551c; }
+:root[data-theme="dark"] { color-scheme: dark; --ground: #0d0d0f; --panel: #111113; --text: #ececea; --text-2: #9b9b97; --text-3: #7a7a76; --line: #ffffff14; --hover: #ffffff0a; --accent: #ff6a33; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--ground); color: var(--text); font: 14px/1.55 'Geist', system-ui, sans-serif; padding: 28px 36px 60px; }
+h1 { font-size: 20px; font-weight: 500; }
+h2 { font-size: 13px; font-weight: 500; color: var(--text-2); margin: 34px 0 10px; }
+p.note { color: var(--text-2); max-width: 760px; margin-top: 6px; }
+.bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 16px; }
+.bar button { font: inherit; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; }
+.bar button[aria-pressed="true"] { border-color: var(--text-2); }
+table { border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+th, td { padding: 10px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+th { font-size: 12px; font-weight: 500; color: var(--text-3); }
+td small { display: block; color: var(--text-3); font-size: 12px; }
+.sizes { display: flex; align-items: center; gap: 14px; }
+.inuse { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); min-width: 300px; }
+.inuse .row { display: flex; align-items: center; gap: 8px; }
+.inuse .side { padding: 5px 8px; border-radius: 6px; background: var(--hover); color: var(--text); width: 240px; }
+.inuse .side span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status { font-family: 'Geist Mono', ui-monospace, monospace; font-size: 13px; }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.deco { display: grid; grid-template-columns: repeat(auto-fill, 130px); gap: 12px; }
+.deco div { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; color: var(--text-3); }
+
+/* A strip: --n frames side by side, --ms per frame. The mask is n boxes wide; stepping its
+   position from 0 to n/(n-1) × 100% in n steps shows each frame in turn. */
+.mg { display: inline-block; flex: none; width: var(--s); height: var(--s); background: var(--glyph, var(--accent));
+  -webkit-mask: var(--src) 0 0 / calc(var(--n) * 100%) 100% no-repeat; mask: var(--src) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
+  animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite; }
+@keyframes mg-step { to { -webkit-mask-position: calc(100% * var(--n) / (var(--n) - 1)) 0; mask-position: calc(100% * var(--n) / (var(--n) - 1)) 0; } }
+/* A still glyph turned in --n steps. */
+.mg.turn { -webkit-mask-size: contain; mask-size: contain; -webkit-mask-position: center; mask-position: center; animation: mg-turn calc(var(--n) * var(--ms)) steps(var(--n)) infinite; }
+@keyframes mg-turn { to { transform: rotate(1turn); } }
+.mg.still { -webkit-mask-size: contain; mask-size: contain; -webkit-mask-position: center; mask-position: center; animation: none; background: var(--text); }
+/* Technical: glyphs in the text's colour; Minimal: what Minimal would keep (none of these). */
+:root[data-look="technical"] { --glyph: var(--text-2); }
+:root[data-look="technical"] .status { text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+:root[data-look="minimal"] .mg:not(.still) { visibility: hidden; }
+:root[data-still] .mg { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .mg { animation-duration: calc(4 * var(--n) * var(--ms)); } }
+</style>
+</head>
+<body>
+<h1>Micrographics gallery</h1>
+<p class="note">Candidates from the Fox Rockett pack (copied by <code>scripts/micrographics.ts</code>) next to what ompi shows today. Pick: the loader for running things (§3.3), the glyph beside the status line (D2), the button loading glyph, and any decoration (D3).</p>
+<div class="bar" id="bar"></div>
+
+<h2>Running: rows, tool calls, agents, the caret and the status line</h2>
+<table id="running"><thead><tr><th>Glyph</th><th>11 · 12 · 14 · 16 px</th><th>In place</th></tr></thead><tbody></tbody></table>
+
+<h2>Button loading, MCP "connecting", toasts (a still glyph turned in steps)</h2>
+<table id="turning"><thead><tr><th>Glyph</th><th>12 · 14 · 16 px</th><th>In place</th></tr></thead><tbody></tbody></table>
+
+<h2>Decoration (D3): new-session page, empty states, Usage, About</h2>
+<div class="deco" id="deco"></div>
+
+<script>
+const SRC = '/public/micrographics/'
+const STRIPS = [
+  { file: 'loader', n: 8, ms: 110, name: 'Loader', note: 'pack 49–56; the mockup\'s spinner and caret' },
+  { file: 'clock', n: 8, ms: 125, name: 'Clock', note: 'pack 57–64, outlined' },
+  { file: 'clock-filled', n: 8, ms: 125, name: 'Clock, filled', note: 'pack 16–23' },
+  { file: 'ring3', n: 8, ms: 110, name: 'Today: 3×3 ring', note: 'ompi\'s own; spinner and caret now' },
+  { file: 'matrix4', n: 32, ms: 120, name: 'Today: 4×4 matrix', note: 'thinking indicator now (D2\'s alternative)' },
+]
+const TURNING = [
+  { file: 'ring', n: 10, ms: 80, name: 'Ring of dots', note: 'pack 149, graded head and tail' },
+  { file: 'ticks', n: 16, ms: 60, name: 'Ticks', note: 'pack 12, graded head and tail' },
+]
+const DECO = ['globe', 'orbit', 'sparkle', 'star', 'crosses', 'dot-grid', 'dot-ring']
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e }
+function glyph(file, dir, s, n, ms, kind = '') {
+  const i = el('i', `mg ${kind}`)
+  i.style.cssText = `--src:url("${SRC}${dir}/${file}.svg");--s:${s}px;--n:${n};--ms:${ms}ms`
+  return i
+}
+for (const g of STRIPS) {
+  const tr = el('tr')
+  tr.append(el('td', '', `${g.name}<small>${g.note} · ${g.n} frames × ${g.ms} ms</small>`))
+  const sizes = el('td'), box = el('div', 'sizes')
+  for (const s of [11, 12, 14, 16]) box.append(glyph(g.file, 'strips', s, g.n, g.ms))
+  sizes.append(box)
+  const use = el('td'), inuse = el('div', 'inuse')
+  const side = el('div', 'row side', '<span>Explore repository structure</span>'); side.append(glyph(g.file, 'strips', 12, g.n, g.ms))
+  const status = el('div', 'row status'); status.append(glyph(g.file, 'strips', 14, g.n, g.ms), 'Running bun test')
+  const caret = el('div', 'row', 'and then the reply keeps landing here'); caret.append(glyph(g.file, 'strips', 11, g.n, g.ms))
+  inuse.append(side, status, caret); use.append(inuse)
+  tr.append(sizes, use)
+  document.querySelector('#running tbody').append(tr)
+}
+for (const g of TURNING) {
+  const tr = el('tr')
+  tr.append(el('td', '', `${g.name}<small>${g.note} · ${g.n} steps × ${g.ms} ms</small>`))
+  const sizes = el('td'), box = el('div', 'sizes')
+  for (const s of [12, 14, 16]) box.append(glyph(g.file, 'icons', s, g.n, g.ms, 'turn'))
+  sizes.append(box)
+  const use = el('td'), btn = el('span', 'btn'); btn.append(glyph(g.file, 'icons', 14, g.n, g.ms, 'turn'), 'Connecting…')
+  use.append(btn)
+  tr.append(sizes, use)
+  document.querySelector('#turning tbody').append(tr)
+}
+for (const f of DECO) {
+  const d = el('div'); d.append(glyph(f, 'icons', 48, 1, 0, 'still'), f)
+  document.getElementById('deco').append(d)
+}
+const root = document.documentElement
+const toggles = [
+  ['Light', () => (root.dataset.theme = 'light')], ['Dark', () => (root.dataset.theme = 'dark')],
+  ['Default', () => (root.dataset.look = 'default')], ['Technical', () => (root.dataset.look = 'technical')], ['Minimal', () => (root.dataset.look = 'minimal')],
+  ['Pause', () => (root.dataset.still === undefined ? root.dataset.still = '' : delete root.dataset.still)],
+]
+for (const [label, run] of toggles) { const b = el('button', '', label); b.onclick = run; document.getElementById('bar').append(b) }
+</script>
+</body>
+</html>
