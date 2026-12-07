@@ -99,7 +99,7 @@ function closeStage(): void {
         <span class="flex-1" />
         <UButton
           icon="i-lucide-x"
-          size="xs"
+          size="sm"
           color="neutral"
           variant="ghost"
           aria-label="Close the panel"
@@ -166,6 +166,8 @@ function closeStage(): void {
 </template>
 
 <style scoped>
-.vhead { display: flex; align-items: center; gap: 4px; padding: 0 6px 10px 2px; }
+/* Inset like the body, so the view menu and the close button sit clear of the window's edge and its
+   rounded corner. */
+.vhead { display: flex; align-items: center; gap: 4px; padding: 6px 12px 10px 8px; }
 .body { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
 </style>
