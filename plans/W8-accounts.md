@@ -1,6 +1,6 @@
 # W8 — Accounts and signing in — plan
 
-Written 7 December 2026. Status: W8.0 (§6) to W8.3 done. Direction: interface first, commands second
+Written 7 December 2026. Status: done (W8.0–W8.4, findings in §6). Direction: interface first, commands second
 (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.6, "Signing in", "First run",
 "Providers in the model list", "Sign-in expiring".
 
@@ -118,3 +118,15 @@ logins were not touched.
   (`omp auth export` empty afterwards). The helper restarts after a stored key, since it only
   sees keys another process wrote once it starts again. "From the environment" (a key omp reads
   from a variable) wasn't seen: the harness sets none.
+- **W8.4: omp in RPC mode exits when it has no model.** Without one it prints "No default model
+  selected. Use /login, set an API key environment variable…" and exits 1 (`main.ts`), so on a
+  first run neither a session nor the Accounts helper starts. The helper then starts again with
+  `--model openai/gpt-4o-mini --api-key <placeholder>`: omp holds that key in memory only
+  (`keys.setRuntime`), the helper never prompts, and every Accounts call works. A session that
+  exits with omp's no-model text shows "omp has no model to use yet" with "Sign in to a
+  provider" (Accounts) and "Start again". In the harness, with Ollama turned off
+  (`disabledProviders`): the alert showed, Accounts came up on the placeholder, a Gemini key was
+  added, and a new session started on Gemini. `/logout` typed in the composer and the model
+  strip's "Add a provider…" both opened Accounts. Not done: `/login <provider>` starting that
+  provider's sign-in directly; "Sign in" on individual locked providers in the model list (the
+  strip's one button covers it).

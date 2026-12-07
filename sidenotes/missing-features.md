@@ -309,9 +309,9 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Signing in | `/login [provider]`: browser, device code, key entry, or pasting a redirect. `/logout`. Several accounts per provider, rotated on limits. | Settings › Accounts (W8.1–W8.3): the accounts omp holds, with Sign out; keys omp reads from the environment; "Add an account…" for every provider `/login` offers, browser or key, and an API key for any provider omp takes one for. Typed `/login` is "TUI only". | Typed `/login` and `/logout` opening Accounts (W8.4). |
-| First run | A wizard: sign in, pick a default model. `/setup`. | Nothing; ompi assumes omp is set up. | A first-run path for a machine where omp isn't signed in. |
-| Providers in the model list | Not-configured providers, "included" plan models, "using your plan". | A provider strip with counts. | Locked providers with "sign in"; the badges. |
+| Signing in | `/login [provider]`: browser, device code, key entry, or pasting a redirect. `/logout`. Several accounts per provider, rotated on limits. | Settings › Accounts (W8): the accounts omp holds, with Sign out; keys omp reads from the environment; "Add an account…" for every provider `/login` offers, browser or key, and an API key for any provider omp takes one for. `/login` and `/logout` open it. | `/login <provider>` starting that sign-in directly; the order accounts rotate in. |
+| First run | A wizard: sign in, pick a default model. `/setup`. | A session omp can't start for want of a model says so and opens Accounts; Accounts itself starts without a model (W8.4). | Picking a default model as part of it. |
+| Providers in the model list | Not-configured providers, "included" plan models, "using your plan". | A provider strip with counts, ending in "Add a provider…" (Accounts). | Locked providers listed with "sign in"; the badges. |
 | Limiting providers and models | `disabledProviders`, `enabledModels`, `modelProviderOrder`. | Raw keys. | Switches and an order. |
 | Refresh the model list | `omp models refresh`; it also reports `models.yml` errors. | Read once per app run. | Refresh; the errors. |
 | Sign-in expiring | A warning in the last 7 days of a Claude sign-in. | Nothing. | The warning, with "sign in again". |
@@ -417,10 +417,11 @@ From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`
   user's own commands.
 - **ompi does these itself:** `plan`, `new`, `fork`, `tree`, `branch`, `rewind`, `extensions`
   and its alias `status` (the Loaded tab, W5), `hub` and its alias `subagents` (Overview, where
-  Agents are; W6), `queue`, `resume`, `settings`, `hotkeys`, `quit`, `exit`, `q`.
+  Agents are; W6), `login` and `logout` (Settings › Accounts, W8), `queue`, `resume`,
+  `settings`, `hotkeys`, `quit`, `exit`, `q`.
 - **Terminal only; ompi answers "TUI only":** `agents`, `btw`, `cleanse`, `clear`, `collab`,
   `copy`, `debug`, `delete`, `git`, `goal`, `guided-goal`, `join`, `leave`, `live`, `local`,
-  `login`, `logout`, `loop`, `omfg`, `open`, `pause`, `plan-review`, `record`, `restart`,
+  `loop`, `omfg`, `open`, `pause`, `plan-review`, `record`, `restart`,
   `schedule`, `setup` (`providers`), `skills`, `tan`, `vibe`. None is in omp's RPC list
   (`schedule`, `local`, `hub` and `subagents` checked again on 19.4.8). Before W6, `/schedule`,
   `/local` and `/subagents` went to the model as ordinary messages.

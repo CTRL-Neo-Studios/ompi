@@ -40,6 +40,9 @@ export interface SessionTarget {
   rules?: Record<string, Policy>
   /** `provider/model` for a new session. Resumed sessions keep their own model. */
   model?: string
+  /** omp's `--api-key` for `model`'s provider, in memory only: Accounts' placeholder that lets omp
+   *  start with no model set up. Never a real key (arguments show in `ps`). */
+  apiKey?: string
   extraDirs?: string[]
   /** Whether omp is told to make artifacts (Settings); read at every start. On when absent. */
   artifacts?: () => boolean
@@ -640,6 +643,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         cwd: target.cwd,
         resume: file,
         model: modelOverride ?? (file ? undefined : target.model),
+        apiKey: target.apiKey,
         extraDirs: target.extraDirs,
         workspaceId: target.workspaceId,
         rules: target.rules,

@@ -253,6 +253,10 @@ pub struct OpenArgs {
     cwd: String,
     pub(crate) resume: Option<String>,
     model: Option<String>,
+    /// omp's `--api-key` for `model`'s provider, held in memory only. Accounts sends a
+    /// placeholder so omp starts on a machine with no model yet (plans/W8 §6); never a real key,
+    /// since arguments show in `ps`.
+    api_key: Option<String>,
     #[serde(default)]
     extra_dirs: Vec<String>,
     workspace_id: String,
@@ -296,6 +300,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         cwd: args.cwd,
         resume: args.resume,
         model: args.model,
+        api_key: args.api_key,
         extra_dirs: args.extra_dirs,
         configs: [vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()], ctx.configs].concat(),
         extensions: vec![ctx.bridge],

@@ -15,6 +15,8 @@ import { useModes } from './useModes'
 import { useSettings } from './useSettings'
 import { useWorkspaces, workspaceId } from './useWorkspaces'
 import type { Workspace } from './useWorkspaces'
+import { useUi } from './useUi'
+import type { SettingsSection } from './useUi'
 
 export type TabParams
   = | { kind: 'empty' }
@@ -86,6 +88,12 @@ let shared: Tabs | undefined
 export const LIVE_SESSIONS = 4
 /** Views kept mounted. Older quiet ones are dropped; the sidebar opens them again. */
 export const RECENT_VIEWS = 8
+
+/** Settings, opened at one of its sections. */
+export function openSettings(section: SettingsSection): void {
+  useUi().settingsSection.value = section
+  useTabs().open({ kind: 'settings' })
+}
 
 export function useTabs(): Tabs {
   if (shared) return shared

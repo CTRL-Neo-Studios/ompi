@@ -70,6 +70,8 @@ pub struct SpawnArgs {
     pub cwd: String,
     pub resume: Option<String>,
     pub model: Option<String>,
+    /// `--api-key` for `model`'s provider (see `OpenArgs::api_key`).
+    pub api_key: Option<String>,
     pub extra_dirs: Vec<String>,
     pub configs: Vec<String>,
     pub extensions: Vec<String>,
@@ -166,6 +168,9 @@ impl Host {
         // model omp can no longer restore is opened again.
         if let Some(m) = &args.model {
             cmd.args(["--model", m]);
+        }
+        if let Some(k) = &args.api_key {
+            cmd.args(["--api-key", k]);
         }
         for d in &args.extra_dirs {
             cmd.args(["--add-dir", d]);

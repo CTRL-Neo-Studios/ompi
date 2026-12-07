@@ -88,13 +88,23 @@ async function saveKey() {
   }
 }
 
+/** omp in RPC mode exits when it has no model, which is exactly when Accounts is needed. Then the
+ *  helper starts again on a model whose key is a placeholder held in memory: it never prompts, so
+ *  the key is never used, and nothing is stored (plans/W8 §6). */
+const NO_MODEL = { model: 'openai/gpt-4o-mini', apiKey: 'ompi-accounts-placeholder' }
+
 async function start() {
   const home = await import('@tauri-apps/api/path').then(m => m.homeDir()).catch(() => '')
   const cwd = home || useWorkspaces().omp.value?.agentDir
   if (!cwd) throw new Error('No folder to start omp in')
-  const s = createSession({ cwd, workspaceId: workspaceId(cwd) }, 'always-ask', `accounts-${crypto.randomUUID()}`)
-  helper.value = s
-  await s.ensureRunning()
+  const open = async (extra: Partial<typeof NO_MODEL> = {}) => {
+    const s = createSession({ cwd, workspaceId: workspaceId(cwd), ...extra }, 'always-ask', `accounts-${crypto.randomUUID()}`)
+    helper.value = s
+    await s.ensureRunning()
+    return s
+  }
+  let s = await open()
+  if (s.handle.value === undefined) s = await open(NO_MODEL)
   if (s.handle.value === undefined) throw new Error(s.exit.value ?? 'omp did not start')
   return s
 }

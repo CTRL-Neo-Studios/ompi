@@ -11,9 +11,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-| ID | Item | Plan |
-|---|---|---|
-| W8 | Accounts and signing in: Settings › Accounts, sign in and out, API keys, a first-run path | [plans/W8-accounts.md](plans/W8-accounts.md); W8.0–W8.3 done, W8.4 next |
+Nothing. "Continue" starts the top of Next.
 
 ## Next
 
@@ -40,6 +38,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W6 | `/schedule` and `/local` answer "terminal only" instead of going to the model; `/hub` and `/subagents` open Overview, where the agents are | backlog §8 |
 | W7 | Both suspected approval bugs confirmed: ompi's overlay overrides a user's own `always-ask-cached`, and that mode's choices would show as two "Allow for this session" | backlog §7.9 |
 | W11 | "Ask and remember", a fourth access level: the card's Allow once / Remember… / Deny, and "Forget remembered approvals" | [plans/W11-ask-and-remember.md](plans/W11-ask-and-remember.md) |
+| W8 | Accounts: Settings › Accounts signs in (browser or key), stores API keys, signs out; a session that can't start for want of a model says so and opens Accounts; `/login`, `/logout` and the model strip's "Add a provider…" open it | [plans/W8-accounts.md](plans/W8-accounts.md) |
 
 ## Before the roadmap
 

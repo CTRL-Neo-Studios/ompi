@@ -9,6 +9,7 @@ export interface OpenArgs {
   cwd: string
   resume?: string
   model?: string
+  apiKey?: string
   extraDirs?: string[]
   workspaceId: string
   runKey: string

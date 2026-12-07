@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The strip beside a model list: All models on top, then one button per provider that has models,
-// each a brand icon (or two letters) with its name and count in a tooltip.
+// each a brand icon (or two letters) with its name and count in a tooltip, and last "Add a
+// provider…", which opens Settings › Accounts.
 import type { ProviderCount } from '~/utils/providers'
 import { providerIcon, providerInitials } from '~/utils/providers'
 
@@ -54,6 +55,18 @@ const provider = defineModel<string | undefined>('provider')
           v-else
           class="mono"
         >{{ providerInitials(p.id) }}</span>
+      </button>
+    </UTooltip>
+    <UTooltip
+      text="Add a provider…"
+      :content="{ side: 'left' }"
+    >
+      <button
+        type="button"
+        aria-label="Add a provider"
+        @click="openSettings('accounts')"
+      >
+        <UIcon name="i-lucide-plus" />
       </button>
     </UTooltip>
   </div>

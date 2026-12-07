@@ -21,6 +21,9 @@ if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
 const session = computed(() => resolved)
 provideSession(resolved)
 const resumePicker = ref(false)
+/** omp exits at start when no provider gives it a model (`sdk.ts`): "No default model selected",
+ *  or none matching `enabledModels`. The way out is signing in, so the alert offers Accounts. */
+const noModel = computed(() => /^No default model selected|^No model available matching/m.test(session.value.exit.value ?? ''))
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
 const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
@@ -71,8 +74,12 @@ async function onTuiCommand(name: string, args: string) {
       return
     case 'settings':
     case 'hotkeys':
-      ui.settingsSection.value = name === 'hotkeys' ? 'shortcuts' : 'appearance'
-      tabs.open({ kind: 'settings' })
+      openSettings(name === 'hotkeys' ? 'shortcuts' : 'appearance')
+      return
+    // omp's sign-in runs in its terminal; ompi's is Settings › Accounts.
+    case 'login':
+    case 'logout':
+      openSettings('accounts')
       return
     case 'quit':
     case 'exit':
@@ -210,20 +217,27 @@ watch(
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
-          title="omp stopped"
+          :title="noModel ? 'omp has no model to use yet' : 'omp stopped'"
           class="mt-(--ui-header-height)"
-          :actions="session.unrestoredModel.value
-            ? [{ label: 'Choose a model', icon: 'i-lucide-cpu', onClick: () => { resumePicker = true } }]
-            : [{ label: 'Restart', icon: 'i-lucide-rotate-ccw', onClick: () => session.ensureRunning() }]"
+          :actions="noModel
+            ? [{ label: 'Sign in to a provider', icon: 'i-lucide-log-in', onClick: () => openSettings('accounts') }, { label: 'Start again', icon: 'i-lucide-rotate-ccw', color: 'neutral', variant: 'ghost', onClick: () => session.ensureRunning() }]
+            : session.unrestoredModel.value
+              ? [{ label: 'Choose a model', icon: 'i-lucide-cpu', onClick: () => { resumePicker = true } }]
+              : [{ label: 'Restart', icon: 'i-lucide-rotate-ccw', onClick: () => session.ensureRunning() }]"
         >
           <template #description>
-            <p
-              v-if="session.unrestoredModel.value"
-              class="mb-2"
-            >
-              omp can't use this session's model, {{ session.unrestoredModel.value }}, any more. Choose another to continue; the conversation is kept.
+            <p v-if="noModel">
+              Sign in to a provider or add an API key in Settings › Accounts, then start again.
             </p>
-            <pre class="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{{ session.exit.value }}</pre>
+            <template v-else>
+              <p
+                v-if="session.unrestoredModel.value"
+                class="mb-2"
+              >
+                omp can't use this session's model, {{ session.unrestoredModel.value }}, any more. Choose another to continue; the conversation is kept.
+              </p>
+              <pre class="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{{ session.exit.value }}</pre>
+            </template>
           </template>
         </UAlert>
         <ModelPicker

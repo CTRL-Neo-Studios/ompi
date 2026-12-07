@@ -9,18 +9,20 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
   { name: 'fork', source: 'ompi', description: 'Fork this session' },
   { name: 'tree', source: 'ompi', description: 'Show the context graph' },
   { name: 'extensions', source: 'ompi', description: 'Show what this session loads' },
+  { name: 'login', source: 'ompi', description: 'Sign in to a provider or add an API key (Settings › Accounts)' },
+  { name: 'logout', source: 'ompi', description: 'Sign out of an account (Settings › Accounts)' },
 ]
 
 /** Commands ompi does itself, with its own UI, even where omp also offers them over RPC. `ompi`
  *  is the bridge's command and is never typed by hand. */
-const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'extensions', 'status', 'hub', 'subagents', 'queue', 'resume', 'settings', 'hotkeys', 'quit', 'exit', 'q', 'ompi'])
+const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'extensions', 'status', 'hub', 'subagents', 'queue', 'resume', 'settings', 'hotkeys', 'login', 'logout', 'quit', 'exit', 'q', 'ompi'])
 
 /** omp builtins that have run only in its terminal UI. Consulted only for a command omp's live
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
  *  newer omp that adds one over RPC gets it sent. */
 const TUI_ONLY = new Set([
   'agents', 'btw', 'cleanse', 'clear', 'collab', 'copy', 'debug', 'delete', 'git', 'goal',
-  'guided-goal', 'join', 'leave', 'live', 'local', 'login', 'logout', 'loop', 'omfg', 'open', 'pause', 'plan-review',
+  'guided-goal', 'join', 'leave', 'live', 'local', 'loop', 'omfg', 'open', 'pause', 'plan-review',
   'record', 'restart', 'schedule', 'setup', 'providers', 'skills', 'tan', 'vibe',
 ])
 

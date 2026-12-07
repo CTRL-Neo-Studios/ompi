@@ -30,7 +30,7 @@ describe('slash commands', () => {
       { name: 'ompi', source: 'extension' },
       { name: 'model', source: 'builtin', aliases: ['m'] },
     ]
-    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'extensions', 'compact', 'model'])
+    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'extensions', 'login', 'logout', 'compact', 'model'])
     expect(slashSuggestions('/m', fromOmp)?.map(c => c.name)).toEqual(['model'])
     expect(slashSuggestions('/plan x', fromOmp)).toBeUndefined()
     expect(needsArgs({ name: 'x', source: 's', input: { hint: '<n>' } })).toBe(true)
