@@ -29,6 +29,8 @@ const overlay = useOverlay()
 const editing = ref(false)
 const draft = ref<string[]>([])
 const editor = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }[]>('editor')
+/** An event with memories (omp recalled them into the session's first turn) opens to them. */
+const memoriesOpen = ref(false)
 
 const textParts = computed(() => (props.item.kind === 'assistant' ? props.item.parts.filter((p): p is Extract<Part, { kind: 'text' }> => p.kind === 'text') : []))
 const label = computed(() => (props.item.kind !== 'event' ? props.session.entryLabels.value.get(props.item.entryId) : undefined))
@@ -144,16 +146,45 @@ async function arm(e: Event) {
 <template>
   <div
     v-if="item.kind === 'event'"
-    class="flex items-center gap-2 py-1 text-xs text-dimmed transition-opacity duration-200 ease-out"
+    class="flex flex-col transition-opacity duration-200 ease-out"
     :class="{ 'opacity-30': dropped }"
   >
-    <div class="fade-rule from-left flex-1" />
-    <UIcon
-      :name="item.icon"
-      class="size-3.5"
-    />
-    <span>{{ item.from ? `${item.from}: ${item.text}` : item.text }}</span>
-    <div class="fade-rule to-right flex-1" />
+    <div class="flex items-center gap-2 py-1 text-xs text-dimmed">
+      <div class="fade-rule from-left flex-1" />
+      <UIcon
+        :name="item.icon"
+        class="size-3.5"
+      />
+      <button
+        v-if="item.memories?.length"
+        type="button"
+        class="flex items-center gap-1 hover:text-default"
+        :aria-expanded="memoriesOpen"
+        @click="memoriesOpen = !memoriesOpen"
+      >
+        {{ item.text }}
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-3 transition-transform duration-150 ease-out"
+          :class="{ 'rotate-90': memoriesOpen }"
+        />
+      </button>
+      <span v-else>{{ item.from ? `${item.from}: ${item.text}` : item.text }}</span>
+      <div class="fade-rule to-right flex-1" />
+    </div>
+    <ul
+      v-if="memoriesOpen"
+      class="mx-auto mb-2 flex max-w-prose flex-col gap-1.5 text-sm text-muted"
+    >
+      <li
+        v-for="(m, i) in item.memories"
+        :key="i"
+        class="line-clamp-3 whitespace-pre-line"
+        :title="m"
+      >
+        {{ m }}
+      </li>
+    </ul>
   </div>
 
   <div

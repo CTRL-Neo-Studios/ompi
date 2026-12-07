@@ -1,7 +1,7 @@
 # W9 — Memory — plan
 
-Written 7 December 2026. Status: decisions taken (§4, the defaults); W9.0 probe done (§6); W9.1
-next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: decisions taken (§4, the defaults); W9.0 and W9.1 done (§6);
+W9.2 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.5 "Memory", §5 "Tools without wording" (`recall`, `retain`,
 `reflect`, `memory_edit`, `learn`).
 
@@ -73,10 +73,10 @@ Works for any backend, however it was turned on.
   `retain` reads "Remembered: *This project ships on Fridays*" (and "+2 more"); `reflect`,
   "Thought back over *…*"; `memory_edit`, "Changed", "Forgot" or "Retired a memory"; `learn`,
   "Learned: *…*".
-- A session that began with recalled memories gets one row above its first reply, "Started with
-  3 memories", which opens to them, each with **Forget**: a kept turn that got something wrong
-  comes back in the next session as a memory (§6).
-- Each of these has **Open Memory**, which opens the view below.
+- A session that began with recalled memories gets one row above its first message, "Started
+  with 3 memories", which opens to them. Each gets **Forget** with W9.3's bridge ops: a kept turn
+  that got something wrong comes back in the next session as a memory (§6).
+- Each of these gets **Open Memory**, which opens the view below (W9.4).
 
 ### 3.2 Settings › Memory (W9.2)
 
@@ -140,7 +140,7 @@ a session is open.
 | Phase | Work | Check |
 |---|---|---|
 | W9.0 | The rest of the probe: (a) recall by meaning: the download, offline; (b) a second session in a project that has memories; (c) options changed in a running session; (d) the SQLite file read from Rust while omp writes 1,000 rows; (e) sharpshooter and local turned on once each | Done, §6 |
-| W9.1 | Wording and icons for `recall`, `retain`, `reflect`, `memory_edit`, `learn`; the "Started with N memories" row from `memory_recall` | Unit tests for each row's sentence and the entry; e2e: a turn that retains, a second session that starts with it |
+| W9.1 | Wording and icons for `recall`, `retain`, `reflect`, `memory_edit`, `learn`; the "Started with N memories" row from `memory_recall` | Done, §6 |
 | W9.2 | Settings › Memory; bridge ops for status and for turning memory on and off in a running session | Contract test for the ops; e2e: turn on with a session open, the model can `retain` without a restart; turn off |
 | W9.3 | The Memory view: list (Rust reader), search, open, add, edit, forget, clear; the read-only forms for the other kinds | Rust tests for the reader on a fixture file; e2e in the harness's own omp folder: add, edit, forget, clear |
 | W9.4 | The ways in; `/memory` opens the view; backlog and docs | e2e: each way in |
@@ -210,6 +210,16 @@ a session is open.
 - **Nothing raised a notice** in any of these runs.
 
 Not tried: hindsight (needs a server).
+
+**W9.1, done the same day.** `utils/omp/tools.ts` gives the five tools their sentences (unit
+test for each), and a `memory_recall` entry with memories becomes an event row that opens to
+them (`transcript.ts`, `MessageItem.vue`; unit test, and none for an empty one). e2e, gemma4, the
+harness's omp folder with mnemopi on (keywords, no fact model): a turn read "Remembered Deploys
+happen on Fridays."; a new session asked the deploy day, showed "Started with 1 memory", opened
+to "Deploys happen on Fridays.", and answered "Fridays". The row appears once the turn's entries
+load, not while it streams. Found on the way: a sent message's `[x]` was escaped to `\[x\]` for
+its bubble, which W13.5's maths read as a formula; bubbles now escape brackets as entities, and a
+`\[` or `\(` after a backslash is no longer maths.
 
 ## 7. Not in this item
 

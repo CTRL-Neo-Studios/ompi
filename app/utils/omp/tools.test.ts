@@ -53,6 +53,23 @@ describe('tool call views', () => {
     expect(toolCallView(call('edit', { input: '[a.ts#1]\nX\n[b.ts#2]\nY\n[c.ts#3]\nZ' })).subject).toBe('a.ts and 2 more')
     expect(toolCallView(call('edit', { input: 'no header' }, { result: { content: [], details: { path: '/w/x.ts' } } })).subject).toBe('/w/x.ts')
   })
+
+  test('memory tools read as what was recalled, kept or changed', () => {
+    const done = (name: string, args: Record<string, unknown>, text = '', details?: Record<string, unknown>) => {
+      const v = toolCallView(call(name, args, { result: { content: [{ type: 'text', text }], details } }))
+      return [v.verb, v.subject, v.after].filter(Boolean).join(' ')
+    }
+    expect(done('recall', { query: 'deploy days' }, 'Found 3 relevant memories (as of 2026-12-07 22:00 UTC):\n\n- a')).toBe('Recalled 3 memories about deploy days')
+    expect(done('recall', { query: 'deploy days' }, 'Found 1 relevant memory (as of …):\n\n- a')).toBe('Recalled 1 memory about deploy days')
+    expect(done('recall', { query: 'x' }, 'No relevant memories found.')).toBe('Found no memories about x')
+    expect(toolCallView(call('recall', { query: 'x' }, { status: 'running' })).verb).toBe('Recalling memories about')
+    const retain = toolCallView(call('retain', { items: [{ content: 'Ships on Fridays' }, { content: 'Uses bun' }, { content: 'No tabs' }] }))
+    expect([retain.verb, retain.subject, retain.after, retain.content, retain.rawArgs]).toEqual(['Remembered', 'Ships on Fridays', '+2 more', '- Ships on Fridays\n- Uses bun\n- No tabs', undefined])
+    expect(done('memory_edit', { op: 'update', id: 'm1', content: 'Ships on Thursdays' }, '', { status: 'updated' })).toBe('Changed a memory to Ships on Thursdays')
+    expect(done('memory_edit', { op: 'forget', id: 'm1' }, '', { status: 'not_found' })).toBe('Forgot a memory · not found')
+    expect(done('reflect', { query: 'how we deploy' })).toBe('Thought back over how we deploy')
+    expect(done('learn', { memory: 'Run bun test before pushing' })).toBe('Learned Run bun test before pushing')
+  })
 })
 
 test('a write to another agent reads as a message', () => {

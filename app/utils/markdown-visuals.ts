@@ -9,7 +9,7 @@ const MATH = '\u2063'
 // In order: a fenced code block (left alone), an inline code span (left alone), display maths,
 // then inline maths. Inline `$…$` follows pandoc: no space just inside the dollars and no digit
 // after the closing one, so prices ("$5 and $10") stay text.
-const TOKEN = /(^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}\2[^\S\n]*(?=\n|$)|$(?![\s\S])))|(`+)[\s\S]*?\3|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?!\d)/gm
+const TOKEN = /(^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}\2[^\S\n]*(?=\n|$)|$(?![\s\S])))|(`+)[\s\S]*?\3|\$\$([\s\S]+?)\$\$|(?<!\\)\\\[([\s\S]+?)\\\]|(?<!\\)\\\(([\s\S]+?)\\\)|\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?!\d)/gm
 
 /** `markdown` with its maths as marked inline code, which the parser keeps as written: no
  *  emphasis from `_` or `*`, no escapes eaten. */

@@ -223,7 +223,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Compaction | A divider naming the method and the tokens saved; older turns fold behind it; the summary can be read; Esc cancels one in progress. | Notices for start, end and failure; a row "Context compacted · N tokens before". | Cancel; the method; the summary on demand. |
 | Switching to a fallback model | omp falls back along `retry.fallbackChains` and reverts later. | Nothing found. | A notice in the transcript. |
 | Usage limit reached | A message with the time until reset. | The error's text. | A banner with a countdown and what to do (switch model, open Usage, spend a reset). |
-| Tools without wording | | These show a wrench, their raw name and raw arguments: `ast_grep`, `ast_edit`, `debug`, `github`, `gitlab`, `checkpoint`, `rewind`, `context_notes`, `new_context`, `recall`, `retain`, `reflect`, `memory_edit`, `learn`, `manage_skill`, `security_scan`, `generate_image`, `tts`. | Wording and an icon for each. |
+| Tools without wording | | These show a wrench, their raw name and raw arguments: `ast_grep`, `ast_edit`, `debug`, `github`, `gitlab`, `checkpoint`, `rewind`, `context_notes`, `new_context`, `manage_skill`, `security_scan`, `generate_image`, `tts`. The memory tools have wording since W9.1. | Wording and an icon for each. |
 
 ### 7.2 Steering a turn and the composer
 

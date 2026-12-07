@@ -28,6 +28,8 @@ describe('markdown visuals', () => {
       ['code', { math: 'E = mc^2', display: true }],
     ])
     expect(mathToCode('No maths here: $5 and $10.')).toBe('No maths here: $5 and $10.')
+    // An escaped backslash before a bracket or parenthesis is a literal one, not a delimiter.
+    expect(mathToCode('C:\\\\[dir\\\\] and f\\\\(x\\\\)')).toBe('C:\\\\[dir\\\\] and f\\\\(x\\\\)')
   })
 
   test('svg and mermaid fences, also in lists, are marked with their source; other fences not', async () => {

@@ -68,6 +68,19 @@ describe('transcript', () => {
     expect(activePath(tree, 'f').map(e => e.id)).toEqual(['f'])
   })
 
+  test('memories omp recalled into the first turn become one row that holds them', () => {
+    const recall = (id: string, memories: unknown[]) => ({ type: 'custom', id, parentId: null, timestamp: 't', customType: 'memory_recall', data: { version: 1, scope: 's', text: '<memories>', memories, query: 'q' } })
+    const items = buildItems(buildTree(parseEntries([
+      recall('r', [{ id: 'm1', text: 'Ships on Fridays' }, { id: 'm2', text: 'Uses bun' }]),
+      msg('u1', 'r', 'user', 'When do we ship?'),
+      msg('a1', 'u1', 'assistant', [{ type: 'text', text: 'Friday' }]),
+    ])), 'a1')
+    expect(items[0]).toMatchObject({ kind: 'event', text: 'Started with 2 memories', memories: ['Ships on Fridays', 'Uses bun'] })
+    expect(items.map(i => i.kind)).toEqual(['event', 'user', 'assistant'])
+    // Nothing recalled (another project, or recall failed): no row.
+    expect(buildItems(buildTree(parseEntries([recall('r', []), msg('u1', 'r', 'user', 'hi')])), 'u1').map(i => i.kind)).toEqual(['user'])
+  })
+
   test('plan mode and labels follow the last entry on the path', () => {
     const entries = parseEntries([
       msg('u1', null, 'user', 'x'),

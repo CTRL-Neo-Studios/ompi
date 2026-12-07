@@ -74,6 +74,9 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('label'), targetId: z.string(), label: z.string().optional() }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
+  // The memories omp recalled into a session's first turn (plans/W9-memory.md §6); written just
+  // before that turn's user message. Empty when nothing matched or recall failed.
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('memory_recall'), data: z.object({ memories: z.array(z.object({ id: z.string(), text: z.string() })).catch([]) }) }),
   z.object({ ...base, type: z.string() }).transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'other' as const, originalType: e.type })),
 ])
 export type Entry = z.infer<typeof Entry>

@@ -96,7 +96,9 @@ export function bubbleMarkdown(text: string): string {
       return line
     }
     if (fenced) return line
-    const escaped = line.split(/(`[^`]*`)/).map((s, i) => (i % 2 ? s : s.replace(/[\\_<>[\]#|]/g, '\\$&'))).join('')
+    // Brackets become entities, not `\[`: that is a LaTeX display-maths delimiter in replies'
+    // Markdown (utils/markdown-visuals.ts), so `items: [{content}]` would render as a formula.
+    const escaped = line.split(/(`[^`]*`)/).map((s, i) => (i % 2 ? s : s.replace(/[\\_<>#|]/g, '\\$&').replace(/\[/g, '&#91;').replace(/\]/g, '&#93;'))).join('')
     return escaped.replace(/^(\s*\d+)\)/, '$1\\)').replace(/^(\s*)([-=]{2,}\s*)$/, '$1\\$2')
   }).join('\n')
 }

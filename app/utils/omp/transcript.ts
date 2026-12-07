@@ -31,8 +31,9 @@ export interface Siblings {
 export type Item
   = | { kind: 'user', entryId: string, text: string, images: ImageBlock[], files: string[], siblings: Siblings, time: string }
     | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
-    /** `from`: the event is a message another agent sent (`text` is what it said). */
-    | { kind: 'event', entryId: string, icon: string, text: string, from?: string }
+    /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
+     *  what omp recalled, shown when the row opens. */
+    | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: string[] }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -108,7 +109,7 @@ const messageRole = (e: Entry): string | undefined => (e.type === 'message' ? e.
 
 /** Entries the transcript doesn't render (context notices, extension state, …). omp inserts
  *  them between a branch point and the next message, so each resend gets its own one. */
-const isHidden = (e: Entry) => e.type === 'other' || e.type === 'custom_message'
+const isHidden = (e: Entry) => e.type === 'other' || e.type === 'custom_message' || e.type === 'custom'
 
 /** The visible branch point above an entry: its parent, skipping hidden entries. */
 function branchPoint(tree: Tree, entry: Entry): string | null {
@@ -192,7 +193,7 @@ function assistantParts(content: readonly ContentBlock[], results: Map<string, T
   return parts
 }
 
-function event(e: Entry): { icon: string, text: string } | undefined {
+function event(e: Entry): { icon: string, text: string, memories?: string[] } | undefined {
   switch (e.type) {
     case 'model_change':
       return { icon: 'i-lucide-cpu', text: `Model: ${e.model}` }
@@ -204,6 +205,10 @@ function event(e: Entry): { icon: string, text: string } | undefined {
       return { icon: 'i-lucide-shrink', text: `Context compacted · ${e.tokensBefore.toLocaleString()} tokens before · the model now sees a summary of what is above` }
     case 'branch_summary':
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch' }
+    case 'custom': {
+      const n = e.data.memories.length
+      return n ? { icon: 'i-lucide-brain-circuit', text: `Started with ${n} ${n === 1 ? 'memory' : 'memories'}`, memories: e.data.memories.map(m => m.text) } : undefined
+    }
     default:
       return undefined
   }

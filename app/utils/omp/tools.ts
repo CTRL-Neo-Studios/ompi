@@ -17,6 +17,11 @@ const ICONS: Record<string, string> = {
   eval: 'i-lucide-code',
   ask: 'i-lucide-message-circle-question',
   lsp: 'i-lucide-braces',
+  recall: 'i-lucide-brain-circuit',
+  retain: 'i-lucide-bookmark-plus',
+  reflect: 'i-lucide-lightbulb',
+  memory_edit: 'i-lucide-brain-cog',
+  learn: 'i-lucide-graduation-cap',
 }
 
 export interface DiffLine {
@@ -139,6 +144,39 @@ function todoRow(a: Record<string, unknown>, running: boolean): { verb: string, 
   return { verb: verbs[running ? 0 : 1], subject }
 }
 
+/** [while running, once done] per `memory_edit` op. */
+const MEMORY_EDITS: Record<string, [string, string]> = {
+  update: ['Changing a memory to', 'Changed a memory to'],
+  forget: ['Forgetting a memory', 'Forgot a memory'],
+  invalidate: ['Retiring a memory', 'Retired a memory'],
+}
+
+/** omp's memory tools (plans/W9-memory.md §3.1): what was recalled, kept or changed, in words.
+ *  `recall` counts its finds from omp's "Found N relevant memories" line. */
+function memoryRow(name: string, a: Record<string, unknown>, call: ToolView, output: string, running: boolean): { verb: string, subject: string, after?: string, content?: string } | undefined {
+  switch (name) {
+    case 'recall': {
+      const n = Number(/^Found (\d+) relevant/.exec(output)?.[1] ?? 0)
+      const verb = running ? 'Recalling memories about' : n ? `Recalled ${n} ${n === 1 ? 'memory' : 'memories'} about` : /^No relevant/.test(output) ? 'Found no memories about' : 'Recalled memories about'
+      return { verb, subject: str(a.query) ?? '' }
+    }
+    case 'retain': {
+      const items = Array.isArray(a.items) ? a.items.flatMap(i => (typeof i?.content === 'string' ? [i.content as string] : [])) : []
+      return { verb: running ? 'Remembering' : 'Remembered', subject: items[0] ?? '', after: items.length > 1 ? `+${items.length - 1} more` : undefined, content: items.length > 1 ? items.map(i => `- ${i}`).join('\n') : undefined }
+    }
+    case 'reflect':
+      return { verb: running ? 'Thinking back over' : 'Thought back over', subject: str(a.query) ?? '' }
+    case 'learn':
+      return { verb: running ? 'Learning' : 'Learned', subject: str(a.memory) ?? '' }
+    case 'memory_edit': {
+      const verbs = MEMORY_EDITS[str(a.op) ?? ''] ?? ['Changing a memory', 'Changed a memory']
+      const status = str(call.result?.details?.status)
+      return { verb: verbs[running ? 0 : 1], subject: a.op === 'update' ? str(a.content) ?? '' : '', after: status === 'not_found' ? '· not found' : status === 'not_editable' ? '· can\'t be changed' : undefined }
+    }
+  }
+  return undefined
+}
+
 export function toolCallView(call: ToolView): ToolCallView {
   const a = call.args
   const diff = str(call.result?.details?.diff)
@@ -146,8 +184,10 @@ export function toolCallView(call: ToolView): ToolCallView {
   const verbs = VERBS[call.name]
   const running = call.status === 'running'
   const jobs = call.name === 'wait' ? waitJobs(call.result?.details) : undefined
+  const output = call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? ''
+  const memory = memoryRow(call.name, a, call, output, running)
   // Tools whose sentence comes from what they did, not a fixed verb.
-  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : undefined
+  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
@@ -161,12 +201,12 @@ export function toolCallView(call: ToolView): ToolCallView {
     icon: ICONS[call.name] ?? 'i-lucide-wrench',
     subject: own?.subject ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
-    content: call.name === 'write' ? str(a.content) : undefined,
+    content: call.name === 'write' ? str(a.content) : memory?.content,
     diff: lines,
-    output: call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? '',
+    output,
     images: call.result?.content.filter((b): b is ImageBlock => b.type === 'image') ?? [],
     // A picture says what the call was for; its raw arguments under it would only be noise.
-    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || jobs || call.result?.content.some(b => b.type === 'image') ? undefined : a,
+    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || memory || jobs || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
   }
 }
