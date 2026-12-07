@@ -63,6 +63,10 @@ const scopeItems = computed(() => [
     color: s.value === 'yolo' ? 'warning' as const : undefined,
     onSelect: () => void run('change access', () => props.session.setScope(s.value)),
   })),
+  // omp's /forget-approvals: every grant Ask and remember recorded, in every project (W11.3).
+  ...(props.session.scope.value === 'always-ask-cached'
+    ? [[{ label: 'Forget remembered approvals', description: 'Files and folders allowed with Remember…, in every project', icon: 'i-lucide-eraser', onSelect: () => void run('forget approvals', () => props.session.prompt('/forget-approvals')) }]]
+    : []),
 ])
 
 const mode = computed(() => props.session.currentMode.value)

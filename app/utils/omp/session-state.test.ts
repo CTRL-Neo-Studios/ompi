@@ -73,6 +73,15 @@ describe.each(recordings)('replaying %s', (file) => {
 })
 
 describe('session reducer', () => {
+  test('omp\'s answer to /forget-approvals is a notice; other command output stays as text', () => {
+    const r = run(frames([
+      { type: 'command_output', text: 'Remembered approvals forgotten; the next read or write asks again.' },
+      { type: 'command_output', text: 'compacted' },
+    ]))
+    expect(r.state.notices.map(n => [n.level, n.text])).toEqual([['info', 'Remembered approvals forgotten; the next read or write asks again.']])
+    expect(r.state.commandOutput.map(o => o.text)).toEqual(['compacted'])
+  })
+
   test('a crash mid-turn ends in exited with nothing live, open or stale', () => {
     const r = run([
       ...started,

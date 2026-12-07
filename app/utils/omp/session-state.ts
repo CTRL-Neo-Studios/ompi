@@ -127,6 +127,9 @@ const BRIDGE_PREFIX = 'ompi:'
 const TITLE_REPORT = /^(Session renamed to |Could not generate a session title|Rename failed: |Session name not changed)/
 /** The file guard's request to switch the session to full access; ompi owns the access overlay. */
 const ACCESS_PREFIX = 'ompi-access:'
+/** omp's answer to `/forget-approvals`, which ompi sends from its menus: a notice, not text above
+ *  the composer. */
+const FORGOTTEN = /^Remembered approvals forgotten/
 
 export function initialCore(): SessionCore {
   return {
@@ -246,6 +249,7 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return onUi(s, f)
     case 'command_output': {
       if (s.titling && TITLE_REPORT.test(f.text)) return step({ ...s, titling: false })
+      if (FORGOTTEN.test(f.text)) return step(notice(s, 'info', stripAnsi(f.text)))
       const seq = s.seq + 1
       return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text: stripAnsi(f.text) }] })
     }

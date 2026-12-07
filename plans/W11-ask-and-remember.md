@@ -1,6 +1,6 @@
 # W11 — "Ask and remember" — plan
 
-Written 7 December 2026. Status: W11.1 and W11.2 done (§6, §7). Direction: interface first, commands second
+Written 7 December 2026. Status: done, W11.1–W11.3 (§6–§8). Direction: interface first, commands second
 (`AGENTS.md`). From W7 (backlog `sidenotes/missing-features.md` §7.9, "Ask and remember").
 
 ## 1. What it is for
@@ -89,3 +89,17 @@ the card would show two buttons both reading "Allow for this session" and two in
   (the file ended "hello"); a write to another file in the folder asked again, and the menu read
   as above. No "always" grant was given, so the harness has no `approval-cache.db`.
 - **Not tried:** the folder grants and the "always" grants in a session; a URL or command target.
+
+## 8. W11.3 done (7 December 2026)
+
+- **Forget remembered approvals** at the foot of the composer's access menu while the level is Ask
+  and remember ("Files and folders allowed with Remember…, in every project"), and in the
+  palette's "This session" group. Both send `/forget-approvals`.
+- **omp's answer** ("Remembered approvals forgotten; the next read or write asks again.") is a
+  notice, not text above the composer (`FORGOTTEN` in `utils/omp/session-state.ts`).
+- **Checked:** a reducer test (that answer becomes a notice, other command output stays text);
+  in the e2e harness on Ask and remember: a write asked; "This file, for this session"; a second
+  write to it ran unasked; Forget from the access menu showed the notice; a third write to the
+  same file asked again (denied: the file stayed "two").
+- **Left as is:** the command shows for a moment as a sent message ("/forget-approvals") until
+  omp answers, as `/compact` from the palette does.

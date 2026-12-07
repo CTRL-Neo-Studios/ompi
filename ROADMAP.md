@@ -11,9 +11,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-| ID | Item | Plan |
-|---|---|---|
-| W11 | "Ask and remember" as a fourth access level (omp's `always-ask-cached`), with the card naming each choice, and "forget remembered approvals" | [plans/W11-ask-and-remember.md](plans/W11-ask-and-remember.md); W11.1–W11.2 done, W11.3 next |
+Nothing. "Continue" starts the top of Next.
 
 ## Next
 
@@ -40,6 +38,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W5 | What a session loads: the Loaded tab, its switches, and `/extensions` | [plans/W5-project-inventory.md](plans/W5-project-inventory.md) |
 | W6 | `/schedule` and `/local` answer "terminal only" instead of going to the model; `/hub` and `/subagents` open Overview, where the agents are | backlog §8 |
 | W7 | Both suspected approval bugs confirmed: ompi's overlay overrides a user's own `always-ask-cached`, and that mode's choices would show as two "Allow for this session" | backlog §7.9 |
+| W11 | "Ask and remember", a fourth access level: the card's Allow once / Remember… / Deny, and "Forget remembered approvals" | [plans/W11-ask-and-remember.md](plans/W11-ask-and-remember.md) |
 
 ## Before the roadmap
 
