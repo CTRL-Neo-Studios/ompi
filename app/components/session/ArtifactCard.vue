@@ -39,7 +39,7 @@ function menuOf(name: string): MenuItems {
   const file = session?.sessionFile.value
   const path = file && artifactPath(file, name)
   return [
-    [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => showArtifact(name) }],
+    [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', name) }],
     ...(path ? [[revealItem(path), copyItem('Copy path', path)]] : []),
   ]
 }
@@ -74,7 +74,7 @@ function menuOf(name: string): MenuItems {
       size="sm"
       color="neutral"
       variant="soft"
-      @click="showArtifact(c.name)"
+      @click="openView('artifact', c.name)"
     />
   </div>
 </template>

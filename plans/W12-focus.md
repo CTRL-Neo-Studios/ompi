@@ -1,6 +1,6 @@
 # W12 — Focus — plan
 
-Written 7 December 2026. Status: W12.0 done (§8); W12.1 next. Direction: interface first, commands second
+Written 7 December 2026. Status: W12.0 and W12.1 done (§8); W12.2 next. Direction: interface first, commands second
 (`AGENTS.md`). The rule this item applies is in `AGENTS.md`, "What earns space".
 
 ## 1. The problem
@@ -114,3 +114,15 @@ observations in W13.
   "0 of 2 done · wait · 1 job running"; after the next message the older turn's file no longer
   showed. The context part wasn't seen live (the harness's session stayed near 12%); its rule is
   covered by the unit tests.
+- **W12.1 (7 December 2026).** `ContextPanel` shows one view; its header is the view's name
+  ("Session", "Artifacts", "Tree", "Browser", "Loaded") as a menu of the others, and a close
+  button. An artifact is the `artifact` view, with the stage's own header; Back returns to
+  Artifacts. Views stay mounted once shown (`v-show`), so a visited view that loads on each turn
+  (Artifacts, Browser) now does so while hidden too; W13.3 deals with Artifacts' loading.
+  `openView(view, arg)` replaced `showSideTab` and `showArtifact`. app.vue sizes the sidebar to
+  the view shown: `ompi:view-widths` per view, lists from 272 px, an artifact from 45% of the
+  window (at least 360), one drag handle for all; the old `ompi:stage-width` is no longer read.
+- **e2e:** one panel per session shown; Session at 272, Tree dragged to 420 and still 420 after a
+  reload; going back to Session kept its mounted body; an artifact opened at 614 of 1365 px and
+  Back returned to Artifacts at 272; Close shut the sidebar. The two-root template first showed
+  every session's panel at once (a `v-show` on a fragment does nothing); it has one root now.

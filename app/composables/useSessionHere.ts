@@ -40,7 +40,7 @@ export function provideSession(s: Session) {
       const name = call.status === 'error' ? undefined : artifactTargets(call).find(n => created(n, call.id))
       if (!name) continue
       opened = true
-      if (tabs.activeSession.value === s) showArtifact(name)
+      if (tabs.activeSession.value === s) openView('artifact', name)
       return
     }
   })

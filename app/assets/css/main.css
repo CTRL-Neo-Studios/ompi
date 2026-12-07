@@ -200,7 +200,7 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side:first-child > * { width: 248px; }
 .shell > .side.right > * { width: var(--right-inner); }
 .shell > .side.right { position: relative; }
-/* The stage's inner edge: a strip along the sidebar's edge, beside the panel, shown on hover. */
+/* The sidebar's inner edge: a strip beside the panel, shown on hover, that sets the view's width. */
 .shell > .side.right > .stage-grip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 10px; flex: none; cursor: col-resize; }
 .stage-grip::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 32px; translate: 0 -50%; border-radius: 1px; background: var(--ui-border-accented); opacity: 0; transition: opacity .15s ease-out; }
 .stage-grip:hover::after, .shell.resizing .stage-grip::after { opacity: 1; }

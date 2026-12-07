@@ -7,7 +7,7 @@ import type { Editor } from '@tiptap/core'
 import type { ComponentPublicInstance } from 'vue'
 import { useSettings } from '~/composables/useSettings'
 import { useTabs } from '~/composables/useTabs'
-import { showArtifact, useUi } from '~/composables/useUi'
+import { openView, useUi } from '~/composables/useUi'
 import { useWorkspaces, workspaceId } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import { enablePerf, perfSpan } from '~/utils/perf'
@@ -775,7 +775,7 @@ async function artifactOpen(): Promise<void> {
   const open = async (name: string, shows: () => Promise<void>) => {
     const from = frames.length
     const start = performance.now()
-    showArtifact(name)
+    openView('artifact', name)
     await shows()
     const ms = performance.now() - start
     await sleep(1000)
@@ -797,7 +797,7 @@ async function artifactOpen(): Promise<void> {
     detail.document = await open('notes.md', docShows)
     detail.documentAgain = await open('notes.md', docShows)
     detail.pageAgain = await open('honest.html', pageLoads)
-    showArtifact('honest.html')
+    openView('artifact', 'honest.html')
     await pageLoads()
     await type()
   }
@@ -809,7 +809,7 @@ async function artifactOpen(): Promise<void> {
 /** `artifact-stream`: the stage open on an artifact while omp writes it, 2,000 lines streamed
  *  as tool-call deltas (`streams.ts`), then the write running and ending. */
 async function artifactStream(seconds: number): Promise<void> {
-  showArtifact(STREAM_PAGE)
+  openView('artifact', STREAM_PAGE)
   await waitFor(() => !!shown('.stage'), 'the stage did not open', 10_000)
   let shownChars = 0
   const look = setInterval(() => (shownChars = Math.max(shownChars, shown('.stage .stream')?.textContent?.length ?? 0)), 500)

@@ -68,7 +68,7 @@ const shownBlocks = computed(() => {
 })
 
 function onRow() {
-  if (isBrowser.value) showSideTab('browser')
+  if (isBrowser.value) openView('browser')
   else if (hasBody.value) shown.value = shown.value === 'folded' ? (settings.value.transcript.tools === 'expanded' || lineCount.value <= PREVIEW_LINES ? 'all' : 'preview') : 'folded'
 }
 

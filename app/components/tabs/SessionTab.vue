@@ -57,16 +57,16 @@ async function onTuiCommand(name: string, args: string) {
     case 'tree':
     case 'branch':
     case 'rewind':
-      showSideTab('tree')
+      openView('tree')
       return
     case 'extensions':
     case 'status':
-      showSideTab('loaded')
+      openView('loaded')
       return
     // omp's Agent Hub; ompi keeps the agents in Overview › Agents.
     case 'hub':
     case 'subagents':
-      showSideTab('overview')
+      openView('overview')
       return
     case 'queue':
       if (args) await s.followUp(args)
@@ -116,7 +116,7 @@ const crew = computed(() => {
 function showCrew() {
   const s = session.value
   if (!s.activeAgents.value.some(a => a.id === s.agentPick.value)) s.agentPick.value = crew.value?.lead.id
-  showSideTab('overview')
+  openView('overview')
 }
 
 // Where omp compacts, in percent of the window, for the live line's context part. The point comes
@@ -188,7 +188,7 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
 }
 function openPart(kind: LiveKind) {
   if (kind === 'agents') return showCrew()
-  showSideTab('overview')
+  openView('overview')
   // The panel may mount now; each session has one, so the section is the one that is shown.
   // ponytail: scrolls Overview to the section until W12.1 opens views by name.
   void nextTick(() => requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(`#side-${kind}`)].find(el => el.offsetParent)?.scrollIntoView({ block: 'start', behavior: 'smooth' })))

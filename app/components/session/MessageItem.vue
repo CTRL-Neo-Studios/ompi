@@ -109,7 +109,7 @@ const contextMenu = (): DropdownMenuItem[][] => {
       { label: 'Copy', icon: 'i-lucide-copy', onSelect: copy },
       ...(canEdit.value ? [{ label: item.kind === 'user' ? 'Edit and resend' : 'Edit', icon: 'i-lucide-pencil', onSelect: startEdit }] : []),
       ...(props.canRewind && !props.session.streaming.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
-      { label: 'Show in tree', icon: 'i-lucide-git-branch', onSelect: () => showSideTab('tree', item.entryId) },
+      { label: 'Show in tree', icon: 'i-lucide-git-branch', onSelect: () => openView('tree', item.entryId) },
     ],
     ...menu.value,
   ]
@@ -356,7 +356,7 @@ async function arm(e: Event) {
           type="button"
           class="act"
           aria-label="Show in tree"
-          @click="showSideTab('tree', item.entryId)"
+          @click="openView('tree', item.entryId)"
         >
           <UIcon name="i-lucide-git-branch" />
         </button>

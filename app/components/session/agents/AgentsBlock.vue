@@ -29,7 +29,7 @@ const when = (a: Agent) => [clockText(workedMs(a, now.value)), isActive(a) ? '' 
 function show(a: Agent) {
   if (!session) return
   session.agentPick.value = a.id
-  showSideTab('overview')
+  openView('overview')
 }
 
 // Messages: one line each; a click opens the whole text, hovering lights its arrow.
