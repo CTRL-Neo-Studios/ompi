@@ -31,10 +31,15 @@ async function post(highlight: (nodes: Node[]) => Promise<Node[]>, markdown: str
 describe('Shiki in a worker', () => {
   test('highlights through the worker exactly as the in-thread plugin does', async () => {
     const options = { registerDefaultPlugins: false } as const
-    const inThread = await createMarkdownParser({ ...options, plugins: [shiki()] })(SOURCE)
-    const viaThread = await createMarkdownParser({ ...options, plugins: [shikiPlugin(viaWorker(worker))] })(SOURCE)
-    expect(JSON.stringify(inThread.nodes)).toContain('shiki')
-    expect(viaThread.nodes).toEqual(inThread.nodes)
+    const inThread = createMarkdownParser({ ...options, plugins: [shiki()] })
+    const viaThread = createMarkdownParser({ ...options, plugins: [shikiPlugin(viaWorker(worker))] })
+    // Shiki gives up on a line after 500 ms and leaves the rest of it one colour. A cold first pass
+    // compiles the grammar's regexes as it goes, which on a slow machine (CI) runs past that, so
+    // each side highlights once before the passes that are compared.
+    await Promise.all([inThread(SOURCE), viaThread(SOURCE)])
+    const [expected, received] = await Promise.all([inThread(SOURCE), viaThread(SOURCE)])
+    expect(JSON.stringify(expected.nodes)).toContain('shiki')
+    expect(received.nodes).toEqual(expected.nodes)
   }, 30_000)
 
   test('a source without code never leaves the thread; reused nodes are not sent again', async () => {
