@@ -257,12 +257,12 @@ const readout = computed(() => {
     </span>
     <UTooltip
       v-if="session && readout"
-      text="Tokens in context · cost so far. Opens Usage."
+      text="Tokens in context · cost so far. Opens the session's details."
     >
       <button
         type="button"
         class="num rounded-md px-1.5 py-0.5 text-[13px] whitespace-nowrap text-dimmed hover:bg-elevated hover:text-highlighted"
-        @click="ui.usageOpen.value = true"
+        @click="openView('overview')"
       >
         {{ readout }}
       </button>

@@ -11,9 +11,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-| ID | Item | Plan |
-|---|---|---|
-| W12 | Focus: the live line by the composer, the side panel as one detail at a time, a trimmed session overview | [plans/W12-focus.md](plans/W12-focus.md); W12.0–W12.1 done, W12.2 next |
+Nothing. "Continue" starts the top of Next.
 
 ## Next
 
@@ -41,6 +39,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W7 | Both suspected approval bugs confirmed: ompi's overlay overrides a user's own `always-ask-cached`, and that mode's choices would show as two "Allow for this session" | backlog §7.9 |
 | W11 | "Ask and remember", a fourth access level: the card's Allow once / Remember… / Deny, and "Forget remembered approvals" | [plans/W11-ask-and-remember.md](plans/W11-ask-and-remember.md) |
 | W8 | Accounts: Settings › Accounts signs in (browser or key), stores API keys, signs out; a session that can't start for want of a model says so and opens Accounts; `/login`, `/logout` and the model strip's "Add a provider…" open it | [plans/W8-accounts.md](plans/W8-accounts.md) |
+| W12 | Focus: the live line by the composer shows what is in progress; the side panel shows one view at a time at its own width; the Session view folds what is finished | [plans/W12-focus.md](plans/W12-focus.md) |
 
 ## Before the roadmap
 

@@ -1,6 +1,6 @@
 # W12 — Focus — plan
 
-Written 7 December 2026. Status: W12.0 and W12.1 done (§8); W12.2 next. Direction: interface first, commands second
+Written 7 December 2026. Status: done (W12.0–W12.2, §8). Direction: interface first, commands second
 (`AGENTS.md`). The rule this item applies is in `AGENTS.md`, "What earns space".
 
 ## 1. The problem
@@ -126,3 +126,12 @@ observations in W13.
   reload; going back to Session kept its mounted body; an artifact opened at 614 of 1365 px and
   Back returned to Artifacts at 272; Close shut the sidebar. The two-root template first showed
   every session's panel at once (a `v-show` on a fragment does nothing); it has one root now.
+- **W12.2 (7 December 2026).** Each section of the Session view is a `SideSection`: its name, a
+  summary, open or folded. Live work opens (running jobs or agents, an open to-do list); finished
+  work folds to one line ("To-do · 1 of 1 done"), and follows when it changes. Jobs, Agents,
+  Changes and Context aren't shown with nothing to say. Context shows its number and dots;
+  "What fills it" opens the rows. Compact and This session are folded; This session dropped the
+  cost, which the header shows, and the header's tokens and cost now open the Session view
+  (Usage stays in the sidebar's foot and This session). e2e: an idle session showed Context,
+  Changes and two folded lines; a to-do list finished in one turn showed as "To-do · 1 of 1 done"
+  and opened on a click. Open/folded state isn't remembered across launches.
