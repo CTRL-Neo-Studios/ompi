@@ -1,6 +1,6 @@
 # W8 — Accounts and signing in — plan
 
-Written 7 December 2026. Status: W8.0 done (§6). Direction: interface first, commands second
+Written 7 December 2026. Status: W8.0 (§6) and W8.1 done. Direction: interface first, commands second
 (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.6, "Signing in", "First run",
 "Providers in the model list", "Sign-in expiring".
 
@@ -32,8 +32,9 @@ so a sign-in a session starts by itself already half works.
 ## 3. Design
 
 - **Settings › Accounts**, a new section:
-  - one row per provider omp can sign in to, signed in or not; a signed-in provider lists its
-    accounts (label, detail, "in use", key or sign-in) with **Sign out** each;
+  - the providers holding credentials, each listing its accounts (label, detail, "in use" when
+    there are several) with **Sign out** each. omp offers about 85 providers, so the rest aren't
+    rows: W8.2's **Sign in to a provider…** is a searchable picker of them;
   - **Sign in** on a provider: starts `login`, shows "Waiting for the browser…" with **Open the
     sign-in page** (and the device code when omp gives one), a field for a pasted code when omp
     asks for it, and Cancel; then the provider's accounts;

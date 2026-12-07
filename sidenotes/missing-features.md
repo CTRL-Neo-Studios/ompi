@@ -309,7 +309,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Signing in | `/login [provider]`: browser, device code, key entry, or pasting a redirect. `/logout`. Several accounts per provider, rotated on limits. | "TUI only"; a sign-in link omp opens mid-session shows as a notice. | An Accounts section: providers, accounts, which credential is in use, add, remove. Not checked: whether any sign-in can be driven without a terminal. |
+| Signing in | `/login [provider]`: browser, device code, key entry, or pasting a redirect. `/logout`. Several accounts per provider, rotated on limits. | Settings › Accounts lists the accounts omp holds, with Sign out (W8.1). `/login` is "TUI only"; a sign-in link omp opens mid-session shows as a notice. | Signing in from ompi (W8.2–W8.3). |
 | First run | A wizard: sign in, pick a default model. `/setup`. | Nothing; ompi assumes omp is set up. | A first-run path for a machine where omp isn't signed in. |
 | Providers in the model list | Not-configured providers, "included" plan models, "using your plan". | A provider strip with counts. | Locked providers with "sign in"; the badges. |
 | Limiting providers and models | `disabledProviders`, `enabledModels`, `modelProviderOrder`. | Raw keys. | Switches and an order. |

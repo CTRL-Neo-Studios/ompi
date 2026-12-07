@@ -11,6 +11,8 @@ import { parseFrame } from '~/utils/omp/frames'
 import { Jobs, jobsOf } from '~/utils/omp/jobs'
 import { Inventory } from '~/utils/omp/inventory'
 import { host } from '~/utils/omp/host'
+import { Accounts, LoginProviders } from '~/utils/omp/accounts'
+import type { Account, LoginProvider } from '~/utils/omp/accounts'
 import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 import { perfEnabled, perfSpan } from '~/utils/perf'
@@ -997,6 +999,22 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     async stopJob(id: string): Promise<void> {
       await ready()
       await bridge.call('jobs.cancel', { id }, z.object({}))
+    },
+    /** The providers omp's `/login` offers, and whether each holds a credential (omp's, shared by
+     *  every session). */
+    async loginProviders(): Promise<LoginProvider[]> {
+      await ready()
+      return (await api.request(need(), { type: 'get_login_providers' }, LoginProviders)).providers
+    },
+    /** The credentials omp holds for a provider. */
+    async accounts(providerId: string): Promise<Account[]> {
+      await ready()
+      return (await api.request(need(), { type: 'get_logout_accounts', providerId }, Accounts)).accounts
+    },
+    /** Remove one credential; open sessions lose that provider's models at once (W8.0). */
+    async logout(providerId: string, credentialId: number): Promise<void> {
+      await ready()
+      await api.request(need(), { type: 'logout', providerId, credentialId })
     },
   }
 }

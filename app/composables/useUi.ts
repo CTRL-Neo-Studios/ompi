@@ -9,7 +9,7 @@ export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded'
  *  its file on disk. */
 export interface StagedArtifact { name: string, path: string }
 /** Settings' sections (`SettingsTab`). */
-export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'models' | 'mcp' | 'omp' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'mcp' | 'omp' | 'shortcuts' | 'about'
 
 export interface UiState {
   paletteOpen: Ref<boolean>

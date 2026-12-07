@@ -4,6 +4,7 @@
 import type { Component } from 'vue'
 import type { Tab } from '~/composables/useTabs'
 import type { SettingsSection } from '~/composables/useUi'
+import AccountsSection from '~/components/settings/AccountsSection.vue'
 import AboutSection from '~/components/settings/AboutSection.vue'
 import AppearanceSection from '~/components/settings/AppearanceSection.vue'
 import McpSection from '~/components/settings/McpSection.vue'
@@ -25,6 +26,7 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'notifications', label: 'Notifications', icon: 'i-lucide-bell', component: NotificationsSection },
   { id: 'modes', label: 'Modes', icon: 'i-lucide-sparkles', component: ModesSettings },
   { id: 'projects', label: 'Projects', icon: 'i-lucide-folder', component: ProjectsSection },
+  { id: 'accounts', label: 'Accounts', icon: 'i-lucide-key-round', component: AccountsSection },
   { id: 'models', label: 'Models', icon: 'i-lucide-cpu', component: ModelsSection },
   { id: 'mcp', label: 'MCP servers', icon: 'i-lucide-plug', component: McpSection },
   { id: 'omp', label: 'omp settings', icon: 'i-lucide-sliders-horizontal', component: OmpSection },
@@ -49,6 +51,7 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'modes', row: '', label: 'Modes', words: 'instructions system prompt custom mode build plan' },
   { section: 'projects', row: '', label: 'Projects', words: 'workspace folder access scope model rules always allow' },
   ...ws.workspaces.value.map(w => ({ section: 'projects' as const, row: `project-${w.id}`, label: w.name, words: `project ${w.path}` })),
+  { section: 'accounts', row: '', label: 'Accounts', words: 'sign in log in login logout sign out provider api key credentials subscription anthropic claude openai codex gemini' },
   { section: 'models', row: 'default-thinking', label: 'Default thinking', words: 'model reasoning effort level minimal low medium high xhigh max auto' },
   ...KNOWN_ROLES.map(r => ({ section: 'models' as const, row: `role-${r.role}`, label: `Model for ${r.role}`, words: `role model ${r.description}` })),
   { section: 'models', row: 'model-presets', label: 'Model presets', words: 'preset modelpreset roles save apply' },
