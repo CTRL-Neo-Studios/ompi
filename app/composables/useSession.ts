@@ -8,6 +8,7 @@ import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, with
 import type { AgentFileFacts } from '~/utils/omp/agents'
 import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
+import { Jobs, jobsOf } from '~/utils/omp/jobs'
 import { host } from '~/utils/omp/host'
 import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
@@ -49,7 +50,7 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false) }),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
@@ -106,7 +107,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const leafId = ref<string | null>(null)
   /** Set when only the newest part of the history is loaded, because all of it is too large. */
   const partial = ref<{ shown: number }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false })
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -120,6 +121,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const statusChips = view('statusChips')
   const widgets = view('widgets')
   const todos = view('todos')
+  const jobs = view('jobs')
+  const jobLines = view('jobLines')
   const notices = view('notices')
   const commandOutput = view('commandOutput')
   const commands = view('commands')
@@ -667,6 +670,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         ])
         caps.value = { ...hello.capabilities, goto: true, label: true }
         dispatch({ type: 'commands', commands: commands.commands })
+        // Jobs running before a reload keep running; their pushes only say what changed.
+        if (caps.value.jobs) {
+          const now = jobsOf(await bridge.call('jobs', {}, Jobs))
+          if (now) dispatch({ type: 'jobs', jobs: now })
+        }
         // Restore plan mode from the session's own history; this also picks up plans started in the TUI.
         const onPath = planModeOnPath(tree.value, leafId.value)
         if (caps.value.plan && onPath.enabled && !hello.plan.enabled) await setPlanning(true, onPath.planFilePath)
@@ -743,6 +751,8 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     statusChips,
     widgets,
     todos,
+    jobs,
+    jobLines,
     notices,
     commandOutput,
     commands,
@@ -978,6 +988,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await ready()
       const r = await api.request(need(), { type: 'cancel_subagent', subagentId: id }, z.object({ cancelled: z.boolean().catch(true) }))
       if (!r.cancelled) throw new Error(`${id} isn't running.`)
+    },
+    /** Stop one background job (`/jobs kill <id>`). */
+    async stopJob(id: string): Promise<void> {
+      await ready()
+      await bridge.call('jobs.cancel', { id }, z.object({}))
     },
   }
 }

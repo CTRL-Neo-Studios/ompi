@@ -99,6 +99,8 @@ export interface BridgeCapabilities {
   modes: boolean
   /** The bridge can list the browser tabs omp manages. */
   browser: boolean
+  /** The bridge can list and stop background jobs. */
+  jobs: boolean
 }
 
 export interface ContextBreakdown {

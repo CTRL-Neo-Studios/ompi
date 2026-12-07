@@ -112,6 +112,24 @@ describe('session reducer', () => {
     expect(todoSummary(phases)).toEqual({ done: 1, total: 2, current: 'c', open: true })
   })
 
+  test('jobs follow the bridge\'s pushes, without subagent jobs, and end with the process', () => {
+    const job = (id: string, type: string, status: string) => ({ id, type, status, label: `${id} label`, startTime: 1000 })
+    const push = (body: unknown) => ({ type: 'extension_ui_request', id: 'n', method: 'notify', message: `ompi-jobs:${JSON.stringify(body)}` })
+    const r = run([...started, ...frames([push({ running: [job('sleep', 'bash', 'running'), job('Scout', 'task', 'running')], recent: [job('ls', 'bash', 'completed')] })])])
+    expect(r.state.jobs.running.map(j => j.id)).toEqual(['sleep'])
+    expect(r.state.jobs.recent.map(j => j.id)).toEqual(['ls'])
+    expect(r.state.notices).toEqual([])
+    const garbled = run(frames([{ type: 'extension_ui_request', id: 'n', method: 'notify', message: 'ompi-jobs:{nope' }]), r.state)
+    expect(garbled.state.jobs).toEqual(r.state.jobs)
+    const exited = run([{ type: 'exited' }], r.state)
+    expect(exited.state.jobs).toEqual({ running: [], recent: r.state.jobs.recent })
+  })
+
+  test('a backgrounded command\'s last printed line comes from its updates after the call ended', () => {
+    const r = run([...started, ...framesOf('recordings/omp-19.4.8-jobs-todos.jsonl').map(frame => ({ type: 'frame', frame }) as SessionEvent)])
+    expect(r.state.jobLines).toEqual({ sleep: 'finished' })
+  })
+
   test('start reports the host\'s activity unless frames already moved it', () => {
     expect(run([{ type: 'starting' }, { type: 'started', activity: 'streaming' }]).state.activity).toBe('streaming')
     const midStart = run([{ type: 'starting' }, ...frames([{ type: 'agent_start' }, { type: 'agent_end' }]), { type: 'started', activity: 'streaming' }])

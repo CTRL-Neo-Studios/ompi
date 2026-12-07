@@ -1,6 +1,6 @@
 # Running jobs and the to-do list — plan
 
-Written 7 December 2026. Status: P0 and P1 done (§6, §7). Direction: interface first, commands second
+Written 7 December 2026. Status: P0–P2 done (§6–§8). Direction: interface first, commands second
 (`AGENTS.md`). Today both are only reachable by typing `/jobs` or `/todo`, whose answers show as
 plain text above the composer.
 
@@ -104,3 +104,21 @@ ompi today: `SessionState` (`utils/omp/schema.ts`) parses neither `todoPhases` n
 - **Checked:** unit tests on the recording and on `get_state`; in the e2e harness with
   `gemma4`, the strip, the section and the rows showed as above, and came back after a reload.
 - **Left as is:** the task in a row's sentence is set in the mono face, like a path or command.
+
+## 8. P2 done (7 December 2026)
+
+- **Bridge** (version 7): `hello` reports `jobs`; ops `jobs` (the snapshot, for a page that just
+  attached) and `jobs.cancel { id }`. It reads `ctx.getAsyncJobSnapshot()` once a second after a
+  tool call or a run ends, sends `ompi-jobs:` only when the snapshot changed, and stops once
+  nothing runs and a read brings nothing new (a stopped job's end time arrives a second later).
+- **State:** `SessionCore.jobs` and `jobLines` (`utils/omp/jobs.ts`). Subagent (`task`) jobs are
+  left out: Agents shows them. A command's line skips omp's own notes (`[took 5.08s]`). When the
+  process ends, its running jobs go.
+- **Above the composer:** "1 job running · step 9 of 30 · 16s · Show"; agents first, then jobs,
+  then the to-do list. A job the model named shows its name before the line.
+- **Side panel:** "Jobs · 1 running" at the top of the overview: each running job with its time,
+  last line and Stop; then the ones that ended, with how and how long (`side/JobsList.vue`).
+- **Checked:** reducer tests (pushes, `task` filtered, garbled push ignored, exit, the recording's
+  last line); the contract test against omp 19.4.8 (8 pass, `jobs` and a failed `jobs.cancel`); in
+  the e2e harness, a 30-step job counted up live, survived a page reload, and Stop ended it as
+  "Stopped" with its 21 s.

@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 6
+const VERSION = 7
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2): the files ompi shows beside the
@@ -100,6 +100,22 @@ interface CommandContext {
   }
   cwd?: string
   navigateTree(targetId: string, options?: { summarize?: boolean }): Promise<{ cancelled: boolean }>
+  /** Public extension API since omp 19.3. */
+  getAsyncJobSnapshot?(): { running: Job[], recent: Job[] } | null
+  cancelAsyncJob?(id: string): boolean
+}
+
+/** One background job, as `getAsyncJobSnapshot` lists it (the fields ompi shows). */
+interface Job {
+  id: string
+  type: string
+  status: string
+  label: string
+  intent?: string
+  caption?: string
+  startTime: number
+  endTime?: number
+  completionPercent?: number
 }
 
 interface ApprovalRequested {
@@ -115,6 +131,7 @@ interface ExtensionApi {
   on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
   on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => BeforeAgentStart | undefined): void
+  on?(event: 'tool_execution_end' | 'agent_end', handler: (event: unknown, ctx: CommandContext) => void): void
 }
 
 interface BeforeAgentStart {
@@ -277,10 +294,59 @@ export default function ompiBridge(pi: ExtensionApi): void {
     return systemPrompt || message ? { ...(systemPrompt ? { systemPrompt } : {}), ...(message ? { message } : {}) } : undefined
   })
 
+  // Background jobs (plans/JOBS-TODOS.md §3.2). omp has no job event for extensions, so the
+  // snapshot is read once a second and sent as `ompi-jobs:` when it changed, until nothing runs
+  // and a read brings nothing new (a stopped job gets its end time a moment later). Jobs start
+  // from tool calls, so the end of a call (or of a run) starts the watch.
+  // ponytail: 1 s poll; an omp job event would replace it.
+  let jobsCtx: CommandContext | undefined
+  let jobsTimer: ReturnType<typeof setInterval> | undefined
+  let jobsSent = ''
+  const row = (j: Job): Job => ({ id: j.id, type: j.type, status: j.status, label: j.label, intent: j.intent, caption: j.caption, startTime: j.startTime, endTime: j.endTime, completionPercent: j.completionPercent })
+  const jobsOf = (ctx: CommandContext) => {
+    const s = ctx.getAsyncJobSnapshot?.()
+    return { running: (s?.running ?? []).map(row), recent: (s?.recent ?? []).map(row) }
+  }
+  const pushJobs = () => {
+    if (!jobsCtx) return
+    const jobs = jobsOf(jobsCtx)
+    const body = JSON.stringify(jobs)
+    const changed = body !== jobsSent
+    if (changed) {
+      jobsSent = body
+      jobsCtx.ui.notify('ompi-jobs:' + body, 'info')
+    }
+    if (!jobs.running.length && !changed && jobsTimer) {
+      clearInterval(jobsTimer)
+      jobsTimer = undefined
+    }
+  }
+  const watchJobs = (_e: unknown, ctx: CommandContext) => {
+    if (!ctx.getAsyncJobSnapshot) return
+    jobsCtx = ctx
+    pushJobs()
+    jobsTimer ??= setInterval(pushJobs, 1000)
+  }
+  pi.on?.('tool_execution_end', watchJobs)
+  pi.on?.('agent_end', watchJobs)
+
   const ops: Record<string, Op> = {
-    async hello() {
+    async hello(_a, ctx) {
       const s = main()
-      return { version: VERSION, capabilities: { ...(await capabilities(s)), modes: !!pi.on }, ...(s ? planState(s) : { plan: { enabled: false } }) }
+      const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function' }
+      return { version: VERSION, capabilities: caps, ...(s ? planState(s) : { plan: { enabled: false } }) }
+    },
+
+    /** The jobs now, for a page that just attached; pushes follow while any runs. */
+    async jobs(_a, ctx) {
+      watchJobs(undefined, ctx)
+      return jobsOf(ctx)
+    },
+
+    async 'jobs.cancel'(a, ctx) {
+      if (!ctx.cancelAsyncJob?.(str(a.id, 'id'))) throw new Error(`${String(a.id)} isn't running`)
+      watchJobs(undefined, ctx)
+      return {}
     },
 
     async 'mode.set'(a) {

@@ -80,6 +80,18 @@ async function compact() {
 <template>
   <div class="side-pane">
     <section
+      v-if="session.jobs.value.running.length || session.jobs.value.recent.length"
+      id="side-jobs"
+    >
+      <p class="side-sec">
+        Jobs<template v-if="session.jobs.value.running.length">
+          · {{ session.jobs.value.running.length }} running
+        </template>
+      </p>
+      <JobsList :session="session" />
+    </section>
+
+    <section
       v-if="todo.total"
       id="side-todo"
     >

@@ -2,7 +2,8 @@
 import type { Tab } from '~/composables/useTabs'
 import type { RewindPlan } from '~/utils/omp/transcript'
 import { rewindPlan } from '~/utils/omp/transcript'
-import { doingOf } from '~/utils/omp/agents'
+import { clockText, doingOf } from '~/utils/omp/agents'
+import { jobMs, jobTitle } from '~/utils/omp/jobs'
 import { todoSummary } from '~/utils/omp/todos'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background } from '~/utils/background'
@@ -106,8 +107,23 @@ const todo = computed(() => {
   const t = todoSummary(session.value.todos.value)
   return t.open ? t : undefined
 })
-/** Which line sits above the composer, if any. */
-const strip = computed(() => (session.value.openAgent.value ? undefined : crew.value ? 'crew' : todo.value ? 'todo' : undefined))
+
+// Background jobs while any runs: how many, how many ended, and the one in front with how long
+// it has run. A command's label is the command itself, so its last printed line says more; a job
+// the model named keeps its name in front of that line.
+const jobNow = ref(Date.now())
+const jobClock = useIntervalFn(() => (jobNow.value = Date.now()), 1000, { immediate: false })
+watch(() => session.value.jobs.value.running.length, n => (n ? jobClock.resume() : jobClock.pause()), { immediate: true })
+const work = computed(() => {
+  const { running, recent } = session.value.jobs.value
+  const lead = running[0]
+  if (!lead) return undefined
+  const line = session.value.jobLines.value[lead.id] || lead.caption
+  const doing = lead.intent ? [lead.intent, line].filter(Boolean).join(' · ') : line || jobTitle(lead)
+  return { running: running.length, done: recent.length, doing, title: lead.label, time: clockText(jobMs(lead, jobNow.value) ?? 0) }
+})
+/** Which line sits above the composer, if any: agents, then jobs, then the to-do list. */
+const strip = computed(() => (session.value.openAgent.value ? undefined : crew.value ? 'crew' : work.value ? 'jobs' : todo.value ? 'todo' : undefined))
 
 /** Something of this turn has streamed in: the one live-dependent input outside the live turn,
  *  and only a boolean, so a streamed frame doesn't re-render the transcript. */
@@ -304,6 +320,19 @@ watch(
             <b>{{ crew.running }} of {{ crew.total }} {{ crew.total === 1 ? 'agent' : 'agents' }} running</b>
             <span>{{ crew.lead.id }}: {{ crew.doing }}</span>
             <small>Show</small>
+          </button>
+          <!-- While background jobs run: how many, and the one in front. Opens them in the sidebar. -->
+          <button
+            v-else-if="strip === 'jobs' && work"
+            type="button"
+            class="crew"
+            title="Show the jobs"
+            @click="showSideTab('overview')"
+          >
+            <AgentGlyph status="running" />
+            <b>{{ work.running }} {{ work.running === 1 ? 'job' : 'jobs' }} running<template v-if="work.done"> · {{ work.done }} done</template></b>
+            <span :title="work.title">{{ work.doing }}</span>
+            <small><span class="num">{{ work.time }}</span> · Show</small>
           </button>
           <!-- While the agent works through its to-do list: how far along, and the task in hand. -->
           <button
