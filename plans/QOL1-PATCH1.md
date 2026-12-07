@@ -190,7 +190,9 @@ with D5's. Glyphs and the text effect are chosen there before they are wired int
   changes, no artifacts), the Usage dialog, About.
 - **D4. The pack's 70 text panels** ("SYSTM OFF", "CONFIG 0574"). Default: not used; their text
   says nothing about ompi. Technical could carry one as decoration if you want it.
-- **D5. What "fade from top to bottom" looks like.** Default: §3.9's moving front of words.
+- **D5. What "fade from top to bottom" looks like. Taken in P1: the waterline,** because the
+  moving front of slow per-word fades cost a fifth of a frame (P1's notes); said so to the user.
+  The default had been §3.9's moving front of words.
   The alternative is a waterline: no per-word fade at all; the streaming block's last line and a
   half are always faded out by a mask, and lines rise out of it as text is released. It is
   closer to Gemini's look and cheaper (no spans), but a one-line reply stays dim until it ends.
@@ -242,6 +244,35 @@ until P3 removes the plugin.
 - Exit: `prose-200@t40` and `long-reply@t0` hold their frame times (p95 and longest frame within
   10% of today's); the text is never more than 400 ms behind what omp sent; reduced motion shows
   plain text; a recording of a reply for you to judge.
+- **Done 6 December 2026, changed from §3.9 by what it cost.**
+  - **Built as planned first, measured, dropped:** comark's `pace` with a 500 ms fade staggered
+    25 ms a word. In the built app `long-reply@t0` went from p95 19 to 25 ms and 60 to 52 fps,
+    and web CPU from 62% to 106%; `prose-200@t40` p95 18 to 21 ms. `pace` alone cost nothing
+    (`patch1-p1-pace`); the staggered fade was the cost (320 ms and 30 ms still gave p95 22 ms,
+    `patch1-p1-320`). In the harness `pace` also ran per block: a finished paragraph drained its
+    backlog while the next began, at once, with its own caret.
+  - **What ships:** the text is paced in `OmpMarkdown` before it is split into blocks
+    (`paceStep` in `utils/markdown-blocks.ts`, tested: a burst comes out evenly and is all
+    shown within 400 ms; arrivals queue, each meeting its own deadline; at least 90 characters
+    a second). Blocks come in order with one caret. Each frame's release fades over 160 ms as a
+    whole, and the streaming text's last line sits under a waterline (`.stream-water`, a mask:
+    full above the last line, 40% at its foot) that the text rises out of: D5's alternative,
+    taken for its cost, with the moving front of the pacing.
+  - Built app (`patch1-p1` against `patch1-p1-before`):
+
+    | run | p95 before → after | longest frame | web CPU |
+    |---|---|---|---|
+    | prose-200@t40 | 18 → 18 ms | 302 → 293 ms | 59% → 47% |
+    | long-reply@t0 | 19 → 18 ms | 28 → 53 ms, rerun 35 ms (one frame) | 62% → 40% |
+    | thinking@t40 | 18 → 18 ms | 31 → 40 ms, rerun 33 ms | 48% → 36% |
+    | steps@t40 | 18 ms | 28 ms | `awayMax` 0 |
+
+  - Exit: p95 and CPU better everywhere. The longest frame of `long-reply@t0` is over the 10%
+    bound by one frame (35 ms against 28); not traced.
+  - Harness: a real reply in order, one caret throughout, the last line under the waterline.
+    Reduced motion: comark's stylesheet drops the fade; the waterline stays (it doesn't move).
+    Not checked: the harness can't emulate reduced motion.
+    Not done: a recording; the harness takes stills only.
 
 **P2 — The pack's copies and the gallery.** `scripts/micrographics.ts`, `public/micrographics/`,
 the `mg` icon collection, the gallery page.

@@ -126,3 +126,28 @@ export function codePieces(code: string): string[] {
   pieces.push(code.slice(start))
   return pieces
 }
+
+/** How much of a streaming reply is shown (QOL1-PATCH1 §3.9): `shown` characters, and for each
+ *  arrival the length it brought the text to and when that must all be shown. */
+export interface Pace { shown: number, due: { end: number, at: number }[] }
+export const PACE_CPS = 90
+export const CATCH_UP_MS = 400
+
+/** Text arrived: the reply is now `total` long at `now`. */
+export function paceArrived(p: Pace, total: number, now: number): void {
+  if (total > (p.due.at(-1)?.end ?? p.shown)) p.due.push({ end: total, at: now + CATCH_UP_MS })
+}
+
+/** Move `p` on by a frame of `dt` ms ending at `now`, for a reply `total` long: at least
+ *  PACE_CPS characters a second, and fast enough that each arrival is all shown CATCH_UP_MS after
+ *  it came, spread evenly over that time. The model's bursts go in; an even flow comes out. */
+export function paceStep(p: Pace, total: number, now: number, dt: number): void {
+  let release = (PACE_CPS * dt) / 1000
+  for (const d of p.due) {
+    const need = Math.min(d.end, total) - p.shown
+    const left = d.at - (now - dt)
+    if (need > 0) release = Math.max(release, left <= dt ? need : (need * dt) / left)
+  }
+  p.shown = Math.min(total, p.shown + release)
+  p.due = p.due.filter(d => d.end > p.shown)
+}

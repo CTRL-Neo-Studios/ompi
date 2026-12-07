@@ -8,7 +8,8 @@ import shiki from '@comark/plugin-shiki'
 import taskList from '@comark/vue/plugins/task-list'
 import { createMarkdownParser } from 'comark'
 import { caret, fade } from 'comark/effects'
-import { codePieces, openFence, splitBlocks } from '~/utils/markdown-blocks'
+import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/utils/markdown-blocks'
+import type { Pace } from '~/utils/markdown-blocks'
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
 // same objects keep a block's props equal between renders so it is never patched.
@@ -18,10 +19,17 @@ const plugins = [alert(), taskList(), shiki(), security()]
 const plainPlugins = [alert(), taskList(), security()]
 const FENCE = /^ {0,3}(?:```|~~~)/m
 const options = { registerDefaultPlugins: false } as const
-// While a reply streams, each word fades in over 160 ms and a caret marks where text is landing
-// (UI-OVERHAUL §7). Code blocks never fade (comark's default exclusions); reduced motion turns
-// the fade off in comark's own stylesheet. Fade state lives in each Markdown, not in these objects.
-const streamEffects = [fade({ duration: 160, easing: 'ease-out' }), caret({ class: 'stream-caret' })]
+// While a reply streams (QOL1-PATCH1 §3.9), its text is released at an even pace whatever rhythm
+// the model sends it in (`paceStep`: each arrival all shown 400 ms after it came, spread over that
+// time), before it is split into blocks, so blocks come in order with one caret. Each frame's
+// release fades in over FADE_MS as a whole (a slower fade staggered by word cost up to a fifth
+// of a frame in WebKit), and the streaming block's last line sits under a waterline
+// (`.stream-water`) that the text rises out of. A caret marks where text is landing
+// (UI-OVERHAUL §7). Code blocks never fade and appear whole (comark's default exclusions);
+// reduced motion turns the fade off in comark's own stylesheet. Fade state lives in each
+// Markdown, not in these objects.
+const FADE_MS = 160
+const streamEffects = [fade({ duration: FADE_MS, delay: 0, easing: 'ease-out' }), caret({ class: 'stream-caret' })]
 // Streaming blocks are parsed here, not by Markdown, so a block keeps showing its last document
 // until the next one is ready (Markdown would blank a new instance or a swapped-in block).
 const parse = createMarkdownParser({ ...options, plugins })
@@ -129,7 +137,30 @@ async function run(slot: Slot, i: number) {
   }
 }
 
-watch(() => props.streaming && splitBlocks(props.value), (list) => {
+// The paced text. What is there when this mounts (a session opened mid-reply) shows at once.
+const pace: Pace = { shown: props.value.length, due: [] }
+const paced = shallowRef(props.value)
+let frame = 0
+let last = 0
+function step(now: number) {
+  // A frame's timestamp is its start, which can be before the arrival that asked for it.
+  const dt = Math.max(0, now - last)
+  paceStep(pace, props.value.length, Math.max(now, last), dt)
+  last = Math.max(now, last)
+  paced.value = props.value.slice(0, Math.floor(pace.shown))
+  frame = pace.shown < props.value.length ? requestAnimationFrame(step) : 0
+}
+watch(() => props.value, (v) => {
+  if (!props.streaming) return
+  paceArrived(pace, v.length, performance.now())
+  if (!frame) {
+    last = performance.now()
+    frame = requestAnimationFrame(step)
+  }
+})
+onBeforeUnmount(() => cancelAnimationFrame(frame))
+
+watch(() => props.streaming && splitBlocks(paced.value), (list) => {
   if (!list) return
   slots.length = Math.min(slots.length, list.length)
   if (docs.value.length > list.length) docs.value = docs.value.slice(0, list.length)
@@ -186,7 +217,7 @@ onBeforeUnmount(() => {
       v-if="streaming"
       key="blocks"
       v-bind="$attrs"
-      class="max-w-none [&>:first-child>:first-child]:mt-0 [&>:last-child>:last-child]:mb-0"
+      class="stream-water max-w-none [&>:first-child>:first-child]:mt-0 [&>:last-child>:last-child]:mb-0"
     >
       <Markdown
         v-for="(doc, i) in docs"
@@ -220,5 +251,12 @@ onBeforeUnmount(() => {
   vertical-align: -0.2em;
   background-color: var(--ui-text-highlighted) !important;
   animation: none !important;
+}
+/* The waterline (QOL1-PATCH1 §3.9): the streaming text's last line sits under a fade, so paced
+   text comes up out of it, top to bottom, and is fully there once the next line pushes it up. A
+   mask on one element, where a slow fade per word cost a fifth of a frame in WebKit. */
+.stream-water {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.75em), #0006);
+  mask-image: linear-gradient(#000 calc(100% - 1.75em), #0006);
 }
 </style>

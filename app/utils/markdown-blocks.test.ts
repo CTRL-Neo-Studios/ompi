@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { codePieces, openFence, splitBlocks } from './markdown-blocks'
+import { CATCH_UP_MS, PACE_CPS, codePieces, openFence, paceArrived, paceStep, splitBlocks } from './markdown-blocks'
+import type { Pace } from './markdown-blocks'
 
 describe('splitBlocks', () => {
   test('splits paragraphs once the next block has started', () => {
@@ -135,5 +136,44 @@ describe('codePieces', () => {
       expect(pieces.slice(0, -1)).toEqual(full.slice(0, pieces.length - 1))
     }
     expect(codePieces('')).toEqual([''])
+  })
+})
+
+describe('pacing a streaming reply', () => {
+  // Frames of 16 ms from `from` to `to`, recording the most shown at each.
+  const frames = (p: Pace, total: number, from: number, to: number) => {
+    const out: number[] = []
+    for (let t = from + 16; t <= to; t += 16) {
+      paceStep(p, total, t, 16)
+      out.push(p.shown)
+    }
+    return out
+  }
+
+  test('a burst comes out evenly and is all shown within the catch-up time', () => {
+    const p: Pace = { shown: 0, due: [] }
+    paceArrived(p, 400, 0)
+    const shown = frames(p, 400, 0, CATCH_UP_MS)
+    expect(shown.at(-1)).toBe(400)
+    // Even: no frame releases much more than an even share of the burst.
+    const steps = shown.map((s, i) => s - (shown[i - 1] ?? 0))
+    expect(Math.max(...steps)).toBeLessThan((400 / (CATCH_UP_MS / 16)) * 1.5)
+  })
+
+  test('a trickle slower than the floor is shown as it comes', () => {
+    const p: Pace = { shown: 0, due: [] }
+    paceArrived(p, 1, 0)
+    frames(p, 1, 0, 1000 / PACE_CPS + 16)
+    expect(p.shown).toBe(1)
+  })
+
+  test('arrivals queue: each meets its own deadline', () => {
+    const p: Pace = { shown: 0, due: [] }
+    paceArrived(p, 100, 0)
+    frames(p, 100, 0, 200)
+    paceArrived(p, 600, 200)
+    frames(p, 600, 200, 200 + CATCH_UP_MS)
+    expect(p.shown).toBe(600)
+    expect(p.due).toEqual([])
   })
 })
