@@ -6,6 +6,8 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
+import { vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 import { KIND_LABEL, artifactOfListing, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
 import type { Artifact, ArtifactContent, ArtifactHistory } from '~/utils/omp/host'
@@ -46,6 +48,12 @@ const made = computed(() => history.value.flatMap((h) => {
   return a ? [{ a, name: h.name, title: titleOf(h.name), kind: KIND_LABEL[kindOf(h.name)], versions: h.versions.length, at: h.versions.at(-1)?.at ?? a.modified }] : []
 }))
 const others = computed(() => list.value.filter(f => !artifactOfListing(f.name)))
+/** The other files are reference, and a long session has thousands (a subagent run's outputs):
+ *  they render only while their list is open, and only the newest OTHERS_SHOWN (plans/W13 O8). */
+const OTHERS_SHOWN = 200
+const othersOpen = ref(false)
+const reveal = (path: string): MenuItems => [[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(path), report) }]]
+const folderOf = computed(() => (props.session.sessionFile.value ?? '').replace(/\.jsonl$/, ''))
 
 const open = ref(false)
 const shown = ref<{ artifact: Artifact, content: ArtifactContent }>()
@@ -73,32 +81,31 @@ function kind(name: string): string {
 <template>
   <div class="side-pane">
     <div v-if="made.length">
-      <UContextMenu
+      <button
         v-for="m in made"
         :key="m.a.name"
-        :items="[[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(m.a.path), report) }]]"
+        v-menu="() => reveal(m.a.path)"
+        type="button"
+        class="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-md px-2 py-1.5 text-left text-[13px] text-default hover:bg-elevated"
+        :title="m.a.path"
+        @click="emit('open', { name: m.name, path: m.a.path })"
       >
-        <button
-          type="button"
-          class="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-md px-2 py-1.5 text-left text-[13px] text-default hover:bg-elevated"
-          :title="m.a.path"
-          @click="emit('open', { name: m.name, path: m.a.path })"
-        >
-          <span class="truncate">{{ m.title }}</span>
-          <small class="text-xs text-dimmed">{{ m.kind }} · <span class="num">{{ m.versions }}</span> {{ m.versions === 1 ? 'version' : 'versions' }} · {{ when(m.at) }}</small>
-        </button>
-      </UContextMenu>
+        <span class="truncate">{{ m.title }}</span>
+        <small class="text-xs text-dimmed">{{ m.kind }} · <span class="num">{{ m.versions }}</span> {{ m.versions === 1 ? 'version' : 'versions' }} · {{ when(m.at) }}</small>
+      </button>
     </div>
-    <details v-if="others.length">
+    <details
+      v-if="others.length"
+      @toggle="othersOpen = ($event.target as HTMLDetailsElement).open"
+    >
       <summary class="cursor-default pb-1 text-xs text-muted select-none">
         Session files <span class="num">{{ others.length }}</span>
       </summary>
-      <UContextMenu
-        v-for="a in others"
-        :key="a.name"
-        :items="[[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(a.path), report) }]]"
-      >
+      <template v-if="othersOpen">
         <button
+          v-for="a in others.slice(0, OTHERS_SHOWN)"
+          :key="a.name"
+          v-menu="() => reveal(a.path)"
           type="button"
           class="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-md px-2 py-1.5 text-left text-[13px] text-default hover:bg-elevated"
           :title="a.path"
@@ -107,7 +114,18 @@ function kind(name: string): string {
           <span class="truncate">{{ a.name }}</span>
           <small class="text-xs text-dimmed">{{ kind(a.name) }} · <span class="num">{{ size(a.size) }}</span> · {{ when(a.modified) }}</small>
         </button>
-      </UContextMenu>
+        <button
+          v-if="others.length > OTHERS_SHOWN"
+          type="button"
+          class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
+          @click="background(() => revealItemInDir(folderOf), report)"
+        >
+          And {{ (others.length - OTHERS_SHOWN).toLocaleString() }} more: show the folder in Finder<UIcon
+            name="i-lucide-chevron-right"
+            class="size-3.5"
+          />
+        </button>
+      </template>
     </details>
     <p
       v-if="error"

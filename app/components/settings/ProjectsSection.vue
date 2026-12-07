@@ -181,18 +181,39 @@ async function removeRule(w: Workspace, tool: string) {
               </span>
             </div>
           </SettingRow>
-          <div
-            v-if="w.added"
-            class="flex justify-end pb-3"
-          >
+          <div class="flex justify-end pb-3">
             <UButton
-              label="Remove from the sidebar"
-              icon="i-lucide-folder-minus"
+              label="Hide from the sidebar"
+              icon="i-lucide-eye-off"
               size="sm"
               variant="ghost"
-              @click="background(() => ws.removeFolder(w.path), report)"
+              @click="background(() => ws.hideFolder(w.path), report)"
             />
           </div>
+        </div>
+      </div>
+    </div>
+    <div v-if="ws.hiddenWorkspaces.value.length">
+      <h3 class="mb-2 text-sm font-medium text-muted">
+        Hidden from the sidebar
+      </h3>
+      <div class="set-card list">
+        <div
+          v-for="w in ws.hiddenWorkspaces.value"
+          :key="w.id"
+          class="flex items-center gap-3 py-2"
+        >
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-medium text-highlighted">{{ w.name }}</span>
+            <span class="block truncate font-mono text-xs text-dimmed">{{ w.path }} · {{ w.sessions.length === 1 ? '1 session' : `${w.sessions.length} sessions` }}</span>
+          </span>
+          <UButton
+            label="Show in sidebar"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            @click="background(() => ws.showFolder(w.path), report)"
+          />
         </div>
       </div>
     </div>

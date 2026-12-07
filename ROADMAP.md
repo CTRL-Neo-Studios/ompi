@@ -17,7 +17,7 @@ Nothing. "Continue" starts the top of Next.
 
 | ID | Item | Plan |
 |---|---|---|
-| W13 | Interactivity: drawings and other omp visuals inline, artifacts only on request, things people click that do nothing, artifact loading, several browser tabs | [plans/W13-interactivity.md](plans/W13-interactivity.md); W13.1 done (drawings inline, artifacts on request) |
+| W13 | Interactivity: drawings and other omp visuals inline, artifacts only on request, things people click that do nothing, artifact loading, several browser tabs | [plans/W13-interactivity.md](plans/W13-interactivity.md); W13.1–W13.3 done; W13.4 (browser tabs) and W13.5 (omp's other visuals) left |
 
 ## Later
 

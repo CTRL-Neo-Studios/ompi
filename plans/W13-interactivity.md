@@ -1,6 +1,6 @@
 # W13 — Interactivity — plan
 
-Written 7 December 2026. Status: W13.1 done (§6); the rest planned. Direction: interface first, commands second
+Written 7 December 2026. Status: W13.1–W13.3 done (§6); W13.4 waits on a decision, W13.5 on its probe. Direction: interface first, commands second
 (`AGENTS.md`), and its rule "What earns space": what the model does and makes shows in the
 conversation first.
 
@@ -97,3 +97,32 @@ W13.0 hasn't run; W13.1 was taken first. What it found:
   an `svg` block, shown as a picture, and no artifact; switching to dark redrew it in dark
   colours. "Make that diagram an artifact I can keep" wrote `local://artifacts/devops-pipeline.svg`
   and showed its card.
+- **W13.2, pictures (O2).** Nuxt UI's prose image already zooms (Markdown images used it), so
+  session pictures (`OmpImage`: pasted, tool, model) and inline drawings render through it: a
+  click, or Enter on the focused picture, shows it fitted to the window; a click or Escape
+  closes it. e2e: a pasted logo opened full-window and closed on Escape. Browser screenshots are
+  left to W13.4.
+- **W13.2, the answered card (O1).** `askSummary` keeps each question's options and picks
+  (older `questions` from omp's result, forms from the parsed form; picks of a form found by
+  label in the joined answer). An answered card with options opens on a click or Enter: every
+  option, the picks with a check. e2e: a five-question card from the harness showed all options
+  with the picks marked.
+- **W13.2, the project menu (O5).** Every project's "…" (sidebar and Home) has "Hide from
+  sidebar" and, with sessions, "Delete its sessions…", confirmed with the count; Settings ›
+  Projects lists hidden projects with "Show in sidebar". Hiding keeps a project's sessions and
+  settings (`workspaces.json` `hidden`); deleting closes their open views and removes them from
+  omp's store, never the folder. e2e: hide, then show from Settings; the delete dialog read
+  "Delete all 44 sessions in workspace?" and was cancelled (not run on the harness's sessions).
+- **W13.3, artifact loading (O8; W13.0 (d)).** On the user's largest session (107 MB, 5 548
+  files in its folder) the host answers fast: list 11 ms (capped at 2 000 entries) and history
+  82 ms in a release build. The freeze was the panel: it mounted a context-menu component per
+  file, all 2 000, inside a closed `<details>`. Now those rows render only while the list is
+  open, at most 200 with "And N more: show the folder in Finder", and rows share one `v-menu`.
+  Same session in the harness (debug host): Artifacts showed in 4.3 s with a 3.1 s frozen frame
+  before, 1.2 s with a worst frame of 27 ms after. The rest is the debug host's replay; views
+  stay mounted (W12.1), so going back doesn't load again.
+- **W13.0 (c), a screenshot per browser tab.** omp's tab registry (`listTabs`) gives each tab's
+  name, address and title, but taking a screenshot of a tab goes through `runInTab`, which needs
+  a tool session an extension doesn't have. Screenshots in the transcript don't say which tab
+  they came from. So W13.4 can list the tabs with address and title and keep the one newest
+  screenshot, or ask omp for a per-tab capture; a decision for the user.

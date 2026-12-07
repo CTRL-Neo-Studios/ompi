@@ -5,7 +5,7 @@
 import type { ImageBlock } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
 
-const props = defineProps<{ image: Pick<ImageBlock, 'data' | 'mimeType'> }>()
+const props = defineProps<{ image: Pick<ImageBlock, 'data' | 'mimeType'>, alt?: string }>()
 
 const REF = /^blob:sha256:([a-f0-9]{64})$/i
 const src = ref<string>()
@@ -35,8 +35,14 @@ function blob(hash: string): Promise<string> {
 </script>
 
 <template>
-  <img
+  <!-- Nuxt UI's prose image: a click (or Enter on it) opens it fitted to the window; a click or
+       Escape closes it (plans/W13 O2). -->
+  <ProseImg
     v-if="src"
     :src="src"
-  >
+    :alt="alt ?? 'Picture'"
+    class="w-auto max-w-full"
+    tabindex="0"
+    @keydown.enter.prevent="($event.target as HTMLElement).click()"
+  />
 </template>

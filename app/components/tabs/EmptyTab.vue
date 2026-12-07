@@ -23,7 +23,7 @@ const greeting = computed(() => {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
-const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.byPath(n.meta.cwd)).slice(0, 8))
+const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === n.meta.cwd)).slice(0, 8))
 
 // The project: the one picked here, else the most recently used.
 const ADD = '·add'
@@ -106,13 +106,14 @@ function openProject(w: Workspace): void {
 }
 // A card's "…" menu mounts once the card is hovered or focused, as the sidebar's rows do.
 const armed = reactive(new Set<string>())
+const projectMenu = useProjectMenu()
 function actions(w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
       { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
-    ...(w.added ? [[{ label: 'Remove from ompi', icon: 'i-lucide-folder-minus', onSelect: () => background(() => ws.removeFolder(w.path), report) }]] : []),
+    projectMenu(w),
   ]
 }
 </script>

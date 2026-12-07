@@ -156,13 +156,14 @@ async function arm(file: string, e?: FocusEvent) {
   row.querySelector<HTMLElement>('.more')?.focus()
 }
 
+const projectMenu = useProjectMenu()
 function workspaceActions(w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
       { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
-    ...(w.added ? [[{ label: 'Remove from sidebar', icon: 'i-lucide-folder-minus', onSelect: () => background(() => ws.removeFolder(w.path), report) }]] : []),
+    projectMenu(w),
   ]
 }
 

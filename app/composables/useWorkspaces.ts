@@ -39,13 +39,21 @@ export interface Workspaces {
   omp: Ref<OmpInfo | undefined>
   ompError: Ref<string | undefined>
   sessions: ShallowRef<SessionMeta[]>
+  /** Projects in the sidebar and on Home. */
   workspaces: ComputedRef<Workspace[]>
+  /** Projects the user hid from the sidebar; Settings › Projects shows them again. */
+  hiddenWorkspaces: ComputedRef<Workspace[]>
   loading: Ref<boolean>
   refresh(): Promise<void>
   /** Look for omp again (after installing or updating it), then reload the session index. */
   recheck(): Promise<void>
   addFolder(path: string): Promise<Workspace>
-  removeFolder(path: string): Promise<void>
+  /** Out of the sidebar and Home, until shown again from Settings › Projects. Its sessions and
+   *  settings stay. */
+  hideFolder(path: string): Promise<void>
+  showFolder(path: string): Promise<void>
+  /** Delete every session of a project from omp's store. The folder itself isn't touched. */
+  deleteSessions(path: string): Promise<void>
   setPrefs(path: string, prefs: Partial<WorkspacePrefs>): Promise<void>
   byPath(path: string): Workspace | undefined
   sessionByFile(file: string): SessionMeta | undefined
@@ -76,11 +84,12 @@ export function useWorkspaces(): Workspaces {
   const ompError = ref<string>()
   const sessions = shallowRef<SessionMeta[]>([])
   const added = ref<string[]>([])
+  const hidden = ref<string[]>([])
   const prefs = ref<Record<string, WorkspacePrefs>>({})
   const loading = ref(true)
   let store: Store | undefined
 
-  const workspaces = computed<Workspace[]>(() => {
+  const all = computed<Workspace[]>(() => {
     const byPath = new Map<string, SessionMeta[]>()
     for (const s of sessions.value) {
       const list = byPath.get(s.cwd)
@@ -101,11 +110,14 @@ export function useWorkspaces(): Workspaces {
       .filter(w => w.added || !/^\/(private\/)?(tmp|var\/folders)\//.test(w.path))
       .sort((a, b) => (b.sessions[0]?.lastActivityMs ?? 0) - (a.sessions[0]?.lastActivityMs ?? 0) || a.name.localeCompare(b.name))
   })
+  const workspaces = computed(() => all.value.filter(w => !hidden.value.includes(w.path)))
+  const hiddenWorkspaces = computed(() => all.value.filter(w => hidden.value.includes(w.path)))
 
   async function persist(): Promise<void> {
     store ??= await load('workspaces.json', { autoSave: false, defaults: {} })
     await store.set('added', added.value)
     await store.set('prefs', prefs.value)
+    await store.set('hidden', hidden.value)
     await store.save()
   }
 
@@ -130,23 +142,34 @@ export function useWorkspaces(): Workspaces {
     ompError,
     sessions,
     workspaces,
+    hiddenWorkspaces,
     loading,
     refresh: () => refresh(),
     recheck: () => refresh(true),
     async addFolder(path) {
       if (!added.value.includes(path)) added.value = [...added.value, path]
+      hidden.value = hidden.value.filter(p => p !== path)
       await persist()
       return workspaces.value.find(w => w.path === path)!
     },
-    async removeFolder(path) {
-      added.value = added.value.filter(p => p !== path)
+    async hideFolder(path) {
+      if (!hidden.value.includes(path)) hidden.value = [...hidden.value, path]
       await persist()
+    },
+    async showFolder(path) {
+      hidden.value = hidden.value.filter(p => p !== path)
+      await persist()
+    },
+    async deleteSessions(path) {
+      // ponytail: one host call per session; a project with hundreds takes a moment.
+      for (const s of sessions.value.filter(x => x.cwd === path)) await host.deleteSession(s.file)
+      sessions.value = sessions.value.filter(s => s.cwd !== path)
     },
     async setPrefs(path, next) {
       prefs.value = { ...prefs.value, [path]: { ...DEFAULT_PREFS, ...prefs.value[path], ...next } }
       await persist()
     },
-    byPath: path => workspaces.value.find(w => w.path === path),
+    byPath: path => all.value.find(w => w.path === path),
     sessionByFile: file => sessions.value.find(s => s.file === file),
     async deleteSession(file) {
       await host.deleteSession(file)
@@ -158,6 +181,7 @@ export function useWorkspaces(): Workspaces {
     store = await load('workspaces.json', { autoSave: false, defaults: {} })
     added.value = (await store.get<string[]>('added')) ?? []
     prefs.value = (await store.get<Record<string, WorkspacePrefs>>('prefs')) ?? {}
+    hidden.value = (await store.get<string[]>('hidden')) ?? []
     // Listen before listing, so nothing written in between is missed; the list then merges in.
     await host.onSessions((c) => {
       sessions.value = mergeSessions(sessions.value, c)

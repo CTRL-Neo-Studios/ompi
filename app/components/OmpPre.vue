@@ -31,11 +31,14 @@ function broken() {
     v-if="src && !failed && !code"
     class="drawing"
   >
-    <img
+    <ProseImg
       :src="src"
       :alt="svgTitle(drawing!) ?? 'Drawing'"
+      class="w-auto max-w-full"
+      tabindex="0"
       @error="broken"
-    >
+      @keydown.enter.prevent="($event.target as HTMLElement).click()"
+    />
     <UButton
       label="Show code"
       icon="i-lucide-code"
