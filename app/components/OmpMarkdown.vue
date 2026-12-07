@@ -11,21 +11,25 @@ import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/uti
 import { perfTracer } from '~/utils/perf'
 import { shikiPlugin, startShiki } from '~/utils/shiki-worker'
 import type { Pace } from '~/utils/markdown-blocks'
-import { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl } from '#components'
+import OmpPre from '~/components/OmpPre.vue'
+import { drawingsPlugin } from '~/utils/svg'
+import { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl } from '#components'
 
 // The prose components for what ompi's Markdown can hold (plans/PERFORMANCE-2.md §3.5). comark
 // looks a tag up here first; otherwise it finds Nuxt UI's global component, which Nuxt registers as
 // an async wrapper around it: two components per paragraph, list item or cell, not one.
-const components = { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl }
+// `pre` is ompi's own (`OmpPre`): it shows a ```svg drawing as a picture and the rest as Nuxt UI's.
+const components = { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre: OmpPre, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl }
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
 // same objects keep a block's props equal between renders so it is never patched. Highlighting
 // runs in a worker (`utils/shiki-worker.ts`, plans/PERFORMANCE-2.md); its grammars warm from here.
-const plugins = [alert(), taskList(), shikiPlugin(), security()]
+// Drawings are marked last, after highlighting and the security pass (`utils/svg.ts`).
+const plugins = [alert(), taskList(), shikiPlugin(), security(), drawingsPlugin()]
 if (typeof window !== 'undefined') startShiki()
 // Settled messages still render without highlighting and highlight once they come near the
 // viewport: it saves the worker's time and, more, the main thread rendering spans nobody sees.
-const plainPlugins = [alert(), taskList(), security()]
+const plainPlugins = [alert(), taskList(), security(), drawingsPlugin()]
 const FENCE = /^ {0,3}(?:```|~~~)/m
 // The tracer is a no-op unless the perf probe is on (its long-frame trace).
 const options = { registerDefaultPlugins: false, tracer: perfTracer } as const

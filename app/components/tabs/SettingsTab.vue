@@ -43,7 +43,7 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'appearance', row: 'accent', label: 'Accent', words: 'colour color highlight' },
   { section: 'appearance', row: 'fold-tools', label: 'Tool calls', words: 'fold collapse expand diff output preview transcript' },
   { section: 'appearance', row: 'fold-thinking', label: 'Thinking', words: 'fold collapse expand reasoning thought preview transcript' },
-  { section: 'appearance', row: 'artifacts-make', label: 'Ask omp for artifacts', words: 'artifact page document stage instruction system prompt' },
+  { section: 'appearance', row: 'artifacts-make', label: 'Artifacts on request', words: 'artifact page document stage instruction system prompt ask make file' },
   { section: 'appearance', row: 'sidebar-projects', label: 'Recent projects', words: 'sidebar projects count how many recent home' },
   { section: 'appearance', row: 'composer-markdown', label: 'Format Markdown as you type', words: 'composer prompt markdown bold italic code list format editor rich text' },
   { section: 'notifications', row: 'needs-input', label: 'When a session needs your answer', words: 'notify alert question approval' },

@@ -1,0 +1,99 @@
+# W12 — Focus — plan
+
+Written 7 December 2026. Status: plan only. Direction: interface first, commands second
+(`AGENTS.md`). The rule this item applies is in `AGENTS.md`, "What earns space".
+
+## 1. The problem
+
+The right sidebar is cramped, and the cause is not its size. ompi shows information because it
+exists, not because it matters now. In a session at rest the panel shows, at full volume: a
+finished to-do list, context at 12%, a seven-row token table, and a token count the header
+already has. The one section about the work in hand, Changes, is pushed off the bottom.
+
+What the code does today:
+
+| Thing | Where | Why it crowds |
+|---|---|---|
+| The panel's width | `main.css`: `--right: 272px`, fixed | Only an open artifact widens it (`app.vue`, the stage: 360 px or more, dragged) |
+| Five text tabs | `ContextPanel.vue`, 12.5 px with 4 px padding | No room for a sixth; each tab is `v-if`, so switching unmounts and reloads it |
+| Overview | `side/OverviewPanel.vue`: Jobs, To-do, Context, Agents, Changes, Compact, This session | All open, always, in one scroll |
+| The line above the composer | `SessionTab.vue`: agents at work, else the open to-do | Already follows the rule; the panel repeats it and keeps it after it stops being true |
+
+Two wider layouts were considered and dropped: panes with splits and an icon rail spread the
+same clutter over the window instead of one column.
+
+## 2. The rule
+
+From `AGENTS.md`: the conversation is the focus; what needs the user interrupts there; what is
+live shows on one quiet line by the composer while it is true; everything else is reference,
+hidden until asked for and shown one thing at a time.
+
+## 3. Design
+
+### 3.1 The live line (W12.0)
+
+The line above the composer becomes the one place for live state. Parts, in this order, each
+shown only while true and each a button that opens its detail:
+
+| Part | Shows while | Reads | Opens |
+|---|---|---|---|
+| Agents | Agents are working | "2 of 3 agents · reading the config" (as today) | Session › Agents |
+| To-do | Tasks are open | "5 of 8 · build on Nitro v3" (as today) | Session › To-do |
+| Jobs | Background jobs run | "2 jobs running" | Session › Jobs |
+| Changes | The latest turn changed files (W12.D2) | "2 files changed" | Session › Changes |
+| Context | Close to compacting (W12.D3) | "Context 64%, compacts at 70%" | Session › Context |
+
+With nothing live the line isn't rendered. Agents no longer hide the to-do; the line shows what
+is true, shortened from the right when it doesn't fit.
+
+### 3.2 The side panel as one detail (W12.1)
+
+- Closed at rest. The header's toggle and its shortcut stay; the choice is remembered as now.
+- It shows one view: Session (today's Overview), Artifacts, Tree, Browser, Loaded. The tab strip
+  goes. The panel's title is the view's name and a menu of the others, with a close button.
+  Views open from what they are about: a part of the live line, an artifact card's Open, a tool
+  row, `/tree`, `/extensions`, the palette.
+- Each view has its own width, dragged at the panel's inner edge and remembered per view: lists
+  start at today's 272 px, an artifact at today's stage width. The stage stops being a special
+  case in `app.vue` and `ContextPanel.vue`.
+- A view stays mounted once opened, so going back to it doesn't reload it.
+- `showSideTab` and `showArtifact` become one `openView(view, argument)`.
+
+### 3.3 The Session view, trimmed (W12.2)
+
+- A section with nothing to say isn't rendered (no Jobs, no Agents, no Changes).
+- A finished to-do list is one line, "To-do · 8 of 8 done", that opens.
+- Context is its number and the dot grid; the breakdown rows open on a click.
+- Compact and This session are closed by default, each a line that opens.
+- No number is shown twice: the header's tokens and cost become the button that opens Session,
+  and This session lists only what the header doesn't.
+
+## 4. What stays
+
+The theme and appearance don't change. Same shell (two sidebars on the ground, one raised panel
+between them), same presets, field, type, colours, spacing and motion; the dot grid stays. Rows
+and labels reuse what exists (`side-sec`, `kv`, `num`, `set-card`, the composer line's style).
+No new dependency: resizing reuses the stage's drag handle.
+
+## 5. Decisions (defaults taken; say to change)
+
+| # | Question | Default |
+|---|---|---|
+| W12.D1 | Is the panel open at start? | As the user left it; closed for a new install |
+| W12.D2 | When do Changes count as live? | Files the latest turn changed, until the next message is sent. All of a branch's changes stay in Session › Changes |
+| W12.D3 | When is Context live? | Within 10 points of where omp compacts; at 85% when automatic compaction is off |
+| W12.D4 | The left sidebar (a deep session tree, always open) | Not in W12; a later item under the same rule |
+| W12.D5 | Splits, a second pane, pop-out windows | Not built |
+
+## 6. Phases
+
+| Phase | Work | Check |
+|---|---|---|
+| W12.0 | The live line: its parts as one pure function of the session (unit-tested), Jobs, Changes and Context added, each part opening its detail | Unit tests for which parts show and in what order; e2e: a job and a file change appear and go |
+| W12.1 | The panel as one view with a title menu, per-view width, views kept mounted, `openView`; the tab strip and the stage special case removed | e2e: open each view from its source; widths persist; switching back doesn't reload; screenshots in both presets, light and dark, against today's |
+| W12.2 | The Session view trimmed; the header's numbers open it | e2e: an idle session with a finished to-do list shows three lines and Changes |
+
+## 7. Not in this item
+
+The left sidebar; Memory and Git views (W9, W10), which arrive as views under this rule; the
+observations in W13.

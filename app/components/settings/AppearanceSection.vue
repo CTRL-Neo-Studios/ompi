@@ -200,12 +200,12 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
     <div class="set-card">
       <SettingRow
         id="artifacts-make"
-        label="Ask omp for artifacts"
-        description="Pages, documents, images, tables and programs omp makes as files that open beside the chat. Off, omp isn't told about them; ones it already made still show."
+        label="Artifacts on request"
+        description="Ask omp for a page, document or program you want to keep, and it makes it as a file that opens beside the chat. Without asking, omp answers in the conversation. Off, omp isn't told about artifacts; ones it already made still show."
       >
         <USwitch
           :model-value="settings.artifacts.make"
-          aria-label="Ask omp for artifacts"
+          aria-label="Artifacts on request"
           @update:model-value="v => save(update('artifacts', { make: v }))"
         />
       </SettingRow>

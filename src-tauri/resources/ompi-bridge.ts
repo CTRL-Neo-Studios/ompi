@@ -17,13 +17,13 @@ import { readFile } from 'node:fs/promises'
 const VERSION = 10
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
-/** What omp is told about artifacts (plans/ARTIFACTS.md §3.2): the files ompi shows beside the
- *  chat. ompi turns it off with `artifacts.set`. */
+/** What omp is told about artifacts (plans/ARTIFACTS.md §3.2, plans/W13 §3): files the user asks
+ *  for, shown beside the chat. ompi turns it off with `artifacts.set`. */
 const ARTIFACTS = `# Artifacts
 
-Some answers are a thing the user will keep, look at or reuse: a page, a document, a drawing, a chart, a table of data, a standalone program. Make each one an artifact: one file written with the \`write\` tool to \`local://artifacts/<name>.<ext>\`. The path always starts with \`local://artifacts/\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`, \`local://artifacts/http-status-codes.csv\`. The user sees it beside the chat.
+An artifact is a file the user keeps and opens beside the chat: a page, a document, a standalone program, a data file. Make one only when the user asks for it ("make it an artifact", "as a page", "a file I can keep") or asks you to change one they have. Everything else is answered in the conversation: drawings and diagrams as an \`svg\` code block, numbers as a Markdown table, code as a code block, explanations as prose. Changes to the project's own files are made where those files are.
 
-Not an artifact: short answers, explanations, snippets, and changes to the project's own files (edit those where they are).
+When asked, write one file with the \`write\` tool to \`local://artifacts/<name>.<ext>\`. The path always starts with \`local://artifacts/\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`, \`local://artifacts/http-status-codes.csv\`.
 
 Pick the kind by extension:
 - \`.html\` page: one self-contained file with its CSS and JS inline. It has no network: no CDN scripts or styles, no web fonts, no remote images; write what you need yourself. It has no storage either (localStorage, cookies): keep state in variables.
@@ -35,6 +35,16 @@ Pick the kind by extension:
 To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file.
 
 Reply with one line saying what you made or changed. Don't repeat its content in the reply.`
+
+/** How to draw in a reply. omp's own prompt has this only for its terminal (`tui.renderSvg`), so
+ *  in RPC mode the model isn't told; ompi shows ```svg blocks as pictures (`utils/svg.ts`), with
+ *  the colours it names. Joins every system prompt, artifacts on or off. */
+const DRAWINGS = `# Drawings
+
+When a diagram, chart, mockup or layout says more than prose, draw it in an \`svg\` code block in your reply; it shows as a picture. Don't describe the drawing again in words; add only what it doesn't say.
+- The viewBox sets the size: 1 unit is about 1 px, font-size 14 is body text, at most 1000 wide.
+- Colours only through currentColor and var(--fg), var(--muted), var(--border), var(--surface), var(--accent), var(--success), var(--warning), var(--error); for series var(--c1) to var(--c6). They follow the reader's theme. Never paint a background.
+- Static and self-contained: no scripts, animation, foreignObject or links to other files.`
 
 interface ContentBlock {
   type: string
@@ -319,11 +329,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
     const message = content ? { customType: tell ? 'ompi-artifacts' : 'ompi-mode', content, display: false } : undefined
     announce = undefined
     const added = [
+      DRAWINGS,
       ...(artifacts ? [ARTIFACTS] : []),
       ...(mode ? [`# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`] : []),
     ]
-    const systemPrompt = added.length ? [...e.systemPrompt, ...added] : undefined
-    return systemPrompt || message ? { ...(systemPrompt ? { systemPrompt } : {}), ...(message ? { message } : {}) } : undefined
+    return { systemPrompt: [...e.systemPrompt, ...added], ...(message ? { message } : {}) }
   })
 
   // Background jobs (plans/JOBS-TODOS.md §3.2). omp has no job event for extensions, so the

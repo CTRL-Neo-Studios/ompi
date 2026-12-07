@@ -11,13 +11,15 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-Nothing. "Continue" starts the top of Next.
+| ID | Item | Plan |
+|---|---|---|
+| W12 | Focus: the live line by the composer, the side panel as one detail at a time, a trimmed session overview | [plans/W12-focus.md](plans/W12-focus.md), plan only |
 
 ## Next
 
-| ID | Item |
-|---|---|
-| — | Nothing agreed yet |
+| ID | Item | Plan |
+|---|---|---|
+| W13 | Interactivity: drawings and other omp visuals inline, artifacts only on request, things people click that do nothing, artifact loading, several browser tabs | [plans/W13-interactivity.md](plans/W13-interactivity.md); W13.1 done (drawings inline, artifacts on request) |
 
 ## Later
 
