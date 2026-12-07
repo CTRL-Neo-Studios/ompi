@@ -1,6 +1,6 @@
 # W11 — "Ask and remember" — plan
 
-Written 7 December 2026. Status: plan only. Direction: interface first, commands second
+Written 7 December 2026. Status: W11.1 done (§6). Direction: interface first, commands second
 (`AGENTS.md`). From W7 (backlog `sidenotes/missing-features.md` §7.9, "Ask and remember").
 
 ## 1. What it is for
@@ -58,3 +58,16 @@ the card would show two buttons both reading "Allow for this session" and two in
 | W11.1 | The level: `Scope` in Rust and TS, the overlay, `SCOPES`, both pickers | Rust test of the overlay body; e2e: pick it, a `write` asks with omp's six choices |
 | W11.2 | The card: classify by the whole set, Allow once / Remember… / Deny, the wording | Unit tests on W7's six choices and on a non-file target; e2e: "This file, for this session" lets a second write to it run unasked |
 | W11.3 | Forget remembered approvals: access menu and palette | e2e: after forgetting, the same write asks again |
+
+## 6. W11.1 done (7 December 2026)
+
+- `Scope::AlwaysAskCached` in Rust (`overlays.rs`, serialized `always-ask-cached`, which the run
+  overlay writes as `approvalMode`), the TS `Scope`, and "Ask and remember" second in `SCOPES`,
+  which both pickers list. The composer's fallback label looks up "Edits allowed" by value, not
+  by position, now that the list is four long.
+- **Checked:** the Rust overlay test (59 pass), typecheck, eslint, 287 TS tests; in the e2e
+  harness the composer's access menu listed four levels, "Ask and remember" took, and a `write`
+  asked with omp's six choices ("Reason: target not yet approved", the folder), which the card
+  still shows as W7 found: two "Allow for this session", the two "Always Approve…" in omp's
+  words. Denied; nothing was written. W11.2 is the card.
+- **Not tried:** the level in Settings › Projects (it lists the same `SCOPES`).

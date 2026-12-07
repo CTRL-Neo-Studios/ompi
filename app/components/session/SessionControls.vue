@@ -23,7 +23,7 @@ watch(
 
 const model = computed(() => props.session.state.value?.model)
 const thinking = computed(() => props.session.state.value?.thinkingLevel)
-const scope = computed(() => SCOPES.find(s => s.value === props.session.scope.value) ?? SCOPES[1]!)
+const scope = computed(() => SCOPES.find(s => s.value === props.session.scope.value) ?? SCOPES.find(s => s.value === 'write')!)
 const fast = computed(() => !!props.session.state.value?.fastModeEnabled)
 
 async function run(what: string, fn: () => Promise<void>) {

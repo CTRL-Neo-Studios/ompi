@@ -2,7 +2,7 @@
 // Data that comes from omp itself is parsed in `schema.ts` / `frames.ts`.
 
 export type Phase = 'starting' | 'idle' | 'streaming' | 'exited'
-export type Scope = 'always-ask' | 'write' | 'yolo'
+export type Scope = 'always-ask' | 'always-ask-cached' | 'write' | 'yolo'
 
 export interface OmpInfo {
   path: string

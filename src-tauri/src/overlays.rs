@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "kebab-case")]
 pub enum Scope {
     AlwaysAsk,
+    /// omp's `always-ask-cached`: asks like `AlwaysAsk`, and an answer can be remembered for the
+    /// file or folder, for the session or always (plans/W11-ask-and-remember.md).
+    AlwaysAskCached,
     Write,
     Yolo,
 }
@@ -102,6 +105,8 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "yolo");
         assert!(v["tools"].get("approval").is_none());
+        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAskCached, true)).unwrap();
+        assert_eq!(v["tools"]["approvalMode"], "always-ask-cached", "omp's own name for Ask and remember");
     }
 
     #[test]
