@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { loadScenario, outputFrames } from '../../../test/recording'
 import { parseFrame } from './frames'
 import type { Effect, SessionCore, SessionEvent } from './session-state'
+import type { SessionState } from './schema'
 import { initialCore, reduce, statusOf } from './session-state'
+import { todoSummary } from './todos'
 
 const root = join(import.meta.dir, '../../../test')
 const framesOf = (file: string) => outputFrames(loadScenario(readFileSync(join(root, file), 'utf8'))).map(parseFrame)
@@ -91,6 +93,41 @@ describe('session reducer', () => {
     const after = run(frames([{ type: 'session_settled' }]), before.state)
     expect(after.state.settled).toBe(true)
     expect(after.effects).toEqual([{ type: 'refresh-state' }])
+  })
+
+  test('the to-do list follows get_state, then each todo result, and ignores a failed one', () => {
+    const recorded = framesOf('recordings/omp-19.4.8-jobs-todos.jsonl')
+    const replayed = run([...started, ...recorded.map(frame => ({ type: 'frame', frame }) as SessionEvent)])
+    expect(replayed.state.todos).toEqual([{ name: 'Tasks', tasks: [{ content: 'first', status: 'completed' }, { content: 'second', status: 'completed' }] }])
+
+    const info: SessionState = { sessionId: 's', isStreaming: false, isCompacting: false, todoPhases: [{ name: 'P', tasks: [{ content: 'a', status: 'in_progress' }] }] }
+    const fromState = run([{ type: 'state', info }], replayed.state)
+    expect(fromState.state.todos).toEqual(info.todoPhases!)
+    const failed = run(frames([{ type: 'tool_execution_end', toolCallId: 'c', toolName: 'todo', isError: true, result: { content: [], details: { phases: [] } } }]), fromState.state)
+    expect(failed.state.todos).toEqual(fromState.state.todos)
+    const older = run([{ type: 'state', info: { ...info, todoPhases: undefined } }], fromState.state)
+    expect(older.state.todos).toEqual(fromState.state.todos)
+    // A dropped task leaves the count; the current task is the one in progress, else the next.
+    const phases: SessionCore['todos'] = [{ name: 'P', tasks: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'abandoned' }, { content: 'c', status: 'pending' }] }]
+    expect(todoSummary(phases)).toEqual({ done: 1, total: 2, current: 'c', open: true })
+  })
+
+  test('jobs follow the bridge\'s pushes, without subagent jobs, and end with the process', () => {
+    const job = (id: string, type: string, status: string) => ({ id, type, status, label: `${id} label`, startTime: 1000 })
+    const push = (body: unknown) => ({ type: 'extension_ui_request', id: 'n', method: 'notify', message: `ompi-jobs:${JSON.stringify(body)}` })
+    const r = run([...started, ...frames([push({ running: [job('sleep', 'bash', 'running'), job('Scout', 'task', 'running')], recent: [job('ls', 'bash', 'completed')] })])])
+    expect(r.state.jobs.running.map(j => j.id)).toEqual(['sleep'])
+    expect(r.state.jobs.recent.map(j => j.id)).toEqual(['ls'])
+    expect(r.state.notices).toEqual([])
+    const garbled = run(frames([{ type: 'extension_ui_request', id: 'n', method: 'notify', message: 'ompi-jobs:{nope' }]), r.state)
+    expect(garbled.state.jobs).toEqual(r.state.jobs)
+    const exited = run([{ type: 'exited' }], r.state)
+    expect(exited.state.jobs).toEqual({ running: [], recent: r.state.jobs.recent })
+  })
+
+  test('a backgrounded command\'s last printed line comes from its updates after the call ended', () => {
+    const r = run([...started, ...framesOf('recordings/omp-19.4.8-jobs-todos.jsonl').map(frame => ({ type: 'frame', frame }) as SessionEvent)])
+    expect(r.state.jobLines).toEqual({ sleep: 'finished' })
   })
 
   test('start reports the host\'s activity unless frames already moved it', () => {

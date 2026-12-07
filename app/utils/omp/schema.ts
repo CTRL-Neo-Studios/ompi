@@ -2,6 +2,7 @@
 // parsed here once; the rest of the app works with these typed shapes. Unknown entry types,
 // roles and content blocks are kept as `other` so newer omp versions degrade instead of failing.
 import { z } from 'zod'
+import { TodoPhase } from './todos'
 
 const text = z.object({ type: z.literal('text'), text: z.string() })
 const image = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })
@@ -130,6 +131,8 @@ export const SessionState = z.object({
   fastModeEnabled: z.boolean().optional(),
   /** Fast mode is on and the active model honours it. */
   fastModeActive: z.boolean().optional(),
+  /** The agent's to-do list; absent from an omp that predates it. */
+  todoPhases: z.array(TodoPhase).optional().catch(undefined),
 })
 export type SessionState = z.infer<typeof SessionState>
 

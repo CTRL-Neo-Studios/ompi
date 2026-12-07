@@ -15,6 +15,19 @@ import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
 import { ProposeDetails } from './schema'
 import type { Dialog, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
+import { todosOf } from './todos'
+import type { TodoPhase } from './todos'
+import { JOBS_PREFIX, jobOutput, jobsOf } from './jobs'
+import type { Jobs } from './jobs'
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  }
+  catch {
+    return undefined
+  }
+}
 
 export type Activity = 'starting' | 'idle' | 'streaming' | 'exited'
 export type Status = Activity | 'waiting'
@@ -36,6 +49,12 @@ export interface SessionCore {
   live: LiveTurn
   /** Agents the task tool started, as the frames report them (see `agents.ts`). */
   agents: AgentsState
+  /** The agent's to-do list: `get_state`'s, then each `todo` result's. */
+  todos: TodoPhase[]
+  /** Background jobs, as the bridge last reported them (`jobs.ts`). */
+  jobs: Jobs
+  /** The last line each backgrounded `bash` job printed, by job id. */
+  jobLines: Record<string, string>
   dialogs: Dialog[]
   statusChips: Record<string, string>
   widgets: Record<string, string[]>
@@ -68,6 +87,8 @@ export type SessionEvent
     | { type: 'synced' }
     | { type: 'answered', dialogId: string }
     | { type: 'state', info: SessionState }
+    /** The bridge's `jobs` answer, on attach. */
+    | { type: 'jobs', jobs: Jobs }
     | { type: 'commands', commands: SlashCommand[] }
     | { type: 'plan', enabled: boolean, planFilePath?: string }
     | { type: 'plan-proposed', plan: ProposedPlan }
@@ -113,6 +134,9 @@ export function initialCore(): SessionCore {
     settled: true,
     live: emptyLive(),
     agents: emptyAgents(),
+    todos: [],
+    jobs: { running: [], recent: [] },
+    jobLines: {},
     dialogs: [],
     statusChips: {},
     widgets: {},
@@ -160,7 +184,9 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'answered':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== e.dialogId) })
     case 'state':
-      return step({ ...s, info: e.info })
+      return step({ ...s, info: e.info, todos: e.info.todoPhases ?? s.todos })
+    case 'jobs':
+      return step({ ...s, jobs: e.jobs })
     case 'commands':
       return step({ ...s, commands: e.commands })
     case 'plan':
@@ -174,14 +200,17 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
   }
 }
 
-/** Process gone: nothing live, nothing pending, no stale flags. */
+/** Process gone: nothing live, nothing pending, no stale flags. Its jobs ended with it. */
 function ended(s: SessionCore): SessionCore {
-  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined }
+  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, jobs: { running: [], recent: s.jobs.recent } }
 }
 
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
   const agents = agentsOnFrame(before.agents, f, at)
-  const s = agents ? { ...before, agents } : before
+  const todos = f.type === 'tool_execution_end' && f.toolName === 'todo' && !f.isError ? todosOf(f.result.details) : undefined
+  const out = f.type === 'tool_execution_update' ? jobOutput(f.partialResult) : undefined
+  const jobLines = out && out.line !== before.jobLines[out.jobId] ? { ...before.jobLines, [out.jobId]: out.line } : undefined
+  const s = agents || todos || jobLines ? { ...before, ...(agents && { agents }), ...(todos && { todos }), ...(jobLines && { jobLines }) } : before
   const live = applyFrame(s.live, f)
   if (live) {
     const next = { ...s, live }
@@ -255,6 +284,10 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
     case 'notify':
       if (f.message.startsWith(BRIDGE_PREFIX)) return step(s, { type: 'bridge-reply', message: f.message })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
+      if (f.message.startsWith(JOBS_PREFIX)) {
+        const jobs = jobsOf(parseJson(f.message.slice(JOBS_PREFIX.length)))
+        return step(jobs ? { ...s, jobs } : s)
+      }
       return step(notice(s, f.notifyType ?? 'info', f.message))
     case 'setStatus': {
       const { [f.statusKey]: _, ...rest } = s.statusChips
