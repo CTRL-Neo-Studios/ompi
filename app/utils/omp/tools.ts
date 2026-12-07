@@ -1,4 +1,5 @@
 // What a tool call shows: omp's tool names and argument shapes, so cards don't need to know them.
+import type { ImageBlock } from './schema'
 import type { Part, ToolView } from './transcript'
 
 const ICONS: Record<string, string> = {
@@ -43,6 +44,8 @@ export interface ToolCallView {
   removed?: number
   /** The jobs a `wait` call waits on, with how far each has got. */
   jobs?: WaitJob[]
+  /** Pictures the result carries: an image `read`, a screenshot, a figure from `eval`. */
+  images: ImageBlock[]
 }
 
 /** One job in a `wait` call's details (omp's `JobSnapshot`); its live updates refresh them. */
@@ -148,7 +151,7 @@ export function toolCallView(call: ToolView): ToolCallView {
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
-    return { verb: running ? 'Sending a message to' : 'Sent a message to', icon: 'i-lucide-send', subject: peer, content: str(a.content), output: '' }
+    return { verb: running ? 'Sending a message to' : 'Sent a message to', icon: 'i-lucide-send', subject: peer, content: str(a.content), output: '', images: [] }
   }
   return {
     verb: own?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
@@ -161,7 +164,9 @@ export function toolCallView(call: ToolView): ToolCallView {
     content: call.name === 'write' ? str(a.content) : undefined,
     diff: lines,
     output: call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? '',
-    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || jobs ? undefined : a,
+    images: call.result?.content.filter((b): b is ImageBlock => b.type === 'image') ?? [],
+    // A picture says what the call was for; its raw arguments under it would only be noise.
+    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || jobs || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
   }
 }

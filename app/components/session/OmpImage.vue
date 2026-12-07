@@ -1,0 +1,42 @@
+<script setup lang="ts">
+// A picture from a session: pasted with a prompt, returned by a tool, or drawn by the model.
+// Live frames carry its base64; a session's saved entries carry `blob:sha256:<hash>` instead,
+// whose bytes the host reads from omp's blob store.
+import type { ImageBlock } from '~/utils/omp/schema'
+import { host } from '~/utils/omp/host'
+
+const props = defineProps<{ image: Pick<ImageBlock, 'data' | 'mimeType'> }>()
+
+const REF = /^blob:sha256:([a-f0-9]{64})$/i
+const src = ref<string>()
+watchEffect(async () => {
+  const { data, mimeType } = props.image
+  const hash = REF.exec(data)?.[1]
+  if (!hash) return (src.value = `data:${mimeType};base64,${data}`)
+  src.value = undefined
+  const base64 = await blob(hash).catch(() => undefined)
+  if (base64 && props.image.data === data) src.value = `data:${mimeType};base64,${base64}`
+})
+</script>
+
+<script lang="ts">
+// ponytail: every image looked at stays cached for the app's life; an LRU if sessions with many
+// large pictures make that show.
+const cache = new Map<string, Promise<string>>()
+function blob(hash: string): Promise<string> {
+  let p = cache.get(hash)
+  if (!p) {
+    p = host.ompBlob(hash)
+    p.catch(() => cache.delete(hash))
+    cache.set(hash, p)
+  }
+  return p
+}
+</script>
+
+<template>
+  <img
+    v-if="src"
+    :src="src"
+  >
+</template>

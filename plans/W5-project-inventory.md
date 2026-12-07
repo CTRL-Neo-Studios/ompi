@@ -1,0 +1,68 @@
+# W5 — What a project loads — plan
+
+Written 7 December 2026. Status: plan only; W5.0 partly done (§2). Direction: interface first,
+commands second (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.10, "What is loaded",
+"the largest gap in this area".
+
+## 1. What it is for
+
+omp reads a lot before a session's first word: context files, skills, rules, MCP servers,
+extensions, commands, hooks. In its terminal, `/extensions` lists them with where each came from
+and whether it is on, and switches them off. In ompi the command answers "only works in the omp
+terminal UI", so there is no way to see why a session behaves as it does, or to turn a skill off.
+
+## 2. What omp gives a host
+
+| Need | Where it comes from | Tried? |
+|---|---|---|
+| The list | Not in RPC. omp's own `/extensions` builds it with `loadAllExtensions(cwd, disabledIds, extensionRoots)` (`modes/components/extensions/state-manager.ts`). An extension can import that module and call it | **Yes** (omp 19.4.8, a throwaway extension in this repo): 98 items in 39 ms, 42 kB without each item's `raw` |
+| An item | `{ id: 'skill:ponytail', kind, name, displayName, description?, trigger?, path, source: { provider, providerName, level: 'user' \| 'project' \| 'native' }, state: 'active' \| 'disabled' \| 'shadowed', disabledReason?, shadowedBy? }` (`extensibility/inventory/types.ts`) | Yes |
+| Kinds | `context-file`, `skill`, `rule`, `mcp`, `extension-module`, `slash-command`, `prompt`, `instruction`, `hook`, `tool` | This repo gave skills (66 and 1 shadowed), rules (26), extensions (2), MCP servers (2), a context file (1) |
+| What is switched off | The `disabledExtensions` setting, a list of item IDs; the session's `settings.get('disabledExtensions')` reads it | Read: yes (empty here). **Writing it, and when a change takes effect: not tried** |
+| Sources as a whole | `getAllProvidersInfo()` (`discovery`): each source with its name, what it can supply and whether it is on | Yes |
+| MCP servers' live state | The session's MCP manager; omp joins it to the rows when it draws them | Not tried |
+
+The import is of omp's internals, like the bridge's context breakdown: `hello` must report
+whether it worked, and ompi hides the view when it didn't.
+
+## 3. Design
+
+- **Where:** a fifth tab in the session's side panel, "Loaded", beside Overview, Artifacts, Tree
+  and Browser. The list depends on the session's folder and comes from its omp process, so it
+  belongs to the session, not to Settings.
+- **The bridge** gains `inventory`: the list without `raw`, descriptions cut to 300 characters,
+  and `capabilities.inventory`.
+- **The list:** grouped by kind in this order: Context files, Skills, Rules, MCP servers,
+  Extensions, Commands and prompts, Hooks, Tools. A group shows its count and folds; empty groups
+  don't show. A row: name, where it comes from ("this project", "your omp folder", a plugin's
+  name), and its state. A shadowed row says what replaced it. A filter box searches names and
+  descriptions.
+- **A row opens** its description and path, with "Show in Finder".
+- **Switches** (W5.2): a row can be turned off and on. Shadowed rows have no switch. The view
+  says when the change applies (to be found in W5.0: at once, or from the next session).
+- **`/extensions`** typed in the composer opens the tab instead of the "terminal only" notice; the
+  palette gets "Show what this project loads".
+- **Loaded when the tab opens**, and again when the session restarts. Nothing polls.
+
+## 4. Decisions (defaults taken; say to change)
+
+| # | Question | Default |
+|---|---|---|
+| W5.D1 | Where it lives | A "Loaded" tab in the session's side panel. Settings › Projects would need an omp process per project just to list |
+| W5.D2 | Switches now, or read-only first | Switches, as W5.2, once W5.0 shows how a change is written and when it applies |
+| W5.D3 | MCP servers | Listed with their source and on/off only. Live state, reconnect and sign-in stay with Settings › MCP servers and a later item |
+| W5.D4 | Reading a context file or skill | "Show in Finder". Showing or editing the file inside ompi is left out |
+| W5.D5 | Switching a whole source off (omp's provider switches) | Left out: one item at a time |
+
+## 5. Phases
+
+| Phase | Work | Check |
+|---|---|---|
+| W5.0 | Finish the probe: write `disabledExtensions` from the bridge and through `omp config set`; see whether an open session drops the skill or only a new one; what a disabled and a shadowed row look like; a project with its own `.omp/` | Findings in §6 |
+| W5.1 | Bridge `inventory` and capability; state; the "Loaded" tab with groups, filter, row details and "Show in Finder" | Contract test for the op; unit test for grouping and source wording; e2e screenshot |
+| W5.2 | Switches, with the note on when they apply | e2e: turn a skill off, see it marked off and gone from a new session's `/` menu |
+| W5.3 | `/extensions` and the palette action open the tab; `extensions` leaves the TUI-only list | Slash unit test |
+
+## 6. Findings
+
+Filled in by W5.0.

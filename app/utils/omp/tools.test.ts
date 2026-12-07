@@ -19,6 +19,12 @@ describe('tool call views', () => {
     expect(parseDiff('')).toEqual([{ text: '', kind: 'ctx' }])
   })
 
+  test('pictures in a result are kept apart from its text', () => {
+    const v = toolCallView(call('read', { path: 'shot.png' }, { result: { content: [{ type: 'text', text: 'Read image' }, { type: 'image', data: 'iVBOR', mimeType: 'image/png' }] } }))
+    expect(v.output).toBe('Read image')
+    expect(v.images).toEqual([{ type: 'image', data: 'iVBOR', mimeType: 'image/png' }])
+  })
+
   test('rows read as a sentence with a running and a finished verb', () => {
     expect(toolCallView(call('read', { path: 'a.ts' }, { status: 'running' }))).toMatchObject({ verb: 'Reading', subject: 'a.ts' })
     expect(toolCallView(call('bash', { command: 'ls' }))).toMatchObject({ verb: 'Ran', subject: 'ls' })

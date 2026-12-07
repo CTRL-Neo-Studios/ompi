@@ -31,7 +31,7 @@ const blocks = computed(() => {
   if (v.rawArgs) out.push({ text: JSON.stringify(v.rawArgs, null, 2) })
   return out
 })
-const hasBody = computed(() => !isBrowser.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length))
+const hasBody = computed(() => !isBrowser.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length || view.value.images.length > 0))
 const lineCount = computed(() => view.value.diff?.length ?? blocks.value.reduce((n, b) => n + b.text.split('\n').length, 0))
 
 // Folding (UI-POLISH, from Settings › Appearance › Tool calls): Folded shows only the row;
@@ -44,10 +44,13 @@ function initial(): Shown {
   const pref = settings.value.transcript.tools
   if (pref === 'expanded') return 'all'
   if (failed.value) return 'preview'
-  if (pref === 'preview' && view.value.diff?.length) return 'preview'
+  // Pictures count as a preview: what a screenshot or an image `read` shows is the result.
+  if (pref === 'preview' && (view.value.diff?.length || view.value.images.length)) return 'preview'
   return 'folded'
 }
 const shown = ref<Shown>(initial())
+// A live call's result, and its pictures, arrive after the row is drawn.
+watch(() => view.value.images.length > 0, has => has && shown.value === 'folded' && settings.value.transcript.tools === 'preview' && (shown.value = 'preview'))
 watch(failed, f => f && shown.value === 'folded' && (shown.value = 'preview'))
 const clipped = computed(() => shown.value === 'preview' && lineCount.value > PREVIEW_LINES)
 const diffLines = computed(() => (clipped.value ? view.value.diff?.slice(0, PREVIEW_LINES) : view.value.diff) ?? [])
@@ -147,6 +150,17 @@ function contextMenu(): MenuItems {
     </div>
     <template v-if="hasBody && shown !== 'folded'">
       <div
+        v-if="view.images.length"
+        class="pics"
+      >
+        <OmpImage
+          v-for="(img, i) in view.images"
+          :key="i"
+          :image="img"
+          alt="Image from the tool"
+        />
+      </div>
+      <div
         v-if="view.diff?.length"
         class="diff"
         :class="{ clipped }"
@@ -230,4 +244,7 @@ function contextMenu(): MenuItems {
 .jobs { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; padding: 6px 12px; border-radius: 8px; background: var(--ui-bg-elevated); font-size: 13px; color: var(--ui-text); }
 .jobs > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .jobs small { flex: none; margin-left: auto; font-size: 12px; color: var(--ui-text-dimmed); }
+/* A tool's pictures at a size that reads, never wider than the column or taller than a screenful. */
+.pics { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+.pics img { max-width: 100%; max-height: 20rem; border-radius: 8px; border: 1px solid var(--ui-border); }
 </style>

@@ -392,6 +392,20 @@ pub async fn plan_read(file: String, slug: String) -> Res<String> {
     tokio::task::spawn_blocking(move || sessions::read_plan(&agent, &file, &slug)).await.map_err(|e| e.to_string())?
 }
 
+/// An image omp saved by reference: a session's entries carry `blob:sha256:<hex>` in place of
+/// the picture, whose bytes are in omp's blob store. Returned as base64 for a `data:` URL. Only a
+/// hash of 64 hex digits is accepted, so the name can't reach outside that folder.
+#[tauri::command]
+pub async fn omp_blob(hash: String) -> Res<String> {
+    use base64::Engine;
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{hash} is not an image reference"));
+    }
+    let path = Path::new(&omp::get().await?.info.agent_dir).join("blobs").join(&hash);
+    let bytes = tokio::task::spawn_blocking(move || std::fs::read(&path)).await.map_err(|e| e.to_string())?.map_err(|e| format!("couldn't read the image: {e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 pub fn set_scope(data: &Path, runs: &Runs, run_key: String, scope: Scope, planning: bool) -> Res<()> {
     overlays::write_atomic(&overlays::run_path(data, &run_key)?, &overlays::run_body(scope, planning))?;
     runs.0.lock().insert(run_key, RunScope { scope, planning });

@@ -98,6 +98,7 @@ pub fn run() {
         .manage(commands::Watching::default())
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
+            commands::omp_blob,
             commands::omp_redetect,
             commands::omp_candidates,
             commands::omp_choose,

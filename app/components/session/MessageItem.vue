@@ -228,13 +228,13 @@ async function arm(e: Event) {
           class="font-mono"
         />
       </div>
-      <img
+      <OmpImage
         v-for="(img, i) in item.images"
         :key="i"
-        :src="`data:${img.mimeType};base64,${img.data}`"
+        :image="img"
         class="max-h-48 rounded-md border border-default"
         alt="Attached image"
-      >
+      />
       <OmpMarkdown
         v-if="item.text && settings.composer.markdown"
         :value="bubbleMarkdown(item.text)"

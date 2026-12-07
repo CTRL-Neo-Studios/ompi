@@ -54,6 +54,8 @@ const Response = z.object({ success: z.boolean(), command: z.string(), data: z.u
 
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
+  /** An image a session's entries refer to as `blob:sha256:<hash>`, as base64. */
+  ompBlob: (hash: string) => invoke<string>('omp_blob', { hash }),
   /** Look for omp again, after it was installed or updated. */
   ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
   /** Every omp install found (PATH, then the usual places), with versions. */

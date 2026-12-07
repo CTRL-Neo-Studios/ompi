@@ -81,12 +81,12 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
       :value="s.text"
       :streaming="live(i)"
     />
-    <img
+    <OmpImage
       v-else-if="s.kind === 'image'"
-      :src="`data:${s.mimeType};base64,${s.data}`"
+      :image="s"
       class="max-h-72 self-start rounded-md"
       alt="Image from the model"
-    >
+    />
     <div
       v-else
       class="flex flex-col gap-0.5 self-stretch text-[13px]"
