@@ -6,8 +6,10 @@ import type { Session } from '~/composables/useSession'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
+import { todoSummary } from '~/utils/omp/todos'
 
 const props = defineProps<{ session: Session }>()
+const todo = computed(() => todoSummary(props.session.todos.value))
 const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
 
@@ -77,6 +79,16 @@ async function compact() {
 
 <template>
   <div class="side-pane">
+    <section
+      v-if="todo.total"
+      id="side-todo"
+    >
+      <p class="side-sec">
+        To-do · {{ todo.done }} of {{ todo.total }} done
+      </p>
+      <TodoList :phases="session.todos.value" />
+    </section>
+
     <section>
       <p class="side-sec">
         Context

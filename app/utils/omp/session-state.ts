@@ -15,6 +15,8 @@ import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
 import { ProposeDetails } from './schema'
 import type { Dialog, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
+import { todosOf } from './todos'
+import type { TodoPhase } from './todos'
 
 export type Activity = 'starting' | 'idle' | 'streaming' | 'exited'
 export type Status = Activity | 'waiting'
@@ -36,6 +38,8 @@ export interface SessionCore {
   live: LiveTurn
   /** Agents the task tool started, as the frames report them (see `agents.ts`). */
   agents: AgentsState
+  /** The agent's to-do list: `get_state`'s, then each `todo` result's. */
+  todos: TodoPhase[]
   dialogs: Dialog[]
   statusChips: Record<string, string>
   widgets: Record<string, string[]>
@@ -113,6 +117,7 @@ export function initialCore(): SessionCore {
     settled: true,
     live: emptyLive(),
     agents: emptyAgents(),
+    todos: [],
     dialogs: [],
     statusChips: {},
     widgets: {},
@@ -160,7 +165,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'answered':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== e.dialogId) })
     case 'state':
-      return step({ ...s, info: e.info })
+      return step({ ...s, info: e.info, todos: e.info.todoPhases ?? s.todos })
     case 'commands':
       return step({ ...s, commands: e.commands })
     case 'plan':
@@ -181,7 +186,8 @@ function ended(s: SessionCore): SessionCore {
 
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
   const agents = agentsOnFrame(before.agents, f, at)
-  const s = agents ? { ...before, agents } : before
+  const todos = f.type === 'tool_execution_end' && f.toolName === 'todo' && !f.isError ? todosOf(f.result.details) : undefined
+  const s = agents || todos ? { ...before, ...(agents && { agents }), ...(todos && { todos }) } : before
   const live = applyFrame(s.live, f)
   if (live) {
     const next = { ...s, live }

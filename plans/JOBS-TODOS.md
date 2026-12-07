@@ -1,6 +1,6 @@
 # Running jobs and the to-do list — plan
 
-Written 7 December 2026. Status: P0 done (§6). Direction: interface first, commands second
+Written 7 December 2026. Status: P0 and P1 done (§6, §7). Direction: interface first, commands second
 (`AGENTS.md`). Today both are only reachable by typing `/jobs` or `/todo`, whose answers show as
 plain text above the composer.
 
@@ -90,3 +90,17 @@ ompi today: `SessionState` (`utils/omp/schema.ts`) parses neither `todoPhases` n
   `endTime`. omp then ended the run (`agent_end`, `isTerminal: true`) and settled.
 - **Recording:** `test/recordings/omp-19.4.8-jobs-todos.jsonl` (`todo` init and done, then a
   backgrounded `sleep 5` through to completion). It replays with the existing recordings.
+
+## 7. P1 done (7 December 2026)
+
+- **State:** `SessionCore.todos` (`utils/omp/session-state.ts`), from `get_state.todoPhases` and
+  each successful `todo` result's `details.phases`; parsing and the summary in `utils/omp/todos.ts`.
+  A failed `todo` call, and an omp whose `get_state` has no list, leave it as it was.
+- **Above the composer:** "1 of 3 done · Draft the outline · Show" while tasks are open; agents at
+  work take the line instead. Show opens the side panel's overview.
+- **Side panel:** "To-do · 1 of 3 done" at the top of the overview, by phase (`side/TodoList.vue`).
+- **Transcript:** the `todo` row reads "Planned 3 tasks", "Finished Read the brief", "Dropped 2
+  tasks" (`todoRow` in `utils/omp/tools.ts`).
+- **Checked:** unit tests on the recording and on `get_state`; in the e2e harness with
+  `gemma4`, the strip, the section and the rows showed as above, and came back after a reload.
+- **Left as is:** the task in a row's sentence is set in the mono face, like a path or command.

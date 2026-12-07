@@ -77,24 +77,48 @@ function patchPath(input: string | undefined): string | undefined {
   return paths.length === 1 ? paths[0] : `${paths[0]} and ${paths.length - 1} more`
 }
 
+/** [while running, once done] per `todo` op: the row says what changed, not "Updated the list". */
+const TODO_VERBS: Record<string, [string, string]> = {
+  init: ['Planning', 'Planned'],
+  append: ['Adding', 'Added'],
+  start: ['Starting', 'Started'],
+  done: ['Finishing', 'Finished'],
+  drop: ['Dropping', 'Dropped'],
+  rm: ['Removing', 'Removed'],
+  view: ['Reading the to-do list', 'Read the to-do list'],
+}
+
+/** omp's todo tool names tasks in `task` (one or several), else `items`; `init` may pass phases
+ *  as `list: [{ phase, items }]`. One task reads as itself, several as a count. */
+function todoRow(a: Record<string, unknown>, running: boolean): { verb: string, subject: string } | undefined {
+  const verbs = TODO_VERBS[str(a.op) ?? '']
+  if (!verbs) return undefined
+  const named = [a.task].flat().filter((t): t is string => typeof t === 'string')
+  const listed = Array.isArray(a.list) ? a.list.flatMap(p => (Array.isArray(p?.items) ? p.items : [])) : []
+  const tasks = named.length ? named : Array.isArray(a.items) ? a.items.filter((t): t is string => typeof t === 'string') : listed
+  const subject = a.op === 'view' ? '' : tasks.length === 1 ? tasks[0]! : tasks.length ? `${tasks.length} tasks` : str(a.phase) ?? ''
+  return { verb: verbs[running ? 0 : 1], subject }
+}
+
 export function toolCallView(call: ToolView): ToolCallView {
   const a = call.args
   const diff = str(call.result?.details?.diff)
   const lines = diff ? parseDiff(diff) : undefined
   const verbs = VERBS[call.name]
   const running = call.status === 'running'
+  const todo = call.name === 'todo' ? todoRow(a, running) : undefined
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
     return { verb: running ? 'Sending a message to' : 'Sent a message to', icon: 'i-lucide-send', subject: peer, content: str(a.content), output: '' }
   }
   return {
-    verb: verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name,
+    verb: todo?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
     after: verbs?.[2],
     added: lines?.filter(l => l.kind === 'add').length,
     removed: lines?.filter(l => l.kind === 'del').length,
     icon: ICONS[call.name] ?? 'i-lucide-wrench',
-    subject: str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
+    subject: todo?.subject ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
     content: call.name === 'write' ? str(a.content) : undefined,
     diff: lines,

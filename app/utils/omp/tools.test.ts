@@ -28,6 +28,20 @@ describe('tool call views', () => {
     expect([edit.verb, edit.added, edit.removed]).toEqual(['Edited', 2, 1])
   })
 
+  test('a todo row says what changed, naming one task and counting several', () => {
+    const row = (args: Record<string, unknown>, status: ToolView['status'] = 'done') => {
+      const v = toolCallView(call('todo', args, { status }))
+      return `${v.verb} ${v.subject}`.trim()
+    }
+    expect(row({ op: 'done', task: 'run the tests' })).toBe('Finished run the tests')
+    expect(row({ op: 'start', task: 'run the tests' }, 'running')).toBe('Starting run the tests')
+    expect(row({ op: 'init', items: ['a', 'b', 'c'] })).toBe('Planned 3 tasks')
+    expect(row({ op: 'init', list: [{ phase: 'P', items: ['a', 'b'] }, { phase: 'Q', items: ['c'] }] })).toBe('Planned 3 tasks')
+    expect(row({ op: 'drop', task: ['a', 'b'] })).toBe('Dropped 2 tasks')
+    expect(row({ op: 'done', phase: 'Verify' })).toBe('Finished Verify')
+    expect(row({ op: 'view' })).toBe('Read the to-do list')
+  })
+
   test('an edit patch names its file in a [path#hash] header', () => {
     expect(toolCallView(call('edit', { input: '[notes.md#B07E]\nPUT 2.:\n+gamma' })).subject).toBe('notes.md')
     expect(toolCallView(call('edit', { input: '[a.ts#1]\nX\n[b.ts#2]\nY\n[c.ts#3]\nZ' })).subject).toBe('a.ts and 2 more')

@@ -119,6 +119,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const dialogs = view('dialogs')
   const statusChips = view('statusChips')
   const widgets = view('widgets')
+  const todos = view('todos')
   const notices = view('notices')
   const commandOutput = view('commandOutput')
   const commands = view('commands')
@@ -741,6 +742,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     dialogs,
     statusChips,
     widgets,
+    todos,
     notices,
     commandOutput,
     commands,

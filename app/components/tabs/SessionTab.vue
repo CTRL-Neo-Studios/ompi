@@ -3,6 +3,7 @@ import type { Tab } from '~/composables/useTabs'
 import type { RewindPlan } from '~/utils/omp/transcript'
 import { rewindPlan } from '~/utils/omp/transcript'
 import { doingOf } from '~/utils/omp/agents'
+import { todoSummary } from '~/utils/omp/todos'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background } from '~/utils/background'
 
@@ -98,6 +99,15 @@ function showCrew() {
   if (!s.activeAgents.value.some(a => a.id === s.agentPick.value)) s.agentPick.value = crew.value?.lead.id
   showSideTab('overview')
 }
+
+// The agent's to-do list while tasks are open: how far along, and the task in hand. Agents at
+// work take the line instead; the list stays in the side panel either way.
+const todo = computed(() => {
+  const t = todoSummary(session.value.todos.value)
+  return t.open ? t : undefined
+})
+/** Which line sits above the composer, if any. */
+const strip = computed(() => (session.value.openAgent.value ? undefined : crew.value ? 'crew' : todo.value ? 'todo' : undefined))
 
 /** Something of this turn has streamed in: the one live-dependent input outside the live turn,
  *  and only a boolean, so a streamed frame doesn't re-render the transcript. */
@@ -278,13 +288,13 @@ watch(
             edge="bottom"
             :layers="6"
             :step="2"
-            :tint="crew ? 0.55 : 0.3"
+            :tint="strip ? 0.55 : 0.3"
             class="-z-10"
             :style="{ top: '-36px' }"
           />
           <!-- While agents work: how many, and what the one in front is doing. Opens them in the sidebar. -->
           <button
-            v-if="crew && !session.openAgent.value"
+            v-if="strip === 'crew' && crew"
             type="button"
             class="crew"
             title="Show the agents"
@@ -293,6 +303,22 @@ watch(
             <AgentGlyph status="running" />
             <b>{{ crew.running }} of {{ crew.total }} {{ crew.total === 1 ? 'agent' : 'agents' }} running</b>
             <span>{{ crew.lead.id }}: {{ crew.doing }}</span>
+            <small>Show</small>
+          </button>
+          <!-- While the agent works through its to-do list: how far along, and the task in hand. -->
+          <button
+            v-else-if="strip === 'todo' && todo"
+            type="button"
+            class="crew"
+            title="Show the to-do list"
+            @click="showSideTab('overview')"
+          >
+            <UIcon
+              name="i-lucide-list-checks"
+              class="size-4 shrink-0"
+            />
+            <b>{{ todo.done }} of {{ todo.total }} done</b>
+            <span>{{ todo.current }}</span>
             <small>Show</small>
           </button>
           <div
@@ -307,7 +333,7 @@ watch(
                 variant="outline"
                 size="sm"
                 class="to-end absolute left-1/2 rounded-full"
-                :class="crew && !session.openAgent.value ? '-top-[68px]' : '-top-10'"
+                :class="strip ? '-top-[68px]' : '-top-10'"
                 aria-label="Scroll to bottom"
                 @click="scrollToEnd"
               />
