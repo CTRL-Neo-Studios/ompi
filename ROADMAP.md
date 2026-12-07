@@ -11,7 +11,9 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-Nothing. "Continue" starts the top of Next.
+| ID | Item | Plan |
+|---|---|---|
+| W8 | Accounts and signing in: Settings › Accounts, sign in and out, API keys, a first-run path | [plans/W8-accounts.md](plans/W8-accounts.md); W8.0 done, W8.1 next |
 
 ## Next
 
@@ -23,7 +25,6 @@ Nothing. "Continue" starts the top of Next.
 
 | ID | Item |
 |---|---|
-| W8 | Accounts and signing in |
 | W9 | Memory |
 | W10 | The git view |
 
