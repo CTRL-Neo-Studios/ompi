@@ -17,7 +17,7 @@ Nothing. "Continue" starts the top of Next.
 
 | ID | Item |
 |---|---|
-| W7 | Try the two possible approval bugs for real (backlog §7.9): a user's own "ask and remember" mode, and two choices both labelled "Allow for this session" |
+| W11 | "Ask and remember" as a fourth access level (omp's `always-ask-cached`), with the card naming each choice: once, this folder or this file, for this session or always; and "forget approvals". Proposed after W7 |
 
 ## Later
 
@@ -37,6 +37,7 @@ Nothing. "Continue" starts the top of Next.
 | W4 | Pictures that tools return, and saved pictures after a reload | backlog §7.1 |
 | W5 | What a session loads: the Loaded tab, its switches, and `/extensions` | [plans/W5-project-inventory.md](plans/W5-project-inventory.md) |
 | W6 | `/schedule` and `/local` answer "terminal only" instead of going to the model; `/hub` and `/subagents` open Overview, where the agents are | backlog §8 |
+| W7 | Both suspected approval bugs confirmed: ompi's overlay overrides a user's own `always-ask-cached`, and that mode's choices would show as two "Allow for this session" | backlog §7.9 |
 
 ## Before the roadmap
 
