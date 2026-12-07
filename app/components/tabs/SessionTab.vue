@@ -5,6 +5,8 @@ import { rewindPlan } from '~/utils/omp/transcript'
 import { clockText, doingOf } from '~/utils/omp/agents'
 import { jobMs, jobTitle } from '~/utils/omp/jobs'
 import { todoSummary } from '~/utils/omp/todos'
+import { liveParts } from '~/utils/omp/live-line'
+import type { LiveKind } from '~/utils/omp/live-line'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background } from '~/utils/background'
 
@@ -117,12 +119,20 @@ function showCrew() {
   showSideTab('overview')
 }
 
-// The agent's to-do list while tasks are open: how far along, and the task in hand. Agents at
-// work take the line instead; the list stays in the side panel either way.
-const todo = computed(() => {
-  const t = todoSummary(session.value.todos.value)
-  return t.open ? t : undefined
-})
+// Where omp compacts, in percent of the window, for the live line's context part. The point comes
+// from the bridge's context breakdown (as Overview's), read after a turn once context is past half
+// the window. ponytail: a bridge call per turn past half; a compaction point in `get_state`
+// would replace it.
+const usage = computed(() => session.value.state.value?.contextUsage)
+const usedPercent = computed(() => (usage.value?.contextWindow ? Math.round((usage.value.tokens / usage.value.contextWindow) * 100) : undefined))
+const compactAt = ref<number>()
+watch(() => [(usedPercent.value ?? 0) >= 50, usage.value?.contextWindow, session.value.phase.value === 'idle'] as const, async ([past, , idle]) => {
+  const s = session.value
+  if (!past || !idle || !s.caps.value.context) return
+  const b = await s.contextBreakdown().catch(() => undefined)
+  const keep = b && !b.unavailable ? b.autoCompactBufferTokens : 0
+  compactAt.value = b && keep && keep < b.contextWindow ? Math.round(((b.contextWindow - keep) / b.contextWindow) * 100) : undefined
+}, { immediate: true })
 
 // Background jobs while any runs: how many, how many ended, and the one in front with how long
 // it has run. A command's label is the command itself, so its last printed line says more; a job
@@ -138,8 +148,51 @@ const work = computed(() => {
   const doing = lead.intent ? [lead.intent, line].filter(Boolean).join(' · ') : line || jobTitle(lead)
   return { running: running.length, done: recent.length, doing, title: lead.label, time: clockText(jobMs(lead, jobNow.value) ?? 0) }
 })
-/** Which line sits above the composer, if any: agents, then jobs, then the to-do list. */
-const strip = computed(() => (session.value.openAgent.value ? undefined : crew.value ? 'crew' : work.value ? 'jobs' : todo.value ? 'todo' : undefined))
+/** The turn whose changes went stale: the user sent a message, and the branch's entries still end
+ *  with the turn before until they catch up. */
+const staleTurn = ref<string>()
+watch(() => session.value.pendingPrompt.value, p => p && (staleTurn.value = session.value.turnChanges.value.from))
+const turnChanged = computed(() => {
+  const t = session.value.turnChanges.value
+  return t.from !== undefined && t.from === staleTurn.value ? [] : t.files
+})
+/** The live line above the composer (plans/W12-focus.md §3.1): what is in progress, each part
+ *  opening its detail. An open agent's own view takes the place instead. */
+const live = computed(() => (session.value.openAgent.value
+  ? []
+  : liveParts({
+      agents: crew.value && { running: crew.value.running, total: crew.value.total },
+      todo: todoSummary(session.value.todos.value),
+      jobs: session.value.jobs.value.running.length,
+      changed: turnChanged.value.length,
+      context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
+    })))
+const strip = computed(() => live.value.length > 0)
+/** What the first part is about, after its count: the agent or job in front, the task in hand,
+ *  the files changed. */
+const lead = computed(() => {
+  switch (live.value[0]?.kind) {
+    case 'agents': return crew.value && { text: `${crew.value.lead.id}: ${crew.value.doing}` }
+    case 'todo': return { text: todoSummary(session.value.todos.value).current }
+    case 'jobs': return work.value && { text: work.value.doing, title: work.value.title, time: work.value.time }
+    case 'changes': return { text: turnChanged.value.map(f => f.path.split('/').pop()).join(', ') }
+    default: return undefined
+  }
+})
+const PART: Record<LiveKind, { icon: string, title: string }> = {
+  agents: { icon: '', title: 'Show the agents' },
+  todo: { icon: 'i-lucide-list-checks', title: 'Show the to-do list' },
+  jobs: { icon: '', title: 'Show the jobs' },
+  changes: { icon: 'i-lucide-file-diff', title: 'Show the changed files' },
+  context: { icon: 'i-lucide-gauge', title: 'Show the context' },
+}
+function openPart(kind: LiveKind) {
+  if (kind === 'agents') return showCrew()
+  showSideTab('overview')
+  // The panel may mount now; each session has one, so the section is the one that is shown.
+  // ponytail: scrolls Overview to the section until W12.1 opens views by name.
+  void nextTick(() => requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(`#side-${kind}`)].find(el => el.offsetParent)?.scrollIntoView({ block: 'start', behavior: 'smooth' })))
+}
 
 /** Something of this turn has streamed in: the one live-dependent input outside the live turn,
  *  and only a boolean, so a streamed frame doesn't re-render the transcript. */
@@ -331,48 +384,50 @@ watch(
             class="-z-10"
             :style="{ top: '-36px' }"
           />
-          <!-- While agents work: how many, and what the one in front is doing. Opens them in the sidebar. -->
-          <button
-            v-if="strip === 'crew' && crew"
-            type="button"
+          <!-- The live line: what is in progress, each part opening its detail. -->
+          <div
+            v-if="strip"
             class="crew"
-            title="Show the agents"
-            @click="showCrew"
           >
-            <AgentGlyph status="running" />
-            <b>{{ crew.running }} of {{ crew.total }} {{ crew.total === 1 ? 'agent' : 'agents' }} running</b>
-            <span>{{ crew.lead.id }}: {{ crew.doing }}</span>
-            <small>Show</small>
-          </button>
-          <!-- While background jobs run: how many, and the one in front. Opens them in the sidebar. -->
-          <button
-            v-else-if="strip === 'jobs' && work"
-            type="button"
-            class="crew"
-            title="Show the jobs"
-            @click="showSideTab('overview')"
-          >
-            <AgentGlyph status="running" />
-            <b>{{ work.running }} {{ work.running === 1 ? 'job' : 'jobs' }} running<template v-if="work.done"> · {{ work.done }} done</template></b>
-            <span :title="work.title">{{ work.doing }}</span>
-            <small><span class="num">{{ work.time }}</span> · Show</small>
-          </button>
-          <!-- While the agent works through its to-do list: how far along, and the task in hand. -->
-          <button
-            v-else-if="strip === 'todo' && todo"
-            type="button"
-            class="crew"
-            title="Show the to-do list"
-            @click="showSideTab('overview')"
-          >
-            <UIcon
-              name="i-lucide-list-checks"
-              class="size-4 shrink-0"
-            />
-            <b>{{ todo.done }} of {{ todo.total }} done</b>
-            <span>{{ todo.current }}</span>
-            <small>Show</small>
-          </button>
+            <template
+              v-for="(p, i) in live"
+              :key="p.kind"
+            >
+              <span
+                v-if="i"
+                class="sep"
+                aria-hidden="true"
+              >·</span>
+              <button
+                type="button"
+                class="part"
+                :class="{ lead: !i }"
+                :title="!i && lead?.title ? lead.title : PART[p.kind].title"
+                @click="openPart(p.kind)"
+              >
+                <template v-if="!i">
+                  <AgentGlyph
+                    v-if="p.kind === 'agents' || p.kind === 'jobs'"
+                    status="running"
+                  />
+                  <UIcon
+                    v-else
+                    :name="PART[p.kind].icon"
+                    class="size-4 shrink-0"
+                  />
+                  <b>{{ p.text }}</b>
+                  <span
+                    v-if="lead?.text"
+                    class="detail"
+                  >{{ lead.text }}</span>
+                </template>
+                <template v-else>
+                  {{ p.text }}
+                </template>
+              </button>
+            </template>
+            <small v-if="lead?.time"><span class="num">{{ lead.time }}</span></small>
+          </div>
           <div
             ref="island"
             class="island"
@@ -414,12 +469,15 @@ watch(
 .to-end { translate: -50% 0; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
-.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 8px 7px; font-size: 12.5px; text-align: left; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
+.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 8px 7px; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
+.crew .part { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; text-align: left; white-space: nowrap; transition: color .15s ease-out; }
+.crew .part.lead { flex: 0 1 auto; overflow: hidden; }
+.crew .part:not(.lead):hover { color: var(--ui-text-highlighted); }
 .crew b { flex: none; font-weight: 500; color: var(--ui-text-highlighted); }
-.crew > span:last-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew .detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.crew .sep { flex: none; color: var(--ui-text-dimmed); }
 .crew small { flex: none; margin-left: auto; font-size: 12px; color: var(--ui-text-dimmed); }
-.crew:hover small { color: var(--ui-text-highlighted); }
-.crew:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; border-radius: 6px; }
+.crew .part:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 4px; }
 @keyframes crew-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .crew { animation: none; } }
 </style>

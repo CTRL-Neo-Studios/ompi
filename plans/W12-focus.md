@@ -1,6 +1,6 @@
 # W12 — Focus — plan
 
-Written 7 December 2026. Status: plan only. Direction: interface first, commands second
+Written 7 December 2026. Status: W12.0 done (§8); W12.1 next. Direction: interface first, commands second
 (`AGENTS.md`). The rule this item applies is in `AGENTS.md`, "What earns space".
 
 ## 1. The problem
@@ -97,3 +97,20 @@ No new dependency: resizing reuses the stage's drag handle.
 
 The left sidebar; Memory and Git views (W9, W10), which arrive as views under this rule; the
 observations in W13.
+
+## 8. Findings
+
+- **W12.0 (7 December 2026).** The parts are one pure function, `utils/omp/live-line.ts`
+  (unit-tested), rendered in `SessionTab.vue`: the first part in full (count and what it's
+  about), the rest as short links. Each opens Overview at its section (`#side-<kind>`) until
+  W12.1 opens views by name.
+- **Changes of the latest turn** are the branch's files changed after the last user message
+  (`useSession.turnChanges`). The entries catch up with a sent message only later, so the turn
+  before's files are hidden from the moment a message is sent.
+- **The compaction point** comes from the bridge's context breakdown, read after a turn once
+  context passes half the window: one bridge call per turn past half (`ponytail:` in the code).
+- **e2e with gemma4:** a write showed "1 file changed · w12.txt", and clicking it scrolled
+  Overview to Changes; a turn that made a to-do list and started a background job showed
+  "0 of 2 done · wait · 1 job running"; after the next message the older turn's file no longer
+  showed. The context part wasn't seen live (the harness's session stayed near 12%); its rule is
+  covered by the unit tests.

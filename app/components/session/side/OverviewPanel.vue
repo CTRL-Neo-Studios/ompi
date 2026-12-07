@@ -101,7 +101,7 @@ async function compact() {
       <TodoList :phases="session.todos.value" />
     </section>
 
-    <section>
+    <section id="side-context">
       <p class="side-sec">
         Context
       </p>
@@ -188,7 +188,7 @@ async function compact() {
       <AgentsList :session="session" />
     </section>
 
-    <section>
+    <section id="side-changes">
       <p class="side-sec">
         Changes
       </p>

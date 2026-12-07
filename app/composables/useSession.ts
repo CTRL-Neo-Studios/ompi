@@ -164,6 +164,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const path = computed(() => activePath(tree.value, leafId.value))
   /** Files the agent changed on the current branch. */
   const changes = computed(() => changedFiles(path.value))
+  /** Files the latest turn changed, from the last message the user sent (plans/W12 D2), and that
+   *  message's id. */
+  const turnChanges = computed(() => {
+    const p = path.value
+    const last = p.findLastIndex(e => e.type === 'message' && e.message.role === 'user')
+    return { from: p[last]?.id, files: changedFiles(last < 0 ? p : p.slice(last)) }
+  })
   /** URLs the agent's browser visited on the current branch, and its newest screenshot. */
   const browser = computed(() => browserActivity(path.value))
   const streaming = computed(() => phase.value === 'streaming')
@@ -749,6 +756,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     items,
     entryLabels,
     changes,
+    turnChanges,
     browser,
     live,
     streaming,

@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W12 | Focus: the live line by the composer, the side panel as one detail at a time, a trimmed session overview | [plans/W12-focus.md](plans/W12-focus.md), plan only |
+| W12 | Focus: the live line by the composer, the side panel as one detail at a time, a trimmed session overview | [plans/W12-focus.md](plans/W12-focus.md); W12.0 done (the live line), W12.1 next |
 
 ## Next
 

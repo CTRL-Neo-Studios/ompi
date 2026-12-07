@@ -1,0 +1,23 @@
+// bun test app/utils/omp/live-line.test.ts
+import { describe, expect, test } from 'bun:test'
+import { liveParts } from './live-line'
+
+const todo = (done: number, total: number) => ({ done, total, open: done < total, current: 'x' })
+
+describe('live line', () => {
+  test('nothing live, nothing shown: finished to-dos, no changes, context far from compacting', () => {
+    expect(liveParts({ todo: todo(8, 8), changed: 0, jobs: 0, context: { percent: 12, compactAt: 70 } })).toEqual([])
+  })
+
+  test('everything true shows, in a fixed order, agents no longer hiding the to-do', () => {
+    const parts = liveParts({ context: { percent: 61, compactAt: 70 }, changed: 1, jobs: 2, todo: todo(5, 8), agents: { running: 1, total: 3 } })
+    expect(parts.map(p => p.text)).toEqual(['1 of 3 agents running', '5 of 8 done', '2 jobs running', '1 file changed', 'Context 61%, compacts at 70%'])
+  })
+
+  test('context counts from ten points before the compaction point, or from 85% without one', () => {
+    expect(liveParts({ changed: 0, context: { percent: 59, compactAt: 70 } })).toEqual([])
+    expect(liveParts({ changed: 0, context: { percent: 60, compactAt: 70 } })).toHaveLength(1)
+    expect(liveParts({ changed: 0, context: { percent: 84 } })).toEqual([])
+    expect(liveParts({ changed: 0, context: { percent: 85 } })).toEqual([{ kind: 'context', text: 'Context 85%' }])
+  })
+})
