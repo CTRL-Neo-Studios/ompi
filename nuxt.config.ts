@@ -50,6 +50,11 @@ export default defineNuxtConfig({
         'zod',
       ],
     },
+    // The Shiki worker (`app/workers/shiki.ts`) loads themes and grammars on demand, which
+    // the default `iife` worker format can't split into chunks.
+    worker: {
+      format: 'es',
+    },
   },
 
   eslint: {

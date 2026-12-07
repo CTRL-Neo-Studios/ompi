@@ -159,8 +159,9 @@ function report() {
   }
 }
 
-// Spans that wait on IPC or promises: their overlap with a frame is not work done in it.
-const ASYNC_SPAN = /^(?:comark:parse|open:|entries:(?:ipc|page|since)|start:|session_list|flush)/
+// Spans that wait on IPC, promises or the Shiki worker: their overlap with a frame is not work
+// done in it.
+const ASYNC_SPAN = /^(?:comark:parse|comark:post:shiki|shiki:worker|open:|entries:(?:ipc|page|since)|start:|session_list|flush)/
 
 /** The slowest frames over 50 ms, each split into: the style/layout and the rest of the rendering
  *  step at its start (the previous frame's DOM changes), when the first and last known script

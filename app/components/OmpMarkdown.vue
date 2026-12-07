@@ -4,19 +4,21 @@
 // and the security plugin drops dangerous URL schemes (javascript:, data:text/html, …).
 import alert from '@comark/vue/plugins/alert'
 import security from '@comark/vue/plugins/security'
-import shiki from '@comark/plugin-shiki'
 import taskList from '@comark/vue/plugins/task-list'
 import { createMarkdownParser } from 'comark'
 import { caret, fade } from 'comark/effects'
 import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/utils/markdown-blocks'
 import { perfTracer } from '~/utils/perf'
+import { shikiPlugin, startShiki } from '~/utils/shiki-worker'
 import type { Pace } from '~/utils/markdown-blocks'
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
-// same objects keep a block's props equal between renders so it is never patched.
-const plugins = [alert(), taskList(), shiki(), security()]
-// Highlighting is nearly all of a message's parse time (98% over the 40-turn perf fixture), so
-// settled messages first render without it and highlight once they come near the viewport.
+// same objects keep a block's props equal between renders so it is never patched. Highlighting
+// runs in a worker (`utils/shiki-worker.ts`, plans/PERFORMANCE-2.md); its grammars warm from here.
+const plugins = [alert(), taskList(), shikiPlugin(), security()]
+if (typeof window !== 'undefined') startShiki()
+// Settled messages still render without highlighting and highlight once they come near the
+// viewport: it saves the worker's time and, more, the main thread rendering spans nobody sees.
 const plainPlugins = [alert(), taskList(), security()]
 const FENCE = /^ {0,3}(?:```|~~~)/m
 // The tracer is a no-op unless the perf probe is on (its long-frame trace).
@@ -38,40 +40,6 @@ const parse = createMarkdownParser({ ...options, plugins })
 type Doc = Awaited<ReturnType<typeof parse>>
 const EMPTY: Doc = { nodes: [], frontmatter: {}, meta: {} }
 
-// Shiki is one highlighter for every parser on the page, created on first use: loading its themes
-// and grammars and compiling the first grammar takes ~400 ms (bun, ~0.9 s in WKWebView), and each
-// further language pays its own first compile (JavaScript ~80 ms). That lands in whichever frame
-// first parses a fenced block, so it is paid up front once the app is idle, one language per
-// quiet spell. WebKit has no requestIdleCallback, so idle is tracked here: no input, no stream
-// and no late timer (a long task: a session opening) for QUIET_MS.
-const WARM: [lang: string, code: string][] = [
-  ['ts', 'import { a } from \'b\'\nexport const x: Map<string, number> = new Map()\nasync function f(y?: number) { return `${y}` } // c'],
-  ['js', 'const { a, b } = require(\'c\')\nexport default async (x) => { await a(x, [1, "2"], /re/g) } // d'],
-  ['tsx', 'export const A = ({ b }: { b: string }) => <div className="c">{b}</div>'],
-  ['vue', '<template>\n  <div :a="b" @click="c(1)">{{ d }}</div>\n</template>'],
-  ['bash', 'for f in *.ts; do echo "$f" | grep -q x && rm -rf "$HOME/tmp"; done # c'],
-  ['json', '{ "a": [1, true, null], "b": { "c": "d" } }'],
-  ['yaml', 'a:\n  - b: 1\n    c: "d" # e'],
-]
-const QUIET_MS = 2000
-/** OmpMarkdown instances streaming now; the warm-up waits for them. */
-let streams = 0
-if (typeof window !== 'undefined') {
-  const done = new AbortController()
-  let quietSince = performance.now()
-  const input = () => (quietSince = performance.now())
-  for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const) addEventListener(type, input, { capture: true, passive: true, signal: done.signal })
-  const tick = (i: number, due: number) => {
-    const [lang, code] = WARM[i] ?? []
-    if (!lang) return done.abort()
-    const now = performance.now()
-    if (streams || now - due > 50) quietSince = now
-    if (now - quietSince < QUIET_MS) return void setTimeout(tick, 250, i, now + 250)
-    void parse(`\`\`\`${lang}\n${code}\n\`\`\``).then(() => setTimeout(tick, 250, i + 1, performance.now() + 250))
-  }
-  setTimeout(tick, 250, 0, performance.now() + 250)
-}
-
 // `nodes` with `body` as the text of the last fenced block's code (a fenced block in a list item
 // included), copying only the path to it so every other node keeps its identity. The body goes in
 // as stable pieces, so a delta rewrites only the last text node, not the whole code.
@@ -90,8 +58,6 @@ function withBody(nodes: unknown[], body: string): unknown[] | undefined {
 <script setup lang="ts">
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ value: string, streaming?: boolean }>()
-watch(() => props.streaming, (on, was) => (streams += Number(!!on) - Number(!!was)), { immediate: true })
-onBeforeUnmount(() => props.streaming && streams--)
 
 // While streaming, each closed block is its own Markdown whose document never changes, so a delta
 // re-parses only the open tail. Keys are indices: when the tail closes, its instance stays (it

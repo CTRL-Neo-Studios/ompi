@@ -1,0 +1,76 @@
+// Syntax highlighting off the main thread (plans/PERFORMANCE-2.md). Shiki compiles each language's
+// grammar on first use (the first one ~0.9 s in WKWebView) and tokenizes every code block: in the
+// built app every frame over 150 ms was that. This comark plugin takes the in-thread `shiki()`
+// plugin's place. A source with no code never leaves the thread; otherwise the parse's new nodes go
+// to the worker (`workers/shiki.ts`), which runs the same highlighter, and come back highlighted.
+// Until then the code shows plain, as it already did until a block came near the viewport.
+import type { ComarkPlugin, Node } from 'comark'
+import { perfEnabled } from './perf'
+
+export interface ShikiRequest { id: number, nodes: Node[] }
+export type ShikiReply = { id: number, nodes: Node[], ms: number } | { id: number, error: string }
+export type Highlight = (nodes: Node[]) => Promise<Node[]>
+
+/** Code worth highlighting: a fence, or inline code that names its language (`{lang="ts"}`). */
+const CODE = /^ {0,3}(?:```|~~~)|\{[^}\n]*\blang(?:uage)?=/m
+
+/** Requests to `worker` by id; its replies settle them. A worker that fails fails them all. */
+export function viaWorker(worker: Worker): Highlight {
+  let next = 0
+  const pending = new Map<number, PromiseWithResolvers<Node[]>>()
+  worker.addEventListener('message', ({ data }: MessageEvent<ShikiReply>) => {
+    const request = pending.get(data.id)
+    if (!request) return
+    pending.delete(data.id)
+    if ('error' in data) return request.reject(new Error(data.error))
+    if (perfEnabled()) {
+      const end = performance.now()
+      performance.measure('shiki:worker', { start: end - data.ms, end })
+    }
+    request.resolve(data.nodes)
+  })
+  let failed: Error | undefined
+  worker.addEventListener('error', (e) => {
+    failed = new Error(`the Shiki worker failed: ${e.message}`)
+    for (const request of pending.values()) request.reject(failed)
+    pending.clear()
+  })
+  return (nodes) => {
+    if (failed) return Promise.reject(failed)
+    const id = next++
+    const request = Promise.withResolvers<Node[]>()
+    pending.set(id, request)
+    worker.postMessage({ id, nodes } satisfies ShikiRequest)
+    return request.promise
+  }
+}
+
+let shared: Highlight | undefined
+/** The app's one worker, started on first call; `OmpMarkdown` calls this at load, so the worker
+ *  warms its grammars from launch (D1). */
+export const startShiki = (): Highlight =>
+  (shared ??= viaWorker(new Worker(new URL('../workers/shiki.ts', import.meta.url), { type: 'module' })))
+
+let reported = false
+/** The `shiki` plugin, highlighting through `highlight` (the app's worker unless given). A failure
+ *  leaves the code plain and is logged once (D2): falling back to the main thread would bring
+ *  back the freezes. */
+export function shikiPlugin(highlight: Highlight = nodes => startShiki()(nodes)): ComarkPlugin {
+  return {
+    name: 'shiki',
+    async post(state) {
+      if (!CODE.test(state.markdown)) return
+      // On a streaming parse the first nodes are the earlier parse's, already highlighted.
+      const kept = state.reusableNodes?.length ?? 0
+      const fresh = state.tree.nodes.slice(kept)
+      if (!fresh.length) return
+      try {
+        state.tree = { ...state.tree, nodes: [...state.tree.nodes.slice(0, kept), ...await highlight(fresh)] }
+      }
+      catch (e) {
+        if (!reported) console.error('[shiki]', e)
+        reported = true
+      }
+    },
+  }
+}

@@ -1,0 +1,61 @@
+// bun test app/utils/shiki-worker.test.ts
+import { afterAll, describe, expect, test } from 'bun:test'
+import shiki from '@comark/plugin-shiki'
+import { createMarkdownParser } from 'comark'
+import type { ComarkParsePostState, Node } from 'comark'
+import { shikiPlugin, viaWorker } from './shiki-worker'
+
+const SOURCE = `Inline \`const a = 1\`{lang="ts"} and a block:
+
+\`\`\`ts
+export const x: Map<string, number> = new Map()
+\`\`\`
+
+- a step
+
+  \`\`\`bash
+  for f in *.ts; do echo "$f"; done
+  \`\`\`
+`
+
+const worker = new Worker(new URL('../workers/shiki.ts', import.meta.url), { type: 'module' })
+afterAll(() => worker.terminate())
+
+/** The plugin's `post` on a parse that came out as `nodes`, the first `reused` of them kept. */
+async function post(highlight: (nodes: Node[]) => Promise<Node[]>, markdown: string, nodes: Node[], reused = 0) {
+  const state = { markdown, tree: { nodes, frontmatter: {}, meta: {} }, reusableNodes: nodes.slice(0, reused) } as unknown as ComarkParsePostState
+  await shikiPlugin(highlight).post!(state)
+  return state.tree.nodes
+}
+
+describe('Shiki in a worker', () => {
+  test('highlights through the worker exactly as the in-thread plugin does', async () => {
+    const options = { registerDefaultPlugins: false } as const
+    const inThread = await createMarkdownParser({ ...options, plugins: [shiki()] })(SOURCE)
+    const viaThread = await createMarkdownParser({ ...options, plugins: [shikiPlugin(viaWorker(worker))] })(SOURCE)
+    expect(JSON.stringify(inThread.nodes)).toContain('shiki')
+    expect(viaThread.nodes).toEqual(inThread.nodes)
+  }, 30_000)
+
+  test('a source without code never leaves the thread; reused nodes are not sent again', async () => {
+    const sent: Node[][] = []
+    const spy = async (nodes: Node[]) => (sent.push(nodes), nodes)
+    const nodes: Node[] = [['p', {}, 'one'], ['pre', { language: 'ts' }, ['code', {}, 'a']], ['p', {}, 'two']]
+    await post(spy, 'just words', nodes)
+    expect(sent).toEqual([])
+    await post(spy, '```ts\na\n```', nodes, 2)
+    expect(sent).toEqual([[['p', {}, 'two']]])
+  })
+
+  test('a failed highlight leaves the code plain', async () => {
+    const nodes: Node[] = [['pre', { language: 'ts' }, ['code', {}, 'a']]]
+    const error = console.error
+    console.error = () => {}
+    try {
+      expect(await post(() => Promise.reject(new Error('gone')), '```ts\na\n```', nodes)).toEqual(nodes)
+    }
+    finally {
+      console.error = error
+    }
+  })
+})

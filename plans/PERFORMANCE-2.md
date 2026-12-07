@@ -1,6 +1,6 @@
 # Performance 2 — syntax highlighting off the main thread — plan
 
-Written 6 December 2026. Status: planned, nothing built. It follows `PERFORMANCE.md` and the long-frame
+Written 6 December 2026. Status: P1 done. It follows `PERFORMANCE.md` and the long-frame
 trace taken after `QOL1-PATCH1.md` (`test/perf/results/trace-1`, `trace-2`).
 
 ## 1. What was asked
@@ -117,6 +117,31 @@ Technical; light and dark) and the production build.
   `tools-200@t40`, `long-reply@t0`, `code-5000@t0`, plus `idle-cpu@t40`.
 - Exit: no frame with `comark:post:shiki` as synchronous work; the longest frame of each run
   under 150 ms, the opening Vue frame aside; idle CPU unchanged; highlighted code looks the same.
+- **Done 6 December 2026.**
+  - `app/workers/shiki.ts` and `app/utils/shiki-worker.ts` as in §3; `OmpMarkdown.vue` lost the
+    in-thread warm-up (`WARM`, `QUIET_MS`, the `streams` count and its listeners); the main thread
+    loads no Shiki module at all (the harness page's resource list has none).
+  - Tests (`shiki-worker.test.ts`): through a real worker under Bun, a source with inline
+    `{lang}` code, a fence and a fence in a list item comes back with the same nodes as the
+    in-thread plugin; no request for a source without code; reused nodes not sent; a failed
+    highlight leaves the code plain. With `registerDefaultPlugins: false` comark doesn't parse
+    `{lang}` attributes, so inline code isn't highlighted either way.
+  - Harness: "Perf medium" opened with its code highlighted; a streamed TypeScript block plain
+    while its fence was open, highlighted once it closed; the same block in Minimal, Default and
+    Technical, light and dark.
+  - Built app (`perf2-p1`, `open@t40` first after launch), longest frame before → after:
+
+    | Run | Before | After | What the longest frame is now |
+    |---|---|---|---|
+    | `open@t40`, first after launch | 875 ms | 104 ms | Vue mounting (8,820 hooks) |
+    | `open@t200` | 246 ms | 101 ms | Vue mounting |
+    | `prose-200@t40` | 137–294 ms | 87 ms | the stream's first frames (as before Shiki's) |
+    | `tools-200@t40` | 84–246 ms | 28 ms | — |
+    | `long-reply@t0` | 135 ms | 36 ms | — |
+    | `code-5000@t0` | 53–130 ms | 107 ms | p95 47 ms as before: the growing `pre`, not Shiki |
+
+    `idle-cpu@t40` web CPU 2.7% (4.4%). While the first session opens, the web process uses more
+    than one core (102%): the worker warming grammars on its own thread.
 
 ## 6. Risks
 
