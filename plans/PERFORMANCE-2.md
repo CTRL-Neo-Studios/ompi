@@ -1,6 +1,6 @@
-# Performance 2 — syntax highlighting off the main thread — plan
+# Performance 2 — syntax highlighting off the main thread, prose without async wrappers — plan
 
-Written 6 December 2026. Status: P1 done. It follows `PERFORMANCE.md` and the long-frame
+Written 6 December 2026. Status: P1 and P2 done. It follows `PERFORMANCE.md` and the long-frame
 trace taken after `QOL1-PATCH1.md` (`test/perf/results/trace-1`, `trace-2`).
 
 ## 1. What was asked
@@ -8,9 +8,11 @@ trace taken after `QOL1-PATCH1.md` (`test/perf/results/trace-1`, `trace-2`).
 1. Find out what the long frames are (100–900 ms in the built app), and whether any of it can go to
    another thread.
 2. Then: **step 1, Shiki in a worker**, written up as a plan first.
+3. Then: **step 2, the prose map**: comark resolving prose components without Nuxt's async
+   wrappers (§3.5).
 
-Later steps, not in this plan: comark resolving prose components without Nuxt's async wrappers,
-lighter transcript icons, no idle `ThinkingIndicator` per settled thought (§2, second table).
+Later steps, not in this plan: no collapsible or idle `ThinkingIndicator` per settled thought
+(§2, second table). Lighter transcript icons: dropped at the user's word, 6 December 2026.
 
 ## 2. What was found
 
@@ -91,6 +93,45 @@ The whole transcript's style and layout from scratch: 19 ms (40 turns), 33 ms (2
   stays; if a trace shows it as a long frame, highlighting near the viewport already bounds it,
   and splitting the swap is a later step.
 
+### 3.5 Step 2: prose components without Nuxt's async wrappers
+
+**What happens now.** `@comark/vue`'s Nuxt module turns Nuxt UI's `prose` option on, which adds
+Nuxt UI's `Prose*` components as *global* components. Nuxt registers a global component as
+`defineAsyncComponent(() => import(chunk))` (seen in the built bundle). comark's renderer
+(`MarkdownDocument`, `resolveComponent`) looks each Markdown element up by name: first in the
+`components` prop, then `Prose<Tag>` among the app's components. ompi passes no `components`,
+so every `p`, `li`, `td`, `pre`… renders as an `AsyncComponentWrapper` around its prose component.
+
+- Opening a 40-turn session: 1,079 wrappers mounted of ~6,500 components (§2).
+- Streaming: `prose-200@t40` updates wrappers 28,018 times in 20 s, `long-reply@t0` 46,880
+  (`updates` in the reports); each wrapper update re-renders the component inside it too.
+- An element whose prose chunk hasn't loaded yet renders after the chunk does (one more task).
+
+**The change.** `OmpMarkdown.vue` imports the prose components it can meet from `#components`
+(the components themselves, not the `Lazy…` ones) and passes them to both `<Markdown>`s as
+`components`. comark finds them in the first place it looks, so there is no wrapper and no chunk
+to wait for; the components, and so the look, are the same ones.
+
+**The map**, keyed by what comark looks up (`Prose` + the tag in PascalCase, or the alert's `as`):
+
+| Markdown | Component |
+|---|---|
+| paragraphs, links, bold, italic, inline code | `ProseP`, `ProseA`, `ProseStrong`, `ProseEm`, `ProseCode` |
+| headings 1–4 (Nuxt UI has none for 5–6) | `ProseH1`…`ProseH4` |
+| lists | `ProseUl`, `ProseOl`, `ProseLi` |
+| code blocks | `ProsePre` (its `code` and Shiki's spans are never looked up: comark skips a `pre`'s children) |
+| tables | `ProseTable`, `ProseThead`, `ProseTbody`, `ProseTr`, `ProseTh`, `ProseTd` |
+| quotes, rules, images | `ProseBlockquote`, `ProseHr`, `ProseImg` |
+| alerts (`> [!NOTE]`…) | none: they never render as alerts in ompi (below) |
+
+Found while checking: comark's `alert` plugin only turns a quote into an alert when `[!NOTE]`
+was parsed as a span, which takes comark's default plugins; ompi turns those off
+(`registerDefaultPlugins: false`), so `> [!NOTE]` shows as a plain quote with the marker in it,
+before this change as after. So the map has no `ProseNote`…`ProseCaution`.
+
+The rest of Nuxt UI's prose set (tabs, steps, cards, code groups…) is for MDC components that
+ompi's parser options never produce; they stay global and unused.
+
 ## 4. Decisions
 
 - **D1. When the worker warms up.** Default: at launch, on its own thread. The alternative waits
@@ -100,6 +141,11 @@ The whole transcript's style and layout from scratch: 19 ms (40 turns), 33 ms (2
   this removes.
 - **D3. Highlighting near the viewport.** Default: kept. It saves the worker's time and,
   more, the main thread's rendering of spans nobody sees.
+- **D4. How far step 2 goes.** Default: the map above, so the same components render without
+  the wrapper. The alternative turns Nuxt UI's prose off (`ui.prose: false`) and styles plain
+  `p`/`li`/`td` with CSS: about 2,150 fewer components on a 40-turn open instead of 1,079, but the
+  Markdown's look has to be rebuilt by hand. Worth it only if the trace after P2 still shows the
+  prose components themselves.
 
 ## 5. Phases
 
@@ -143,6 +189,66 @@ Technical; light and dark) and the production build.
     `idle-cpu@t40` web CPU 2.7% (4.4%). While the first session opens, the web process uses more
     than one core (102%): the worker warming grammars on its own thread.
 
+**P2 — The prose map.** §3.5.
+- Harness: a reply with every row of the map (headings, lists, a table, a quote, an alert, a code
+  block with its copy button, a link, an image) looks the same before and after, in Minimal,
+  Default and Technical, light and dark.
+- Built app, `~trace` runs as in P1: `open@t40`, `open@t200`, `prose-200@t40`, `long-reply@t0`.
+- Exit: no `AsyncComponentWrapper` mounted or updated in any of them; the opening Vue frame
+  shorter than P1's (104 ms at `open@t40`), or the reason it isn't.
+- **Done 6 December 2026.**
+  - `OmpMarkdown.vue` imports the 22 components of the map from `#components` and passes them
+    to both `<Markdown>`s as `components`.
+  - Harness: a session written for it ("Markdown showcase": headings 1–4, a paragraph with a link,
+    bold, italic and inline code, nested lists, a quote with alert markers, a table, a rule, an
+    image and a code block), shot at the top, the table and the end in all six looks before and
+    after. The same but for one pixel of scroll (Technical's field animates).
+  - Built app (`perf2-p2` against `perf2-p1`):
+
+    | Run | Wrappers mounted | Wrapper updates | All components mounted | Longest frame |
+    |---|---|---|---|---|
+    | `open@t40`, first after launch | 1,079 → 1 | — | 6,504 → 5,426 | 104 → 114 ms |
+    | `open@t200` | 1,101 → 1 | — | 6,657 → 5,557 | 101 → 101 ms |
+    | `prose-200@t40` | 1,835 → 0 | 28,018 → 0 | 4,748 → 2,915 | 87 → 84 ms |
+    | `long-reply@t0` | 3,605 → 0 | 46,880 → 0 | 8,785 → 5,185 | 36 → 20 ms |
+
+  - **The opening frame didn't get shorter.** Its Vue hooks fell 8,820 → 7,370, but the frame
+    stayed at 100–115 ms, within one run's noise. A wrapper renders nothing of its own, so it was
+    cheap; the time is in the components that make DOM. D4's alternative (prose off) would cut
+    those, but the trace can't yet say how much of the frame they are: it counts components, not
+    time per kind. That's the next measurement before more cutting.
+  - One wrapper is still mounted when a session opens; which component it wraps isn't
+    identified (one instance, not chased).
+
+**After P2: where the opening frame goes** (6 December 2026, `test/perf/results/kinds-2`, `kinds-3`).
+The trace now also times, inside each slow frame, every component's own `setup` and `render` by
+kind (each kind's definition wrapped on its first instance, so the first of each is untimed) and
+the DOM calls Vue's renderer makes (`createElement`, `insertBefore`, `setAttribute`, `className`
+and the rest). WKWebView's clock steps in whole milliseconds (`clockStep` 1), so a single call
+reads 0 or 1 ms; summed over thousands of calls the totals still estimate the time, roughly.
+
+| `open@t40` opening frame, 125 ms traced (~104 ms untraced) | ms |
+|---|---|
+| script, first to last known work | 92 |
+| components' own setup and render, all kinds | 27 |
+| DOM calls (27,971 of them) | 3 |
+| synchronous spans (entries parsed 5, comark ~2) | 7 |
+| **the rest: Vue's own work per component** (instances, props, effects, patching) plus the trace's own hooks (~20 ms) | **~55** |
+
+- Building the DOM is cheap; the components' own code is about a quarter. Most of the frame is
+  Vue's fixed cost per component instance, about 3,800 of them in that frame: roughly 10 µs each.
+  So the number of components is what to cut, not DOM nodes.
+- The largest own costs: `MessageItem` render 7 ms (88), `NuxtIcon` + `NuxtIconCss` 5 ms (571
+  each), `ThoughtFold` setup 3 ms (77), `ProsePre` 3 ms (33). Prose rows (`ProseTd`, `ProseLi`)
+  are about 1 ms each kind: turning prose off (D4) would mostly save their instance cost.
+- Where the instances are (whole run, 5,426): `UIcon` → `NuxtIcon` → `NuxtIconCss` 2,373 (three
+  per icon), Reka's `Primitive`/`PrimitiveSlot`/`Presence` 649, the four `Collapsible*` parts and
+  `ThinkingIndicator` 107 each (one set per settled thought), prose rows ~500.
+- So the next steps, largest first: icons as one element each (−1,582 instances at `open@t40`;
+  dropped, see §1),
+  a settled thought without a collapsible or an idle indicator (−535: four collapsible parts and
+  the indicator per thought, more with the Reka primitives under them), then prose (D4).
+
 ## 6. Risks
 
 - **Vite 8 module workers in Nuxt 4:** dev and build both have to resolve `@comark/plugin-shiki`
@@ -155,3 +261,5 @@ Technical; light and dark) and the production build.
   code goes in the worker.
 - **A first highlight still waits for the warm-up's sample in hand** (up to ~0.4 s for the first
   grammar). The code shows plain meanwhile; nothing freezes.
+- **A tag missing from the map** isn't a bug anyone sees: it renders through the wrapper as
+  today. The exit's wrapper count of zero is what catches one.

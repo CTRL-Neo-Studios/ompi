@@ -3,21 +3,18 @@
 Written 6 December 2026, after the performance pass. The five features the user named on
 5 December as still missing from ompi: "omp computer use in ompi, hub, collab, session, Ompi
 Artifacts", under the aim that most of omp's features get an interface in ompi. §6 was added
-on 6 December from the user's screenshots of omp's terminal composer.
+on 6 December from the user's screenshots of omp's terminal composer; §7 and §8 the same day
+from reading all of omp's docs against ompi's code.
 
-Facts about omp are read from the docs of the installed omp (19.4.5) unless marked. Nothing
-here has been run against omp yet. "Not checked" means exactly that; each feature's plan
-starts by checking it.
+Facts about omp are read from the docs of the installed omp (19.4.5) and, for §7, from
+<https://omp.sh/docs>, unless marked. One thing has been run against omp: §8's list of the
+commands it offers over RPC. "Not checked" means exactly that; each feature's plan starts by
+checking it.
 
-**Where to look for more:** <https://omp.sh/docs> (added at the user's word, 6 December 2026).
-It covers everything omp does, so it is the list to hold ompi against when looking for what the
-interface doesn't cover yet. Its overview names these areas; none has been compared with ompi
-beyond the six below: plan mode, goals and loops, Tern, voice; sessions, the session tree,
-context and compaction, memory; providers, model roles, usage and cost, custom and local
-models, prewalk; files and shell, editing, code intelligence and debugging, web and browser,
-desktop control, code review, commits and git, GitHub and GitLab; subagents, advisor, vibe
-mode, collab; tool approvals, privacy, secrets, security scans; settings, context files,
-skills, prompt templates, stream rules, MCP servers, plugins, themes and the status line.
+**Where to look for more:** <https://omp.sh/docs> (added at the user's word, 6 December 2026),
+source at <https://github.com/can1357/oh-my-pi/tree/main/docs>. It covers everything omp does,
+so it is the list to hold ompi against. §7 is that comparison for the user-facing pages; the
+authoring pages (extensions, subagents, MCP servers, SDK, RPC, ACP, headless) were left out.
 
 Smaller requests that aren't missing omp features have plans of their own: `plans/QOL1.md`.
 
@@ -29,6 +26,7 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 | 4 | Collab | Not started | none yet |
 | 5 | Sessions | Not started; scope needs the user's word | none yet |
 | 6 | Composer: `@` mentions, pastes, suggestions | Not started | none yet |
+| 7 | Everything else in omp's docs (144 entries, §7) | Cataloged only | none yet |
 
 ## 1. Ompi Artifacts
 
@@ -61,9 +59,9 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
   - a visible "omp is controlling this computer" state with a stop control;
   - guidance for the macOS permissions omp needs (Accessibility, Screen Recording: assumed,
     not checked).
-- **Not checked:** whether `/computer` runs over RPC; what a computer call and its
-  screenshots look like in the frames ompi receives; whether today's approval card already
-  covers it.
+- **Checked:** `/computer` is among the commands omp offers over RPC (§8).
+- **Not checked:** what a computer call and its screenshots look like in the frames ompi
+  receives; whether today's approval card already covers it.
 
 ## 3. Hub
 
@@ -110,6 +108,9 @@ omp has around sessions that ompi doesn't, as candidates:
 - `/fresh` and `/clear` (reset the conversation, keep the session);
 - `/session info`;
 - searching sessions (the palette's "Open session…" lists 300; no full-text search).
+
+`/export`, `/share`, `/dump`, `/session` and `/fresh` are offered over RPC (§8), so typing them
+in ompi already sends them; `/clear` is not. More session items found in the docs are in §7.4.
 
 **Open:** which of these "session" meant, or something else (the terminal UI's session
 picker, moving sessions between projects, archiving).
@@ -175,10 +176,255 @@ terminal UI (6 December 2026).
   give word-completion ghost text while typing (`spelling.autocomplete`), a separate feature
   ompi doesn't use either.
 
-## Also answering "TUI only" today
+## 7. The rest of omp's docs
 
-Not on the user's list; recorded so they aren't forgotten (`TUI_ONLY` in
-`app/utils/omp/slash.ts`): `/btw`, `/cleanse`, `/copy`, `/debug`, `/extensions`, `/git`,
-`/goal`, `/guided-goal`, `/live`, `/login`, `/logout`, `/loop`, `/omfg`, `/open`, `/pause`,
-`/plan-review`, `/providers`, `/record`, `/restart`, `/setup`, `/skills`, `/status`, `/tan`,
-`/vibe`.
+Added 6 December 2026. Every user-facing page of <https://omp.sh/docs> was read and held against
+ompi's code, area by area. An entry is here when omp offers something a GUI could show, control
+or set, and ompi has no interface for it or only part of one.
+
+- **RPC** after a command: omp 19.4.7 offers it over RPC (§8), so typing it in ompi already
+  sends it. Its answer, where it gives one, shows as plain text above the composer
+  (`commandOutput` in `SessionTab.vue`, the last three). That is not coverage: ompi's direction
+  is interface first, commands second (`AGENTS.md`, "Defining direction"), so every such entry
+  still needs its interface. RPC only says the route to omp exists.
+- **Raw key:** the setting can be changed in Settings › omp settings, which lists every omp key
+  (`OmpSection.vue`), and nowhere friendlier.
+- Everything said about ompi is read from its code, not tried in the app. Whether a feature can
+  work in the RPC mode ompi runs omp in is unchecked unless the entry says otherwise.
+- Already in §1–§6 and not repeated: artifacts, computer use, Agent Hub, collab, `/export`,
+  `/share`, `/dump`, session import, `--restore`, `@` mentions, paste handling, the suggested
+  next prompt.
+
+### 7.1 Seeing what omp is doing
+
+The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| **Running jobs** (the user, 6 December: "omp shows me what jobs are running"; `ui-ux/screenshots/11-omp-running-jobs.png`) | While omp waits: "waiting on 2 of 3 jobs, 1 done" over one tile per job, with its name, a spinner or a check, how long it has run and its latest progress line. When one ends: a row with its name, "finished", duration, cost and the first line of its result. Above the composer: the running job (name, time and requests, the call it is on, model, context used) beside "16 done" with their names, and a bar of running against done. `/jobs`, `/jobs full`, `/jobs kill <id>` or `all` (RPC). A shell command over 60 s becomes a job. | A row "Waited for the agents" with the wait's purpose (`tools.ts`), whatever it waited on. Subagents: the Agents list in the right panel (status, model, context, time, cost, latest steps; `AgentsList.vue`). Shell jobs: nothing. | One place that always shows what is running, agents and shell jobs alike: name, time, progress line, stop. The wait row showing what it waits on, live. A finish row with duration and cost. |
+| To-do list | The `todo` tool keeps a task list in view. `/todo` and its `edit`, `append`, `start`, `done`, `drop`, `rm`, `copy`, `export`, `import`, `expand`, `collapse` (RPC). | A row "Updated the to-do list" (`tools.ts`). | The list itself with each item's state, always in view; the user's own edits to it. |
+| Pictures and tables a tool returns | `read` returns images, PDF pages, video frames, SVG renders, SQLite rows, archive listings; `eval` returns screenshots and figures. | Image blocks in a tool result are dropped (`ToolCard.vue` shows text only). | Pictures under the call; tables for row results. |
+| What a call is for | Each call carries a short purpose ("Locating the P1 exit line"). | `ToolView.intent` is read but the `eval` row shows "running javascript" and a shell row its command. | The purpose as the row's wording. |
+| `eval` cells | Python or JavaScript in a kernel that keeps state; browser and desktop control run inside it. | "Ran code", the code as an escaped JSON string, text output. | The code as a highlighted block, output per cell, figures. |
+| Shell calls | Command, live output, exit code, whether it read, wrote or ran a program, and a diff of each file it changed. | Command and text output; "failed". Files a command changed are not in Changes (`insights.ts` counts `edit`, `ast_edit`, `write`). | Exit code; changed files and their diffs; a link to the full output when it was cut. |
+| Services | omp starts a dev server as a named service, waits for a port or a log line, reads its logs, restarts or stops it. | Nothing. | A list: name, ready or not, port, logs, restart, stop. |
+| Commands that need typing | A command that asks for input opens a Console to type into; `pty.notify` tells you when it waits. | Nothing. | A terminal for it, and a "waiting for input" notice. |
+| How much tool activity shows | `display.toolActivity`: detailed, concise or hidden; a key cycles it; another shows or hides thinking. | Fold settings for tool calls and thinking in Settings › Appearance. | A "prose only" choice, and a switch in the session itself. |
+| Web search | Results with their sources and the engine used. | "Searched the web for …" and raw text. | A list of sources with links. |
+| Debugger | The `debug` tool launches or attaches, sets breakpoints, steps, reads stack and variables; one session at a time, and a stopped program stays paused. | A generic row (no wording in `tools.ts`). | A debug card; "program paused" with a way to end it. |
+| Language servers | `/session` lists each server, its file types and state (available, connecting, ready, error with a reason). | Nothing; an `lsp` call reads "Asked the language server". | A server list with state and reload; what was asked (definition, references, rename). |
+| Problems after an edit | After a write omp gets the file's diagnostics. | Hidden: an edit with a diff shows no text output (`ToolCard.vue`). | Errors and warnings listed under the edit. |
+| Structural edits | `ast_edit` first shows a proposal (files, count, before and after), then "Accept" or "Discard" with a reason. | A generic row; no proposed or accepted state. | That state on the row, with counts. |
+| Checkpoints | omp marks a point and later folds the investigation into a short report (`checkpoint.enabled`). | Nothing. | A marker in the transcript and the tree. |
+| CI | omp follows a commit's workflow runs; the card updates as jobs run and shows the end of a failed log. | Generic rows. | A live CI card with a link to the run. |
+| Pull requests and issues | `pr://N`, `issue://N`, `mr://N`, lists and search; omp checks a PR out into its own worktree, creates and updates PRs. | Generic rows with raw text. | PR and issue cards; the worktree path with "open a session there". |
+| A stream rule firing | "Injecting rule: <name>"; the partial reply is dropped and omp retries. | Nothing found for it (`frames.ts` ignores frames it doesn't know). | A marker with the rule's name and text. Not checked: what the transcript shows today when it happens. |
+| Advisor notes | Notes with a severity (nit, concern, blocker); held ones wait as cards for the next message. | Nothing found; `transcript.ts` hides `custom_message` entries, which may be where they are. | A note card with its severity and "held" state. |
+| Compaction | A divider naming the method and the tokens saved; older turns fold behind it; the summary can be read; Esc cancels one in progress. | Notices for start, end and failure; a row "Context compacted · N tokens before". | Cancel; the method; the summary on demand. |
+| Switching to a fallback model | omp falls back along `retry.fallbackChains` and reverts later. | Nothing found. | A notice in the transcript. |
+| Usage limit reached | A message with the time until reset. | The error's text. | A banner with a countdown and what to do (switch model, open Usage, spend a reset). |
+| Tools without wording | | These show a wrench, their raw name and raw arguments: `ast_grep`, `ast_edit`, `debug`, `github`, `gitlab`, `checkpoint`, `rewind`, `context_notes`, `new_context`, `recall`, `retain`, `reflect`, `memory_edit`, `learn`, `manage_skill`, `security_scan`, `generate_image`, `tts`. | Wording and an icon for each. |
+
+### 7.2 Steering a turn and the composer
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Edit a queued message | A key pulls the last queued message back into the prompt. | Queued messages can be removed. | "Edit" on a queued message. |
+| Continue or retry | `.` or `c` continues after an interrupt; `/retry` (RPC) reruns a failed turn. | "Retry" on a user message resends it as a new branch. | Continue and Retry on an interrupted or failed turn. |
+| Pause everything | `/pause` freezes the main agent, subagents and advisor until resumed. | "TUI only". | A pause and resume control. |
+| Side questions | `/btw <question>`, or a leading `?`, asks against the current context without touching the transcript, even mid-turn; the answer can be copied, followed up, branched from, or sent in as steering. Bare `/btw` lists earlier ones. | "TUI only"; `?` is not recognised. | A side-question panel and its history. |
+| A background tangent | `/tan <work>` starts a full background agent with the conversation as context. | "TUI only". | The command; the agent would show in the Agents list. |
+| Run a command yourself | `!cmd` runs in your shell and adds the output to the conversation; `!!` keeps it out. `$code` and `$$` do the same in the Python kernel. | Nothing: the text goes to the model as a prompt. | The prefixes, a row for what you ran, cancel. |
+| Send later | `/schedule <2h30m, 14:05 or reset> <prompt>`; `list`; `cancel`. `reset` waits for the usage limit. | Nothing, and the command is sent as a prompt (§8). | "Send later" on the composer and a list of what is pending. Not checked: whether a schedule fires after ompi's idle reaper has stopped omp. |
+| Force a tool | `/force <tool> [prompt]` (RPC). | Sent as typed. | Optional: a tool picker for the next message. |
+| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | Nothing found in the composer. `src-tauri/src/history.rs` exists, not read. | Recall and search. |
+| Double Escape | On an empty prompt: rewind, open the tree, or nothing (`doubleEscapeAction`). | Escape stops a turn or dismisses a request. | The shortcut. |
+| Model tags | `^opus`, `^slow:high` in a prompt name a model for a delegated step; `^` opens a picker. | Nothing. | `^` completion. Not checked: whether the plain text works over RPC. |
+| Issue and PR references | `#123` completes to an issue or PR; `pr://`, `issue://` in prompts. | Plain text. | Completion, and links in the transcript. |
+| Magic keywords | `ultrathink`, `chillax`, `orchestrate`, `workflowz`, `jevify` add hidden instructions; the prompt marks a recognised one. | Raw keys for the switches. | The mark in the composer and on the sent message. |
+| `/skill:` mid-sentence | Works anywhere in the prompt. | The `/` menu only opens at the start. | Completion mid-sentence. |
+| Templates answered aside | A prompt template with `side: true` is answered outside the transcript. | Templates show in the `/` menu; no aside handling. | The aside answer. |
+| Talking to agents | `@agent message` from the main prompt; `@` also finds live omp sessions on the machine (`task.crossInstance`). | An opened agent can be steered while it runs. | `@agent` from the main composer; a picker of live sessions. |
+| Find in the transcript | A key searches the transcript; others jump to the previous or next prompt you sent. | Nothing found (searched `findInPage`, `searchTranscript`). The Tree panel searches turns. | Find, and jump between your prompts. |
+| Dictation | Hold a key to record and transcribe (`stt.*`, local or cloud models, `omp setup speech`). | Nothing. | A microphone button with its states; model, language and submit settings. |
+| Live voice | `/live`: a call with the model (mute, end, a voice to pick). | "TUI only". | A call panel. |
+| Replies read aloud | `speech.*` (which messages, voice, speed). | Raw keys. | A switch in the session; voice and speed. |
+| How steering is delivered | `steeringMode`, `followUpMode`, `interruptMode` (at once, or after tools finish). | Raw keys. | A labelled setting. |
+| Vim keys | `tui.vimMode`. | Nothing. | ompi's own, if wanted. |
+
+### 7.3 Modes
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Which mode is on | The status line names it: Plan, Goal, Loop, Vibe, Prewalk, paused. | Plan and ompi's own modes in the composer's mode menu. | One indicator for every mode. |
+| Plan review | Notes on a line or section, editing the plan, deleting a section and undo, copy, a choice of which model carries it out, context use shown on "keep context". `/plan-review` reopens it. | The plan, one comments box, Approve (here, new session, compact), Refine, Save (`PlanReview.vue`). `/plan-review` is "TUI only". | Notes anchored to text; editing before approval; the model choice; reopening a closed review. |
+| Plan paused | `/plan` goes active, paused, off. | On and off. | The paused state, if wanted. |
+| Goal mode | `/goal <objective>`; `set`, `show`, `pause`, `resume`, `drop`, `budget <N>`; states active, paused, budget-limited, completed; tokens used and time. `/guided-goal` interviews first. | "TUI only". | A goal chip (objective, state, tokens against budget, time) with its controls. Not checked: `goal.continuationModes` defaults to interactive only and lists `rpc` as a value ompi may need. |
+| Loop mode | `/loop [count or duration] [--while or --until '<cmd>'] [prompt]` resends a prompt after every turn. | "TUI only". | A setup form; an indicator with what is left; stop. |
+| Autoresearch | `/autoresearch <goal>` (RPC): benchmark, change, measure, in a loop on its own branch, with a dashboard. | Sent as typed; extension widgets show as plain lines. | The dashboard; start, stop, clear; a warning that it resets the worktree. |
+| Ratchet | `/ratchet` (RPC) builds an evaluation for a model-driven flow and improves the flow against it, after three approvals. | Sent as typed. | Unknown until tried; the approvals may arrive as ordinary dialogs. |
+| Vibe mode | `/vibe`: the session directs persistent worker sessions; leaving kills them. | "TUI only". | The mode, a workers list, the kill count on leaving. |
+| Prewalk | `/prewalk [into]`, `restart`, `off` (RPC): plan on one model, switch to a faster one at the first edit. `prewalk.auto` lets a judge model decide per task. | Sent as typed; raw keys. | Armed or used shown by the model button; arm, cancel, restart; the settings as a group. |
+| Advisor | `/advisor on`, `off`, `status`, `dump`, `configure` (RPC): a second model reviews each turn. `WATCHDOG.md` sets what it looks for; `WATCHDOG.yml` holds several advisors. | The `advisor` model role in Settings › Models. | A switch and status in the session; its transcript; the tuning keys as a group; editing `WATCHDOG.md`; the roster editor. |
+
+### 7.4 Sessions and the tree
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Pins | `/pin`, `/unpin` (RPC) keep a session at the top of the list. | Nothing. | Pin on a session row; pinned first. |
+| Unfinished sessions | The picker marks interrupted, aborted and error. | Running and waiting marks only (`SessionMeta` has no such field). | The marks. |
+| Unsaved session | `--no-session`. | Nothing. | "Temporary session" when starting one. |
+| A session whose folder is gone | omp offers to re-root it. | ompi starts omp in the recorded folder. | Noticing, and offering a folder. |
+| Generate a title | `/rename` with no title (RPC). | Rename by typing. | "Generate name". |
+| `/delete` typed | Deletes the session and starts a new one. | "TUI only", though the sidebar can delete. | Route it to ompi's delete. |
+| Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Nothing. | "Move to project…". |
+| Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Sent as typed. | The action; the session's worktree and branch shown; a list with cleanup. Not checked: whether ompi's tab follows the new folder. |
+| More folders in a live session | `/add-dir`, `/remove-dir`, `/dirs` (RPC). | A per-project list passed at start; no editor for it found. | The session's folders with add and remove. |
+| Move between machines | `omp session pack`, `unpack`, `moved`; `omp session lease` says whether a running omp owns a session. | Nothing. | Export and import a bundle; "in use elsewhere" before resuming. |
+| Fork beside the original | `/fork pane`, `window` or `tab`. | Fork replaces the session in its tab. | "Fork into a new tab". |
+| Fork a session file | `omp --fork <file>`. | Nothing. | "Open a copy of a session file…". |
+| The session's scratch files | `/local [name]` opens a `local://` file. | The Artifacts tab covers `local/artifacts/` only. | A browser for the rest. |
+| Trace | `/trace` (RPC) opens the session's trace in omp's dashboard. | Nothing. | A link. |
+| Storage cleanup | `omp gc` reports, `--apply` cleans; `gc.*` keys. | Raw keys. | A Storage section with the report and Apply. |
+| Profiles | `--profile <name>`: separate sign-ins, sessions, settings and caches. | Nothing; one data folder. | A profile switcher. |
+| Restart | `/restart` restarts omp and resumes the session and its subagents. | "TUI only". | "Restart this session", also needed after extension changes. |
+| Rewind | Into a new session, with Undo. | In place, with a preview and confirmation. | Undo; a decision on which behaviour `/rewind` has. |
+| Tree filters | Every entry, with filters: default, no tools, user only, labelled only, all. | User turns, with search and labels. | A filter, at least "labelled only". |
+| Branch summary | On switching: none, summarize, or summarize with your own prompt. | "Switch here" and "Summarize and switch". | The prompt; reading the summary. |
+| Answer a question again | Enter on a past `ask` answer reopens it; a new answer makes a branch. | Nothing. | "Answer again". |
+
+### 7.5 Context and memory
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Context by file | `/context` (RPC) shows what each loaded file and skill uses, and how often the session compacted. | The breakdown by category, free space, the threshold (`OverviewPanel.vue`). | Per-file rows; the compaction count. |
+| Larger window | `/extended-context on`, `off` (RPC), possibly at a higher price. | Sent as typed. | A switch by the model or the context meter. |
+| How to compact | `/compact soft`, `remote`, `snapcompact`, `handoff` (RPC); it can queue behind a turn. | Compact with "what to keep"; off while a turn runs. | A choice of method; queueing. |
+| Handoff | `/handoff [focus]` (RPC): a structured brief, then compact. | Sent as typed. | A button beside Compact. |
+| Shake | `/shake elide`, `images`, `thinking` (RPC) drops heavy content without summarizing; only tool output can be recovered. | Sent as typed. | "Free space" with the three choices and the warning. |
+| Compaction settings | Method order, keep-recent tokens, idle threshold and delay, auto-continue, per-model thresholds. | Four settings curated; the rest raw keys. | The rest, curated. |
+| Memory | `memory.backend` (off, sharpshooter, mnemopi, local, hindsight); off under RPC unless the host turns it on. `/memory view`, `stats`, `diagnose`, `queue`, `sync`, `clear`, `mm …` (RPC). | Raw keys; the `memory` model role. | A Memory section: backend and what it stores and sends; what omp remembers; sync; clear with a confirmation; mental models. Not checked: what turning it on under RPC takes. |
+
+### 7.6 Accounts, models and usage
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Signing in | `/login [provider]`: browser, device code, key entry, or pasting a redirect. `/logout`. Several accounts per provider, rotated on limits. | "TUI only"; a sign-in link omp opens mid-session shows as a notice. | An Accounts section: providers, accounts, which credential is in use, add, remove. Not checked: whether any sign-in can be driven without a terminal. |
+| First run | A wizard: sign in, pick a default model. `/setup`. | Nothing; ompi assumes omp is set up. | A first-run path for a machine where omp isn't signed in. |
+| Providers in the model list | Not-configured providers, "included" plan models, "using your plan". | A provider strip with counts. | Locked providers with "sign in"; the badges. |
+| Limiting providers and models | `disabledProviders`, `enabledModels`, `modelProviderOrder`. | Raw keys. | Switches and an order. |
+| Refresh the model list | `omp models refresh`; it also reports `models.yml` errors. | Read once per app run. | Refresh; the errors. |
+| Sign-in expiring | A warning in the last 7 days of a Claude sign-in. | Nothing. | The warning, with "sign in again". |
+| Roles | Roles for image, speech and dictation too; ordered lists and `@role` aliases; saved globally or per project; new custom roles. | 13 roles, one model each, saved globally. | Those. Also `off` for the default thinking level and `auto` per role. |
+| Cycle models | A key steps through `cycleOrder`. | Nothing. | The shortcut and the order. |
+| Presets in a session | `/modelpreset switch <name>` (RPC); `--preset` at start. | Presets are saved and applied in Settings, for new sessions. | Applying one to the open session. |
+| Fallback chains | `retry.fallbackChains` per role, model or provider; usage-aware fallback with a reserve and a confirmation. | Raw keys. | A list per role; the settings as a group. Not checked: whether the confirmation arrives as a dialog. |
+| Speed | `/ultrafast`, `/slow` (RPC) beside `/fast`; `tier.*` defaults per provider. | Fast only. | The other two states; a Speed group. |
+| Sampling | `/sampling temperature`, `top_p`, `top_k` (RPC; not on the docs' slash page). | Sent as typed. | Optional. |
+| Usage | Per account, with amounts and units; history; use by client; `omp usage invalidate`. | Each limit as a bar with its reset time. | Grouping by provider and account; amounts; history. |
+| Saved resets | `/usage reset` (RPC) lists saved rate-limit resets and spends one; `codexResets.*`, `claudeResets.*`. | Raw keys. | The count per account and "spend one". |
+| Spending caps | `--warn-cost`, `--max-cost`. | Nothing. | A budget per session. |
+| Local engines | Ollama, llama.cpp, LM Studio and Apple on-device are found by themselves; addresses by environment variable. | Their models appear in the pickers. | Found or not, the address, look again. |
+| Custom providers | `~/.omp/agent/models.yml`, edited by hand. | Nothing. | At least "Open models.yml" and whether it is valid. |
+
+### 7.7 Code, git and GitHub
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Git view | `/git [revision]`: files and diffs, staging by file, hunk or line, discard, a commit box with a written message. | "TUI only". Changes lists what the session edited. | A working-tree view with staging, discard and commit. It needs git in ompi's host. |
+| Commit | `/commit [instructions]` (RPC) commits only what omp and its subagents wrote; it never pushes. | Sent as typed. | A Commit button with instructions, and the result (hash, message, files). |
+| Review | `/review` (RPC): local changes, a commit, a branch, a PR or MR; findings with priority, confidence, file and lines, and a verdict. | Sent as typed. | A target picker; a findings list that jumps to the code; the verdict. |
+| Annotate | `/annotate` (RPC): notes on lines of a diff, a file or a reply, sent back to omp. | Sent as typed. | Notes on lines. |
+| Until CI is green | `/green` (RPC) fixes and pushes until the branch passes. | Sent as typed. | The command with its push warning. |
+| Fix diagnostics | `/cleanse [request]` with parallel subagents. | "TUI only". | The command. |
+| Write an AGENTS.md | `/init` (RPC). | Sent as typed. | "Create AGENTS.md" for a project without one. |
+| Undo an edit | None in omp: ask it, or discard in `/git`. | Rewind is conversation only. | "Revert this file" in Changes; saying that rewind leaves files as they are. |
+| Branch and status | The status line shows the git branch, its state, and the PR. | Nothing found. | Branch and dirty state per session. |
+| GitHub and GitLab | Off by default (`github.enabled`, `gitlab.enabled`); need `gh` or `glab` signed in. | Raw keys. | Switches with "found and signed in" shown. |
+| Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). | Headless or visible; the last screenshot, tabs and visited pages (`BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history. |
+| Merge conflicts | omp numbers conflict blocks; `conflict://N`. | Nothing. | Optional: a list per file. |
+| SSH hosts | `/ssh add`, `list`, `remove` (RPC). | Sent as typed. | A hosts list. |
+
+### 7.8 Subagents
+
+Agent Hub is §3.
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Agent definitions | `/agents`: every definition and where it comes from; enable or disable; per-agent model, prewalk and advisor; "New agent…"; `omp agents unpack`. | "TUI only". | Settings › Agents. |
+| Idle, parked, revived | Idle agents take follow-ups; parked ones return when messaged; aborted ones can be revived. | Running, completed, failed, aborted, ended; Stop. Messages go only to a running agent. | The states; follow-up; revive. |
+| Per-agent switches | With an agent in focus, `/switch`, `/effort`, `/tools`, `/context`, `/dump` apply to it. | Nothing. | Model and thinking per agent. |
+| Which model ran it | The role, the resolved model, whether it was a fallback. | The resolved model. | Role and fallback. |
+| Isolation | `task.isolation.*`: a task runs in its own copy of the repo and its changes are applied back. | Raw keys. | The switch; an "isolated" mark; the result of applying. |
+| Limits | `task.maxConcurrency`, `maxRuntimeMs`, `maxRecursionDepth`, `eager`, `async.enabled`. | Raw keys. | A Tasks group. |
+
+### 7.9 Approvals and safety
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Ask and remember | `tools.approvalMode: always-ask-cached`: prompts offer "Approve Directory", "Approve File", "Approve Once" and "Remember across sessions". `/forget-approvals` (RPC). | Three levels: Ask first, Edits allowed, Full access. Read from the code, not tried: ompi's overlay always sets the mode, so a user's own `always-ask-cached` would not apply; and such a prompt's "Approve Directory" and "Approve File" would both read "Allow for this session". | The fourth level; the right labels; the list of grants; "forget all". |
+| Deny with a reason | Typing a message turns Deny into "Deny and send message". | Deny. | "Deny and tell omp why". |
+| Rules per tool | `tools.approval.<tool>`: allow, prompt or deny, in every mode. | "Always allow here" from a card, removable in Settings › Projects. | An editor for any tool and all three, per project and global. |
+| Shell rules | `bash.patterns` in order; `bash.gitGuard`; `bash.allowCompoundCommands`. | Raw keys. | A rule list; "always allow this command". |
+| Restricted folders | `tools.restrictedFolders` prompt in every mode. | Raw key. | A folder list; the reason on the card. |
+| Tool interceptor | `toolInterceptor.rules` block matching calls with a message to the model. | Raw keys. | A rules editor; "blocked by a rule" on the row. |
+| Why it asked | A fixed order decides; subagents don't ask and fail closed on `prompt` rules; some calls ask even at full access. | The card shows omp's options. | The reason on the card; that note by the access level. |
+| Network and privacy | `startup.checkUpdate`, `update.auto`, `providers.webKeyless`, `models.offline`, `dev.autoqa` and others; no telemetry. | Raw keys. | A "Privacy and network" group. |
+| Secret redaction | `secrets.enabled`; entries in `secrets.yml`; `share.redactSecrets`. | Raw key. | The switch, shown; an editor for the entries. |
+| Security scans | `/security plan`, `scan`, `status`, `cancel`, `scans`, `show`, `validate`, `disposition`, `compare`, `export`, `import` (RPC); off until `security.enabled`; sends repository content. | Sent as typed. | Start a scan with its scope; progress and cancel; scans and findings with severity, validation and disposition; compare; export and import. |
+
+### 7.10 Configuration and extensions
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| What is loaded | `/extensions` lists every context file, skill, rule, command, MCP server and extension with its source and state, and switches items off. | "TUI only". | A "what this project loads" view with switches. The largest gap in this area. |
+| Context files | `AGENTS.md`, `CLAUDE.md` and their variants, the user's own, `RULES.md`, `contextFiles.extra`; `SYSTEM.md` and `APPEND_SYSTEM.md` change omp's instructions. | Nothing. | Which a session loads, in order; open and edit; that edits need a new session. |
+| Settings: changed and where | `/settings` shows what differs from the default; values come from global, project, overlay, environment or flag. | Every key, searchable, written globally; reset to default. | A "changed" mark and the default; which layer a value comes from; project settings. |
+| The settings people change | The docs name about 25. | Compaction, roles and presets are curated. | Curated groups for interaction, tools and safety; a note on keys that only affect the terminal. |
+| Starting without things | `--no-context-files`, `--no-skills`, `--no-rules`, `--skills <patterns>`, `--tools`, `--no-lsp`. | Nothing. | Options when starting a session. |
+| Tools in use | `/tools` (RPC); switches under Available Tools. | Sent as typed. | The session's tools, built-in and MCP, and why one is off. |
+| Skills | Listed with source and state; `/skills search`, `install`, `installed`, `update` from skills.omp.sh; `/skills learned`, `forget` for ones omp wrote itself; `/skillful` (RPC). | Skill commands in the `/` menu and palette; `/skills` is "TUI only". | Settings › Skills: what loads, the registry, learned skills, a switch per skill. |
+| Prompt templates | Markdown files become `/name` commands. | They show in the `/` menu. | A list with create and edit. |
+| Stream rules | Files in `.omp/rules/`; `omp ttsr list`, `test`, `scan`; `/omfg <complaint>` drafts one and asks where to save it. | Raw keys; `/omfg` is "TUI only". | A Rules section: list, on and off, try a text, edit; "stop this happening again". |
+| MCP: beyond the user file | Servers from project files and other tools' configs, with live state; `/mcp enable`, `disable`, `reconnect`, `reload`, `reauth`, `unauth`, `resources`, `prompts` (RPC). | Add, edit, remove and test in the user's `mcp.json` (`McpSection.vue`). | Project scope; every server with its source and state; a switch; reload for the open session; sign in and out; resources; the full tool list. |
+| Plugins | `/marketplace` browses and installs; `/plugins` lists, enables and disables (RPC); `omp plugin features`, `config`, `doctor`. `/reload-plugins` (RPC). | Sent as typed. | Settings › Plugins: marketplaces, browse and install with a trust warning, installed with switches, upgrade, remove; "reload" and "restart needed". |
+| Shortcuts | Remapped in `keybindings.yml`. | A read-only list: "They can't be changed yet." | Remapping. |
+| Header contents | The status line's segments can be chosen: git, PR, token rate, time spent, cache hit rate, host and more. | Fixed: project, title, context, cost. | Optional: more of them, and a choice. |
+
+### 7.11 Install, update and diagnostics
+
+| What | In omp | In ompi today | Missing |
+|---|---|---|---|
+| Updating omp | `omp update`, `--check`, channels stable and canary; `update.auto`. | About shows the version and says "Run omp update" when it is too old. | "Update available" and an Update button; the channel. |
+| What changed | `/changelog` (RPC). | Sent as typed. | Release notes after an update. |
+| Optional parts | `omp setup python`, `omp setup speech`, with `--check`. | Nothing. | Their state and "install". |
+| Diagnostics | `/debug`: logs, system information, report bundles; `/dump anon` (RPC) writes a redacted session for a bug report. | `/debug` is "TUI only". | "Report a problem" that gathers them. |
+| Recording | `/record`, `omp play`, `omp clip`. | "TUI only". | Probably nothing: it records the terminal. |
+
+## 8. Slash commands: where each one goes
+
+From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`) on 6 December
+2026, and from `app/utils/omp/slash.ts`. It replaces this file's earlier "TUI only" list.
+
+- **omp runs these over RPC; ompi sends them as typed:** `advisor`, `add-dir`, `annotate`,
+  `autoresearch`, `browser`, `changelog`, `commit`, `compact`, `computer`, `context`, `dirs`,
+  `dump`, `effort`, `export`, `extended-context`, `fast`, `force`, `forget-approvals`, `fresh`,
+  `green`, `handoff`, `init`, `jobs`, `marketplace`, `mcp`, `memory`, `model` (`models`),
+  `modelpreset`, `move` (`cd`), `pin`, `plugins` (`plugin`), `prewalk`, `ratchet`,
+  `reload-plugins`, `remove-dir`, `rename`, `retry`, `review`, `sampling`, `security`,
+  `session`, `shake`, `share`, `skillful`, `slow`, `ssh`, `stats`, `switch`, `todo`, `tools`,
+  `trace`, `ultrafast`, `unpin`, `usage`, `wt` (`worktree`); skills as `/skill:<name>`; and the
+  user's own commands.
+- **ompi does these itself:** `plan`, `new`, `fork`, `tree`, `branch`, `rewind`, `queue`,
+  `resume`, `settings`, `hotkeys`, `quit`, `exit`, `q`.
+- **Terminal only; ompi answers "TUI only":** `agents`, `btw`, `cleanse`, `clear`, `collab`,
+  `copy`, `debug`, `delete`, `extensions` (`status`), `git`, `goal`, `guided-goal`, `hub`,
+  `join`, `leave`, `live`, `login`, `logout`, `loop`, `omfg`, `open`, `pause`, `plan-review`,
+  `record`, `restart`, `setup` (`providers`), `skills`, `tan`, `vibe`. None is in omp's RPC list.
+- **In neither list:** `/schedule`, `/local` and `/subagents` (the docs' alias of `/hub`). omp
+  doesn't offer them over RPC and `TUI_ONLY` doesn't name them, so `routeSlash` sends the text
+  to omp as an ordinary message. Not tried: what omp does with it.
+- **Not checked:** how each RPC command's answer arrives, and whether the ones that open
+  something in the terminal (`/mcp add`'s wizard, `/advisor configure`, `/todo edit`,
+  `/review`'s menu, `/usage reset`'s picker, `/marketplace`'s browser) arrive as dialogs ompi
+  can show.

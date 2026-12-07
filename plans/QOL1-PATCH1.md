@@ -1,7 +1,7 @@
 # QoL1 patch 1 — indicators, streaming and micrographics — plan
 
-Written 6 December 2026. Status: planned. Nothing is built except one restored line (§2, first
-row). It follows `QOL1.md` and reverses `UI-OVERHAUL.md` D3 ("redrawn"): the Fox Rockett
+Written 6 December 2026. Status: P0–P5 done (each phase's "Done" entry in §5). It follows
+`QOL1.md` and reverses `UI-OVERHAUL.md` D3 ("redrawn"): the Fox Rockett
 "Micrographics Vol.1" pack is now licensed for ompi, to use, change and animate.
 
 ## 1. What was asked

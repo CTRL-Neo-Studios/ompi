@@ -2,6 +2,8 @@
 
 A desktop app for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 2. It runs your installed `omp` (19.4.0 or later), so it uses your existing logins, config, MCP servers and sessions. Sessions you start here show up in the omp TUI and vice versa.
 
+**Interface first, commands second.** ([AGENTS.md](AGENTS.md))
+
 [plans/PLAN.md](plans/PLAN.md) is the original design and protocol notes from the first implementation pass. It's kept for reference and is no longer kept up to date.
 
 ## Requirements

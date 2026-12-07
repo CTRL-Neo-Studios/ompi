@@ -11,6 +11,12 @@ import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/uti
 import { perfTracer } from '~/utils/perf'
 import { shikiPlugin, startShiki } from '~/utils/shiki-worker'
 import type { Pace } from '~/utils/markdown-blocks'
+import { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl } from '#components'
+
+// The prose components for what ompi's Markdown can hold (plans/PERFORMANCE-2.md §3.5). comark
+// looks a tag up here first; otherwise it finds Nuxt UI's global component, which Nuxt registers as
+// an async wrapper around it: two components per paragraph, list item or cell, not one.
+const components = { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl }
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
 // same objects keep a block's props equal between renders so it is never patched. Highlighting
@@ -193,6 +199,7 @@ onBeforeUnmount(() => {
         :value="doc"
         :streaming="i === docs.length - 1"
         :effects="streamEffects"
+        :components="components"
         class="contents"
       />
     </div>
@@ -204,6 +211,7 @@ onBeforeUnmount(() => {
       :value="value"
       :plugins="highlight ? plugins : plainPlugins"
       :options="options"
+      :components="components"
       class="max-w-none *:first:mt-0 *:last:mb-0"
     />
   </Suspense>

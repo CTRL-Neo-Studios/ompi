@@ -26,5 +26,8 @@ logs
 # Licensed third-party assets (kept locally, never committed)
 new-outside-items/
 
+# Screenshots behind sidenotes/ui-ux (other projects' names and costs in view; 13 MB)
+sidenotes/ui-ux/screenshots/
+
 # Perf run reports (bun run perf:run)
 test/perf/results/

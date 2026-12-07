@@ -89,11 +89,18 @@ const traceSpans: { name: string, start: number, end: number }[] = []
 const traceVue: number[] = []
 /** Components mounted during a traced run, by name. */
 const traceMounts = new Map<string, number>()
+/** Each component's own setup and render, by kind: what Vue spends inside the component's code,
+ *  apart from patching the DOM. Timed from the second instance of a kind (see `timeKind`). */
+const traceWork: { name: string, what: 'setup' | 'render', start: number, ms: number }[] = []
 /** Per frame `i`, the style and layout forced at the frame callback that ended it (the work the
  *  frame's DOM changes cost, done there anyway), and that until a message posted then ran (the
  *  rest of the rendering step: paint, plus any task already queued). */
 const traceLayout: number[] = []
 const traceRender: number[] = []
+/** Time in the DOM calls Vue makes (creating, inserting, setting attributes and classes), and how
+ *  many, so far in the run; `traceDom[i]` is the count at frame `i`'s end. */
+const dom = { ms: 0, calls: 0 }
+const traceDom: { ms: number, calls: number }[] = []
 let since = performance.now()
 /** `since` on the wall clock, so the runner can match its CPU samples to this run. */
 let sinceWall = Date.now()
@@ -121,8 +128,12 @@ function reset(): void {
   traceSpans.length = 0
   traceVue.length = 0
   traceMounts.clear()
+  traceWork.length = 0
   traceLayout.length = 0
   traceRender.length = 0
+  traceDom.length = 0
+  dom.ms = 0
+  dom.calls = 0
   since = performance.now()
   sinceWall = Date.now()
   idleWho = undefined
@@ -149,7 +160,7 @@ function report() {
     ...(longTasks && { longTasks: { count: longTasks.length, total: round(longTasks.reduce((a, b) => a + b, 0)) } }),
     dom: { nodes: nodes() },
     ...(heapMB() !== undefined && { heap: { usedMB: heapMB() } }),
-    ...(tracing && { trace: traceFrames(), mounts: Object.fromEntries([...traceMounts].sort((a, b) => b[1] - a[1])) }),
+    ...(tracing && { trace: traceFrames(), clockStep: clockStep(), mounts: Object.fromEntries([...traceMounts].sort((a, b) => b[1] - a[1])) }),
     fps: round(frames.length / (durationMs / 1000)),
     durationMs: round(durationMs),
     wall: { start: sinceWall, end: Date.now() },
@@ -190,6 +201,17 @@ function traceFrames() {
       first = Math.min(first, from)
       last = Math.max(last, to)
     }
+    // Components' own setup and render inside the frame, by kind; the rest of Vue's time in it
+    // (creating and patching the DOM, scheduling) is in no kind.
+    const kinds = new Map<string, { n: number, setup: number, render: number }>()
+    for (const w of traceWork) {
+      if (!inside(w.start)) continue
+      const k = kinds.get(w.name) ?? { n: 0, setup: 0, render: 0 }
+      k[w.what] += w.ms
+      if (w.what === 'setup') k.n++
+      kinds.set(w.name, k)
+    }
+    const own = [...kinds.values()].reduce((sum, k) => sum + k.setup + k.render, 0)
     return {
       at: round(frameAt[i]!),
       ms: round(ms),
@@ -197,10 +219,90 @@ function traceFrames() {
       script: last > first ? { from: round(first - start), to: round(last - start) } : null,
       vueHooks: vue.length,
       sync,
+      own: round(own),
+      dom: { ms: round((traceDom[i]?.ms ?? dom.ms) - (traceDom[i - 1]?.ms ?? 0)), calls: (traceDom[i]?.calls ?? dom.calls) - (traceDom[i - 1]?.calls ?? 0) },
+      kinds: Object.fromEntries([...kinds].sort((a, b) => b[1].setup + b[1].render - a[1].setup - a[1].render).slice(0, 16)
+        .map(([name, k]) => [name, `${k.n}× setup ${round(k.setup)} + render ${round(k.render)} ms`])),
       waiting: [...waiting],
       atEnd: { layout: round(traceLayout[i] ?? 0), render: round(traceRender[i] ?? 0) },
     }
   })
+}
+
+type Fn = (...a: unknown[]) => unknown
+/** `fn` timed into `traceWork` while a trace runs. A setup's returned render function (or one an
+ *  async setup resolves to) is timed as render. Keeps `length`: Vue gives a setup its context
+ *  only when it declares a second parameter. */
+function timed(name: string, what: 'setup' | 'render', fn: Fn): Fn {
+  const wrapper = function (this: unknown, ...a: unknown[]) {
+    if (!tracing) return fn.apply(this, a)
+    const start = performance.now()
+    const out = fn.apply(this, a)
+    traceWork.push({ name, what, start, ms: performance.now() - start })
+    if (what !== 'setup') return out
+    const asRender = (r: unknown) => (typeof r === 'function' ? timed(name, 'render', r as Fn) : r)
+    return out instanceof Promise ? out.then(asRender) : asRender(out)
+  }
+  Object.defineProperty(wrapper, 'length', { value: fn.length })
+  return wrapper
+}
+
+const timedKinds = new WeakSet<object>()
+/** Time every later instance of a component's kind: its definition's setup and render are wrapped
+ *  the first time an instance is seen (the one being created has already run its setup). */
+function timeKind(type: { setup?: Fn, render?: Fn }, name: string): void {
+  if (timedKinds.has(type)) return
+  timedKinds.add(type)
+  if (type.setup) type.setup = timed(name, 'setup', type.setup)
+  if (type.render) type.render = timed(name, 'render', type.render)
+}
+
+/** Time a DOM method or setter into `dom` while a trace runs. */
+function timeDom(proto: object, key: string): void {
+  const d = Object.getOwnPropertyDescriptor(proto, key)
+  if (!d) return
+  const take = <T>(run: () => T): T => {
+    if (!tracing) return run()
+    const t = performance.now()
+    try {
+      return run()
+    }
+    finally {
+      dom.ms += performance.now() - t
+      dom.calls++
+    }
+  }
+  if (typeof d.value === 'function') {
+    const fn = d.value as Fn
+    Object.defineProperty(proto, key, {
+      ...d,
+      value(this: unknown, ...a: unknown[]) {
+        return take(() => fn.apply(this, a))
+      },
+    })
+  }
+  else if (d.set) {
+    const set = d.set
+    Object.defineProperty(proto, key, {
+      ...d,
+      set(this: unknown, v: unknown) {
+        take(() => set.call(this, v))
+      },
+    })
+  }
+}
+
+/** The smallest step `performance.now()` takes here, in ms: the trace's per-call timings are only as
+ *  fine as this (summed over many calls they still estimate the total, if the step is even). */
+function clockStep(): number {
+  let step = Infinity
+  for (let i = 0; i < 20; i++) {
+    const a = performance.now()
+    let b = a
+    while (b === a) b = performance.now()
+    step = Math.min(step, b - a)
+  }
+  return step
 }
 
 /** Turn kill-switches on by name; an empty list turns them all off. */
@@ -1041,6 +1143,7 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
     frames.push(now - last)
     frameAt.push(now - since)
     if (tracing) {
+      traceDom[frames.length - 1] = { ...dom }
       renderFrom = performance.now()
       rendered = frames.length - 1
       void document.body.offsetHeight
@@ -1100,9 +1203,19 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
   }
 
   // A trace notes when Vue mounts and updates components; the hooks are only added for one.
+  // A trace also times the DOM calls Vue's renderer makes, to tell building the DOM from Vue's own
+  // per-component work. Only in a launch that traces: every call pays the wrapper.
+  if (opts.config?.runs.some(r => r.trace)) {
+    for (const key of ['createElement', 'createTextNode', 'createComment']) timeDom(Document.prototype, key)
+    for (const key of ['insertBefore', 'appendChild', 'removeChild', 'textContent', 'nodeValue']) timeDom(Node.prototype, key)
+    for (const key of ['setAttribute', 'removeAttribute', 'className']) timeDom(Element.prototype, key)
+  }
   const mark = () => void (tracing && traceVue.push(performance.now()))
   app.vueApp.mixin({
     ...(opts.config?.runs.some(r => r.trace) && {
+      beforeCreate(this: ComponentPublicInstance) {
+        timeKind(this.$.type as Parameters<typeof timeKind>[0], this.$options.name ?? this.$options.__name ?? 'Anonymous')
+      },
       beforeMount: mark,
       mounted(this: ComponentPublicInstance) {
         mark()
