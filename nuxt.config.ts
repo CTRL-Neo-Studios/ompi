@@ -43,6 +43,8 @@ export default defineNuxtConfig({
         '@tauri-apps/plugin-dialog',
         '@tauri-apps/plugin-clipboard-manager',
         '@tauri-apps/plugin-opener',
+        '@tauri-apps/plugin-updater',
+        '@tauri-apps/plugin-process',
         '@tauri-apps/api/webview',
         '@tauri-apps/api/event',
         '@tauri-apps/api/core',

@@ -160,6 +160,20 @@ async function plugin(cmd: string, args: Args, call: (cmd: string, args?: Args) 
     case 'plugin:opener|open_url':
       window.open(String(args.url), '_blank', 'noopener')
       return null
+    // ompi's own updates. A debug build has no updater, which is what a page gets here too;
+    // `localStorage['ompi-e2e:update'] = '9.9.9'` stands in for a release, whose download
+    // stops at 42% and never installs.
+    case 'plugin:updater|check': {
+      const version = localStorage.getItem('ompi-e2e:update')
+      if (!version) throw new Error('updater.check not allowed. Plugin not found')
+      return { rid: 1, currentVersion: '0.0.0', version, rawJson: {} }
+    }
+    case 'plugin:updater|download_and_install': {
+      const { id } = args.onEvent as ChannelLike
+      window.__TAURI_INTERNALS__.runCallback(id, { index: 0, message: { event: 'Started', data: { contentLength: 100 } } })
+      window.__TAURI_INTERNALS__.runCallback(id, { index: 1, message: { event: 'Progress', data: { chunkLength: 42 } } })
+      return new Promise(() => {})
+    }
     default:
       // Window chrome, drag-drop registration, reveal-in-Finder and the like have no browser
       // counterpart; they succeed and do nothing.

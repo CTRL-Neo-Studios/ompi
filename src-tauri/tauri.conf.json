@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "ompi",
-  "version": "0.1.0",
-  "identifier": "dev.ompi.app",
+  "version": "0.1.0-alpha.1",
+  "identifier": "dev.ctrlneo.ompi.app",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:3000",
@@ -53,6 +53,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "resources": ["resources/ompi-bridge.ts"],
     "icon": [
@@ -62,5 +63,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQwMTNGOEIyNjRCOEQzMEUKUldRTzA3aGtzdmdUMEN0RHRtRkM3THowQ3djelZWYWd5Sm9qS3dRVGdGUWlVc3pOUXd4cGpLeWYK",
+      "endpoints": [
+        "https://www.ctrl-neo.dev/apps/updates/ompi/{{target}}/{{arch}}/{{current_version}}"
+      ]
+    }
   }
 }

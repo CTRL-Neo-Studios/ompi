@@ -204,7 +204,8 @@ if (args.dry) process.exit(0)
   if (seen !== agent) die(`the login shell sets PI_CODING_AGENT_DIR to ${seen}; refusing to run against that store`)
 }
 
-const identity = JSON.stringify({ identifier: 'dev.ompi.perf' })
+// Update bundles are signed with a key only release builds have (README, "Release").
+const identity = JSON.stringify({ identifier: 'dev.ompi.perf', bundle: { createUpdaterArtifacts: false } })
 // A production binary finds its resources (the bridge extension) only inside an .app bundle;
 // run bare, Tauri's resource dir is an unknown path.
 const bin = join(repo, 'src-tauri/target/debug/bundle/macos/ompi.app/Contents/MacOS/ompi')

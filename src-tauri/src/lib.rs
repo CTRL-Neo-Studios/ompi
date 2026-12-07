@@ -76,6 +76,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_decorum::init())
         .plugin(navigation_guard())
         // Artifact pages (plans/ARTIFACTS.md §4). Read off the main thread: a version can mean
@@ -139,6 +140,11 @@ pub fn run() {
             perf::perf_exit,
             perf::perf_resize,
         ]);
+    // Only an installed build updates itself (`app/composables/useUpdater.ts`). A debug build
+    // (`tauri dev`, the perf harness) has no app to replace, and its check at launch would put
+    // a network call, and maybe a toast, into perf runs.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     // A page that eats all memory gets the web view's process killed, and WebKit reloads the
     // app; the stage isn't saved, so the page doesn't come back. This names it.
     #[cfg(target_os = "macos")]

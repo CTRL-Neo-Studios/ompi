@@ -1,0 +1,24 @@
+# Builds ompi's installers and update bundles and publishes them to the updater site (README,
+# "Release"). A release is a new `version` in src-tauri/tauri.conf.json pushed to main, so only a
+# push that changes that file starts a build. The site accepts a publish only from this repo's
+# main branch, which is why a manual run has to be started on main too.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [src-tauri/tauri.conf.json]
+  workflow_dispatch:
+
+jobs:
+  release:
+    uses: CTRL-Neo-Studios/tauri-updater-backend/.github/workflows/tauri-release.yml@main
+    with:
+      app: ompi
+      # The `www.` host on purpose: the bare domain redirects, and a redirect drops CI's login.
+      api: https://www.ctrl-neo.dev/apps
+    secrets: inherit
+    permissions:
+      contents: read
+      # How CI proves to the site which repo and branch it runs on.
+      id-token: write

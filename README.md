@@ -39,6 +39,14 @@ bun run e2e
 
 This starts a debug-only host (`src-tauri/src/e2e.rs`, built with `--features e2e`) and the Nuxt dev server, then prints a `http://localhost:3000/?e2e=…` URL. Opened in any browser, including a headless one, the app runs against the real Rust host and a real omp: the page's IPC goes over a localhost WebSocket guarded by a random token. Plugins are stood in for in the page (`app/utils/e2e/ipc.ts`): stores live in `localStorage`, and the folder picker returns the e2e workspace (`$TMPDIR/ompi-e2e/workspace`, or `--workspace DIR`). The sidebar only lists sessions in that workspace. Sessions it starts get an extra config overlay that points omp's default, `tiny`, `smol` and `commit` roles at `ollama/gemma4:latest` (pass `--model provider/id` to the `ompi-e2e` binary to change it), so a test run, auto-titles included, calls no cloud model unless one is picked in the page. The native window, drag and drop, and real dialogs are not covered. Release builds contain none of this.
 
+## Release
+
+ompi updates itself from `https://www.ctrl-neo.dev/apps` ([tauri-updater-backend](https://github.com/CTRL-Neo-Studios/tauri-updater-backend)): it checks at launch and offers what it finds, and Settings › About has "Check for updates". Debug builds (`tauri dev`, the perf harness) don't check.
+
+To ship a version, raise `version` in `src-tauri/tauri.conf.json` and push that to `main`. `.github/workflows/release.yml` then builds Windows, macOS and Linux, signs the update bundles and publishes them; the site refuses a version it already has. A plain version (`0.2.0`) goes to the `stable` channel, and a prerelease goes to the channel it names (`0.2.0-beta.1` to `beta`). ompi itself only follows `stable` for now.
+
+Update bundles are signed with `~/.tauri/ompi.key`. CI has it and its password as the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets, and the public half is `plugins.updater.pubkey` in `tauri.conf.json`. Keep the key and password backed up: without them, installed apps can't be updated again. A local `bun run tauri:build` needs both in the environment under those names, or `--config '{"bundle":{"createUpdaterArtifacts":false}}'` to skip the update bundles.
+
 ## How it works
 
 - **One omp process per open session tab**, run as `omp --mode rpc-ui` and owned by Rust (`src-tauri/src/host.rs`). Processes survive webview reloads; unanswered approvals are replayed when the tab reattaches. Idle background sessions are stopped after 10 minutes and resume on demand.

@@ -12,6 +12,8 @@ const ui = useUi()
 const { groups } = useActions()
 useSettings()
 useNotifier()
+const updater = useUpdater()
+onMounted(() => void updater.offerAtLaunch())
 
 // A missing or outdated omp is re-checked whenever the window comes back to the front, so
 // installing or updating it in a terminal is picked up without a restart.

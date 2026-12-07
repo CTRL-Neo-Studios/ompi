@@ -2,6 +2,7 @@
 // Settings › About: ompi's version, and which omp it runs. Several can be installed at once (bun,
 // Homebrew, npm, a local build); the choice here is kept by ompi and used for new sessions.
 import { getVersion } from '@tauri-apps/api/app'
+import type { UpdatePhase } from '~/composables/useUpdater'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import type { OmpCandidate } from '~/utils/omp/types'
@@ -12,6 +13,23 @@ const version = ref<string>()
 onMounted(async () => {
   version.value = await getVersion().catch(() => undefined)
 })
+
+const updater = useUpdater()
+const updateNote = computed(() => {
+  const next = updater.found.value?.version
+  const arrived = updater.percent.value === undefined ? '' : `, ${updater.percent.value}%`
+  const notes: Record<UpdatePhase, string | undefined> = {
+    idle: undefined,
+    checking: 'Checking for updates…',
+    current: 'Up to date.',
+    available: `Version ${next} is available. Installing restarts ompi and stops running turns.`,
+    installing: `Downloading ${next}${arrived}. ompi restarts when it's done.`,
+    failed: `Couldn't update: ${updater.error.value}`,
+    unsupported: 'This is a debug build, which doesn\'t update itself.',
+  }
+  return notes[updater.phase.value]
+})
+const updateFound = computed(() => updater.phase.value === 'available' || updater.phase.value === 'installing')
 
 const AUTO = '·path'
 const candidates = ref<OmpCandidate[]>()
@@ -83,6 +101,7 @@ async function choose(v: string) {
       <SettingRow
         id="ompi-version"
         label="ompi"
+        :description="updateNote"
       >
         <span class="flex items-center gap-2 text-sm text-muted">
           <UIcon
@@ -91,6 +110,23 @@ async function choose(v: string) {
           />
           <span class="num">{{ version ?? '—' }}</span>
         </span>
+        <UButton
+          v-if="updateFound"
+          label="Install and restart"
+          icon="i-lucide-download"
+          size="sm"
+          :loading="updater.phase.value === 'installing'"
+          @click="updater.install()"
+        />
+        <UButton
+          v-else-if="updater.phase.value !== 'unsupported'"
+          label="Check for updates"
+          size="sm"
+          color="neutral"
+          variant="outline"
+          :loading="updater.phase.value === 'checking'"
+          @click="updater.check()"
+        />
       </SettingRow>
       <SettingRow
         id="omp-binary"

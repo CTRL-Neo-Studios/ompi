@@ -1,9 +1,9 @@
 [package]
 name = "ompi"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 description = "Desktop app for omp"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.90"
 default-run = "ompi"
 
 [lib]
@@ -45,6 +45,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 tauri-plugin-decorum = "1.1.1"
 tokio-tungstenite = { version = "0.28", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread"] }

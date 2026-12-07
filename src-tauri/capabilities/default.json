@@ -30,6 +30,8 @@
       "identifier": "opener:allow-open-path",
       "allow": [{ "path": "$HOME/.omp/**" }]
     },
-    "decorum:allow-show-snap-overlay"
+    "decorum:allow-show-snap-overlay",
+    "updater:default",
+    "process:allow-restart"
   ]
 }
