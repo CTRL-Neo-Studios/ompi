@@ -360,7 +360,7 @@ const took = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)
           role="status"
         >
           <UIcon
-            name="i-lucide-loader-circle"
+            name="i-mg-ring"
             class="mt-0.5 size-3.5 shrink-0 animate-spin text-dimmed"
           />
           <span class="text-muted">Connecting…</span>

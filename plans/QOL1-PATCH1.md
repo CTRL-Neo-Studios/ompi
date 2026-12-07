@@ -310,6 +310,28 @@ its `steps()`. `UI-OVERHAUL.md` D3 marked reversed.
 - Exit: each row of §3.3 seen in the harness; in the built app, `idle-cpu@t40` unchanged,
   `prose-200@t40` and `thinking@t40` hold their frame times, and nothing animates once a turn
   settles.
+- **Done 6 December 2026.**
+  - **Running glyph:** `.spin` (sidebar rows, Home cards, tool rows, artifact cards, agent rows)
+    and the streaming caret play `strips/loader.svg` (pack 49–56) in the accent, through one
+    static `mg-step` keyframe in `main.css`; Minimal keeps its ring and bar. The caret is 11 px
+    now, `vertical-align: calc(.5ex - 5.5px)`. Reduced motion: a quarter of the speed.
+  - **Beside the status line:** the 4×4 matrix, kept (your pick), now `strips/matrix4.svg`.
+  - **Loading:** Nuxt UI's loading icon is `i-mg-ring` (`app.config.ts`), as are MCP's
+    "connecting" and the branch-summary toast.
+  - **Gone:** `plugins/dots.client.ts`, `utils/dots.ts` and its test (the 3×3 ring and the
+    stylesheet built at start, 125 kB of CSS text); the script now holds the matrix's patterns.
+    The candidates not picked (`clock`, `clock-filled`, `ticks`, `ring3`) are out of the script
+    and the folder; the gallery lists what is left.
+  - **New test** (`test/micrographics.test.ts`): each strip the app names is played with the
+    frame count its file has.
+  - Harness, during a real turn with a tool: the sidebar row, the tool row and the caret on
+    `loader`, the status line on `matrix4`, each stepping (mask position read twice, 150 ms
+    apart); a button's loading glyph `i-mg:ring` turning. Home cards, artifact cards and agent
+    rows use the same `.spin` and weren't seen running.
+  - Built app: the ring is in the client bundle; the strips are in `public/`. Against
+    `patch1-p3-before`: `idle-cpu@t40` web CPU 4.3% (3.9%), no animation running at idle;
+    `prose-200@t40` p95 18 ms, longest 137 ms (139); `thinking@t40` 18 ms, 31 ms (30);
+    `tools-200@t40` 18 ms, longest 84 ms (27), one frame over 33 ms in the run.
 
 **P4 — The ask card.** §3.6.
 - Exit: a real `ask` in the harness, answered, dismissed and waiting; an old session's questions

@@ -68,16 +68,13 @@ td small { display: block; color: var(--text-3); font-size: 12px; }
 
 <script>
 const SRC = '/public/micrographics/'
+// Picked 6 December 2026 (QOL1-PATCH1 P2); the candidates not picked are gone from the script.
 const STRIPS = [
-  { file: 'loader', n: 8, ms: 110, name: 'Loader', note: 'pack 49–56; the mockup\'s spinner and caret' },
-  { file: 'clock', n: 8, ms: 125, name: 'Clock', note: 'pack 57–64, outlined' },
-  { file: 'clock-filled', n: 8, ms: 125, name: 'Clock, filled', note: 'pack 16–23' },
-  { file: 'ring3', n: 8, ms: 110, name: 'Today: 3×3 ring', note: 'ompi\'s own; spinner and caret now' },
-  { file: 'matrix4', n: 32, ms: 120, name: 'Today: 4×4 matrix', note: 'thinking indicator now (D2\'s alternative)' },
+  { file: 'loader', n: 8, ms: 110, name: 'Loader', note: 'pack 49–56; spinner and caret' },
+  { file: 'matrix4', n: 32, ms: 120, name: '4×4 matrix', note: 'ompi\'s own; beside the status line' },
 ]
 const TURNING = [
-  { file: 'ring', n: 10, ms: 80, name: 'Ring of dots', note: 'pack 149, graded head and tail' },
-  { file: 'ticks', n: 16, ms: 60, name: 'Ticks', note: 'pack 12, graded head and tail' },
+  { file: 'ring', n: 10, ms: 80, name: 'Ring of dots', note: 'pack 149, graded head and tail; loading' },
 ]
 const DECO = ['globe', 'orbit', 'sparkle', 'star', 'crosses', 'dot-grid', 'dot-ring']
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e }

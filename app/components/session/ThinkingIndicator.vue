@@ -1,21 +1,15 @@
 <script setup lang="ts">
 // What the streaming turn is doing (QoL1 §3.6, after Nuxt UI's ChatMessages indicator example):
 // a 4×4 dot matrix stepping through its patterns, and a status line that scrambles from one text
-// to the next. The matrix is a CSS animation (`ompi-matrix`, plugins/dots) that runs only while
-// `active`; the scramble runs only when the text changes, for SCRAMBLE frames. Settled, the line
-// is plain and there is no matrix (a still one read as a stalled spinner). Minimal shows the line
-// alone.
-import { MATRIX_MS, MATRIX_STEPS, matrixSvg } from '~/utils/dots'
-
+// to the next. The matrix is a strip of its 32 frames (`public/micrographics/strips/matrix4.svg`,
+// stepped by `mg-step` in main.css) that runs only while `active`; the scramble runs only when the
+// text changes, for SCRAMBLE frames. Settled, the line is plain and there is no matrix (a still
+// one read as a stalled spinner). Minimal shows the line alone.
 const props = defineProps<{ text: string, active?: boolean }>()
 
 const SCRAMBLE = 15
 const CHARS = 'abcdefghijklmnopqrstuvwxyz'
-/** The still frame: shown with reduced motion. */
-const still = matrixSvg(MATRIX_STEPS[0]!)
-const loop = `${MATRIX_STEPS.length * MATRIX_MS}ms`
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
-
 const shown = ref(props.text)
 let raf = 0
 watch(() => props.text, (to) => {
@@ -48,7 +42,6 @@ onBeforeUnmount(() => cancelAnimationFrame(raf))
     <span
       class="matrix"
       aria-hidden="true"
-      :style="{ '--still': still, '--loop': loop }"
     />
     <span class="sr-only">{{ text }}</span>
     <UChatShimmer
@@ -69,13 +62,16 @@ onBeforeUnmount(() => cancelAnimationFrame(raf))
 .thinking { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--ui-text-muted); }
 .line { overflow: hidden; font-family: var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .matrix {
+  --mg: url('/micrographics/strips/matrix4.svg');
+  --n: 32;
+  --ms: 120ms;
   flex: none;
   width: 14px;
   height: 14px;
   background-color: var(--ui-primary);
-  -webkit-mask: var(--still) center / contain no-repeat;
-  mask: var(--still) center / contain no-repeat;
-  animation: ompi-matrix var(--loop) steps(1) infinite;
+  -webkit-mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
+  mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
+  animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite;
 }
 .thinking:not(.active) .matrix { display: none; }
 /* Technical: dim dots, and the line set like its other labels. */

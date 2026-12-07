@@ -3,6 +3,11 @@ export default defineAppConfig({
     colors: {
       neutral: 'neutral',
     },
+    // Loading (a button's `loading`, Nuxt UI's busy states) is the pack's ring of dots, graded
+    // from a bright head (public/micrographics/icons/ring.svg), turned by Nuxt UI's `animate-spin`.
+    icons: {
+      loading: 'i-mg-ring',
+    },
     // `primary` is the user's accent and marks status only; plain buttons stay black and white.
     button: {
       defaultVariants: {

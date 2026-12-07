@@ -9,11 +9,10 @@
 // an icon and works as a mask. Two kinds come out:
 //   strips/  frames side by side in one SVG, played as a CSS mask stepped along them;
 //   icons/   single glyphs: masks too, and the `mg` icon collection (`i-mg-…`, nuxt.config.ts).
-// ompi's own glyphs (`utils/dots.ts`) are drawn into strips here too, so every animated glyph
-// works the same way.
+// ompi's own 4×4 thinking matrix is drawn into a strip here too, so every animated glyph works
+// the same way.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { MATRIX_STEPS, dotFrame } from '../app/utils/dots'
 
 const ROOT = join(import.meta.dir, '..')
 const PACK = join(ROOT, 'new-outside-items/Micrographics Vol.1 - Fox Rockett Studio/Components Library/SVG')
@@ -74,16 +73,19 @@ function eachElement(body: string, tag: RegExp, attrs: (i: number, count: number
   return body.replace(new RegExp(tag.source, 'g'), m => `${m} ${attrs(i++, count)}`)
 }
 
-// A ring of dots or ticks as a still glyph with a bright head and a fading tail, drawn in the
-// pack's clockwise order, so turning it in steps reads as a spinner.
+// A ring of dots as a still glyph with a bright head and a fading tail, drawn in the pack's
+// clockwise order, so turning it reads as a spinner.
 const graded = (g: Glyph, tag: RegExp): Glyph => ({ ...g, body: eachElement(g.body, tag, (i, n) => `opacity="${num(0.15 + 0.85 * (i / (n - 1)) ** 2)}"`) })
 
-// ompi's own glyphs (utils/dots.ts), drawn on the same footing.
-const ring3 = (): Glyph[] => dotFrame(0).map((_, n) => ({
-  box: [0, 0, 12, 12],
-  body: dotFrame(n).map((o, i) => `<circle cx="${2 + (i % 3) * 4}" cy="${2 + Math.floor(i / 3) * 4}" r="1.55" opacity="${o}"/>`).join(''),
-}))
-const matrix4 = (): Glyph[] => MATRIX_STEPS.map(lit => ({
+// The thinking indicator's 4×4 matrix (QoL1 §3.6, after Nuxt UI's ChatMessages indicator
+// example): four patterns one after another, a frame per step; lit dots full, the rest at 20%.
+const MATRIX_PATTERNS: number[][][] = [
+  [[0], [1], [2], [3], [7], [11], [15], [14], [13], [12], [8], [4], [5], [6], [10], [9]],
+  [[0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15]],
+  [[5, 6, 9, 10], [1, 4, 7, 8, 11, 14], [0, 3, 12, 15], [1, 4, 7, 8, 11, 14], [5, 6, 9, 10]],
+  [[0], [1, 4], [2, 5, 8], [3, 6, 9, 12], [7, 10, 13], [11, 14], [15]],
+]
+const matrix4 = (): Glyph[] => MATRIX_PATTERNS.flat().map(lit => ({
   box: [0, 0, 16, 16],
   body: Array.from({ length: 16 }, (_, i) => `<rect x="${num(((i % 4) * 13) / 3)}" y="${num((Math.floor(i / 4) * 13) / 3)}" width="3" height="3" rx=".6" opacity="${lit.includes(i) ? 1 : 0.2}"/>`).join(''),
 }))
@@ -91,12 +93,8 @@ const matrix4 = (): Glyph[] => MATRIX_STEPS.map(lit => ({
 interface Output { file: string, from: string, change: string, write: () => string }
 const OUTPUTS: Output[] = [
   { file: 'strips/loader.svg', from: '49–56', change: 'The eight frames in order, as one strip (the mockup\'s loader).', write: () => strip([49, 50, 51, 52, 53, 54, 55, 56].map(component)) },
-  { file: 'strips/clock.svg', from: '64, 59, 62, 58, 63, 57, 61, 60', change: 'The hand\'s eight positions in clockwise order, as one strip.', write: () => strip([64, 59, 62, 58, 63, 57, 61, 60].map(component)) },
-  { file: 'strips/clock-filled.svg', from: '23, 16, 21, 18, 20, 19, 22, 17', change: 'The filled clock\'s eight positions in clockwise order, as one strip.', write: () => strip([23, 16, 21, 18, 20, 19, 22, 17].map(component)) },
-  { file: 'strips/ring3.svg', from: 'ompi (utils/dots.ts)', change: 'ompi\'s own 3×3 ring, today\'s spinner and caret, eight frames.', write: () => strip(ring3()) },
-  { file: 'strips/matrix4.svg', from: 'ompi (utils/dots.ts), after Nuxt UI\'s ChatMessages example', change: 'The 4×4 matrix\'s 32 steps, today\'s thinking indicator.', write: () => strip(matrix4()) },
+  { file: 'strips/matrix4.svg', from: 'ompi, after Nuxt UI\'s ChatMessages example', change: 'ompi\'s own 4×4 matrix, its 32 steps as one strip (the thinking indicator).', write: () => strip(matrix4()) },
   { file: 'icons/ring.svg', from: '149', change: 'Dots graded from a bright head to a faint tail, clockwise, so it reads as a spinner when turned.', write: () => icon(graded(component(149), /<circle\b/)) },
-  { file: 'icons/ticks.svg', from: '12', change: 'Ticks graded from a bright head to a faint tail, clockwise.', write: () => icon(graded(component(12), /<line\b/)) },
   { file: 'icons/globe.svg', from: '44', change: 'Cleaned.', write: () => icon(component(44)) },
   { file: 'icons/orbit.svg', from: '130', change: 'Cleaned.', write: () => icon(component(130)) },
   { file: 'icons/sparkle.svg', from: '135', change: 'Cleaned.', write: () => icon(component(135)) },

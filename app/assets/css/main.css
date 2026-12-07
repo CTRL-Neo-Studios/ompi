@@ -345,37 +345,50 @@ html[data-preset="default"] .island::after {
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
 @keyframes ompi-spin { to { transform: rotate(360deg); } }
 
-/* Default: the ring becomes ompi's dot-matrix glyph (utils/dots.ts, keyframes from plugins/dots):
-   a head running clockwise round a 3×3 grid, in the accent. 8 frames × 110 ms. */
+/* A micrographic strip (public/micrographics, made by scripts/micrographics.ts): --n frames side
+   by side, --ms each, played as a mask stepped along the strip. The mask is n boxes wide, so
+   positions 0 to n/(n-1) × 100% in n steps show each frame in turn. No script runs, and every
+   glyph on the strip shares the one animation. `utils/micrographics.test.ts` checks --n against
+   the files. */
+@keyframes mg-step {
+  to {
+    -webkit-mask-position: calc(100% * var(--n) / (var(--n) - 1)) 0;
+    mask-position: calc(100% * var(--n) / (var(--n) - 1)) 0;
+  }
+}
+/* Default and Technical: the ring becomes the pack's loader (components 49–56, as in the mockup),
+   in the accent. */
 html:not([data-preset="minimal"]) .spin {
+  --mg: url('/micrographics/strips/loader.svg');
+  --n: 8;
+  --ms: 110ms;
   border: 0;
   border-radius: 0;
   background-color: var(--ui-primary);
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  animation: ompi-dots 880ms steps(1) infinite;
+  -webkit-mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
+  mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
+  animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite;
 }
-/* The streaming caret takes the same glyph, small, after the last word, centred on the x-height.
-   comark's caret holds a thin space, so its baseline is that text's, far below a 9 px box on a
+/* The streaming caret takes the same glyph, 11 px, after the last word, centred on the x-height.
+   comark's caret holds a thin space, so its baseline is that text's, far below the box on a
    28 px line: hidden overflow makes the baseline the box's bottom edge, and `vertical-align` then
    puts its centre at half the x-height. */
 html:not([data-preset="minimal"]) .stream-caret {
-  width: 9px !important;
-  height: 9px !important;
+  --mg: url('/micrographics/strips/loader.svg');
+  --n: 8;
+  --ms: 110ms;
+  width: 11px !important;
+  height: 11px !important;
   margin: 0 0 0 4px !important;
   overflow: hidden;
-  vertical-align: calc(.5ex - 4.5px);
+  vertical-align: calc(.5ex - 5.5px);
   background-color: var(--ui-primary) !important;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  animation: ompi-dots 880ms steps(1) infinite !important;
+  -webkit-mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
+  mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
+  animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-preset="minimal"]) .spin, html:not([data-preset="minimal"]) .stream-caret { animation-duration: 3520ms !important; }
+  html:not([data-preset="minimal"]) :is(.spin, .stream-caret) { --ms: 440ms; }
 }
 
 div[data-tauri-decorum-tb] {

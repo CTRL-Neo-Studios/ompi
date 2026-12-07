@@ -57,7 +57,7 @@ watch(() => props.pick?.seq, () => {
 const switchHere = (t: TurnNode) => run('switch branch', () => props.session.continueFrom(t.id))
 /** Switch, carrying a summary of the branch being left (omp writes it with the session's model). */
 async function summarizeAndSwitch(t: TurnNode) {
-  const note = toast.add({ title: 'Summarising the current branch…', icon: 'i-lucide-loader-circle', color: 'neutral', duration: 0, actions: [{ label: 'Stop', onClick: () => void props.session.abortSummary().catch(() => undefined) }] })
+  const note = toast.add({ title: 'Summarising the current branch…', icon: 'i-mg-ring', color: 'neutral', duration: 0, actions: [{ label: 'Stop', onClick: () => void props.session.abortSummary().catch(() => undefined) }] })
   try {
     await run('switch with a summary', () => props.session.continueFrom(t.id, {}))
   }

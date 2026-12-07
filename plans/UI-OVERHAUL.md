@@ -369,7 +369,7 @@ The user ruled on 5 December 2026 that open questions follow the mockup:
 
 Still open:
 
-- **D3. Micrographics pack licence: redrawn (ruled 5 Dec 2026).** The mockup's dot-matrix frames came from the Fox Rockett "Micrographics Vol.1" pack in `new-outside-items/`, untracked and not shipped. ompi draws its own instead.
+- **D3. Micrographics pack licence: redrawn (ruled 5 Dec 2026). Reversed 6 December 2026:** the pack is now licensed, and ompi uses it (`QOL1-PATCH1.md` P2–P3: copies in `public/micrographics/`, the loader for spinner and caret). The 3×3 ring below and `utils/dots.ts` are gone. The mockup's dot-matrix frames came from the Fox Rockett "Micrographics Vol.1" pack in `new-outside-items/`, untracked and not shipped. ompi draws its own instead.
   - **The glyph** (`app/utils/dots.ts`, tested): a 3×3 grid where a bright head runs clockwise round the eight outer dots with a fading two-dot tail, the centre dim. Eight frames at 110 ms, as in the mockup.
   - **How it renders:** each frame is an SVG mask, and the keyframes (`ompi-dots`, injected once by `plugins/dots.client.ts`) step through them with `steps(1)`. No timers; every spinner shares the one animation.
   - **Where:** in Default, the existing `.spin` (sidebar rows, tool rows) and the streaming caret (`.stream-caret`, 9 px after the last word) take the glyph in the accent, from `main.css`. Minimal keeps the ring and the bar. Reduced motion slows it to a quarter speed rather than stopping it, since it only shows while something runs.

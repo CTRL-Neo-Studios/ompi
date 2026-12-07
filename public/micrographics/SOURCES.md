@@ -9,12 +9,8 @@ change the script and run it again.
 | File | From | Change |
 |---|---|---|
 | `strips/loader.svg` | 49–56 | The eight frames in order, as one strip (the mockup's loader). |
-| `strips/clock.svg` | 64, 59, 62, 58, 63, 57, 61, 60 | The hand's eight positions in clockwise order, as one strip. |
-| `strips/clock-filled.svg` | 23, 16, 21, 18, 20, 19, 22, 17 | The filled clock's eight positions in clockwise order, as one strip. |
-| `strips/ring3.svg` | ompi (utils/dots.ts) | ompi's own 3×3 ring, today's spinner and caret, eight frames. |
-| `strips/matrix4.svg` | ompi (utils/dots.ts), after Nuxt UI's ChatMessages example | The 4×4 matrix's 32 steps, today's thinking indicator. |
+| `strips/matrix4.svg` | ompi, after Nuxt UI's ChatMessages example | ompi's own 4×4 matrix, its 32 steps as one strip (the thinking indicator). |
 | `icons/ring.svg` | 149 | Dots graded from a bright head to a faint tail, clockwise, so it reads as a spinner when turned. |
-| `icons/ticks.svg` | 12 | Ticks graded from a bright head to a faint tail, clockwise. |
 | `icons/globe.svg` | 44 | Cleaned. |
 | `icons/orbit.svg` | 130 | Cleaned. |
 | `icons/sparkle.svg` | 135 | Cleaned. |
