@@ -17,6 +17,10 @@ describe('slash commands', () => {
     // ompi shows what a session loads itself (W5), whether or not omp offers /extensions over RPC.
     expect(routeSlash('/extensions', false, [{ name: 'extensions', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'extensions' })
     expect(routeSlash('/status', false)).toMatchObject({ kind: 'local', name: 'status' })
+    // omp 19.4 offers these only in its terminal; without this they went to the model as text (W6).
+    expect(routeSlash('/schedule in 1h ping', false)).toEqual({ kind: 'local', name: 'schedule', args: 'in 1h ping' })
+    expect(routeSlash('/local notes.md', false)).toMatchObject({ kind: 'local', name: 'local' })
+    expect(routeSlash('/subagents', false)).toMatchObject({ kind: 'local', name: 'subagents' })
     expect(routeSlash('/unheard-of', false)).toEqual({ kind: 'send' })
   })
 

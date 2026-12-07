@@ -58,6 +58,11 @@ async function onTuiCommand(name: string, args: string) {
     case 'status':
       showSideTab('loaded')
       return
+    // omp's Agent Hub; ompi keeps the agents in Overview › Agents.
+    case 'hub':
+    case 'subagents':
+      showSideTab('overview')
+      return
     case 'queue':
       if (args) await s.followUp(args)
       return

@@ -416,15 +416,14 @@ From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`
   `trace`, `ultrafast`, `unpin`, `usage`, `wt` (`worktree`); skills as `/skill:<name>`; and the
   user's own commands.
 - **ompi does these itself:** `plan`, `new`, `fork`, `tree`, `branch`, `rewind`, `extensions`
-  and its alias `status` (the Loaded tab, W5), `queue`, `resume`, `settings`, `hotkeys`, `quit`,
-  `exit`, `q`.
+  and its alias `status` (the Loaded tab, W5), `hub` and its alias `subagents` (Overview, where
+  Agents are; W6), `queue`, `resume`, `settings`, `hotkeys`, `quit`, `exit`, `q`.
 - **Terminal only; ompi answers "TUI only":** `agents`, `btw`, `cleanse`, `clear`, `collab`,
-  `copy`, `debug`, `delete`, `git`, `goal`, `guided-goal`, `hub`, `join`, `leave`, `live`,
+  `copy`, `debug`, `delete`, `git`, `goal`, `guided-goal`, `join`, `leave`, `live`, `local`,
   `login`, `logout`, `loop`, `omfg`, `open`, `pause`, `plan-review`, `record`, `restart`,
-  `setup` (`providers`), `skills`, `tan`, `vibe`. None is in omp's RPC list.
-- **In neither list:** `/schedule`, `/local` and `/subagents` (the docs' alias of `/hub`). omp
-  doesn't offer them over RPC and `TUI_ONLY` doesn't name them, so `routeSlash` sends the text
-  to omp as an ordinary message. Not tried: what omp does with it.
+  `schedule`, `setup` (`providers`), `skills`, `tan`, `vibe`. None is in omp's RPC list
+  (`schedule`, `local`, `hub` and `subagents` checked again on 19.4.8). Before W6, `/schedule`,
+  `/local` and `/subagents` went to the model as ordinary messages.
 - **Not checked:** how each RPC command's answer arrives, and whether the ones that open
   something in the terminal (`/mcp add`'s wizard, `/advisor configure`, `/todo edit`,
   `/review`'s menu, `/usage reset`'s picker, `/marketplace`'s browser) arrive as dialogs ompi

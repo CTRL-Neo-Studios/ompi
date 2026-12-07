@@ -17,7 +17,6 @@ Nothing. "Continue" starts the top of Next.
 
 | ID | Item |
 |---|---|
-| W6 | Mark `/schedule`, `/local` and `/subagents` as TUI-only, so they stop going to omp as ordinary messages |
 | W7 | Try the two possible approval bugs for real (backlog §7.9): a user's own "ask and remember" mode, and two choices both labelled "Allow for this session" |
 
 ## Later
@@ -37,6 +36,7 @@ Nothing. "Continue" starts the top of Next.
 | W3 | Update channel setting (stable, beta, alpha) | README, "Release" |
 | W4 | Pictures that tools return, and saved pictures after a reload | backlog §7.1 |
 | W5 | What a session loads: the Loaded tab, its switches, and `/extensions` | [plans/W5-project-inventory.md](plans/W5-project-inventory.md) |
+| W6 | `/schedule` and `/local` answer "terminal only" instead of going to the model; `/hub` and `/subagents` open Overview, where the agents are | backlog §8 |
 
 ## Before the roadmap
 
