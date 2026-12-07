@@ -1,6 +1,6 @@
 # W8 — Accounts and signing in — plan
 
-Written 7 December 2026. Status: W8.0 (§6) and W8.1 done. Direction: interface first, commands second
+Written 7 December 2026. Status: W8.0 (§6), W8.1 and W8.2 done. Direction: interface first, commands second
 (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.6, "Signing in", "First run",
 "Providers in the model list", "Sign-in expiring".
 
@@ -73,8 +73,8 @@ so a sign-in a session starts by itself already half works.
 All in scratch omp folders (`PI_CODING_AGENT_DIR` under `/tmp`), deleted afterwards; the user's own
 logins were not touched.
 
-- **The list.** An empty folder's helper process answered `get_login_providers` with 27
-  providers, none `authenticated`: browser sign-ins (Anthropic, Codex, Copilot, Cursor,
+- **The list.** An empty folder's helper process answered `get_login_providers` with about 85
+  providers (the probe printed only the first 27), none `authenticated`: browser sign-ins (Anthropic, Codex, Copilot, Cursor,
   OpenRouter, Z.AI's "Sign in", xAI, Kimi, Qwen, …) and key entries (Gemini API key, Z.AI API
   key, xAI API, Moonshot). Each provider's `get_logout_accounts` was `[]`.
 - **No credentials isn't no model.** That empty folder still had a model: omp found the local
@@ -104,4 +104,9 @@ logins were not touched.
   `signOutError`; the account list emptied and the open session's models for that provider went
   to 0 at once (Anthropic: 21 → 0; Gemini: 48 → 0).
 - **Not tried:** a device-code sign-in (`openai-codex-device`); a provider that fails before the
-  browser step; Cancel during a sign-in.
+  browser step.
+- **W8.2 (e2e, the harness's omp folder):** the list has about 85 providers, so the picker
+  searches. A Gemini key through the card was stored and listed; a made-up Z.AI key showed omp's
+  401 in the card. omp has no way to stop a sign-in: Cancel stops the helper and starts a new
+  one, which drops the half-done sign-in. A browser sign-in that finishes on its own, and the
+  leftover paste dialog that ompi then dismisses, weren't run in the app.

@@ -1016,5 +1016,12 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await ready()
       await api.request(need(), { type: 'logout', providerId, credentialId })
     },
+    /** Sign in to a provider. omp asks through this session's notices (the sign-in page) and
+     *  dialogs (a pasted code or key), and answers once the credential is stored; it waits up to
+     *  10 minutes for a pasted answer (W8.0). */
+    async login(providerId: string): Promise<void> {
+      await ready()
+      await api.request(need(), { type: 'login', providerId }, undefined, { timeoutMs: 11 * 60_000 })
+    },
   }
 }
