@@ -1,6 +1,6 @@
 # W5 — What a project loads — plan
 
-Written 7 December 2026. Status: W5.0–W5.2 done (§6–§8). Direction: interface first,
+Written 7 December 2026. Status: done, W5.0–W5.3 (§6–§9). Direction: interface first,
 commands second (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.10, "What is loaded",
 "the largest gap in this area".
 
@@ -132,3 +132,13 @@ skills `alpha` and `shared`; the project had `.omp/skills/shared`, `.omp/skills/
   ended empty.
 - **Not tried:** extensions and rules switched off in a session (the rows switch; whether omp
   drops them live wasn't observed).
+
+## 9. W5.3 done (7 December 2026)
+
+- `/extensions` and its alias `/status` are ompi's own commands now (`OMPI_HANDLED`, out of
+  `TUI_ONLY`): typed in the composer, they open the Loaded tab instead of the "terminal only"
+  notice, and `/extensions` shows in the `/` menu as "Show what this session loads".
+- The palette's "This session" group has "Show what this session loads".
+- **Checked:** slash unit tests (both route locally, even when omp lists `extensions`; the `/`
+  menu order); in the e2e harness, `/ext` offered `/extensions`, sending it opened Loaded with no
+  notice, and the palette action opened it from Overview.

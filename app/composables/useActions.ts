@@ -3,7 +3,7 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
-import { useUi } from './useUi'
+import { showSideTab, useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { background } from '~/utils/background'
 import { distinctSessions } from '~/utils/sessions'
@@ -103,6 +103,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             children: SCOPES.map(sc => ({ label: sc.label, description: sc.description, icon: sc.icon, onSelect: () => s.setScope(sc.value) })),
           },
           { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
+          { label: 'Show what this session loads', icon: 'i-lucide-layers', onSelect: () => showSideTab('loaded') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },
         ],

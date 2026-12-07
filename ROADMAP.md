@@ -11,9 +11,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-| ID | Item | Plan |
-|---|---|---|
-| W5 | What a project loads: context files, skills, rules, MCP servers and extensions, where each comes from, and switches (omp's `/extensions`) | [plans/W5-project-inventory.md](plans/W5-project-inventory.md); W5.0–W5.2 done, W5.3 next |
+Nothing. "Continue" starts the top of Next.
 
 ## Next
 
@@ -38,6 +36,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W2 | Running jobs and the to-do list | [plans/JOBS-TODOS.md](plans/JOBS-TODOS.md); its P0–P3 are W2.0–W2.3 |
 | W3 | Update channel setting (stable, beta, alpha) | README, "Release" |
 | W4 | Pictures that tools return, and saved pictures after a reload | backlog §7.1 |
+| W5 | What a session loads: the Loaded tab, its switches, and `/extensions` | [plans/W5-project-inventory.md](plans/W5-project-inventory.md) |
 
 ## Before the roadmap
 

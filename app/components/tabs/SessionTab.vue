@@ -54,6 +54,10 @@ async function onTuiCommand(name: string, args: string) {
     case 'rewind':
       showSideTab('tree')
       return
+    case 'extensions':
+    case 'status':
+      showSideTab('loaded')
+      return
     case 'queue':
       if (args) await s.followUp(args)
       return

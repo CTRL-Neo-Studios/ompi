@@ -14,6 +14,9 @@ describe('slash commands', () => {
     expect(routeSlash('/goal ship it', false, [{ name: 'goal', source: 'builtin' }])).toEqual({ kind: 'send' })
     // ompi's own commands win even when omp lists them.
     expect(routeSlash('/fork', false, [{ name: 'fork', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'fork' })
+    // ompi shows what a session loads itself (W5), whether or not omp offers /extensions over RPC.
+    expect(routeSlash('/extensions', false, [{ name: 'extensions', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'extensions' })
+    expect(routeSlash('/status', false)).toMatchObject({ kind: 'local', name: 'status' })
     expect(routeSlash('/unheard-of', false)).toEqual({ kind: 'send' })
   })
 
@@ -23,7 +26,7 @@ describe('slash commands', () => {
       { name: 'ompi', source: 'extension' },
       { name: 'model', source: 'builtin', aliases: ['m'] },
     ]
-    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'compact', 'model'])
+    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'extensions', 'compact', 'model'])
     expect(slashSuggestions('/m', fromOmp)?.map(c => c.name)).toEqual(['model'])
     expect(slashSuggestions('/plan x', fromOmp)).toBeUndefined()
     expect(needsArgs({ name: 'x', source: 's', input: { hint: '<n>' } })).toBe(true)

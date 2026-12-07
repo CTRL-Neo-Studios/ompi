@@ -377,7 +377,7 @@ Agent Hub is §3.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| What is loaded | `/extensions` lists every context file, skill, rule, command, MCP server and extension with its source and state, and switches items off. | "TUI only". | A "what this project loads" view with switches. The largest gap in this area. |
+| What is loaded | `/extensions` lists every context file, skill, rule, command, MCP server and extension with its source and state, and switches items off. | **Done (W5):** the session's Loaded tab lists them by kind with their source, state and file, and switches them on and off (global, applied to open sessions at once). `/extensions`, `/status` and the palette open it. | MCP servers' switches (in `mcp.json`) and live state; a whole source on or off. |
 | Context files | `AGENTS.md`, `CLAUDE.md` and their variants, the user's own, `RULES.md`, `contextFiles.extra`; `SYSTEM.md` and `APPEND_SYSTEM.md` change omp's instructions. | Nothing. | Which a session loads, in order; open and edit; that edits need a new session. |
 | Settings: changed and where | `/settings` shows what differs from the default; values come from global, project, overlay, environment or flag. | Every key, searchable, written globally; reset to default. | A "changed" mark and the default; which layer a value comes from; project settings. |
 | The settings people change | The docs name about 25. | Compaction, roles and presets are curated. | Curated groups for interaction, tools and safety; a note on keys that only affect the terminal. |
@@ -415,12 +415,13 @@ From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`
   `session`, `shake`, `share`, `skillful`, `slow`, `ssh`, `stats`, `switch`, `todo`, `tools`,
   `trace`, `ultrafast`, `unpin`, `usage`, `wt` (`worktree`); skills as `/skill:<name>`; and the
   user's own commands.
-- **ompi does these itself:** `plan`, `new`, `fork`, `tree`, `branch`, `rewind`, `queue`,
-  `resume`, `settings`, `hotkeys`, `quit`, `exit`, `q`.
+- **ompi does these itself:** `plan`, `new`, `fork`, `tree`, `branch`, `rewind`, `extensions`
+  and its alias `status` (the Loaded tab, W5), `queue`, `resume`, `settings`, `hotkeys`, `quit`,
+  `exit`, `q`.
 - **Terminal only; ompi answers "TUI only":** `agents`, `btw`, `cleanse`, `clear`, `collab`,
-  `copy`, `debug`, `delete`, `extensions` (`status`), `git`, `goal`, `guided-goal`, `hub`,
-  `join`, `leave`, `live`, `login`, `logout`, `loop`, `omfg`, `open`, `pause`, `plan-review`,
-  `record`, `restart`, `setup` (`providers`), `skills`, `tan`, `vibe`. None is in omp's RPC list.
+  `copy`, `debug`, `delete`, `git`, `goal`, `guided-goal`, `hub`, `join`, `leave`, `live`,
+  `login`, `logout`, `loop`, `omfg`, `open`, `pause`, `plan-review`, `record`, `restart`,
+  `setup` (`providers`), `skills`, `tan`, `vibe`. None is in omp's RPC list.
 - **In neither list:** `/schedule`, `/local` and `/subagents` (the docs' alias of `/hub`). omp
   doesn't offer them over RPC and `TUI_ONLY` doesn't name them, so `routeSlash` sends the text
   to omp as an ordinary message. Not tried: what omp does with it.
