@@ -101,6 +101,8 @@ export interface BridgeCapabilities {
   browser: boolean
   /** The bridge can list and stop background jobs. */
   jobs: boolean
+  /** The bridge can list what the session loads (omp's `/extensions`). */
+  inventory: boolean
 }
 
 export interface ContextBreakdown {

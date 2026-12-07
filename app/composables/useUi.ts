@@ -4,7 +4,7 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 
 /** The right sidebar's sections (`ContextPanel`). */
-export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser'
+export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded'
 /** An artifact open on the stage (plans/ARTIFACTS.md §3.4): its name in `local/artifacts/` and
  *  its file on disk. */
 export interface StagedArtifact { name: string, path: string }

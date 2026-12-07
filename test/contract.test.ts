@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { parseFrame } from '../app/utils/omp/frames'
+import { Inventory } from '../app/utils/omp/inventory'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
@@ -69,13 +70,20 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 7, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 8, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
     expect(breakdown).not.toHaveProperty('unavailable')
     expect(await omp.bridge('jobs')).toMatchObject({ ok: true, running: [], recent: [] })
     expect(await omp.bridge('jobs.cancel', { id: 'no-such-job' })).toMatchObject({ ok: false, error: 'no-such-job isn\'t running' })
+    const inventory = await omp.bridge('inventory')
+    expect(inventory.ok).toBe(true)
+    // Each item's raw definition stays in omp; only what ompi shows crosses over.
+    const items = inventory.items as object[]
+    expect(Array.isArray(items)).toBe(true)
+    expect(items.some(i => 'raw' in i)).toBe(false)
+    expect(Inventory.parse(inventory).items.length).toBeGreaterThan(0)
   })
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {

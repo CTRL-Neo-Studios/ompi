@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 7
+const VERSION = 8
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2): the files ompi shows beside the
@@ -86,6 +86,25 @@ interface AgentSession {
   getEnabledToolNames?(): string[]
   refreshBaseSystemPrompt?(): Promise<void>
   setActiveToolsByName?(names: string[]): Promise<void>
+  /** omp's settings, read with its `cfg…` handles (`extensibility/settings`). */
+  settings?: unknown
+  /** The session's extension-package lanes, so plugin modules are listed too. */
+  effectiveExtensionRoots?: unknown
+}
+
+/** One thing omp loaded, as its `/extensions` lists it (`extensibility/inventory/types.ts`). */
+interface InventoryItem {
+  id: string
+  kind: string
+  name: string
+  displayName?: string
+  description?: string
+  trigger?: string
+  path: string
+  source: { provider: string, providerName: string, level: string }
+  state: string
+  disabledReason?: string
+  shadowedBy?: string
 }
 
 interface AgentRef {
@@ -232,6 +251,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // resolves to the instance omp itself uses.
   let tabsModule: Promise<{ listTabs?(): BrowserTab[] }> | undefined
   const loadTabs = () => (tabsModule ??= import('@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor'))
+  // What omp's `/extensions` lists, built by the same function, and the off-list it reads.
+  let inventoryModule: Promise<{ loadAllExtensions?(cwd: string | undefined, disabled: string[], roots?: unknown): Promise<InventoryItem[]> }> | undefined
+  const loadInventory = () => (inventoryModule ??= import('@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager'))
+  let settingsModule: Promise<{ cfgDisabledExtensions?: { get(settings: unknown): string[] } }> | undefined
+  const loadSettings = () => (settingsModule ??= import('@oh-my-pi/pi-coding-agent/extensibility/settings'))
 
   /** Every capability is probed, never assumed: ompi hides what a newer omp no longer has. */
   const capabilities = async (s: AgentSession | undefined) => ({
@@ -239,6 +263,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     editAssistant: !!(s?.sessionManager?.appendMessageToBranch && s.sessionManager.getEntry && s.sessionManager.getEntries),
     context: await loadContext().then(m => typeof m.computeSessionContextBreakdown === 'function', () => false),
     browser: await loadTabs().then(m => typeof m.listTabs === 'function', () => false),
+    inventory: await Promise.all([loadInventory(), loadSettings()]).then(([m, c]) => typeof m.loadAllExtensions === 'function' && !!c.cfgDisabledExtensions, () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -335,6 +360,23 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const s = main()
       const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function' }
       return { version: VERSION, capabilities: caps, ...(s ? planState(s) : { plan: { enabled: false } }) }
+    },
+
+    /** Everything this session loads, as omp's `/extensions` lists it. Each item's raw
+     *  definition stays here: the list is ~40 kB without it. */
+    async inventory(_a, ctx) {
+      const s = requireSession()
+      const [m, c] = await Promise.all([loadInventory(), loadSettings()])
+      if (!m.loadAllExtensions || !c.cfgDisabledExtensions || !s.settings) throw new Error('this omp version can\'t list what it loads')
+      const items = await m.loadAllExtensions(ctx.cwd, [...c.cfgDisabledExtensions.get(s.settings)], s.effectiveExtensionRoots)
+      return {
+        items: items.map(i => ({
+          id: i.id, kind: i.kind, name: i.name, displayName: i.displayName, trigger: i.trigger, path: i.path,
+          description: i.description && i.description.length > 300 ? `${i.description.slice(0, 299)}…` : i.description,
+          source: { provider: i.source.provider, providerName: i.source.providerName, level: i.source.level },
+          state: i.state, disabledReason: i.disabledReason, shadowedBy: i.shadowedBy,
+        })),
+      }
     },
 
     /** The jobs now, for a page that just attached; pushes follow while any runs. */

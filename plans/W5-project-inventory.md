@@ -1,6 +1,6 @@
 # W5 — What a project loads — plan
 
-Written 7 December 2026. Status: W5.0 done (§6). Direction: interface first,
+Written 7 December 2026. Status: W5.0 and W5.1 done (§6, §7). Direction: interface first,
 commands second (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.10, "What is loaded",
 "the largest gap in this area".
 
@@ -90,3 +90,25 @@ skills `alpha` and `shared`; the project had `.omp/skills/shared`, `.omp/skills/
   started with them off had them off.
 - **Not tried:** MCP servers, extensions and context files switched off (W5.2 will, in the
   harness); omp's provider switches.
+
+## 7. W5.1 done (7 December 2026)
+
+- **Bridge** (version 8): `hello` reports `inventory`; the `inventory` op calls omp's
+  `loadAllExtensions` with the session's off-list and extension lanes and sends each item without
+  its `raw` definition, descriptions cut to 300 characters.
+- **Wording and grouping:** `utils/omp/inventory.ts`. Sources read "This project", "This project,
+  from Claude Code", "Your omp folder", "ponytail plugin" (the package name without its scope),
+  "Built into omp", "Your .agents folder", else omp's name for the source.
+- **The "Loaded" tab** (`side/LoadedPanel.vue`): filter, read again, groups with counts (Tools,
+  Commands and Prompts start folded), active rows first; a row opens its description, why it is
+  off or shadowed, its path with `~`, and Show in Finder. It loads when the tab opens and when the
+  session restarts.
+- **Five tabs in 272 px:** the strip lost its gaps and half its padding, at 12.5 px, to fit with
+  about 10 px to spare; narrower, a label shortens with an ellipsis rather than pushing "Loaded"
+  off the edge (it did, before).
+- **Checked:** unit tests for grouping, filtering, source and state wording; the contract test
+  against omp 19.4.8 (8 pass: the op answers, nothing `raw` crosses); in the e2e harness with a
+  project skill, rule and `AGENTS.md`, the tab listed them as "This project" beside the plugin's,
+  `~/.agents` and omp's built-in rules, and the filter found "british" and "ponytail-gain".
+- **Not tried:** Show in Finder in the built app (the harness stands in for it); an item outside
+  the home folder, which the opener's scope (`$HOME/**`) will refuse with a toast.

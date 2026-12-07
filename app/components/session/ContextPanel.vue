@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// The right sidebar for one session (UI-OVERHAUL §7): Overview, Artifacts, Tree and Browser, on
-// the ground beside the panel. `showSideTab` opens a section; with an entry it picks out that turn
-// in the tree. Usage is its own dialog (`UsageDialog.vue`). An artifact opened from the Artifacts
-// tab, a card in the chat or by itself (`showArtifact`) takes the whole sidebar, which the shell
-// widens into a stage (`staged`, kept by app.vue).
+// The right sidebar for one session (UI-OVERHAUL §7): Overview, Artifacts, Tree, Browser and
+// Loaded (W5), on the ground beside the panel. `showSideTab` opens a section; with an entry it
+// picks out that turn in the tree. Usage is its own dialog (`UsageDialog.vue`). An artifact
+// opened from the Artifacts tab, a card in the chat or by itself (`showArtifact`) takes the whole
+// sidebar, which the shell widens into a stage (`staged`, kept by app.vue).
 import type { Session } from '~/composables/useSession'
 import { sideTabHandled } from '~/composables/useUi'
 import type { SideTab, StagedArtifact } from '~/composables/useUi'
@@ -19,6 +19,7 @@ const TABS: { value: SideTab, label: string }[] = [
   { value: 'artifacts', label: 'Artifacts' },
   { value: 'tree', label: 'Tree' },
   { value: 'browser', label: 'Browser' },
+  { value: 'loaded', label: 'Loaded' },
 ]
 const tab = ref<SideTab>('overview')
 const pick = ref<{ entryId: string, seq: number }>()
@@ -87,17 +88,23 @@ watch(() => ui.sideTabRequest.value?.seq, () => {
         @reveal="emit('reveal', $event)"
       />
       <BrowserPanel
-        v-else
+        v-else-if="tab === 'browser'"
         :session="session"
         @reveal="emit('reveal', $event)"
+      />
+      <LoadedPanel
+        v-else
+        :session="session"
       />
     </div>
   </div>
 </template>
 
 <style scoped>
-.rtabs { display: flex; gap: 2px; padding: 2px 8px 14px; }
-.rtabs button { padding: 3px 8px; border-radius: 6px; font-size: 13px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
+/* Five tabs fit the panel at its narrowest (272 px) only this tight, with ~10 px to spare for
+   font differences; narrower still, the longest labels shorten rather than push one out of sight. */
+.rtabs { display: flex; padding: 2px 4px 14px; }
+.rtabs button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 4px; border-radius: 6px; font-size: 12.5px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
 .rtabs button:hover { background: var(--ui-bg-elevated); }
 .rtabs button[aria-selected="true"] { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
 .rtabs button:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
