@@ -13,9 +13,13 @@ const Item = z.object({
   source: z.object({ provider: z.string().catch(''), providerName: z.string().catch(''), level: z.string().catch('user') }),
   // omp 19.4: active, disabled, shadowed.
   state: z.string().catch('active'),
+  // omp 19.4: provider-disabled, item-disabled, shadowed.
+  disabledReason: z.string().optional().catch(undefined),
 })
 export type InventoryItem = z.infer<typeof Item>
-export const Inventory = z.object({ items: z.array(Item).catch([]) })
+/** The items, and omp's off-list (`disabledExtensions`) as the session read it. */
+export const Inventory = z.object({ items: z.array(Item).catch([]), disabled: z.array(z.string()).catch([]) })
+export type Inventory = z.infer<typeof Inventory>
 
 /** omp's kinds, in the order the tab lists them. A kind omp adds later goes under Other. */
 const GROUPS: Record<string, string> = {
@@ -33,8 +37,9 @@ const GROUPS: Record<string, string> = {
 
 export interface InventoryGroup { kind: string, label: string, items: InventoryItem[] }
 
-/** Items by kind, in `GROUPS` order, empty groups left out. Within a group the active ones come
- *  first, then by name. `query` keeps items whose name or description has it. */
+/** Items by kind, in `GROUPS` order, empty groups left out, by name within a group (not on before
+ *  off: a row must not jump away when it is switched). `query` keeps items whose name or
+ *  description has it. */
 export function inventoryGroups(items: readonly InventoryItem[], query = ''): InventoryGroup[] {
   const q = query.trim().toLowerCase()
   const shown = q ? items.filter(i => `${itemName(i)} ${i.description ?? ''}`.toLowerCase().includes(q)) : items
@@ -44,7 +49,7 @@ export function inventoryGroups(items: readonly InventoryItem[], query = ''): In
   return order.flatMap((kind) => {
     const list = byKind.get(kind)
     if (!list) return []
-    list.sort((a, b) => Number(a.state !== 'active') - Number(b.state !== 'active') || itemName(a).localeCompare(itemName(b)))
+    list.sort((a, b) => itemName(a).localeCompare(itemName(b)))
     return [{ kind, label: GROUPS[kind] ?? 'Other', items: list }]
   })
 }
@@ -81,3 +86,17 @@ export function stateText(i: InventoryItem): string | undefined {
   if (i.state === 'shadowed') return 'Another copy wins'
   return undefined
 }
+
+/** Rows the user can switch. A shadowed copy shares its ID with the copy that wins, and a source
+ *  switched off as a whole outranks its items. MCP servers are switched in `mcp.json`, which
+ *  Settings › MCP servers edits; omp's own `/extensions` writes there too. */
+export const switchable = (i: InventoryItem): boolean =>
+  i.state !== 'shadowed' && i.disabledReason !== 'provider-disabled' && i.kind !== 'mcp'
+
+/** `off` with `id` taken out (`on`) or added. */
+export const toggled = (off: readonly string[], id: string, on: boolean): string[] =>
+  on ? off.filter(x => x !== id) : off.includes(id) ? [...off] : [...off, id]
+
+/** The items as they read under the off-list `off`, for the rows the user can switch. */
+export const withOffList = (items: readonly InventoryItem[], off: readonly string[]): InventoryItem[] =>
+  items.map(i => (switchable(i) ? { ...i, state: off.includes(i.id) ? 'disabled' : 'active', disabledReason: off.includes(i.id) ? 'item-disabled' : undefined } : i))

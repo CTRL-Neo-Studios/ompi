@@ -1,24 +1,31 @@
 <script setup lang="ts">
 // Loaded (plans/W5-project-inventory.md): everything this session's omp read before its first
 // word, as omp's `/extensions` lists it: context files, skills, rules, MCP servers, extensions and
-// the rest, each with where it comes from. A row opens its description and file.
+// the rest, each with where it comes from. A row opens its description and file; its switch adds
+// it to omp's off-list (`disabledExtensions`), which every session and project shares and open
+// sessions follow at once (W5.0).
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import type { InventoryItem } from '~/utils/omp/inventory'
-import { inventoryGroups, itemName, sourceText, stateText } from '~/utils/omp/inventory'
+import { inventoryGroups, itemName, sourceText, stateText, switchable, toggled, withOffList } from '~/utils/omp/inventory'
+import { host } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session }>()
 const toast = useToast()
 
 const items = ref<InventoryItem[]>()
+/** omp's off-list, as last read or written. */
+const off = ref<string[]>([])
 const error = ref('')
 const loading = ref(false)
 async function load(): Promise<void> {
   if (!props.session.caps.value.inventory || props.session.handle.value === undefined) return
   loading.value = true
   try {
-    items.value = await props.session.inventory()
+    const r = await props.session.inventory()
+    items.value = r.items
+    off.value = r.disabled
     error.value = ''
   }
   catch (e) {
@@ -30,6 +37,25 @@ async function load(): Promise<void> {
 }
 // When the tab opens, and when the session (re)starts. Nothing polls.
 watch([() => props.session.handle.value, () => props.session.caps.value.inventory], () => void load(), { immediate: true })
+
+/** The ID being written, so its switch shows it is busy and can't be flipped again meanwhile. */
+const writing = ref<string>()
+async function setOn(i: InventoryItem, on: boolean) {
+  if (writing.value) return
+  writing.value = i.id
+  try {
+    // The reply is the list as omp stored it, which the rows then follow.
+    const stored = (await host.ompConfigSet('disabledExtensions', JSON.stringify(toggled(off.value, i.id, on)))).value
+    off.value = Array.isArray(stored) ? stored.filter((x): x is string => typeof x === 'string') : toggled(off.value, i.id, on)
+    items.value = withOffList(items.value ?? [], off.value)
+  }
+  catch (e) {
+    toast.add({ title: `Couldn't switch ${itemName(i)} ${on ? 'on' : 'off'}`, description: errorText(e), color: 'error' })
+  }
+  finally {
+    writing.value = undefined
+  }
+}
 
 const query = ref('')
 const groups = computed(() => inventoryGroups(items.value ?? [], query.value))
@@ -83,6 +109,9 @@ async function reveal(i: InventoryItem) {
           @click="load"
         />
       </div>
+      <p class="side-note mt-2">
+        A switch applies to every project, and to open sessions at once.
+      </p>
       <p
         v-if="error"
         class="side-note mt-2 text-error"
@@ -119,16 +148,28 @@ async function reveal(i: InventoryItem) {
             v-for="i in g.items"
             :key="`${i.id}:${i.path}`"
           >
-            <button
-              type="button"
+            <div
               class="irow"
-              :class="{ off: i.state !== 'active' }"
-              :aria-expanded="open === `${i.id}:${i.path}`"
-              @click="open = open === `${i.id}:${i.path}` ? undefined : `${i.id}:${i.path}`"
+              :class="{ off: i.state !== 'active', open: open === `${i.id}:${i.path}` }"
             >
-              <span class="truncate">{{ itemName(i) }}</span>
-              <small>{{ stateText(i) ?? sourceText(i) }}</small>
-            </button>
+              <button
+                type="button"
+                :aria-expanded="open === `${i.id}:${i.path}`"
+                @click="open = open === `${i.id}:${i.path}` ? undefined : `${i.id}:${i.path}`"
+              >
+                <span class="truncate">{{ itemName(i) }}</span>
+                <small>{{ stateText(i) ?? sourceText(i) }}</small>
+              </button>
+              <USwitch
+                v-if="switchable(i)"
+                :model-value="i.state === 'active'"
+                :loading="writing === i.id"
+                :disabled="!!writing"
+                size="xs"
+                :aria-label="`${itemName(i)} on`"
+                @update:model-value="v => setOn(i, v)"
+              />
+            </div>
             <div
               v-if="open === `${i.id}:${i.path}`"
               class="idetail"
@@ -143,7 +184,10 @@ async function reveal(i: InventoryItem) {
                 Another {{ g.label.toLowerCase().replace(/s$/, '') }} with this name wins. The session still offers this one, under a longer name.
               </p>
               <p v-else-if="i.state === 'disabled'">
-                Switched off in omp's settings.
+                {{ switchable(i) ? 'Switched off for every project.' : 'Its whole source is switched off in omp.' }}
+              </p>
+              <p v-if="i.kind === 'mcp'">
+                MCP servers are switched in Settings › MCP servers.
               </p>
               <p v-if="stateText(i)">
                 From {{ sourceText(i).charAt(0).toLowerCase() + sourceText(i).slice(1) }}.
@@ -183,12 +227,13 @@ async function reveal(i: InventoryItem) {
 .ghead { display: flex; align-items: center; gap: 6px; width: 100%; padding: 2px 0 4px; font-size: 12px; color: var(--ui-text-dimmed); text-align: left; }
 .ghead:hover { color: var(--ui-text-highlighted); }
 .ghead small { margin-left: auto; font-size: 12px; }
-.irow { display: flex; align-items: baseline; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border-radius: 6px; font-size: 13px; text-align: left; color: var(--ui-text-highlighted); transition: background-color .15s ease-out; }
+.irow { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; padding: 0 8px 0 0; border-radius: 6px; font-size: 13px; color: var(--ui-text-highlighted); transition: background-color .15s ease-out; }
 .irow:hover { background: var(--ui-bg-elevated); }
-.irow[aria-expanded="true"] { background: var(--ui-bg-accented); }
-.irow:focus-visible, .ghead:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; border-radius: 6px; }
+.irow.open { background: var(--ui-bg-accented); }
+.irow > button { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: 3px 0 3px 8px; text-align: left; border-radius: 6px; }
+.irow > button:focus-visible, .ghead:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; border-radius: 6px; }
 .irow small { flex: none; max-width: 55%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ui-text-dimmed); }
-.irow.off > span { color: var(--ui-text-muted); }
+.irow.off span { color: var(--ui-text-muted); }
 .idetail { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 0 10px; font-size: 12.5px; color: var(--ui-text-muted); }
 .path { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.5 var(--font-mono); color: var(--ui-text-dimmed); }
 </style>

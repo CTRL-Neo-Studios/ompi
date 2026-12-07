@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 8
+const VERSION = 9
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2): the files ompi shows beside the
@@ -368,8 +368,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const s = requireSession()
       const [m, c] = await Promise.all([loadInventory(), loadSettings()])
       if (!m.loadAllExtensions || !c.cfgDisabledExtensions || !s.settings) throw new Error('this omp version can\'t list what it loads')
-      const items = await m.loadAllExtensions(ctx.cwd, [...c.cfgDisabledExtensions.get(s.settings)], s.effectiveExtensionRoots)
+      const disabled = [...c.cfgDisabledExtensions.get(s.settings)]
+      const items = await m.loadAllExtensions(ctx.cwd, disabled, s.effectiveExtensionRoots)
       return {
+        disabled,
         items: items.map(i => ({
           id: i.id, kind: i.kind, name: i.name, displayName: i.displayName, trigger: i.trigger, path: i.path,
           description: i.description && i.description.length > 300 ? `${i.description.slice(0, 299)}…` : i.description,

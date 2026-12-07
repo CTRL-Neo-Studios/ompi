@@ -1,6 +1,6 @@
 # W5 — What a project loads — plan
 
-Written 7 December 2026. Status: W5.0 and W5.1 done (§6, §7). Direction: interface first,
+Written 7 December 2026. Status: W5.0–W5.2 done (§6–§8). Direction: interface first,
 commands second (`AGENTS.md`). Backlog: `sidenotes/missing-features.md` §7.10, "What is loaded",
 "the largest gap in this area".
 
@@ -53,7 +53,7 @@ whether it worked, and ompi hides the view when it didn't.
 |---|---|---|
 | W5.D1 | Where it lives | A "Loaded" tab in the session's side panel. Settings › Projects would need an omp process per project just to list |
 | W5.D2 | Switches now, or read-only first | Switches, as W5.2. They are global; a per-project off-list is left out (omp keeps one list) |
-| W5.D3 | MCP servers | Listed with their source and on/off only. Live state, reconnect and sign-in stay with Settings › MCP servers and a later item |
+| W5.D3 | MCP servers | Listed with their source and state, without a switch here: omp switches them in `mcp.json`, which Settings › MCP servers edits. Live state, reconnect and sign-in are a later item |
 | W5.D4 | Reading a context file or skill | "Show in Finder". Showing or editing the file inside ompi is left out |
 | W5.D5 | Switching a whole source off (omp's provider switches) | Left out: one item at a time |
 
@@ -112,3 +112,23 @@ skills `alpha` and `shared`; the project had `.omp/skills/shared`, `.omp/skills/
   `~/.agents` and omp's built-in rules, and the filter found "british" and "ponytail-gain".
 - **Not tried:** Show in Finder in the built app (the harness stands in for it); an item outside
   the home folder, which the opener's scope (`$HOME/**`) will refuse with a toast.
+
+## 8. W5.2 done (7 December 2026)
+
+- **A switch per row** in the Loaded tab writes omp's off-list through the existing
+  `omp_config_set` (`omp config set disabledExtensions -- <JSON list>`); the rows then follow the
+  list as omp stored it. The bridge's `inventory` (version 9) also returns the list it read.
+- **No switch** on a shadowed copy (it shares its ID with the copy that wins), on an item whose
+  whole source omp has off, or on an MCP server: omp keeps those in `mcp.json`, which Settings ›
+  MCP servers edits; the row says so. W5.D3 now reads that way.
+- **Rows sort by name only**, no longer on before off, so a row stays under the pointer when it
+  is switched. A note under the filter: "A switch applies to every project, and to open sessions
+  at once."
+- **Checked:** unit tests for which rows switch, the list arithmetic and the rows following it;
+  the contract test (8 pass); in the e2e harness (its own omp folder, so the user's
+  `config.yml` was untouched), a project skill switched off left the open session's `/` menu
+  and came back when switched on; `AGENTS.md` switched off and on moved Overview's "System
+  context" between 1.4k and 1.5k, so context files follow the list too. The harness's off-list
+  ended empty.
+- **Not tried:** extensions and rules switched off in a session (the rows switch; whether omp
+  drops them live wasn't observed).

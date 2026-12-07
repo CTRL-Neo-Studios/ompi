@@ -70,7 +70,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 8, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 9, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -84,6 +84,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(Array.isArray(items)).toBe(true)
     expect(items.some(i => 'raw' in i)).toBe(false)
     expect(Inventory.parse(inventory).items.length).toBeGreaterThan(0)
+    expect(Array.isArray(inventory.disabled)).toBe(true)
   })
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {

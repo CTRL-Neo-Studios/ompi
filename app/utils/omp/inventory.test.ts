@@ -1,7 +1,7 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
 import type { InventoryItem } from './inventory'
-import { inventoryGroups, itemName, sourceText, stateText } from './inventory'
+import { inventoryGroups, itemName, sourceText, stateText, switchable, toggled, withOffList } from './inventory'
 
 const item = (kind: string, name: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
   id: `${kind}:${name}`,
@@ -14,7 +14,7 @@ const item = (kind: string, name: string, extra: Partial<InventoryItem> = {}): I
 })
 
 describe('what a session loads', () => {
-  test('groups by kind in a fixed order, active first, unknown kinds last', () => {
+  test('groups by kind in a fixed order, by name within, unknown kinds last', () => {
     const groups = inventoryGroups([
       item('skill', 'zeta'),
       item('skill', 'alpha', { state: 'disabled' }),
@@ -25,7 +25,7 @@ describe('what a session loads', () => {
     ])
     expect(groups.map(g => [g.label, g.items.map(itemName)])).toEqual([
       ['Context files', ['AGENTS.md']],
-      ['Skills', ['beta', 'zeta', 'alpha']],
+      ['Skills', ['alpha', 'beta', 'zeta']],
       ['Rules', ['greet']],
       ['Other', ['new-kind']],
     ])
@@ -54,5 +54,24 @@ describe('what a session loads', () => {
     expect(stateText(item('skill', 'a'))).toBeUndefined()
     expect(stateText(item('skill', 'a', { state: 'disabled' }))).toBe('Off')
     expect(stateText(item('skill', 'a', { state: 'shadowed' }))).toBe('Another copy wins')
+  })
+
+  test('switching writes the off-list and the rows follow it; shadowed, source-off and MCP rows don\'t switch', () => {
+    const skill = item('skill', 'a')
+    const shadow = item('skill', 'a', { state: 'shadowed', disabledReason: 'shadowed' })
+    const sourceOff = item('rule', 'r', { state: 'disabled', disabledReason: 'provider-disabled' })
+    const mcp = item('mcp', 'github')
+    expect([skill, shadow, sourceOff, mcp].map(switchable)).toEqual([true, false, false, false])
+
+    const off = toggled(['rule:x'], 'skill:a', false)
+    expect(off).toEqual(['rule:x', 'skill:a'])
+    expect(toggled(off, 'skill:a', false)).toEqual(off)
+    expect(toggled(off, 'skill:a', true)).toEqual(['rule:x'])
+    expect(withOffList([skill, shadow, sourceOff], off).map(i => [i.state, i.disabledReason])).toEqual([
+      ['disabled', 'item-disabled'],
+      ['shadowed', 'shadowed'],
+      ['disabled', 'provider-disabled'],
+    ])
+    expect(withOffList(withOffList([skill], off), [])[0]).toMatchObject({ state: 'active', disabledReason: undefined })
   })
 })

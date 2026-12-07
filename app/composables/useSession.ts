@@ -10,7 +10,6 @@ import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
 import { Jobs, jobsOf } from '~/utils/omp/jobs'
 import { Inventory } from '~/utils/omp/inventory'
-import type { InventoryItem } from '~/utils/omp/inventory'
 import { host } from '~/utils/omp/host'
 import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
@@ -880,8 +879,9 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     stats: afterStart(async (): Promise<SessionStats> => SessionStats.parse(await api.request(need(), { type: 'get_session_stats' }))),
     /** Browser tabs omp manages for this session's process. */
     browserTabs: afterStart(async (): Promise<BrowserTab[]> => (await bridge.call('browser.tabs', {}, BrowserTabs)).tabs),
-    /** Everything this session loads: context files, skills, rules, MCP servers, extensions… */
-    inventory: afterStart(async (): Promise<InventoryItem[]> => (await bridge.call('inventory', {}, Inventory)).items),
+    /** Everything this session loads (context files, skills, rules, MCP servers, extensions…)
+     *  and omp's off-list. */
+    inventory: afterStart(async (): Promise<Inventory> => bridge.call('inventory', {}, Inventory)),
     /** Show omp's browser in a real window (it then stays visible for later sessions too), or hide it again. */
     async showBrowser(visible: boolean): Promise<void> {
       await ready()
