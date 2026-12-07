@@ -7,18 +7,19 @@ import type { Palette } from '~/utils/svg'
 const SOURCE: Palette = {
   fg: '--ui-text',
   muted: '--ui-text-muted',
+  bg: '--ui-bg',
   border: '--ui-border-accented',
   surface: '--ui-bg-elevated',
   accent: '--ui-primary',
   success: '--ui-success',
   warning: '--ui-warning',
   error: '--ui-error',
-  c1: '--ui-color-blue-500',
-  c2: '--ui-color-emerald-500',
-  c3: '--ui-color-amber-500',
-  c4: '--ui-color-rose-500',
-  c5: '--ui-color-violet-500',
-  c6: '--ui-color-cyan-500',
+  c1: '--color-blue-500',
+  c2: '--color-emerald-500',
+  c3: '--color-amber-500',
+  c4: '--color-rose-500',
+  c5: '--color-violet-500',
+  c6: '--color-cyan-500',
 }
 
 let shared: Ref<Palette> | undefined

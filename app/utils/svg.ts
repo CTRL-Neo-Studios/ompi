@@ -3,9 +3,8 @@
 // `--c1`…`--c6`, the names omp's own prompt uses); an <img> can't see the page's CSS, so their
 // values are written in. As an <img> the drawing runs no script and loads nothing, which keeps
 // untrusted model output harmless.
-import type { ComarkPlugin, Node } from 'comark'
 
-export const SVG_COLORS = ['fg', 'muted', 'border', 'surface', 'accent', 'success', 'warning', 'error', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6'] as const
+export const SVG_COLORS = ['fg', 'bg', 'muted', 'border', 'surface', 'accent', 'success', 'warning', 'error', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6'] as const
 export type Palette = Record<(typeof SVG_COLORS)[number], string>
 
 const VAR = /var\(\s*--([\w-]+)\s*(?:,([^()]*))?\)/g
@@ -26,8 +25,9 @@ const colorFor = (name: string, palette: Palette, fallback?: string): string =>
   palette[name as keyof Palette] ?? (fallback?.trim() || palette[NEAR.find(([re]) => re.test(name))?.[1] ?? 'fg'])
 
 /** A `data:` URL showing `source` in `palette`'s colours, or undefined when `source` isn't one
- *  whole SVG document (so a block still streaming stays code). */
-export function svgImage(source: string, palette: Palette): string | undefined {
+ *  whole SVG document (so a block still streaming stays code). `themed: false` leaves `var()`s
+ *  alone, for SVG that defines its own (a mermaid diagram's renderer does). */
+export function svgImage(source: string, palette: Palette, themed = true): string | undefined {
   const text = source.trim().replace(/^<\?xml[^>]*\?>\s*/i, '')
   const root = ROOT.exec(text)?.[0]
   if (!root || !/<\/svg>$/i.test(text)) return
@@ -40,30 +40,10 @@ export function svgImage(source: string, palette: Palette): string | undefined {
   if (box && !/\swidth\s*=/.test(root)) extra.push(`width="${box[1]}"`)
   if (box && !/\sheight\s*=/.test(root)) extra.push(`height="${box[2]}"`)
   const head = extra.length ? root.replace(/^<svg\b/i, `<svg ${extra.join(' ')}`) : root
-  const doc = (head + text.slice(root.length)).replace(VAR, (_, name: string, fallback?: string) => colorFor(name, palette, fallback))
+  const body = head + text.slice(root.length)
+  const doc = themed ? body.replace(VAR, (_, name: string, fallback?: string) => colorFor(name, palette, fallback)) : body
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(doc)}`
 }
 
 /** The drawing's own `<title>`, for its alt text. */
 export const svgTitle = (source: string): string | undefined => /<title[^>]*>([^<]+)<\/title>/i.exec(source)?.[1]?.trim()
-
-const textOf = (node: Node): string => (typeof node === 'string' ? node : node.slice(2).map(n => textOf(n as Node)).join(''))
-
-/** Marks each ```svg fence with its source as `drawing`, for `OmpPre` to show. Runs after
- *  highlighting, so the code underneath stays highlighted for "Show code". */
-export function drawingsPlugin(): ComarkPlugin {
-  const mark = (nodes: Node[]): void => {
-    for (const n of nodes) {
-      if (typeof n === 'string' || !Array.isArray(n)) continue
-      const props = n[1] as Record<string, unknown>
-      if (n[0] === 'pre' && props.language === 'svg') props.drawing = textOf(n).trim()
-      else mark(n.slice(2) as Node[])
-    }
-  }
-  return {
-    name: 'drawings',
-    post(state) {
-      mark(state.tree.nodes)
-    },
-  }
-}

@@ -15,9 +15,9 @@ Nothing. "Continue" starts the top of Next.
 
 ## Next
 
-| ID | Item | Plan |
-|---|---|---|
-| W13 | Interactivity: drawings and other omp visuals inline, artifacts only on request, things people click that do nothing, artifact loading, several browser tabs | [plans/W13-interactivity.md](plans/W13-interactivity.md); W13.1–W13.3 done; W13.4 (browser tabs) and W13.5 (omp's other visuals) left |
+| ID | Item |
+|---|---|
+| — | Nothing agreed yet |
 
 ## Later
 
@@ -40,6 +40,7 @@ Nothing. "Continue" starts the top of Next.
 | W11 | "Ask and remember", a fourth access level: the card's Allow once / Remember… / Deny, and "Forget remembered approvals" | [plans/W11-ask-and-remember.md](plans/W11-ask-and-remember.md) |
 | W8 | Accounts: Settings › Accounts signs in (browser or key), stores API keys, signs out; a session that can't start for want of a model says so and opens Accounts; `/login`, `/logout` and the model strip's "Add a provider…" open it | [plans/W8-accounts.md](plans/W8-accounts.md) |
 | W12 | Focus: the live line by the composer shows what is in progress; the side panel shows one view at a time at its own width; the Session view folds what is finished | [plans/W12-focus.md](plans/W12-focus.md) |
+| W13 | Interactivity: mermaid, svg, maths and table charts drawn in replies; artifacts only on request; pictures and answered questions open on a click; projects can be hidden or their sessions deleted; artifact list no longer freezes; browser tabs listed | [plans/W13-interactivity.md](plans/W13-interactivity.md) |
 
 ## Before the roadmap
 

@@ -2,6 +2,7 @@
 // omp's browser for this session: the tabs it manages now, the pages the agent visited, the
 // newest screenshot, and a switch to show the browser in a real window.
 import type { BrowserTab, Session } from '~/composables/useSession'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session }>()
@@ -44,8 +45,9 @@ async function show(visible: boolean): Promise<void> {
 </script>
 
 <template>
-  <!-- The browser omp is driving (UI-OVERHAUL §7, §8): its address and last screenshot, its
-       tabs, and a switch to show it in a window. A live view isn't observable over RPC. -->
+  <!-- The browser omp is driving (UI-OVERHAUL §7, §8; plans/W13 O3): the newest screenshot, which
+       opens full-window, every tab omp has open with its title and address, and a switch to show
+       the browser in a window. A screenshot per tab isn't available to ompi (plans/W13 §6). -->
   <div class="side-pane">
     <div class="shot">
       <div class="url">
@@ -65,19 +67,14 @@ async function show(visible: boolean): Promise<void> {
           @click="load"
         />
       </div>
-      <button
+      <ProseImg
         v-if="activity.screenshot"
-        type="button"
-        class="block w-full"
-        title="Show the message that took it"
-        @click="emit('reveal', activity.screenshot.entryId)"
-      >
-        <img
-          :src="`data:${activity.screenshot.image.mimeType};base64,${activity.screenshot.image.data}`"
-          alt="The browser's last screenshot"
-          class="w-full"
-        >
-      </button>
+        :src="`data:${activity.screenshot.image.mimeType};base64,${activity.screenshot.image.data}`"
+        alt="The browser's newest screenshot"
+        class="block w-full rounded-none"
+        tabindex="0"
+        @keydown.enter.prevent="($event.target as HTMLElement).click()"
+      />
       <p
         v-else
         class="side-note grid aspect-[16/10] place-items-center px-4 text-center"
@@ -85,6 +82,17 @@ async function show(visible: boolean): Promise<void> {
         No screenshot in this session yet.
       </p>
     </div>
+    <button
+      v-if="activity.screenshot"
+      type="button"
+      class="side-note -mt-2 flex items-center gap-1 self-start hover:text-highlighted"
+      @click="emit('reveal', activity.screenshot.entryId)"
+    >
+      The newest of any tab. Show where it was taken<UIcon
+        name="i-lucide-chevron-right"
+        class="size-3.5"
+      />
+    </button>
 
     <div class="flex flex-col">
       <div class="kv">
@@ -106,15 +114,26 @@ async function show(visible: boolean): Promise<void> {
       >
         {{ error }}
       </p>
-      <div
+      <button
         v-for="t in tabs"
         :key="t.name"
-        class="flex flex-col py-1 text-[13px]"
-        :title="t.url"
+        type="button"
+        class="-mx-2 flex flex-col rounded-md px-2 py-1 text-left text-[13px] hover:bg-elevated"
+        :title="`Open ${t.url} in your browser`"
+        @click="openUrl(t.url).catch(() => undefined)"
       >
-        <span class="truncate text-highlighted">{{ t.title || t.name }}</span>
+        <span class="flex items-center gap-1.5 truncate text-highlighted">
+          <span class="truncate">{{ t.title || t.name }}</span>
+          <UBadge
+            v-if="t.url === current"
+            label="Last opened"
+            size="sm"
+            color="neutral"
+            variant="subtle"
+          />
+        </span>
         <span class="truncate text-xs text-dimmed">{{ t.url }}</span>
-      </div>
+      </button>
     </div>
 
     <div class="flex flex-wrap gap-1.5">

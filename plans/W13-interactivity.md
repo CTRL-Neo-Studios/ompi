@@ -1,6 +1,6 @@
 # W13 — Interactivity — plan
 
-Written 7 December 2026. Status: W13.1–W13.3 done (§6); W13.4 waits on a decision, W13.5 on its probe. Direction: interface first, commands second
+Written 7 December 2026. Status: done (W13.1–W13.5, §6). Direction: interface first, commands second
 (`AGENTS.md`), and its rule "What earns space": what the model does and makes shows in the
 conversation first.
 
@@ -126,3 +126,25 @@ W13.0 hasn't run; W13.1 was taken first. What it found:
   a tool session an extension doesn't have. Screenshots in the transcript don't say which tab
   they came from. So W13.4 can list the tabs with address and title and keep the one newest
   screenshot, or ask omp for a per-tab capture; a decision for the user.
+- **W13.4, browser tabs (option A, chosen by the user).** The Browser view lists every tab omp
+  has open, title and address, the last one marked; a tab opens its address in the user's
+  browser. The newest screenshot opens full-window, and a line under it says it is the newest of
+  any tab and reveals where it was taken. e2e: gemma4 opened tabs "one" and "two"; both listed,
+  the screenshot zoomed.
+- **W13.5, omp's other visuals.** omp draws mermaid and maths with renderers an extension can't
+  import (`@oh-my-pi/pi-tui` and `@oh-my-pi/pi-natives` don't resolve from a bridge; probed), so
+  with the user's go-ahead ompi added `beautiful-mermaid` (SVG, loaded on first use) and `temml`
+  (LaTeX to MathML, loaded on first use), and draws table charts itself (`OmpChart`). One comark
+  plugin, `utils/markdown-visuals.ts`, marks them: ```mermaid fences as `diagram`, maths
+  (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`, turned into marked inline code before parsing so `_` and `*`
+  survive; prices and code left alone) and tables whose columns hold numbers in one unit
+  (`chart`). The bridge's prompt section is now "Visuals": tables for numbers, mermaid for flows,
+  svg for the rest, LaTeX for maths, as omp's terminal prompt says. e2e, gemma4, one reply: a
+  mermaid flowchart drawn as a diagram, a build-time table with a bar chart under it, and
+  `A = \pi r^2` as maths; light and dark. Two fixes on the way: a diagram's SVG keeps its own
+  colour variables (themed again it came out black), and the series colours are Tailwind's
+  `--color-*` (`--ui-color-*` don't exist). The chart first drew scaled to half its size; it is
+  drawn one unit a pixel now, only scaled down in a narrower column.
+- **Left out:** `<img>` and `<iframe>` embeds and emoji reactions (omp's `renderEmbeds`,
+  `reactions`) aren't promised in RPC mode and weren't added; the side-by-side look at one
+  session in omp's terminal wasn't run.

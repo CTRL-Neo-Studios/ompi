@@ -1,8 +1,7 @@
 // bun test app/utils/svg.test.ts
 import { describe, expect, test } from 'bun:test'
-import { createMarkdownParser } from 'comark'
 import type { Palette } from './svg'
-import { SVG_COLORS, drawingsPlugin, svgImage } from './svg'
+import { SVG_COLORS, svgImage } from './svg'
 
 const palette = Object.fromEntries(SVG_COLORS.map(c => [c, `#${c}`])) as Palette
 const decode = (url: string | undefined) => decodeURIComponent(url!.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''))
@@ -26,18 +25,5 @@ describe('drawings', () => {
   test('half a drawing, or something else, stays code', () => {
     expect(svgImage('<svg viewBox="0 0 10 10"><rect/>', palette)).toBeUndefined()
     expect(svgImage('<div><svg></svg></div>', palette)).toBeUndefined()
-  })
-
-  test('the plugin marks svg fences, also inside lists, and nothing else', async () => {
-    const parse = createMarkdownParser({ registerDefaultPlugins: false, plugins: [drawingsPlugin()] })
-    const doc = await parse('```svg\n<svg></svg>\n```\n\n- item\n\n  ```svg\n  <svg><g/></svg>\n  ```\n\n```ts\nconst a = 1\n```\n')
-    const drawings: unknown[] = []
-    const walk = (n: unknown): void => {
-      if (!Array.isArray(n)) return
-      if (n[0] === 'pre') drawings.push((n[1] as { drawing?: string }).drawing)
-      n.slice(2).forEach(walk)
-    }
-    doc.nodes.forEach(walk)
-    expect(drawings).toEqual(['<svg></svg>', '<svg><g/></svg>', undefined])
   })
 })

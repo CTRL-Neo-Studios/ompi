@@ -21,7 +21,7 @@ const DEFAULT_PLAN_URL = 'local://PLAN.md'
  *  for, shown beside the chat. ompi turns it off with `artifacts.set`. */
 const ARTIFACTS = `# Artifacts
 
-An artifact is a file the user keeps and opens beside the chat: a page, a document, a standalone program, a data file. Make one only when the user asks for it ("make it an artifact", "as a page", "a file I can keep") or asks you to change one they have. Everything else is answered in the conversation: drawings and diagrams as an \`svg\` code block, numbers as a Markdown table, code as a code block, explanations as prose. Changes to the project's own files are made where those files are.
+An artifact is a file the user keeps and opens beside the chat: a page, a document, a standalone program, a data file. Make one only when the user asks for it ("make it an artifact", "as a page", "a file I can keep") or asks you to change one they have. Everything else is answered in the conversation, as the Visuals section says: diagrams as \`mermaid\` or \`svg\` code blocks, numbers as a Markdown table, code as a code block, explanations as prose. Changes to the project's own files are made where those files are.
 
 When asked, write one file with the \`write\` tool to \`local://artifacts/<name>.<ext>\`. The path always starts with \`local://artifacts/\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`, \`local://artifacts/http-status-codes.csv\`.
 
@@ -36,15 +36,21 @@ To change an artifact, use \`edit\` on that same file: not \`bash\`, not a secon
 
 Reply with one line saying what you made or changed. Don't repeat its content in the reply.`
 
-/** How to draw in a reply. omp's own prompt has this only for its terminal (`tui.renderSvg`), so
- *  in RPC mode the model isn't told; ompi shows ```svg blocks as pictures (`utils/svg.ts`), with
- *  the colours it names. Joins every system prompt, artifacts on or off. */
-const DRAWINGS = `# Drawings
+/** How to show things in a reply. omp's own prompt has this only for its terminal (`tui.renderSvg`,
+ *  `renderMermaid`, `autoGraph`), so in RPC mode the model isn't told; ompi draws ```svg and
+ *  ```mermaid blocks, maths and charts under number tables (`utils/markdown-visuals.ts`), in the
+ *  colours named here. Joins every system prompt, artifacts on or off. */
+const DRAWINGS = `# Visuals
 
-When a diagram, chart, mockup or layout says more than prose, draw it in an \`svg\` code block in your reply; it shows as a picture. Don't describe the drawing again in words; add only what it doesn't say.
-- The viewBox sets the size: 1 unit is about 1 px, font-size 14 is body text, at most 1000 wide.
-- Colours only through currentColor and var(--fg), var(--muted), var(--border), var(--surface), var(--accent), var(--success), var(--warning), var(--error); for series var(--c1) to var(--c6). They follow the reader's theme. Never paint a background.
-- Static and self-contained: no scripts, animation, foreignObject or links to other files.`
+The reader sees your reply rendered. Pick the first form that fits, one form per idea, never the same content twice:
+- Numbers to compare: a Markdown table with a label column and number columns (one unit per column); a bar chart is drawn under it. Don't chart it again.
+- Flow, sequence, state, classes or entities: a \`mermaid\` code block (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram; xychart-beta for line and bar charts). It shows as a diagram.
+- A drawing mermaid can't make (layout, mockup, geometry): an \`svg\` code block; it shows as a picture.
+  - The viewBox sets the size: 1 unit is about 1 px, font-size 14 is body text, at most 1000 wide.
+  - Colours only through currentColor and var(--fg), var(--muted), var(--border), var(--surface), var(--accent), var(--success), var(--warning), var(--error); for series var(--c1) to var(--c6). They follow the reader's theme. Never paint a background.
+  - Static and self-contained: no scripts, animation, foreignObject or links to other files.
+- Maths: LaTeX in $…$ inline or $$…$$ on its own line.
+Don't describe a drawing again in words; add only what it doesn't say.`
 
 interface ContentBlock {
   type: string
