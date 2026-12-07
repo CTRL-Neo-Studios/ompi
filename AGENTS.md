@@ -8,3 +8,7 @@
 > that ompi provides you?"
 
 Set by the user on 6 December 2026.
+
+## Order of work
+
+[ROADMAP.md](ROADMAP.md) holds it. "Continue" means the top of its **Next**.

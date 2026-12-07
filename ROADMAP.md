@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W5 | What a project loads: context files, skills, rules, MCP servers and extensions, where each comes from, and switches (omp's `/extensions`) | [plans/W5-project-inventory.md](plans/W5-project-inventory.md), plan only |
+| W5 | What a project loads: context files, skills, rules, MCP servers and extensions, where each comes from, and switches (omp's `/extensions`) | [plans/W5-project-inventory.md](plans/W5-project-inventory.md); W5.0 done, W5.1 next |
 
 ## Next
 
