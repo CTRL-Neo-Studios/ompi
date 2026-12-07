@@ -390,6 +390,10 @@ html:not([data-preset="minimal"]) .stream-caret {
 @media (prefers-reduced-motion: reduce) {
   html:not([data-preset="minimal"]) :is(.spin, .stream-caret) { --ms: 440ms; }
 }
+/* The pack's still glyphs as decoration (QOL1-PATCH1 D3: the new-session page, empty panels,
+   Usage, About), in a text grey, never the accent, which marks status. Minimal shows none of the
+   pack. */
+html[data-preset="minimal"] .deco { display: none; }
 
 div[data-tauri-decorum-tb] {
   pointer-events: none;

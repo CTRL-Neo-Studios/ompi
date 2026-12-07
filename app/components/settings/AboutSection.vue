@@ -84,7 +84,13 @@ async function choose(v: string) {
         id="ompi-version"
         label="ompi"
       >
-        <span class="num text-sm text-muted">{{ version ?? '—' }}</span>
+        <span class="flex items-center gap-2 text-sm text-muted">
+          <UIcon
+            name="i-mg-star"
+            class="deco size-4 shrink-0 text-dimmed"
+          />
+          <span class="num">{{ version ?? '—' }}</span>
+        </span>
       </SettingRow>
       <SettingRow
         id="omp-binary"

@@ -33,12 +33,19 @@ onMounted(() => useField().pulse())
 
 <template>
   <div class="start flex flex-1 flex-col justify-center gap-5">
-    <h1
-      class="reveal text-3xl font-bold text-highlighted sm:text-4xl"
-      :title="cwd"
-    >
-      {{ name }}
-    </h1>
+    <!-- One element, so the steps' nth-child delays below still count from it. -->
+    <div class="flex items-center gap-4">
+      <UIcon
+        name="i-mg-orbit"
+        class="deco step size-11 shrink-0 text-muted"
+      />
+      <h1
+        class="reveal min-w-0 text-3xl font-bold text-highlighted sm:text-4xl"
+        :title="cwd"
+      >
+        {{ name }}
+      </h1>
+    </div>
 
     <p class="facts step num text-xs text-muted">
       <span>{{ tildePath(cwd, ws.omp.value?.agentDir) }}</span>

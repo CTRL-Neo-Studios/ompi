@@ -116,6 +116,11 @@ function kind(name: string): string {
       {{ error }}
     </p>
     <p class="side-note flex items-center gap-1">
+      <UIcon
+        v-if="!made.length"
+        name="i-mg-sparkle"
+        class="deco mr-1.5 size-7 shrink-0 text-dimmed"
+      />
       <span class="flex-1">{{ made.length
         ? 'Pages, tables and files omp made in this session. Open one to view it.'
         : list.length ? 'omp hasn\'t made anything for you in this session yet.'

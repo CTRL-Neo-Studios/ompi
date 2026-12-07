@@ -82,7 +82,13 @@ const sparkTop = computed(() => Math.max(1e-9, ...(summary.value?.series.map(d =
     <template #content>
       <div class="usage">
         <header>
-          <b>Usage</b>
+          <b class="flex items-center gap-2">
+            <UIcon
+              name="i-mg-dot-grid"
+              class="deco size-4 shrink-0 text-dimmed"
+            />
+            Usage
+          </b>
           <div
             class="seg"
             role="tablist"

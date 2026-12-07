@@ -60,11 +60,17 @@ const menuOf = (f: ChangedFile): MenuItems => [
     >
       {{ files.length }} files · <span class="num">+{{ totals.adds }} −{{ totals.dels }}</span>
     </p>
-    <p
+    <div
       v-if="!files.length"
-      class="side-note"
+      class="flex items-center gap-2.5"
     >
-      No files changed on this branch.
-    </p>
+      <UIcon
+        name="i-mg-crosses"
+        class="deco size-7 shrink-0 text-dimmed"
+      />
+      <p class="side-note">
+        No files changed on this branch.
+      </p>
+    </div>
   </div>
 </template>

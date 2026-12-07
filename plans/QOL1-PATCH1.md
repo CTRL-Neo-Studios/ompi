@@ -362,6 +362,18 @@ its `steps()`. `UI-OVERHAUL.md` D3 marked reversed.
     both runs. The machine's load average was about 4 at the time.
 
 **P5 — Wherever else D3 says.** Only what was picked in the gallery.
+- **Done 6 December 2026.** One still glyph per place, in a text grey (never the accent), with
+  the `deco` class, which Minimal hides (`main.css`):
+  - new-session page: `orbit`, 44 px, muted, beside the project's name, fading in with the steps;
+  - empty panels: `crosses` beside "No files changed on this branch", `sparkle` beside the
+    artifacts note until omp has made something, both 28 px, dimmed;
+  - Usage: `dot-grid`, 16 px, dimmed, before the title;
+  - About: `star`, 16 px, dimmed, before ompi's version.
+  - `globe` and `dot-ring` are unused, kept in the folder as alternatives (not in the bundle).
+  - Harness: all four places in Default and Technical, light and dark; none of them in Minimal.
+    The orbit was dimmed at first and nearly vanished in dark, so it is muted now.
+  - Built app: all five icons used are in the client bundle. `idle-cpu@t40` web CPU 4.4%,
+    `prose-200@t40` p95 18 ms, longest 137 ms (the session opening, as before).
 
 P0, P1 and P4 need nothing from the pack. P0 goes first: it is what hurts now.
 
