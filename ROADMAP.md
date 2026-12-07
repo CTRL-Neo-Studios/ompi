@@ -11,13 +11,15 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-Nothing. "Continue" starts the top of Next.
+| ID | Item | Plan |
+|---|---|---|
+| W11 | "Ask and remember" as a fourth access level (omp's `always-ask-cached`), with the card naming each choice, and "forget remembered approvals" | [plans/W11-ask-and-remember.md](plans/W11-ask-and-remember.md), plan only |
 
 ## Next
 
 | ID | Item |
 |---|---|
-| W11 | "Ask and remember" as a fourth access level (omp's `always-ask-cached`), with the card naming each choice: once, this folder or this file, for this session or always; and "forget approvals". Proposed after W7 |
+| — | Nothing agreed yet |
 
 ## Later
 
