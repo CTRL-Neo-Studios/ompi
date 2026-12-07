@@ -2,9 +2,11 @@
 // The parts of one assistant message: thinking, text, images and tool calls. Consecutive tool
 // calls form one block of rows. Used for saved messages and for the turn that is streaming.
 import ArtifactCard from '~/components/session/ArtifactCard.vue'
+import AskCard from '~/components/session/AskCard.vue'
 import AgentsBlock from '~/components/session/agents/AgentsBlock.vue'
 import ToolCard from '~/components/session/ToolCard.vue'
 import { artifactTargets } from '~/utils/omp/artifacts'
+import { askSummary } from '~/utils/omp/questions'
 import type { Part, ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ parts: Part[], streaming?: boolean }>()
@@ -35,6 +37,12 @@ const opened = ref<Record<number, boolean>>({})
 const isOpen = (i: number) => opened.value[i] ?? thinking.value === 'expanded'
 /** A `write` or `edit` of an artifact is a card; failed, it stays a row with its error. */
 const isArtifact = (c: ToolView) => c.status !== 'error' && artifactTargets(c).length > 0
+/** An `ask` is a card with its answers; a failed one other than dismissed stays a row. */
+const asks = computed(() => new Map(props.parts.flatMap((p) => {
+  if (p.kind !== 'tool' || p.call.name !== 'ask') return []
+  const s = askSummary(p.call)
+  return s ? [[p.call.id, s] as const] : []
+})))
 </script>
 
 <template>
@@ -91,6 +99,10 @@ const isArtifact = (c: ToolView) => c.status !== 'error' && artifactTargets(c).l
         <ArtifactCard
           v-if="isArtifact(c)"
           :call="c"
+        />
+        <AskCard
+          v-else-if="asks.has(c.id)"
+          :summary="asks.get(c.id)!"
         />
         <component
           :is="c.name === 'task' && c.status !== 'error' ? AgentsBlock : ToolCard"

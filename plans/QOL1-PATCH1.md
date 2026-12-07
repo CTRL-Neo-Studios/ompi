@@ -336,6 +336,30 @@ its `steps()`. `UI-OVERHAUL.md` D3 marked reversed.
 **P4 — The ask card.** §3.6.
 - Exit: a real `ask` in the harness, answered, dismissed and waiting; an old session's questions
   and form calls show their answers.
+- **Done 6 December 2026.**
+  - `AskCard.vue` takes the place of the `ask` row (`TurnParts`). It shows "omp asked", then each
+    question (muted) over its answer: picks joined with commas, typed text in quotes, notes under
+    their question, and "No answer" for a skipped question. While omp waits, the card shows the
+    questions with the amber dot and "Waiting for your answer"; when dismissed, the questions and
+    "Dismissed". The first four show, then "Show all N". Right-click on an answered card: Copy
+    answers.
+  - `askSummary` and `askText` are in `utils/omp/questions.ts`. A form's answer counts as typed
+    when it comes from a text field, or from a choice whose answer names none of its options (its
+    "Other"). Swipe cards are listed by their first line.
+  - Found while checking: omp has a second dismissal, "Ask tool was cancelled by the user" (the
+    turn stopped while the form was up). Both read as Dismissed.
+  - Tests (`questions.test.ts`): the older results (picks, multi, typed, skipped), a form's
+    answers and notes, waiting for either argument shape, both dismissals, and another error
+    staying a row.
+  - The 55 local `ask` results (on this machine, 29 distinct calls) all become cards with their
+    questions: 51 answered, 4 dismissed, no empty card.
+  - Harness, with a real model: a five-question form waiting (the form in the request slot,
+    the card above it), answered (4 shown and "Show all 5"; one unanswered multi-select shows
+    "No answer"; the right-click menu has Copy answers), and a swipe-card form dismissed with
+    Cancel. Checked in Minimal, Default and Technical, light and dark.
+  - Built app: `tools-200@t40` p95 19 ms, longest 58 ms; `prose-200@t40` 19 ms, 138 ms;
+    `idle-cpu@t40` web CPU 4.5%. Two earlier runs had single long frames of about 250 ms in
+    both runs. The machine's load average was about 4 at the time.
 
 **P5 — Wherever else D3 says.** Only what was picked in the gallery.
 

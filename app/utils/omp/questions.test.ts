@@ -2,7 +2,8 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { DOMParser } from 'linkedom'
 import { initialInput, parseHtmlForm, pick, setOther } from './form'
-import { answeredCount, askForm, askReply, deckAnswer, deckCurrent, deckUndo, dragVerdict, isAnswered, pickedText, questionSteps } from './questions'
+import { answeredCount, askForm, askReply, askSummary, askText, deckAnswer, deckCurrent, deckUndo, dragVerdict, isAnswered, pickedText, questionSteps } from './questions'
+import type { ToolView } from './transcript'
 
 beforeAll(() => {
   globalThis.DOMParser = DOMParser as unknown as typeof globalThis.DOMParser
@@ -83,5 +84,63 @@ describe('card round', () => {
     expect(deckCurrent(form, s)).toBeUndefined()
     expect(deckAnswer(form, s, true)).toBe(s)
     expect([dragVerdict(120), dragVerdict(-81), dragVerdict(40)]).toEqual([true, false, 'back'])
+  })
+})
+
+describe('an ask call in the transcript', () => {
+  const call = (args: Record<string, unknown>, status: ToolView['status'], result?: ToolView['result']): ToolView => ({ id: 'a', name: 'ask', args, status, result })
+  const QUESTIONS = { questions: [
+    { id: 'pm', question: 'Package manager?', options: [{ label: 'pnpm' }, { label: 'bun' }] },
+    { id: 'extras', question: 'Include which extras?', options: [{ label: 'CI' }, { label: 'Changesets' }], multi: true },
+    { id: 'lint', question: 'Lint?', options: [{ label: 'Biome' }] },
+  ] }
+  const HTML = { html: `<form>
+    <fieldset><legend>Which database?</legend>
+      <label><input type="radio" name="db" value="pg"> Postgres</label></fieldset>
+    <fieldset><legend>Which auth flows?</legend>
+      <label><input type="checkbox" name="auth" value="pw"> Email + password</label>
+      <label><input type="checkbox" name="auth" value="oauth"> OAuth</label></fieldset>
+    <label>Anything else? <textarea name="else"></textarea></label>
+  </form>` }
+
+  test('the older questions: picks joined, typed text quoted, none for a skip', () => {
+    const s = askSummary(call(QUESTIONS, 'done', { content: [], details: { results: [
+      { id: 'pm', question: 'Package manager?', options: ['pnpm', 'bun'], multi: false, selectedOptions: ['bun'] },
+      { id: 'extras', question: 'Include which extras?', options: ['CI', 'Changesets'], multi: true, selectedOptions: ['CI', 'Changesets'] },
+      { id: 'lint', question: 'Lint?', options: ['Biome'], multi: false, selectedOptions: [], customInput: 'oxlint' },
+      { id: 'x', question: 'Skipped?', options: ['a'], multi: false, selectedOptions: [] },
+    ] } }))!
+    expect(s.state).toBe('answered')
+    expect(s.items.map(i => [i.question, i.answer, i.typed])).toEqual([
+      ['Package manager?', 'bun', false],
+      ['Include which extras?', 'CI, Changesets', false],
+      ['Lint?', 'oxlint', true],
+      ['Skipped?', undefined, false],
+    ])
+    expect(askText(s)).toBe('Package manager?\nbun\n\nInclude which extras?\nCI, Changesets\n\nLint?\n"oxlint"\n\nSkipped?\n(no answer)')
+  })
+
+  test('a form: answers in words, typed ones found from the form, notes under their question', () => {
+    const s = askSummary(call(HTML, 'done', { content: [], details: {
+      answers: [
+        { name: 'db', question: 'Which database?', answer: 'Mongo, for the documents' },
+        { name: 'auth', question: 'Which auth flows?', answer: 'Email + password, OAuth' },
+        { name: 'else', question: 'Anything else?', answer: 'Ship it' },
+      ],
+      notes: [{ name: 'auth', question: 'Which auth flows?', option: 'OAuth', value: 'oauth', text: 'GitHub first' }],
+    } }))!
+    expect(s.items).toEqual([
+      { question: 'Which database?', answer: 'Mongo, for the documents', typed: true, notes: [] },
+      { question: 'Which auth flows?', answer: 'Email + password, OAuth', typed: false, notes: ['GitHub first'] },
+      { question: 'Anything else?', answer: 'Ship it', typed: true, notes: [] },
+    ])
+  })
+
+  test('waiting and dismissed list the questions of either shape; another error is no card', () => {
+    const cancelled = { content: [{ type: 'text' as const, text: 'Ask input was cancelled' }], isError: true }
+    expect(askSummary(call(QUESTIONS, 'running'))).toEqual({ state: 'waiting', items: QUESTIONS.questions.map(q => ({ question: q.question, notes: [] })) })
+    expect(askSummary(call(HTML, 'error', cancelled))).toEqual({ state: 'dismissed', items: ['Which database?', 'Which auth flows?', 'Anything else?'].map(question => ({ question, notes: [] })) })
+    expect(askSummary(call(QUESTIONS, 'error', { content: [{ type: 'text', text: 'Ask tool was cancelled by the user' }], isError: true }))?.state).toBe('dismissed')
+    expect(askSummary(call(HTML, 'error', { content: [{ type: 'text', text: 'No UI available' }], isError: true }))).toBeUndefined()
   })
 })

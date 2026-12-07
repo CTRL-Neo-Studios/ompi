@@ -2,9 +2,10 @@
 // `form.ts`: omp 19's `ask` sends an HTML form, and the older `ask` questions are turned into one
 // here, so there is a single set of answer rules. Nothing is sent until the user submits.
 import type { Answer } from './requests'
-import type { ChoiceField, FormBlock, FormInput, FormSpan, HtmlForm } from './form'
-import { fieldQuestions, spansText } from './form'
+import type { ChoiceField, FormBlock, FormField, FormInput, FormSpan, HtmlForm } from './form'
+import { fieldQuestions, parseHtmlForm, spansText } from './form'
 import type { AskQuestion } from './schema'
+import type { ToolView } from './transcript'
 
 /** One question as the card shows it: a field of the form, with what the form says before it. */
 export interface QuestionStep {
@@ -134,3 +135,82 @@ export const DRAG_ANSWER_PX = 80
 export function dragVerdict(dx: number): boolean | 'back' {
   return Math.abs(dx) > DRAG_ANSWER_PX ? dx > 0 : 'back'
 }
+
+// --- an `ask` call in the transcript
+
+/** One question of an `ask` as its card in the transcript shows it. */
+export interface AskItem {
+  question: string
+  /** Picks joined with commas, or the typed text; none while waiting, dismissed, or skipped. */
+  answer?: string
+  /** The answer was typed, not picked: the card quotes it. */
+  typed?: boolean
+  notes: string[]
+}
+
+export interface AskSummary {
+  state: 'answered' | 'waiting' | 'dismissed'
+  items: AskItem[]
+}
+
+/** omp's two errors for a dismissed `ask`: the form closed, or the turn stopped while it waited. */
+const CANCELLED = /Ask input was cancelled|Ask tool was cancelled by the user/
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+const records = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : []
+const clean = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+/** The questions as the model sent them: omp's older `questions`, or an HTML form (its fields, then
+ *  its swipe cards, each by its first line of text). */
+function asked(args: Record<string, unknown>, form: HtmlForm | undefined): AskItem[] {
+  if (form) {
+    const cards = form.cards.map(c => c.blocks.find(b => b.kind === 'text')).map(b => (b?.kind === 'text' ? clean(spansText(b.spans)) : ''))
+    return [...questionSteps(form).map(s => s.question), ...cards].filter(Boolean).map(question => ({ question, notes: [] }))
+  }
+  return records(args.questions).map(q => ({ question: str(q.question), notes: [] }))
+}
+
+/** A form's answer was typed: a text field's, or a choice's "Other" text, which names none of its options. */
+function typedIn(field: FormField | undefined, answer: string): boolean {
+  if (!field) return false
+  return field.kind === 'text' || !field.options.some(o => answer.includes(clean(spansText(o.label))))
+}
+
+/** An `ask` call as a card: what was asked and what came back (omp's `details`). Undefined for an
+ *  error other than the user dismissing it, which stays a tool row with its text. */
+export function askSummary(call: ToolView): AskSummary | undefined {
+  const html = str(call.args.html)
+  const form = html ? parseHtmlForm(html) : undefined
+  if (call.status === 'error') {
+    const text = call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? ''
+    return CANCELLED.test(text) ? { state: 'dismissed', items: asked(call.args, form) } : undefined
+  }
+  if (call.status === 'running') return { state: 'waiting', items: asked(call.args, form) }
+  const d = call.result?.details ?? {}
+  // omp's older questions: the picks, or the text typed in place of them.
+  const results = records(d.results)
+  if (results.length) {
+    return { state: 'answered', items: results.map((q) => {
+      const typed = str(q.customInput)
+      const picked = Array.isArray(q.selectedOptions) ? q.selectedOptions.filter(o => typeof o === 'string').join(', ') : ''
+      return { question: str(q.question), answer: typed || picked || undefined, typed: !!typed, notes: [] }
+    }) }
+  }
+  // A form: each answer already in words (picks joined), and notes on the picks, by field name.
+  const fields = new Map(form?.fields.map(f => [f.name, f]))
+  const notes = records(d.notes)
+  return { state: 'answered', items: records(d.answers).map((a) => {
+    const name = str(a.name)
+    const answer = str(a.answer)
+    return {
+      question: str(a.question),
+      answer: answer || undefined,
+      typed: !!answer && typedIn(fields.get(name), answer),
+      notes: notes.filter(n => n.name === name).map(n => str(n.text)).filter(Boolean),
+    }
+  }) }
+}
+
+/** The answers as plain text, for Copy answers: each question, then its answer and notes. */
+export const askText = (s: AskSummary): string =>
+  s.items.map(i => [i.question, i.answer ? (i.typed ? `"${i.answer}"` : i.answer) : '(no answer)', ...i.notes].join('\n')).join('\n\n')
