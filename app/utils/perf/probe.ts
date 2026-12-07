@@ -22,6 +22,8 @@ export interface RunConfig {
   off?: string[]
   /** The composer formats Markdown as it's typed (Settings › Composer). */
   markdown?: boolean
+  /** Break each long frame down (`trace` in the report): run with suffix `~trace`. */
+  trace?: boolean
   workload: string
   seconds?: number
   settleMs?: number
@@ -80,6 +82,18 @@ const inputs: number[] = []
 const spans = new Map<string, number[]>()
 const updates = new Map<string, number>()
 let longTasks: number[] | undefined
+// The long-frame trace (`RunConfig.trace`): every measure and observer callback with its times,
+// and every Vue mount and update, so each slow frame can be split into what ran inside it.
+let tracing = false
+const traceSpans: { name: string, start: number, end: number }[] = []
+const traceVue: number[] = []
+/** Components mounted during a traced run, by name. */
+const traceMounts = new Map<string, number>()
+/** Per frame `i`, the style and layout forced at the frame callback that ended it (the work the
+ *  frame's DOM changes cost, done there anyway), and that until a message posted then ran (the
+ *  rest of the rendering step: paint, plus any task already queued). */
+const traceLayout: number[] = []
+const traceRender: number[] = []
 let since = performance.now()
 /** `since` on the wall clock, so the runner can match its CPU samples to this run. */
 let sinceWall = Date.now()
@@ -104,6 +118,11 @@ function reset(): void {
   spans.clear()
   updates.clear()
   if (longTasks) longTasks.length = 0
+  traceSpans.length = 0
+  traceVue.length = 0
+  traceMounts.clear()
+  traceLayout.length = 0
+  traceRender.length = 0
   since = performance.now()
   sinceWall = Date.now()
   idleWho = undefined
@@ -130,6 +149,7 @@ function report() {
     ...(longTasks && { longTasks: { count: longTasks.length, total: round(longTasks.reduce((a, b) => a + b, 0)) } }),
     dom: { nodes: nodes() },
     ...(heapMB() !== undefined && { heap: { usedMB: heapMB() } }),
+    ...(tracing && { trace: traceFrames(), mounts: Object.fromEntries([...traceMounts].sort((a, b) => b[1] - a[1])) }),
     fps: round(frames.length / (durationMs / 1000)),
     durationMs: round(durationMs),
     wall: { start: sinceWall, end: Date.now() },
@@ -137,6 +157,49 @@ function report() {
     ...(idleWho && { idle: idleWho }),
     ...(Object.keys(detail).length && { detail }),
   }
+}
+
+// Spans that wait on IPC or promises: their overlap with a frame is not work done in it.
+const ASYNC_SPAN = /^(?:comark:parse|open:|entries:(?:ipc|page|since)|start:|session_list|flush)/
+
+/** The slowest frames over 50 ms, each split into: the style/layout and the rest of the rendering
+ *  step at its start (the previous frame's DOM changes), when the first and last known script
+ *  ran (Vue mounts and updates, synchronous spans), the synchronous spans by name, and the
+ *  rendering its own changes cost at its end (which lands in the next frame). ms from its start. */
+function traceFrames() {
+  const slow = frames.map((ms, i) => ({ ms, i })).filter(f => f.ms > 50).sort((a, b) => b.ms - a.ms).slice(0, 6)
+  return slow.map(({ ms, i }) => {
+    const end = since + frameAt[i]!
+    const start = end - ms
+    const inside = (t: number) => t >= start && t <= end
+    const vue = traceVue.filter(inside)
+    const sync: Record<string, number> = {}
+    const waiting = new Set<string>()
+    let first = vue[0] ?? end
+    let last = vue.at(-1) ?? start
+    for (const s of traceSpans) {
+      const from = Math.max(s.start, start)
+      const to = Math.min(s.end, end)
+      if (to <= from) continue
+      if (ASYNC_SPAN.test(s.name)) {
+        waiting.add(s.name)
+        continue
+      }
+      sync[s.name] = round((sync[s.name] ?? 0) + to - from)
+      first = Math.min(first, from)
+      last = Math.max(last, to)
+    }
+    return {
+      at: round(frameAt[i]!),
+      ms: round(ms),
+      atStart: { layout: round(traceLayout[i - 1] ?? 0), render: round(traceRender[i - 1] ?? 0) },
+      script: last > first ? { from: round(first - start), to: round(last - start) } : null,
+      vueHooks: vue.length,
+      sync,
+      waiting: [...waiting],
+      atEnd: { layout: round(traceLayout[i] ?? 0), render: round(traceRender[i] ?? 0) },
+    }
+  })
 }
 
 /** Turn kill-switches on by name; an empty list turns them all off. */
@@ -865,6 +928,7 @@ async function run(cfg: RunConfig) {
   if (cfg.markdown !== undefined) settings.value = { ...settings.value, composer: { markdown: cfg.markdown } }
   off(cfg.off ?? [])
   current = cfg
+  tracing = !!cfg.trace
   let id: string | undefined
   try {
     const seconds = cfg.seconds ?? 20
@@ -893,12 +957,26 @@ async function run(cfg: RunConfig) {
       await settle(start, cfg.settleMs ?? 1500, () => true)
     }
     if (cfg.workload !== 'open') reset()
+    // Opening only: the transcript's whole style and layout from scratch, timed apart from any
+    // script: taken out of the layout, then put back and laid out at once.
+    const scroller = cfg.trace && cfg.workload === 'open' && open && shown('.island')?.closest<HTMLElement>('.overflow-y-auto')
+    if (scroller) {
+      const top = scroller.scrollTop
+      scroller.style.display = 'none'
+      void document.body.offsetHeight
+      const t0 = performance.now()
+      scroller.style.display = ''
+      void document.body.offsetHeight
+      detail.coldLayout = round(performance.now() - t0)
+      scroller.scrollTop = top
+    }
     if (/^tabs-\d+$/.test(cfg.workload)) await manyTabs(cfg.files ?? [], cfg.open?.cwd ?? '', seconds)
     else await workload(cfg.workload, seconds)
     return { ...report(), ...(open && { open }) }
   }
   finally {
     current = undefined
+    tracing = false
     off([])
     settings.value = { ...settings.value, appearance, composer: composerSettings }
     if (id) await t.close(id)
@@ -954,9 +1032,20 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
     return attach(handle, onFrame)
   }
 
+  const port = new MessageChannel()
+  let rendered = 0
+  let renderFrom = 0
+  port.port1.onmessage = () => (traceRender[rendered] = performance.now() - renderFrom)
   const tick = (now: number, last: number) => {
     frames.push(now - last)
     frameAt.push(now - since)
+    if (tracing) {
+      renderFrom = performance.now()
+      rendered = frames.length - 1
+      void document.body.offsetHeight
+      traceLayout[rendered] = performance.now() - renderFrom
+      port.port2.postMessage(null)
+    }
     if (recording) requestAnimationFrame(next => tick(next, now))
   }
   resumeFrames = () => requestAnimationFrame(now => requestAnimationFrame(next => tick(next, now)))
@@ -974,6 +1063,7 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
       const xs = spans.get(e.name) ?? []
       xs.push(e.duration)
       spans.set(e.name, xs)
+      if (tracing) traceSpans.push({ name: e.name, start: e.startTime, end: e.startTime + e.duration })
     }
     // The observer has them; the timeline's buffer would grow for the whole run.
     performance.clearMeasures()
@@ -997,17 +1087,32 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
             cb(...a)
           }
           finally {
+            const end = performance.now()
             const xs = spans.get(`observer:${kind}`) ?? []
-            xs.push(performance.now() - start)
+            xs.push(end - start)
             spans.set(`observer:${kind}`, xs)
+            if (tracing) traceSpans.push({ name: `observer:${kind}`, start, end })
           }
         }, ...rest)
       }
     } as never
   }
 
+  // A trace notes when Vue mounts and updates components; the hooks are only added for one.
+  const mark = () => void (tracing && traceVue.push(performance.now()))
   app.vueApp.mixin({
+    ...(opts.config?.runs.some(r => r.trace) && {
+      beforeMount: mark,
+      mounted(this: ComponentPublicInstance) {
+        mark()
+        if (!tracing) return
+        const name = this.$options.name ?? this.$options.__name ?? 'Anonymous'
+        traceMounts.set(name, (traceMounts.get(name) ?? 0) + 1)
+      },
+      beforeUpdate: mark,
+    }),
     updated(this: ComponentPublicInstance) {
+      mark()
       const name = this.$options.name ?? this.$options.__name ?? 'Anonymous'
       updates.set(name, (updates.get(name) ?? 0) + 1)
     },

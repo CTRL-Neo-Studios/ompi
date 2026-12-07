@@ -9,6 +9,7 @@ import taskList from '@comark/vue/plugins/task-list'
 import { createMarkdownParser } from 'comark'
 import { caret, fade } from 'comark/effects'
 import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/utils/markdown-blocks'
+import { perfTracer } from '~/utils/perf'
 import type { Pace } from '~/utils/markdown-blocks'
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
@@ -18,7 +19,8 @@ const plugins = [alert(), taskList(), shiki(), security()]
 // settled messages first render without it and highlight once they come near the viewport.
 const plainPlugins = [alert(), taskList(), security()]
 const FENCE = /^ {0,3}(?:```|~~~)/m
-const options = { registerDefaultPlugins: false } as const
+// The tracer is a no-op unless the perf probe is on (its long-frame trace).
+const options = { registerDefaultPlugins: false, tracer: perfTracer } as const
 // While a reply streams (QOL1-PATCH1 §3.9), its text is released at an even pace whatever rhythm
 // the model sends it in (`paceStep`: each arrival all shown 400 ms after it came, spread over that
 // time), before it is split into blocks, so blocks come in order with one caret. Each frame's

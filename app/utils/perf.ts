@@ -32,3 +32,17 @@ export function perfSpan<T>(name: string, fn: () => T): T {
   end()
   return out
 }
+
+const NO_SPAN = { end: () => {} }
+/** comark's parse phases (`comark:tokenize`, `comark:nodes`, `comark:post:shiki`…) as measures
+ *  when the probe is on, for its long-frame trace. comark takes it as its `tracer` option. */
+export const perfTracer = {
+  startSpan(name: string) {
+    if (!enabled) return NO_SPAN
+    const start = performance.now()
+    return { end: () => void performance.measure(name, { start, end: performance.now() }) }
+  },
+  startActiveSpan<T>(name: string, ...rest: unknown[]): T {
+    return (rest.at(-1) as (span: { end: () => void }) => T)(this.startSpan(name))
+  },
+}
