@@ -303,7 +303,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Handoff | `/handoff [focus]` (RPC): a structured brief, then compact. | Sent as typed. | A button beside Compact. |
 | Shake | `/shake elide`, `images`, `thinking` (RPC) drops heavy content without summarizing; only tool output can be recovered. | Sent as typed. | "Free space" with the three choices and the warning. |
 | Compaction settings | Method order, keep-recent tokens, idle threshold and delay, auto-continue, per-model thresholds. | Four settings curated; the rest raw keys. | The rest, curated. |
-| Memory | `memory.backend` (off, sharpshooter, mnemopi, local, hindsight); off under RPC unless the host turns it on. `/memory view`, `stats`, `diagnose`, `queue`, `sync`, `clear`, `mm …` (RPC). | Raw keys; the `memory` model role. | A Memory section: backend and what it stores and sends; what omp remembers; sync; clear with a confirmation; mental models. Not checked: what turning it on under RPC takes. |
+| Memory | `memory.backend` (off, sharpshooter, mnemopi, local, hindsight), off by default; a host over RPC gets it once omp's config sets it. `/memory view`, `stats`, `diagnose`, `queue`, `sync`, `clear` (RPC); `mm …` in the terminal only. | Raw keys; the `memory` model role. | Planned as W9 ([plans/W9-memory.md](../plans/W9-memory.md)): the memory tools in words, Settings › Memory, a view to look through, correct and clear what omp remembers. Left out there: hindsight's mental models, export and import. |
 
 ### 7.6 Accounts, models and usage
 

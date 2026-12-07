@@ -1,0 +1,178 @@
+# W9 — Memory — plan
+
+Written 7 December 2026. Status: planned; waits on the decisions in §4. Direction: interface first,
+commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+`sidenotes/missing-features.md` §7.5 "Memory", §5 "Tools without wording" (`recall`, `retain`,
+`reflect`, `memory_edit`, `learn`).
+
+## 1. What it is for
+
+omp can remember across sessions: what you told it, what it decided to keep, what past sessions
+were about. In ompi none of that can be seen or reached. Memory is off unless someone edits a raw
+config key; when it is on, the model's memory calls show as a wrench and raw arguments; and there
+is no way to look at what omp holds about a project, correct it, or wipe it, short of typed
+`/memory` commands that answer in Markdown.
+
+## 2. What omp gives a host (19.4.8: source read, and probed, §6)
+
+**Off by default, everywhere.** `memory.backend` defaults to `off`; this machine has never set it.
+For a host over RPC omp holds it at `off` only while no config sets it: once `config.yml` has
+`memory.backend`, ompi's sessions run it too (probed).
+
+**Four kinds, one at a time:**
+
+| `memory.backend` | What it keeps | Where | What the model gets | What a host can do |
+|---|---|---|---|---|
+| `mnemopi` | What the model or the user saves; finished turns, every 4 user turns (`autoRetain`, on); facts a background model call pulls out of them (the `memory` model role) | SQLite, one file per project: `<agent>/memories/mnemopi/banks/<folder>-<hash>/mnemopi.db` | `recall`, `retain`, `reflect`, `memory_edit`; memories recalled into a session's first turn | Counts, search, save, change or forget one memory, read the file |
+| `sharpshooter` | Decisions the user had to repeat or correct: a small model reads every prompt, and every 5 minutes merges what it found into three files | `<agent>/memories/sharpshooter/<folder>-<hash>/architecture.md`, `product.md`, `style.md` | The three files in the system prompt; no tools | Line counts, the waiting queue, a text search, read the files |
+| `local` | Summaries of earlier sessions (idle 12 h or more), written by a model when a session starts; lessons from `learn` | `<agent>/memories/--<path>--/memory_summary.md`, `MEMORY.md`, `learned.md` | The summary in the system prompt; `learn` only with `autolearn.enabled` | Save a lesson, read the files |
+| `hindsight` | Whole transcripts, sent to a Hindsight server | The server (`hindsight.apiUrl`, by default `localhost:8888`) | `recall`, `retain`, `reflect`; "mental models" | Nothing structured; its mental-model commands refuse outside the terminal |
+
+**How a host reaches it:**
+
+| Need | Where it comes from |
+|---|---|
+| Whether memory runs, and how much it holds | The extension context: `ctx.memory.status()` → `{ backend, active, writable, searchable, scope, retainBank, recallBanks, workingCount, episodicCount, tripleCount, lastMemory, database }` |
+| Search, save | `ctx.memory.search(query, { limit })` (50 at most) → `{ items: [{ id, content, source, timestamp, score }] }`; `ctx.memory.save({ content, context })` → `{ stored, ids }` |
+| Change or forget one memory (mnemopi) | The session's `getMnemopiSessionState().editScopedMemory(op, id, { content, importance })`, `op` = `update`, `forget`, `invalidate` → `{ status, bank, store }`; `getScopedMemory(id)` reads one whole |
+| A list of everything | Not offered. The project's SQLite file read from outside, read-only, while omp runs: `working_memory` (`id`, `content`, `source`, `importance`, `memory_type`, `veracity`, `valid_until`, `timestamp`, and the session id in `metadata_json`), `episodic_memory`, `facts` |
+| Stats, a health check, what the model is told, clear | `/memory stats`, `diagnose`, `view`, `clear`, `sync` as a prompt; each answers a `command_output` in Markdown. `clear` removes this project's memory only |
+| Turning it on or off | No RPC command. From the bridge, omp's own setting object: `cfgMemoryBackend.set(session.settings, 'mnemopi')` starts it in the running session and writes `config.yml`. Or `omp config set`, which new sessions read |
+| What shows in a session | Tool calls: `recall { query }`, `retain { items: [{ content, context?, scope? }] }` (details `{ count }`), `reflect { query }`, `memory_edit { op, id, … }` (details `{ status, bank, store }`), `learn`. A `memory_recall` entry in the session file at the first turn: `{ query, text, memories: [{ id, text }] }`. `notice` events when embeddings or recall fail. Nothing for work in the background |
+
+Limits found: an extension can import omp's `memory-backend/*`, `memories/*` and `hindsight/*`,
+not `mnemopi/*` or `sharpshooter/*`, so their own options aren't reachable as setting objects.
+Edits need a running omp in that project's folder.
+
+**Two things a person should know before turning it on** (mnemopi):
+
+- It keeps your turns. After one prompt the probe's file held that prompt word for word.
+- It calls models by itself: one to pull facts out of what is kept, and by default it downloads a
+  local embedding model (`BAAI/bge-base-en-v1.5`) the first time, for recall by meaning. The probe
+  ran without it (`mnemopi.noEmbeddings`), so the download is untried.
+
+ompi today: the memory tools have no wording; `notice` events already show; `memory.backend` is
+one of 690 raw keys; the `memory` model role is in Settings › Models.
+
+## 3. Design
+
+By the rule, each thing on its level:
+
+| What | Level | Where |
+|---|---|---|
+| The model recalling, saving, changing or forgetting a memory | What the model does | A row in the conversation, in words |
+| Memories omp put into a session's first turn | What the model was given | One quiet row at the start of the session, closed |
+| Memory failing (recall skipped, embeddings refused, a backend that didn't start) | Needs the user | The notice in the conversation, as now |
+| What omp remembers about this project; counts; health; the switches | Reference | The Memory view and Settings › Memory, opened when asked for |
+| Memory being on | Normal | Not shown anywhere by itself |
+
+### 3.1 In the conversation (W9.1)
+
+Works for any backend, however it was turned on.
+
+- `recall` reads "Recalled 3 memories about *deploy days*" and opens to the memories;
+  `retain` reads "Remembered: *This project ships on Fridays*" (and "+2 more"); `reflect`,
+  "Thought back over *…*"; `memory_edit`, "Changed", "Forgot" or "Retired a memory"; `learn`,
+  "Learned: *…*".
+- A session that began with recalled memories gets one row above its first reply, "Started with
+  3 memories", which opens to them.
+- Each of these has **Open Memory**, which opens the view below.
+
+### 3.2 Settings › Memory (W9.2)
+
+Memory is omp's, for every project, so the switch lives in Settings.
+
+- **Off** or **On**. On means mnemopi, kept on this Mac. Beside it, in sentences: what is kept
+  (what you and omp save, and your finished turns), where (a file per project in omp's folder),
+  and which model reads your turns to pull facts out (the memory role, with a link to Models).
+- Under On: **Recall at the start of a session**, **Keep finished turns**, **Across projects**
+  (this project only; this project and what is marked global; everything together), **Recall by
+  meaning** (says it downloads a model the first time).
+- **Other ways to remember**: sharpshooter, local and hindsight, each with one line on what it
+  keeps and what it sends where; hindsight asks for its address and token.
+- It says once that omp in the terminal uses the same setting.
+- On and off reach open sessions at once, through the bridge; the model gets or loses its
+  memory tools without a restart.
+
+### 3.3 The Memory view (W9.3)
+
+A view in the side panel, like Session and Artifacts, for the project the session is in.
+
+- One line: "14 remembered · this project".
+- **Search**, which asks omp (its own recall, so results are ranked as the model would see them).
+- The list, newest first, in three groups: **Saved** (what you or omp chose to keep), **From
+  sessions** (kept turns, one row per session and day, opening to the text), **Older,
+  summarised**.
+- A memory opens to its whole text, when it was kept and from which session (a link that opens
+  it), with **Edit** and **Forget**. Facts omp derived are marked as such and aren't editable;
+  they go when their source goes.
+- **Remember something…** adds one.
+- The view's menu: **Stats**, **Check** (omp's own reports), **Tidy up now**, **Clear this
+  project's memory…**, which confirms with the count.
+- sharpshooter and local: their files as documents, read-only, with Clear. hindsight: where it
+  is kept and whether it answers. Off: one line and **Turn on in Settings**.
+
+### 3.4 Ways in (W9.4)
+
+The panel's view menu; **Open Memory** on the rows of §3.1; `/memory` typed in the composer opens
+the view instead of printing Markdown; Settings › Memory has **Open this project's memory** when
+a session is open.
+
+## 4. Decisions (defaults taken; say to change)
+
+| # | Question | Default |
+|---|---|---|
+| W9.D1 | Who gets memory when it is turned on in ompi | omp itself (its `config.yml`), so the terminal remembers too and shares the same memories. The other way: ompi's sessions only, kept in ompi's settings and applied to each session as it starts |
+| W9.D2 | What "On" means | mnemopi: the only kind where a memory can be listed, changed and forgotten. The other three stay selectable under "Other ways to remember" |
+| W9.D3 | How far the other three go | sharpshooter and local: their files shown, and Clear. hindsight: status only; its mental models aren't built |
+| W9.D4 | Where the list comes from | The project's SQLite file, read-only, from Rust (`rusqlite` is already a dependency). The other way: search only, through omp, 50 at most and nothing without a query |
+| W9.D5 | Where memories are edited | In a session's panel, through that session. A project with no session open isn't browsable. The other way: a helper omp per project, as Accounts has |
+| W9.D6 | What is on when memory is first turned on | omp's defaults: recall at the start, keep finished turns, this project only, recall by meaning (a download). The other way: start without the download, by keywords |
+| W9.D7 | A sign that memory is on | None. The "Started with 3 memories" row is the sign, when there is something to show |
+
+## 5. Phases
+
+| Phase | Work | Check |
+|---|---|---|
+| W9.0 | The rest of the probe: (a) recall by meaning turned on: the download's size and time, what omp reports while it runs, what happens offline; (b) a second session in a project that has memories: the `memory_recall` entry, and when it lands; (c) whether a mnemopi option can be changed in a running session from the bridge, or only for new ones; (d) the SQLite file read from Rust while omp writes, with 1,000 rows; (e) sharpshooter and local turned on once each: which files appear | Findings in §6 |
+| W9.1 | Wording and icons for `recall`, `retain`, `reflect`, `memory_edit`, `learn`; the "Started with N memories" row from `memory_recall` | Unit tests for each row's sentence and the entry; e2e: a turn that retains, a second session that starts with it |
+| W9.2 | Settings › Memory; bridge ops for status and for turning memory on and off in a running session | Contract test for the ops; e2e: turn on with a session open, the model can `retain` without a restart; turn off |
+| W9.3 | The Memory view: list (Rust reader), search, open, add, edit, forget, clear; the read-only forms for the other kinds | Rust tests for the reader on a fixture file; e2e in the harness's own omp folder: add, edit, forget, clear |
+| W9.4 | The ways in; `/memory` opens the view; backlog and docs | e2e: each way in |
+
+## 6. Findings
+
+**Probe, 7 December 2026.** omp 19.4.8, `ollama/gemma4`, an omp folder of its own, a throwaway
+extension, `mnemopi.noEmbeddings` on.
+
+- **Off:** `ctx.memory` exists; `status()` answers `active: false`, "Memory backend is off."; no
+  memory tools; `/memory stats` answers "Memory backend is off — there is nothing to show."
+- **Turned on in a running session** with `cfgMemoryBackend.set(session.settings, 'mnemopi')`:
+  active at once, the session gained `retain`, `recall`, `reflect`, `memory_edit`, and
+  `config.yml` got `memory.backend: mnemopi`.
+- **A new process** with that config: memory runs, though the first `status()` said "not
+  initialised for this session" and it was active 274 ms later. The view has to ask again.
+- **Save, search:** `save` returned an id; `search('teal')` found it. gemma then pulled a fact out
+  of it in the background ("teal buttons over orange"), which search returns as its own row with
+  source `facts`.
+- **Edit:** `update` → `updated`, `forget` → `deleted`; the derived fact went with it.
+- **The commands:** `stats` and `diagnose` answer tables in Markdown, `view` the text the model
+  is given, `clear` "Memory cleared." (counts back to 0, this project's file only); `queue` says
+  it isn't available for mnemopi; `mm list` refuses outside the terminal. `diagnose` also lists
+  18 "missing tables" in the shared bank, which is an empty file when memory is per project.
+- **A real turn:** asked to remember a sentence, gemma called `retain` five times, four refused
+  for wrong argument names, the fifth stored it (details `{ count: 1 }`). The session file got a
+  `memory_recall` entry. Afterwards the bank also held the turn itself, prompt included, as an
+  "episode".
+- **Read from outside:** a second process opened the bank read-only while omp ran and listed
+  `working_memory` and `facts`.
+- **Not importable from an extension:** `@oh-my-pi/pi-coding-agent/mnemopi/settings`.
+
+Not tried: recall by meaning (the download), sharpshooter, local, hindsight; all of §2 about
+them is from the source.
+
+## 7. Not in this item
+
+Hindsight's mental models; moving memories between machines (export, import); the `autolearn`
+settings and the skills `learn` can write; browsing every project's memory from Settings;
+subagents' use of memory.
