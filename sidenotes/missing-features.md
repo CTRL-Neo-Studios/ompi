@@ -278,7 +278,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Generate a title | `/rename` with no title (RPC). | Rename by typing. | "Generate name". |
 | `/delete` typed | Deletes the session and starts a new one. | "TUI only", though the sidebar can delete. | Route it to ompi's delete. |
 | Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Nothing. | "Move to project…". |
-| Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Sent as typed. | The action; the session's worktree and branch shown; a list with cleanup. Not checked: whether ompi's tab follows the new folder. |
+| Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Sent as typed. | The action; the session's worktree and branch shown; a list with cleanup. From the source (plans/W10 §6): `/wt` and `/move` change the session's folder, `get_state` has no folder field, and omp says so only in a `session-move` entry (`details: { fromCwd, cwd }`) and the session file's new place, so ompi's tab keeps the old folder. |
 | More folders in a live session | `/add-dir`, `/remove-dir`, `/dirs` (RPC). | A per-project list passed at start; no editor for it found. | The session's folders with add and remove. |
 | Move between machines | `omp session pack`, `unpack`, `moved`; `omp session lease` says whether a running omp owns a session. | Nothing. | Export and import a bundle; "in use elsewhere" before resuming. |
 | Fork beside the original | `/fork pane`, `window` or `tab`. | Fork replaces the session in its tab. | "Fork into a new tab". |
@@ -331,7 +331,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Git view | `/git [revision]`: files and diffs, staging by file, hunk or line, discard, a commit box with a written message. | "TUI only". Changes lists what the session edited. | A working-tree view with staging, discard and commit. It needs git in ompi's host. |
+| Git view | `/git [revision]`: files and diffs, staging by file, hunk or line, discard, a commit box with a written message. | "TUI only". Changes lists what the session edited. | Planned as W10 ([plans/W10-git.md](../plans/W10-git.md)): a working-tree view with staging, discard and commit, on omp's own git engine through the bridge. Left out there: staging by line, a revision's commit, push and pull. |
 | Commit | `/commit [instructions]` (RPC) commits only what omp and its subagents wrote; it never pushes. | Sent as typed. | A Commit button with instructions, and the result (hash, message, files). |
 | Review | `/review` (RPC): local changes, a commit, a branch, a PR or MR; findings with priority, confidence, file and lines, and a verdict. | Sent as typed. | A target picker; a findings list that jumps to the code; the verdict. |
 | Annotate | `/annotate` (RPC): notes on lines of a diff, a file or a reply, sent back to omp. | Sent as typed. | Notes on lines. |

@@ -11,7 +11,9 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-Nothing. "Continue" starts the top of Next.
+| ID | Item | Plan |
+|---|---|---|
+| W10 | The git view: the working tree, diffs, staging and committing in the side panel; omp's own commits in words | [plans/W10-git.md](plans/W10-git.md); planned, waits on its decisions (§4) |
 
 ## Next
 
@@ -23,7 +25,6 @@ Nothing. "Continue" starts the top of Next.
 
 | ID | Item |
 |---|---|
-| W10 | The git view |
 | W14 | Artifacts as ompi's own, not Claude's: each kind a full tool where it opens. Docs are a full Markdown editing suite, with comments and replies to comments. Needs planning |
 
 ## Done
