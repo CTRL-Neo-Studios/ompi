@@ -3,6 +3,8 @@
 import { ProposeDetails } from './schema'
 import type { ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
 import { turnText } from './memory'
+import { splitAttachments } from './mentions'
+import type { FileRead } from './mentions'
 
 export type Part
   = | { kind: 'text', text: string }
@@ -30,11 +32,23 @@ export interface Siblings {
 }
 
 export type Item
-  = | { kind: 'user', entryId: string, text: string, images: ImageBlock[], files: string[], siblings: Siblings, time: string }
-    | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
+  = | {
+    kind: 'user'
+    entryId: string
+    text: string
+    images: ImageBlock[]
+    /** Files the paperclip attached; mentions written in `text` stay there. */
+    files: string[]
+    /** What omp did with each mentioned path (its `fileMention` message), by the path as
+     *  written; absent when it read none, as for a steer. */
+    read?: Record<string, FileRead>
+    siblings: Siblings
+    time: string
+  }
+  | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
     /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
      *  what omp recalled, shown when the row opens. */
-    | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[] }
+  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[] }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -149,27 +163,6 @@ function imagesOf(content: string | readonly UserBlock[]): ImageBlock[] {
   return content.filter((b): b is ImageBlock => b.type === 'image')
 }
 
-/** `@"path"` / `@'path'` / `@path` mentions; the composer sends attached files this way. */
-const MENTION = /@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g
-
-/** Split file mentions out of user text. Bare `@word` without `/` or `.` stays prose.
- *  Like omp, trailing punctuation after a bare mention is prose, not part of the path. */
-export function splitMentions(text: string): { text: string, files: string[] } {
-  const files: string[] = []
-  const rest = text.replace(MENTION, (whole: string, dq?: string, sq?: string, bare?: string) => {
-    if (bare === undefined) {
-      files.push(dq ?? sq ?? '')
-      return ''
-    }
-    const trail = /[)\]}>.,;:!?"'`]+$/.exec(bare)?.[0] ?? ''
-    const path = bare.slice(0, bare.length - trail.length)
-    if (!path.includes('/') && !path.includes('.')) return whole
-    files.push(path)
-    return trail
-  })
-  return { text: rest.replace(/[ \t]+$/gm, '').replace(/^\s+|\s+$/g, ''), files }
-}
-
 function assistantParts(content: readonly ContentBlock[], results: Map<string, ToolResult>): Part[] {
   const parts: Part[] = []
   for (const b of content) {
@@ -244,8 +237,12 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       const m = e.message
       if (m.role === 'user') {
         seenMessage = true
-        const { text, files } = splitMentions(textOf(m.content))
+        const { text, files } = splitAttachments(textOf(m.content))
         items.push({ kind: 'user', entryId: e.id, text, images: imagesOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp })
+      }
+      else if (m.role === 'fileMention') {
+        const user = items.at(-1)
+        if (user?.kind === 'user') user.read = Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }]))
       }
       else if (m.role === 'assistant') {
         seenMessage = true

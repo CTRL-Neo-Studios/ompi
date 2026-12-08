@@ -1,0 +1,36 @@
+<script setup lang="ts">
+// A file or folder a sent message mentions, in its place in the bubble (plans/W15-mentions.md
+// §3.2): the name, and what omp did with it. Its menu reveals it or copies the path.
+import { MENTION_CHIPS } from '~/composables/useSessionHere'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+
+const props = defineProps<{ path: string }>()
+const chipFor = inject(MENTION_CHIPS, () => undefined)
+const session = useSessionHere()
+const chip = computed(() => chipFor(props.path))
+const name = computed(() => props.path.replace(/\/$/, '').split('/').at(-1))
+/** omp resolves a mention against the session's folder. */
+const absolute = computed(() => (props.path.startsWith('/') || !session ? props.path : `${session.target.cwd.replace(/\/$/, '')}/${props.path}`))
+</script>
+
+<template>
+  <span
+    v-menu="() => [[revealItem(absolute), copyItem('Copy path', path)]]"
+    class="mention"
+    :class="{ warn: chip?.warn }"
+    :title="`${path}: ${chip?.title ?? chip?.note ?? ''}`"
+  ><UIcon
+    :name="chip?.folder ? 'i-lucide-folder' : 'i-lucide-file'"
+    class="icon"
+  />{{ name }}<span
+    v-if="chip"
+    class="note"
+  >{{ chip.note }}</span></span>
+</template>
+
+<style scoped>
+.mention { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 6px; background: var(--ui-bg-accented); font-family: var(--font-mono); font-size: .88em; white-space: nowrap; vertical-align: baseline; }
+.icon { flex: none; align-self: center; width: 1em; height: 1em; color: var(--ui-text-dimmed); }
+.note { font-family: var(--font-sans); font-size: .9em; color: var(--ui-text-dimmed); }
+.warn .note { color: var(--ui-warning); }
+</style>

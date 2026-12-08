@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W15 | `@` mentions: a list of the project's files and folders in the composer on `@`; mentions drawn in place in sent messages, with what omp did with each | [plans/W15-mentions.md](plans/W15-mentions.md); W15.0–W15.1 done; W15.2 (mentions in sent messages) next |
+| W15 | `@` mentions: a list of the project's files and folders in the composer on `@`; mentions drawn in place in sent messages, with what omp did with each | [plans/W15-mentions.md](plans/W15-mentions.md); W15.0–W15.2 done; W15.3 (both lists, subagent composer, docs) next |
 
 ## Next
 

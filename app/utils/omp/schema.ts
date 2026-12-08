@@ -3,6 +3,7 @@
 // roles and content blocks are kept as `other` so newer omp versions degrade instead of failing.
 import { z } from 'zod'
 import { TodoPhase } from './todos'
+import { readKind } from './mentions'
 
 const text = z.object({ type: z.literal('text'), text: z.string() })
 const image = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })
@@ -57,6 +58,13 @@ export const Message = z.union([
     content: ToolResult.shape.content,
     details: ToolResult.shape.details,
     isError: z.boolean().catch(false),
+  }),
+  // The files a prompt's mentions attached, right after it (plans/W15 §6): what omp did with
+  // each, without the contents.
+  z.object({
+    role: z.literal('fileMention'),
+    files: z.array(z.object({ path: z.string(), content: z.string().catch(''), lineCount: z.number().optional(), skippedReason: z.string().optional(), image: z.unknown().optional() })
+      .transform(f => ({ path: f.path, kind: readKind(f), lines: f.lineCount }))).catch([]),
   }),
   z.object({ role: z.string() }).transform(m => ({ role: 'other' as const, originalRole: m.role })),
 ])

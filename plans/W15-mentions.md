@@ -1,6 +1,6 @@
 # W15 — `@` mentions — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W15.0–W15.1 done (§6); W15.2 next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W15.0–W15.2 done (§6); W15.3 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §6.1.
 
@@ -104,7 +104,7 @@ By the rule, each thing on its level:
 |---|---|---|
 | W15.0 | Probe: (a) `fuzzyFind` from the bridge: does it load, how long cold and warm in this repository with its `node_modules`, what it leaves out; (b) over RPC with a local model, the `fileMention` entry for a text file, a picture, a folder, a quoted path, a path with `:12-40`, a missing path, a file over 5 MB; (c) whether a steer and a follow-up resolve mentions too; (d) what `@m:…` and `@git:…` do in an RPC prompt | Done, §6 |
 | W15.1 | The list: a bridge op for the search; the word at the caret, and putting the pick in its place, for both boxes; keys and mouse | Done, §6 |
-| W15.2 | Sent messages: mentions in place, what omp did with each | Unit tests for the message's parts and the chip's words; e2e: a file, a folder and a too-large file in one sentence |
+| W15.2 | Sent messages: mentions in place, what omp did with each | Done, §6 |
 | W15.3 | The `/` list and the `@` list never both open; subagent composer; backlog and docs | e2e: `/` then `@` in one message |
 
 ## 6. Findings
@@ -169,3 +169,22 @@ it back; a click on `a b.md` wrote `@"docs/a b.md" `; sent, omp attached `notes.
 same, and with the caret moved back to `see @d|ocs/guide.md then`, picking replaced the whole
 mention. As expected until W15.2, the sent bubble still lifts the mentions out of the sentence
 ("look at and also @guid").
+
+**W15.2, done the same day.** omp's `fileMention` message is parsed (`schema.ts`, keeping each
+file's path, what it was, and its line count, not its contents) and goes with the user message
+before it as `read`. The paperclip's files are now only the message's last paragraph when it
+holds mentions alone (`splitAttachments`); mentions written in the text stay in place
+(`mentionPieces`, omp's rules: the start of a word, quotes, trailing punctuation left out, a bare
+word needs a `/` or `.`). Each becomes a `MentionChip`: a file or folder icon, the name, and
+what omp did: "212 lines", "folder, 3 entries", "picture", "too large, not read" and "binary,
+not read" in the warning colour; a path omp didn't resolve stays text; in a message omp read
+nothing of (a steer, a follow-up), "not read", its title saying why. Its menu: Reveal, Copy
+path. In the Markdown bubble a chip goes in as inline code marked like maths
+(`bubbleMarkdown` → `markdown-visuals.ts` `MENTION` → `OmpCode`), so code the user wrote stays
+code; the plain bubble draws pieces. Whether a read file is a folder is guessed from its text
+(omp doesn't say; `readKind`, marked `ponytail:`). e2e, gemma4: "Files: @notes.txt, the folder
+@docs/ and @big.txt, not @missing.txt." drew `notes.txt 1 line`, `docs folder, 2 entries`,
+`big.txt too large, not read` in place and `@missing.txt` as text; the chip's menu had Reveal in
+Finder and Copy path; a steer "Also mention @notes.txt" drew `notes.txt not read`; both survived
+a reload; the plain bubble and dark mode drew the same. Not seen: the paperclip's files, which
+use the same chip (the file dialog can't be driven in the harness).

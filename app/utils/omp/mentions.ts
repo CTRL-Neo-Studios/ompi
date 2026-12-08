@@ -60,3 +60,73 @@ export function rankFiles(query: string, found: readonly FileHit[], dirty: Reado
   if (query) rows.sort((a, b) => a.tier - b.tier || Number(b.dirty) - Number(a.dirty) || a.i - b.i)
   return rows.slice(0, limit).map(({ path, dir, dirty }) => ({ path, dir, dirty }))
 }
+
+// ── Sent messages (plans/W15 §3.2) ─────────────────────────────────────────────────────────
+
+/** A mention as omp finds it in sent text (`utils/file-mentions.ts`): `@path`, `@"a path"`,
+ *  `@'a path'`, at the start of a word. */
+const SENT = /(^|[\s([{<"'`])@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g
+
+export type Piece = string | { path: string, raw: string }
+
+/** `text` cut at its mentions. A bare one leaves its trailing punctuation to the text, as omp
+ *  does; a bare `@word` with no `/` or `.` is prose. */
+export function mentionPieces(text: string): Piece[] {
+  const out: Piece[] = []
+  let from = 0
+  for (const m of text.matchAll(SENT)) {
+    const start = m.index + m[1]!.length
+    const bare = m[4]
+    const path = bare === undefined ? (m[2] ?? m[3])! : bare.replace(/[)\]}>.,;:!?"'`]+$/, '')
+    if (bare !== undefined && !/[/.]/.test(path)) continue
+    const raw = bare === undefined ? m[0].slice(m[1]!.length) : `@${path}`
+    if (start > from) out.push(text.slice(from, start))
+    out.push({ path, raw })
+    from = start + raw.length
+  }
+  if (from < text.length) out.push(text.slice(from))
+  return out
+}
+
+/** The files the paperclip attached: the composer sends them as a last paragraph of mentions
+ *  alone. Mentions written in the text stay in it. */
+export function splitAttachments(text: string): { text: string, files: string[] } {
+  const cut = text.lastIndexOf('\n\n')
+  const last = cut < 0 ? text : text.slice(cut + 2)
+  const pieces = mentionPieces(last)
+  if (!pieces.some(p => typeof p !== 'string') || pieces.some(p => typeof p === 'string' && p.trim())) return { text: text.trim(), files: [] }
+  return { text: cut < 0 ? '' : text.slice(0, cut).trim(), files: pieces.flatMap(p => (typeof p === 'string' ? [] : [p.path])) }
+}
+
+/** What omp did with a mentioned file, from its `fileMention` message. */
+export type ReadKind = 'file' | 'folder' | 'picture' | 'tooLarge' | 'binary'
+export interface FileRead { kind: ReadKind, lines?: number }
+
+/** What omp attached for one mention (a `fileMention` file). Its text reads as a folder unless
+ *  it opens with omp's numbered-lines header (`[notes.txt#0127]`) or the name has an extension.
+ *  ponytail: a guess from the text, as omp doesn't say; a file without an extension read with
+ *  numbered lines off reads as a folder. */
+export function readKind(f: { path: string, content: string, skippedReason?: string, image?: unknown }): ReadKind {
+  if (f.skippedReason === 'tooLarge' || f.skippedReason === 'binary') return f.skippedReason
+  if (f.image) return 'picture'
+  if (/^\[[^\]\n]+#[0-9A-Z]{4}\]/.test(f.content)) return 'file'
+  return f.path.endsWith('/') || !/\.[^/.]+$/.test(f.path) ? 'folder' : 'file'
+}
+
+/** A mention's chip: what it says after the name, and whether it needs the user's eye. */
+export interface Chip { note: string, folder: boolean, warn?: boolean, title?: string }
+
+/** The chip for mentioned `path`: from omp's read of it, or `undefined` when omp read nothing
+ *  the message mentioned, as in a steer or a follow-up (§6). */
+export function chipOf(read: FileRead | undefined, path: string): Chip {
+  if (!read) return { note: 'not read', folder: path.endsWith('/'), title: 'omp reads what a message mentions only when the message starts a turn, and only paths that exist. This one was sent while omp was working, or the path wasn\'t there.' }
+  const n = read.lines
+  const folder = read.kind === 'folder'
+  switch (read.kind) {
+    case 'folder': return { note: n === undefined ? 'folder' : `folder, ${n} ${n === 1 ? 'entry' : 'entries'}`, folder }
+    case 'picture': return { note: 'picture', folder }
+    case 'tooLarge': return { note: 'too large, not read', folder, warn: true }
+    case 'binary': return { note: 'binary, not read', folder, warn: true }
+    default: return { note: n === undefined ? 'read' : `${n} ${n === 1 ? 'line' : 'lines'}`, folder }
+  }
+}

@@ -1,6 +1,6 @@
 // bun test app/utils/omp/mentions.test.ts
 import { describe, expect, test } from 'bun:test'
-import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from './mentions'
+import { chipOf, fitBefore, mentionAt, mentionPieces, mentionTail, mentionText, rankFiles, readKind } from './mentions'
 
 describe('@ mentions', () => {
   test('the mention being typed is the word at the caret that starts with @', () => {
@@ -43,5 +43,29 @@ describe('@ mentions', () => {
     // Nothing typed: this conversation's files first, each once.
     expect(rankFiles('', found, new Set(), ['app/app.vue', 'notes.md']).map(h => h.path).slice(0, 4)).toEqual(['app/app.vue', 'notes.md', '.agents/skills/tauri/api', 'app'])
     expect(rankFiles('app', found, new Set(), [], 2)).toHaveLength(2)
+  })
+
+  test('a sent message keeps its mentions in place, as omp reads them', () => {
+    expect(mentionPieces('look at @notes.txt, @"docs/a b.md" and @docs/ (thanks @bob) me@x.io')).toEqual([
+      'look at ',
+      { path: 'notes.txt', raw: '@notes.txt' },
+      ', ',
+      { path: 'docs/a b.md', raw: '@"docs/a b.md"' },
+      ' and ',
+      { path: 'docs/', raw: '@docs/' },
+      ' (thanks @bob) me@x.io',
+    ])
+  })
+
+  test('what omp did with each mention, in the chip\'s words', () => {
+    // As omp 19.4's `fileMention` message has them (plans/W15 §6).
+    expect(readKind({ path: 'notes.txt', content: '[notes.txt#0127]\n1:one' })).toBe('file')
+    expect(readKind({ path: 'docs', content: 'a.md\nb.md\ninner/' })).toBe('folder')
+    expect(readKind({ path: 'pic.png', content: '[Image: …]', image: {} })).toBe('picture')
+    expect(readKind({ path: 'big.txt', content: '', skippedReason: 'tooLarge' })).toBe('tooLarge')
+    expect(chipOf({ kind: 'file', lines: 212 }, 'a.ts')).toEqual({ note: '212 lines', folder: false })
+    expect(chipOf({ kind: 'folder', lines: 3 }, 'docs')).toEqual({ note: 'folder, 3 entries', folder: true })
+    expect(chipOf({ kind: 'tooLarge' }, 'big.txt')).toMatchObject({ note: 'too large, not read', warn: true })
+    expect(chipOf(undefined, 'docs/')).toMatchObject({ note: 'not read', folder: true })
   })
 })

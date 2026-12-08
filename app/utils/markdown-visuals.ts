@@ -5,6 +5,9 @@ import type { ComarkPlugin, Node } from 'comark'
 
 /** Starts the text of an inline code span that holds maths, then `i` (inline) or `d` (display). */
 const MATH = '\u2063'
+/** Starts the text of an inline code span that is a mention in a user's bubble (plans/W15 §3.2,
+ *  `bubbleMarkdown`): the path follows. */
+export const MENTION = '\u2064'
 
 // In order: a fenced code block (left alone), an inline code span (left alone), display maths,
 // then inline maths. Inline `$…$` follows pandoc: no space just inside the dollars and no digit
@@ -74,6 +77,7 @@ export function visualsPlugin(): ComarkPlugin {
           props.math = text.slice(2)
           props.display = text[1] === 'd'
         }
+        else if (text.startsWith(MENTION)) props.mention = text.slice(1)
       }
       else if (n[0] === 'table') {
         const parts = elements(n.slice(2) as Node[])

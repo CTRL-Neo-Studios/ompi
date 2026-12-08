@@ -7,6 +7,9 @@ import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 import { typedCommand } from '~/utils/omp/slash'
+import { chipOf, mentionPieces } from '~/utils/omp/mentions'
+import type { Chip } from '~/utils/omp/mentions'
+import { MENTION_CHIPS } from '~/composables/useSessionHere'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
 
@@ -37,6 +40,18 @@ const forgotten = ref(new Set<string>())
 /** A message omp expanded from a command (`/commit`) shows as typed, and opens to the rest. */
 const typed = computed(() => (props.item.kind === 'user' ? typedCommand(props.item.text) : undefined))
 const sentOpen = ref(false)
+// Mentions keep their place in the bubble, each a chip saying what omp did with it (plans/W15
+// §3.2). With omp's read of the message, a path it didn't resolve stays text; without one (a
+// steer, a follow-up), every mention is a path omp didn't read.
+function chipFor(path: string): Chip | undefined {
+  if (props.item.kind !== 'user') return undefined
+  const read = props.item.read
+  if (!read) return chipOf(undefined, path)
+  return read[path] && chipOf(read[path], path)
+}
+provide(MENTION_CHIPS, chipFor)
+const hasChip = (path: string) => !!chipFor(path)
+const pieces = computed(() => (props.item.kind === 'user' ? mentionPieces(props.item.text) : []))
 async function forgetMemory(id: string): Promise<void> {
   try {
     const status = await props.session.memoryForget(id)
@@ -284,16 +299,10 @@ async function arm(e: Event) {
         v-if="item.files.length"
         class="flex flex-wrap justify-end gap-1"
       >
-        <UBadge
+        <MentionChip
           v-for="f in item.files"
           :key="f"
-          :label="f.split('/').at(-1)"
-          :title="f"
-          icon="i-lucide-paperclip"
-          color="neutral"
-          variant="outline"
-          size="sm"
-          class="font-mono"
+          :path="f"
         />
       </div>
       <OmpImage
@@ -324,14 +333,26 @@ async function arm(e: Event) {
       </template>
       <OmpMarkdown
         v-else-if="item.text && settings.composer.markdown"
-        :value="bubbleMarkdown(item.text)"
+        :value="bubbleMarkdown(item.text, hasChip)"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
       />
       <p
         v-else-if="item.text"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
       >
-        {{ item.text }}
+        <template
+          v-for="(p, i) in pieces"
+          :key="i"
+        >
+          <MentionChip
+            v-if="typeof p !== 'string' && hasChip(p.path)"
+            :path="p.path"
+          />
+          <span
+            v-else
+            v-text="typeof p === 'string' ? p : p.raw"
+          />
+        </template>
       </p>
     </template>
 

@@ -6,11 +6,15 @@ import type { Session } from './useSession'
 import { artifactTargets, firstCalls } from '~/utils/omp/artifacts'
 import { approvalsByCall } from '~/utils/omp/live'
 import type { ApprovalDialog } from '~/utils/omp/requests'
+import type { Chip } from '~/utils/omp/mentions'
 import { pendingCalls } from '~/utils/omp/transcript'
 
 const KEY: InjectionKey<Session> = Symbol('session')
 const APPROVAL: InjectionKey<(callId: string) => ApprovalDialog | undefined> = Symbol('approval')
 const CREATED: InjectionKey<(name: string, callId: string) => boolean> = Symbol('created')
+/** A user message's mention chips by path (plans/W15 §3.2): `MessageItem` provides it, each
+ *  `MentionChip` in its bubble reads it. */
+export const MENTION_CHIPS: InjectionKey<(path: string) => Chip | undefined> = Symbol('mention chips')
 const none = new Map<string, ApprovalDialog>()
 
 export function provideSession(s: Session) {

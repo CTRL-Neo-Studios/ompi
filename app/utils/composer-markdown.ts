@@ -4,6 +4,8 @@
 // `__init__.py` bold: both are replaced here. Text goes out exactly as typed; only the marks and
 // blocks the composer offers (bold, italic, strikethrough, inline code, code blocks, the two
 // lists) gain their Markdown.
+import { MENTION } from './markdown-visuals'
+import { mentionPieces } from './omp/mentions'
 
 /** The parts of TipTap's JSON document this file reads. */
 export interface PmNode {
@@ -87,18 +89,23 @@ export const INPUT_RULES = {
 /** A sent message as Markdown for its bubble: what the composer formats renders, everything else
  *  shows as typed. The message itself isn't escaped (omp and the model read it as written), so a
  *  literal `__init__.py`, `<div>`, `# note`, `> quote`, `[x](y)`, `1) one` or a line of `---` is
- *  escaped here, outside code. */
-export function bubbleMarkdown(text: string): string {
+ *  escaped here, outside code. A mention `chip` accepts becomes inline code marked for its chip
+ *  (`OmpCode`, plans/W15 §3.2). */
+export function bubbleMarkdown(text: string, chip?: (path: string) => boolean): string {
   let fenced = false
+  // Brackets become entities, not `\[`: that is a LaTeX display-maths delimiter in replies'
+  // Markdown (utils/markdown-visuals.ts), so `items: [{content}]` would render as a formula.
+  const escape = (s: string) => s.replace(/[\\_<>#|]/g, '\\$&').replace(/\[/g, '&#91;').replace(/\]/g, '&#93;')
+  const prose = (s: string) => (chip
+    ? mentionPieces(s).map(p => (typeof p === 'string' ? escape(p) : chip(p.path) && !p.path.includes('`') ? `\`${MENTION}${p.path}\`` : escape(p.raw))).join('')
+    : escape(s))
   return text.split('\n').map((line) => {
     if (line.startsWith('```')) {
       fenced = !fenced
       return line
     }
     if (fenced) return line
-    // Brackets become entities, not `\[`: that is a LaTeX display-maths delimiter in replies'
-    // Markdown (utils/markdown-visuals.ts), so `items: [{content}]` would render as a formula.
-    const escaped = line.split(/(`[^`]*`)/).map((s, i) => (i % 2 ? s : s.replace(/[\\_<>#|]/g, '\\$&').replace(/\[/g, '&#91;').replace(/\]/g, '&#93;'))).join('')
+    const escaped = line.split(/(`[^`]*`)/).map((s, i) => (i % 2 ? s : prose(s))).join('')
     return escaped.replace(/^(\s*\d+)\)/, '$1\\)').replace(/^(\s*)([-=]{2,}\s*)$/, '$1\\$2')
   }).join('\n')
 }

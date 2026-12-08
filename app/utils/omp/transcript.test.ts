@@ -4,7 +4,8 @@ import { applyFrame, approvalsByCall, draftField, draftTail, emptyLive } from '.
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
-import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, splitMentions, stepPlace } from './transcript'
+import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, stepPlace } from './transcript'
+import { splitAttachments } from './mentions'
 import type { Item, ToolView, Tree } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
@@ -95,11 +96,30 @@ describe('transcript', () => {
     expect(labels(entries).has('u1')).toBe(false)
   })
 
-  test('splits file mentions out of user text', () => {
-    expect(splitMentions('look at @"my docs/a b.txt" and @src/x.ts, thanks @bob')).toEqual({
-      text: 'look at  and , thanks @bob',
-      files: ['my docs/a b.txt', 'src/x.ts'],
+  test('the paperclip\'s files are the last paragraph of mentions; written ones stay in the text', () => {
+    expect(splitAttachments('look at @"my docs/a b.txt" and @src/x.ts, thanks @bob\n\n@a.md @"b c.md"')).toEqual({
+      text: 'look at @"my docs/a b.txt" and @src/x.ts, thanks @bob',
+      files: ['a.md', 'b c.md'],
     })
+    expect(splitAttachments('look at @a.md')).toEqual({ text: 'look at @a.md', files: [] })
+    expect(splitAttachments('@a.md')).toEqual({ text: '', files: ['a.md'] })
+  })
+
+  test('omp\'s read of a message\'s mentions goes with it', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'look at @notes.txt and @big.txt' }]),
+      { type: 'message', id: 'f1', parentId: 'u1', timestamp: 't', message: { role: 'fileMention', files: [
+        { path: 'notes.txt', content: '[notes.txt#0127]\n1:one\n2:two', lineCount: 2 },
+        { path: 'big.txt', content: '(skipped auto-read: too large, 6.0MB)', byteSize: 6291456, skippedReason: 'tooLarge' },
+      ] } },
+      msg('a1', 'f1', 'assistant', [{ type: 'text', text: 'ok' }]),
+      msg('u2', 'a1', 'user', [{ type: 'text', text: 'and @notes.txt' }]),
+    ])
+    const items = buildItems(buildTree(entries), 'u2')
+    expect(items.map(i => i.kind)).toEqual(['user', 'assistant', 'user'])
+    expect(items[0]).toMatchObject({ text: 'look at @notes.txt and @big.txt', read: { 'notes.txt': { kind: 'file', lines: 2 }, 'big.txt': { kind: 'tooLarge' } } })
+    // A message omp read nothing of (a steer) has no read.
+    expect(items[2]!.kind === 'user' && items[2]!.read).toBeUndefined()
   })
 
   test('live turn accumulates deltas per content block and tracks tools', () => {
