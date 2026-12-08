@@ -32,6 +32,11 @@ export const GitStatus = z.union([
 ])
 export type GitStatus = z.infer<typeof GitStatus>
 
+/** A worktree of the repository (plans/W16 §3.3); `changed` is null when its folder can't be read. */
+export const Worktree = z.object({ path: z.string(), branch: z.string().nullable(), head: z.string().nullable(), main: z.boolean(), changed: z.number().nullable() })
+export type Worktree = z.infer<typeof Worktree>
+export const Worktrees = z.object({ worktrees: z.array(Worktree) })
+
 export const GitDiff = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), diff: z.string() }),
   z.object({ kind: z.literal('image'), old: z.string().optional(), new: z.string().optional() }),
@@ -111,6 +116,14 @@ export function discardQuestion(f: GitFile, lines?: number): { title: string, de
   if (f.kind === 'deleted') return { title: `Bring back ${name}?`, description: 'It comes back as it is staged, or as it was in the last commit.', action: 'Bring back' }
   const n = (f.additions ?? 0) + (f.deletions ?? 0)
   return { title: `Throw away the changes to ${name}?`, description: `${n ? `${n} changed ${n === 1 ? 'line' : 'lines'} go` : 'It goes'} back to what is staged, or to the last commit. This can't be undone.`, action: 'Throw away' }
+}
+
+/** What removing a worktree takes: its folder, with its changes; the branch and its commits stay. */
+export function removeWorktreeQuestion(w: Worktree, folder: string): { title: string, description: string, action: string } {
+  const on = w.branch ?? `the commit ${w.head?.slice(0, 7) ?? ''}`.trim()
+  const n = w.changed ?? 0
+  const changes = n ? `, and with it ${n === 1 ? 'its uncommitted change' : `its ${n} uncommitted changes`}, which can't be brought back` : ''
+  return { title: `Remove the worktree on ${on}?`, description: `Its folder ${folder} goes${changes}. ${w.branch ? `The branch ${w.branch} and its commits stay.` : 'Its commits stay.'}`, action: 'Remove' }
 }
 
 const KINDS: Record<string, string> = { added: 'new', untracked: 'new', deleted: 'deleted', conflicted: 'conflict' }

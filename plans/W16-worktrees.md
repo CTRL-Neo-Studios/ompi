@@ -1,7 +1,7 @@
 # W16 — Worktrees, and moving a session — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0–W16.2 done (§6);
-W16.3 next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0–W16.3 done (§6);
+W16.4 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.4 "Worktrees", "Move a session".
 
@@ -130,7 +130,7 @@ By the rule, each thing on its level:
 | W16.0 | Probe, in a repository made for it: (a) `/wt` and `/move` end to end: the frames in order, the new session file, the `session-move` entry as ompi parses it now, what the tab, header and sidebar show; (b) closing and reopening a moved session, and a restart of its process; (c) the refusals: no repository, no commit, an existing branch, a turn running; (d) what loads from the bridge: `worktrees()`, `worktreeRemove`, `session/session-worktree`; what `omp worktree list --json` calls a `/wt` worktree; (e) removing one with uncommitted changes, and one a session runs in; what happens to its branch; (f) whether `worktree.onStart` and `onExit` act under RPC | Done, §6 |
 | W16.1 | Following a move: the session's folder, the row, the saved tab, the sidebar's grouping, the Folder line | Done, §6 |
 | W16.2 | Move to a new worktree…, Move to another folder…, and the bare commands | Done, §6 |
-| W16.3 | The Git view's Worktrees section: list, open a session there, remove | Contract test in a throwaway repository: list, remove; e2e the same |
+| W16.3 | The Git view's Worktrees section: list, open a session there, remove | Done, §6 |
 | W16.4 | Backlog and docs (the palette's items came with W16.2) | Docs read through |
 
 ## 6. Findings
@@ -248,6 +248,33 @@ already exists; pick another name."); the sidebar row's Move to another folder�
 picker answers with the workspace) moved it back; `/move` typed bare did the same from a third
 worktree. Each time one row, the mark only in a worktree, the title kept. Not checked: the
 answer outside a repository, and `worktree.cleanSource` on.
+
+**W16.3, done the same day.** Bridge VERSION 15: `git.worktrees` (the `vcs` binding's list, the
+main checkout first, each with its branch and how many files it has changed, from its own
+status; `null` when its folder can't be read) and `git.worktreeRemove` (never the main checkout
+nor the session's own; paths compared resolved, since git names the main checkout as opened,
+`/var/…`, and a session may sit under `/private/var/…`). Two binding findings: it removes a
+worktree whose only changes are new files without `force`, so the bridge counts changes itself
+and refuses unless forced; and it can leave git's record of a removed one, which the list then
+kept, so the bridge prunes after removing. The Git view has a folded **Worktrees** section when
+there is more than the main checkout: each one's branch, "main checkout" or "this session", how
+many files it changed, its folder and how many sessions list there; on hover and in its menu
+**Open a session there** (a new session in that folder, under this project), Reveal, Copy path
+and **Remove…** (`removeWorktreeQuestion`: "Its folder … goes, and with it its uncommitted change,
+which can't be brought back. The branch extra and its commits stay."). ompi refuses while one of
+its tabs has a session there.
+
+Checks: unit test (the question), contract test (a worktree with a new file listed with 1
+change; the main checkout refused; removal refused without force, done with it; the list back to
+the main checkout; the branch kept). e2e, the workspace a repository with a worktree `extra`
+made by git: the section listed main ("this session") and extra ("1 changed"); Open a session
+there opened one in extra (This session: "Branch extra · 1 changed", the Folder line); Remove…
+while it was open said "A session is open in that worktree"; after closing it, the question
+above, then Remove: the folder gone, git's list down to main, the section gone, the branch
+`extra` kept. Seen: a worktree git's own CLI made names its checkout resolved
+(`/private/var/…`), so in the e2e workspace (under `/var/…`) its sessions didn't group under
+the project and the header named the worktree's folder; worktrees `/wt` makes, and any under a
+path without a symlink, aren't affected. Not changed.
 
 **Not in W16:** more folders in a live session (`/add-dir`); a session whose folder is gone;
 moving a project with its sessions (`omp mv`); task isolation's switch and results; push, pull

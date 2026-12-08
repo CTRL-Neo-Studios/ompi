@@ -14,7 +14,7 @@ import { Inventory } from '../app/utils/omp/inventory'
 import { KeyProviders } from '../app/utils/omp/accounts'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
-import { GitDiff, GitStatus, hunkPatch } from '../app/utils/omp/git'
+import { GitDiff, GitStatus, Worktrees, hunkPatch } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
@@ -75,7 +75,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 14, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 15, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -183,6 +183,29 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('git.commit', { message: 'the rest' })).toMatchObject({ ok: true })
     expect(await status()).toEqual({ last: 'the rest', staged: [], unstaged: [] })
     expect(await omp.bridge('git.commit', { message: 'again' })).toMatchObject({ ok: false, error: 'nothing to commit' })
+  }, 60_000)
+
+  test('the bridge lists a repository\'s worktrees and removes one, keeping its branch', async () => {
+    const wt = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-wt-')))
+    rmSync(wt, { recursive: true })
+    const git = (...args: string[]) => Bun.$`git ${args}`.cwd(omp.cwd).quiet()
+    try {
+      await git('worktree', 'add', '-q', '-b', 'side', wt)
+      await Bun.write(`${wt}/side.txt`, 'new\n')
+      const list = async () => Worktrees.parse(await omp.bridge('git.worktrees')).worktrees
+      expect((await list()).map(w => ({ ...w, path: realpathSync(w.path) }))).toEqual([
+        { path: omp.cwd, branch: 'main', head: expect.any(String), main: true, changed: 0 },
+        { path: wt, branch: 'side', head: expect.any(String), main: false, changed: 1 },
+      ])
+      expect(await omp.bridge('git.worktreeRemove', { path: omp.cwd })).toMatchObject({ ok: false, error: 'the main checkout can\'t be removed' })
+      expect(await omp.bridge('git.worktreeRemove', { path: wt })).toMatchObject({ ok: false, error: 'it has uncommitted changes' })
+      expect(await omp.bridge('git.worktreeRemove', { path: wt, force: true })).toMatchObject({ ok: true })
+      expect((await list()).map(w => realpathSync(w.path))).toEqual([omp.cwd])
+      expect((await git('branch', '--list', 'side').text()).trim()).toBe('side')
+    }
+    finally {
+      rmSync(wt, { recursive: true, force: true })
+    }
   }, 60_000)
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {

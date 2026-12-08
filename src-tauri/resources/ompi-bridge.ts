@@ -11,10 +11,10 @@
 // which ones exist so ompi can hide features whose functions disappeared in a newer omp.
 
 import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from 'node:path'
-import { statSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 
-const VERSION = 14
+const VERSION = 15
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -131,6 +131,12 @@ interface GitRepo {
   operationKind(): Promise<string | null>
   diffText(options: { files?: string[], cached?: boolean }): Promise<string>
   showBlob(spec: string, maxBytes?: number): Promise<{ data: Uint8Array, truncated: boolean }>
+  /** The main checkout first (plans/W16 §6). Absent from an omp that predates them. */
+  worktrees?(): Promise<{ path: string, head?: string, branch?: string, detached: boolean }[]>
+  /** False, and nothing removed, when the worktree has changes and `force` is off. */
+  worktreeRemove?(path: string, force: boolean): Promise<boolean>
+  /** Forgets worktrees whose folders are gone. */
+  worktreePrune?(): Promise<unknown>
 }
 
 /** A memory kind's hooks, as `/memory` calls them (`memory-backend/types.ts`). */
@@ -379,6 +385,20 @@ export default function ompiBridge(pi: ExtensionApi): void {
     const { GitModel } = await loadGit()
     if (!GitModel) throw new Error('this omp version has no git engine ompi can use')
     return new GitModel(gitCwd(ctx))
+  }
+  /** How many files a worktree has changed, untracked ones too; `null` when its folder can't be
+   *  read (a worktree whose folder is gone). */
+  const worktreeChanges = async (path: string): Promise<number | null> => {
+    const { GitModel } = await loadGit()
+    if (!GitModel) return null
+    try {
+      const m = new GitModel(path)
+      await m.refresh()
+      return new Set([...m.staged, ...m.unstaged].map(f => f.path)).size
+    }
+    catch {
+      return null
+    }
   }
   /** The files an op names. Never empty: omp's model reads an empty list as every file. */
   const gitPaths = (v: unknown): { path: string }[] => {
@@ -683,6 +703,45 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const base = inside ? query.slice(0, slash + 1) : ''
       const found = await fuzzyFind({ query: inside ? query.slice(slash + 1) : query, path: pathResolve(cwd, base), hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 })
       return { matches: found.matches.map(m => ({ path: base + m.path.replace(/\/$/, ''), dir: m.isDirectory })) }
+    },
+
+    /** The repository's worktrees, the main checkout first (plans/W16 §3.3): each one's branch
+     *  and how many files it has changed (`null` when its folder can't be read). */
+    async 'git.worktrees'(_a, ctx) {
+      const repo = await requireRepo(ctx)
+      if (!repo.worktrees) throw new Error('this omp version can\'t list worktrees')
+      const list = await repo.worktrees()
+      return { worktrees: await Promise.all(list.map(async (w, i) => ({ path: w.path, branch: w.branch?.replace(/^refs\/heads\//, '') ?? null, head: w.head ?? null, main: i === 0, changed: await worktreeChanges(w.path) }))) }
+    },
+    /** Remove a linked worktree, with its changes when `force` is on; its branch stays. Never the
+     *  main checkout, nor the one this session works in. */
+    async 'git.worktreeRemove'(a, ctx) {
+      const path = str(a.path, 'path')
+      const repo = await requireRepo(ctx)
+      if (!repo.worktrees || !repo.worktreeRemove) throw new Error('this omp version can\'t remove worktrees')
+      // git names the main checkout as it was opened (`/var/…`), the session may sit under the
+      // resolved path (`/private/var/…`): compare them resolved.
+      const real = (p: string) => {
+        try {
+          return realpathSync(p)
+        }
+        catch {
+          return p
+        }
+      }
+      const list = await repo.worktrees()
+      const at = list.findIndex(w => real(w.path) === real(path))
+      if (at < 0) throw new Error('it isn\'t a worktree of this repository')
+      if (at === 0) throw new Error('the main checkout can\'t be removed')
+      const cwd = real(gitCwd(ctx))
+      const there = real(list[at]!.path)
+      if (cwd === there || cwd.startsWith(`${there}/`)) throw new Error('this session works there')
+      // omp's binding removes a worktree whose only changes are new files without asking (§6).
+      if (a.force !== true && await worktreeChanges(list[at]!.path) !== 0) throw new Error('it has uncommitted changes')
+      if (!(await repo.worktreeRemove(list[at]!.path, true))) throw new Error('git couldn\'t remove it')
+      // The binding removes the folder and can leave git's record of it: the list kept it (§6).
+      await repo.worktreePrune?.()
+      return {}
     },
 
     /** Stage the files `paths` names, or everything without it (plans/W10 §3.2). */

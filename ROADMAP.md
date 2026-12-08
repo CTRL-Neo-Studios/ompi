@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W16 | Worktrees and moving a session: ompi follows a session that `/wt` or `/move` took elsewhere; Move to a new worktree…, Move to another folder…; the repository's worktrees listed in the Git view, with removal | [plans/W16-worktrees.md](plans/W16-worktrees.md); W16.0–W16.2 done; W16.3 (the Git view's Worktrees section) next |
+| W16 | Worktrees and moving a session: ompi follows a session that `/wt` or `/move` took elsewhere; Move to a new worktree…, Move to another folder…; the repository's worktrees listed in the Git view, with removal | [plans/W16-worktrees.md](plans/W16-worktrees.md); W16.0–W16.3 done; W16.4 (backlog and docs) next |
 
 ## Next
 

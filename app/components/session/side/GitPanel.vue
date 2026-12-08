@@ -9,8 +9,9 @@ import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import { discardQuestion, fileNote, hunkPatch, standing } from '~/utils/omp/git'
-import type { GitDiff, GitFile, GitStatus, HunkAction } from '~/utils/omp/git'
+import { discardQuestion, fileNote, hunkPatch, removeWorktreeQuestion, standing } from '~/utils/omp/git'
+import type { GitDiff, GitFile, GitStatus, HunkAction, Worktree } from '~/utils/omp/git'
+import { tildePath } from '~/utils/sessions'
 
 const props = defineProps<{ session: Session, pick?: { path: string, seq: number } }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
@@ -42,6 +43,7 @@ async function load(): Promise<void> {
   loading.value = true
   try {
     status.value = await props.session.gitStatus()
+    worktrees.value = status.value.repo ? await props.session.gitWorktrees().then(r => r.worktrees, () => []) : []
     error.value = ''
     const still = chosenFile.value
     if (still) await show(still, chosen.value!.staged)
@@ -227,6 +229,31 @@ const sections = computed(() => (repo.value
       { title: 'Changes', staged: false, files: repo.value.unstaged },
     ].filter(s => s.files.length)
   : []))
+
+// The repository's worktrees (plans/W16 §3.3): reference, folded, and shown only when there is
+// more than the main checkout.
+const ws = useWorkspaces()
+const tabs = useTabs()
+const worktrees = ref<Worktree[]>([])
+const here = computed(() => props.session.target.cwd)
+const short = (path: string) => tildePath(path, ws.omp.value?.agentDir)
+const sessionsIn = (path: string) => ws.sessions.value.filter(s => s.cwd === path).length
+function openThere(w: Worktree): void {
+  const p = ws.byPath(w.path) ?? ws.byPath(here.value)
+  if (p) tabs.openSession({ cwd: w.path, workspaceId: p.id, model: p.prefs.model, extraDirs: p.prefs.extraDirs })
+}
+async function removeWorktree(w: Worktree): Promise<void> {
+  // git removes a folder a session still works in without a word (§6): ompi refuses instead.
+  if (tabs.tabs.value.some(t => t.kind === 'session' && tabs.sessionOf(t.id)?.target.cwd === w.path)) {
+    toast.add({ title: 'A session is open in that worktree', description: 'Close its tab first.', color: 'warning' })
+    return
+  }
+  if (await ask(removeWorktreeQuestion(w, short(w.path)))) await act('remove the worktree', () => props.session.gitWorktreeRemove(w.path, (w.changed ?? 0) > 0))
+}
+const worktreeMenu = (w: Worktree): MenuItems => [
+  [{ label: 'Open a session there', icon: 'i-lucide-message-square-plus', onSelect: () => openThere(w) }, revealItem(w.path), copyItem('Copy path', w.path)],
+  ...(w.main || w.path === here.value ? [] : [[{ label: 'Remove…', icon: 'i-lucide-trash', color: 'error' as const, onSelect: () => void removeWorktree(w) }]]),
+]
 </script>
 
 <template>
@@ -492,6 +519,66 @@ const sections = computed(() => (repo.value
           class="h-24 w-full"
         />
       </section>
+
+      <SideSection
+        v-if="worktrees.length > 1"
+        title="Worktrees"
+        :summary="String(worktrees.length)"
+      >
+        <div class="flex flex-col">
+          <div
+            v-for="w in worktrees"
+            :key="w.path"
+            v-menu="() => worktreeMenu(w)"
+            class="row"
+            :class="{ on: w.path === here }"
+          >
+            <div
+              class="pick flex-col items-start! gap-0!"
+              :title="w.path"
+            >
+              <span class="flex w-full items-center gap-1.5">
+                <UIcon
+                  name="i-lucide-git-branch"
+                  class="size-3.5 shrink-0 text-dimmed"
+                />
+                <span class="truncate">{{ w.branch ?? `detached at ${w.head?.slice(0, 7) ?? '…'}` }}</span>
+                <span
+                  v-if="w.main || w.path === here"
+                  class="shrink-0 text-xs text-muted"
+                >{{ w.path === here ? 'this session' : 'main checkout' }}</span>
+                <span
+                  v-if="w.changed"
+                  class="num ms-auto shrink-0 text-xs text-muted"
+                >{{ w.changed }} changed</span>
+              </span>
+              <span class="w-full truncate text-xs text-dimmed">{{ short(w.path) }}{{ sessionsIn(w.path) ? ` · ${sessionsIn(w.path) === 1 ? '1 session' : `${sessionsIn(w.path)} sessions`}` : '' }}</span>
+            </div>
+            <div class="acts">
+              <UButton
+                icon="i-lucide-message-square-plus"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`Open a session in ${short(w.path)}`"
+                title="Open a session there"
+                @click="openThere(w)"
+              />
+              <UButton
+                v-if="!w.main && w.path !== here"
+                icon="i-lucide-trash"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`Remove the worktree on ${w.branch ?? short(w.path)}…`"
+                title="Remove…"
+                :disabled="busy"
+                @click="removeWorktree(w)"
+              />
+            </div>
+          </div>
+        </div>
+      </SideSection>
     </template>
     <USkeleton
       v-else

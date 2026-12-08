@@ -20,7 +20,7 @@ import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
-import { GitDiff, GitStatus } from '~/utils/omp/git'
+import { GitDiff, GitStatus, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
@@ -915,6 +915,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     gitCommit: afterStart((message: string, amend: boolean) => bridge.call('git.commit', { message, amend }, z.object({ sha: z.string().nullable() }), GIT_WAIT_MS)),
     /** A message for what is staged, from the model omp picks for commits. */
     gitMessage: afterStart(() => bridge.call('git.message', {}, z.object({ summary: z.string(), body: z.string(), warning: z.string().optional() }), GIT_WAIT_MS)),
+    /** The repository's worktrees, and removing one (plans/W16 §3.3). */
+    gitWorktrees: afterStart(() => bridge.call('git.worktrees', {}, Worktrees)),
+    gitWorktreeRemove: afterStart((path: string, force: boolean) => bridge.call('git.worktreeRemove', { path, force }, z.object({}).passthrough())),
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),

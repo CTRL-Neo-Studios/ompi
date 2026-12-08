@@ -1,6 +1,6 @@
 // bun test app/utils/omp/git.test.ts
 import { describe, expect, test } from 'bun:test'
-import { fileNote, hunkPatch, parseUnifiedDiff, standing } from './git'
+import { fileNote, hunkPatch, parseUnifiedDiff, removeWorktreeQuestion, standing } from './git'
 
 describe('git', () => {
   test('a unified diff becomes numbered lines per hunk, headers left out', () => {
@@ -38,5 +38,12 @@ describe('git', () => {
     expect(standing({ ...base, operation: 'merge' })).toBe('merging: resolve the conflicts, then commit')
     expect(standing({ ...base, branch: null, detached: true })).toBe('detached at 0cf4fdf')
     expect(standing({ ...base, head: null })).toBe('no commits yet')
+  })
+
+  test('removing a worktree says what goes with its folder and that the branch stays', () => {
+    const w = { path: '/wt/x', branch: 'side', head: '0cf4fdf7eb', main: false, changed: 0 }
+    expect(removeWorktreeQuestion(w, '~/wt/x').description).toBe('Its folder ~/wt/x goes. The branch side and its commits stay.')
+    expect(removeWorktreeQuestion({ ...w, changed: 2 }, '~/wt/x').description).toBe('Its folder ~/wt/x goes, and with it its 2 uncommitted changes, which can\'t be brought back. The branch side and its commits stay.')
+    expect(removeWorktreeQuestion({ ...w, branch: null }, '~/wt/x')).toMatchObject({ title: 'Remove the worktree on the commit 0cf4fdf?', description: 'Its folder ~/wt/x goes. Its commits stay.' })
   })
 })
