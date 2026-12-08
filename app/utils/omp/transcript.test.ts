@@ -140,6 +140,14 @@ describe('transcript', () => {
     expect(calls.map(c => [c.name, c.status, c.waitsOn])).toEqual([['bash', 'done', undefined], ['bash', 'done', undefined], ['wait', 'done', undefined], ['wait', 'running', ['sleep 150']]])
   })
 
+  test('a move of the session\'s folder is a row naming where it went', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'hi' }]),
+      { type: 'custom_message', id: 'm1', parentId: 'u1', timestamp: 't', customType: 'session-move', content: 'moved', display: true, details: { fromCwd: '/p', cwd: '/w/x-1' } },
+    ])
+    expect(buildItems(buildTree(entries), 'm1').at(-1)).toMatchObject({ kind: 'event', text: 'Moved to /w/x-1', folder: '/w/x-1' })
+  })
+
   test('live turn accumulates deltas per content block and tracks tools', () => {
     let live = emptyLive()
     const frames = [

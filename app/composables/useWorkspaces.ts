@@ -55,9 +55,21 @@ export interface Workspaces {
   /** Delete every session of a project from omp's store. The folder itself isn't touched. */
   deleteSessions(path: string): Promise<void>
   setPrefs(path: string, prefs: Partial<WorkspacePrefs>): Promise<void>
+  /** The project a folder belongs to; a worktree's is its main checkout's. */
   byPath(path: string): Workspace | undefined
+  /** The folder a session in `cwd` lists under: the main checkout for a git worktree, kept once
+   *  seen, so its sessions stay there after the worktree is removed (plans/W16 §3.1). */
+  homeOf(cwd: string): string
+  /** The worktree's branch, for a `cwd` that is (or was) a git worktree. */
+  worktreeOf(cwd: string): Link | undefined
   sessionByFile(file: string): SessionMeta | undefined
   deleteSession(file: string): Promise<void>
+}
+
+/** A git worktree's main checkout and branch, as the session index last read them. */
+export interface Link {
+  checkout: string
+  branch: string | null
 }
 
 const DEFAULT_PREFS: WorkspacePrefs = { scope: 'write', extraDirs: [] }
@@ -86,15 +98,24 @@ export function useWorkspaces(): Workspaces {
   const added = ref<string[]>([])
   const hidden = ref<string[]>([])
   const prefs = ref<Record<string, WorkspacePrefs>>({})
+  const links = ref<Record<string, Link>>({})
+  const homeOf = (cwd: string) => links.value[cwd]?.checkout ?? cwd
+  /** Keep the worktrees the index names, and save the ones not seen before. */
+  function learn(list: readonly SessionMeta[]): void {
+    const fresh = list.filter(s => s.checkout && (links.value[s.cwd]?.checkout !== s.checkout || links.value[s.cwd]?.branch !== (s.branch ?? null)))
+    if (!fresh.length) return
+    links.value = { ...links.value, ...Object.fromEntries(fresh.map(s => [s.cwd, { checkout: s.checkout!, branch: s.branch ?? null }])) }
+    void persist()
+  }
   const loading = ref(true)
   let store: Store | undefined
 
   const all = computed<Workspace[]>(() => {
     const byPath = new Map<string, SessionMeta[]>()
     for (const s of sessions.value) {
-      const list = byPath.get(s.cwd)
+      const list = byPath.get(homeOf(s.cwd))
       if (list) list.push(s)
-      else byPath.set(s.cwd, [s])
+      else byPath.set(homeOf(s.cwd), [s])
     }
     for (const p of added.value) if (!byPath.has(p)) byPath.set(p, [])
     return [...byPath.entries()]
@@ -118,6 +139,7 @@ export function useWorkspaces(): Workspaces {
     await store.set('added', added.value)
     await store.set('prefs', prefs.value)
     await store.set('hidden', hidden.value)
+    await store.set('links', links.value)
     await store.save()
   }
 
@@ -128,6 +150,7 @@ export function useWorkspaces(): Workspaces {
       if (!omp.value) omp.value = await (again ? host.ompRedetect() : host.ompInfo())
       ompError.value = undefined
       sessions.value = await host.sessionList()
+      learn(sessions.value)
     }
     catch (e) {
       ompError.value = e instanceof Error ? e.message : String(e)
@@ -162,14 +185,16 @@ export function useWorkspaces(): Workspaces {
     },
     async deleteSessions(path) {
       // ponytail: one host call per session; a project with hundreds takes a moment.
-      for (const s of sessions.value.filter(x => x.cwd === path)) await host.deleteSession(s.file)
-      sessions.value = sessions.value.filter(s => s.cwd !== path)
+      for (const s of sessions.value.filter(x => homeOf(x.cwd) === path)) await host.deleteSession(s.file)
+      sessions.value = sessions.value.filter(s => homeOf(s.cwd) !== path)
     },
     async setPrefs(path, next) {
       prefs.value = { ...prefs.value, [path]: { ...DEFAULT_PREFS, ...prefs.value[path], ...next } }
       await persist()
     },
-    byPath: path => all.value.find(w => w.path === path),
+    byPath: path => all.value.find(w => w.path === homeOf(path)),
+    homeOf,
+    worktreeOf: cwd => links.value[cwd],
     sessionByFile: file => sessions.value.find(s => s.file === file),
     async deleteSession(file) {
       await host.deleteSession(file)
@@ -182,9 +207,11 @@ export function useWorkspaces(): Workspaces {
     added.value = (await store.get<string[]>('added')) ?? []
     prefs.value = (await store.get<Record<string, WorkspacePrefs>>('prefs')) ?? {}
     hidden.value = (await store.get<string[]>('hidden')) ?? []
+    links.value = (await store.get<Record<string, Link>>('links')) ?? {}
     // Listen before listing, so nothing written in between is missed; the list then merges in.
     await host.onSessions((c) => {
       sessions.value = mergeSessions(sessions.value, c)
+      learn(c.upserted)
     })
     await refresh()
   })()

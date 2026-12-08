@@ -1,7 +1,7 @@
 # W16 — Worktrees, and moving a session — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0 probe done (§6, the
-design corrected); W16.1 next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0 and W16.1 done (§6);
+W16.2 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.4 "Worktrees", "Move a session".
 
@@ -128,7 +128,7 @@ By the rule, each thing on its level:
 | Phase | Work | Check |
 |---|---|---|
 | W16.0 | Probe, in a repository made for it: (a) `/wt` and `/move` end to end: the frames in order, the new session file, the `session-move` entry as ompi parses it now, what the tab, header and sidebar show; (b) closing and reopening a moved session, and a restart of its process; (c) the refusals: no repository, no commit, an existing branch, a turn running; (d) what loads from the bridge: `worktrees()`, `worktreeRemove`, `session/session-worktree`; what `omp worktree list --json` calls a `/wt` worktree; (e) removing one with uncommitted changes, and one a session runs in; what happens to its branch; (f) whether `worktree.onStart` and `onExit` act under RPC | Done, §6 |
-| W16.1 | Following a move: the session's folder, the row, the saved tab, the sidebar's grouping, the Folder line | Unit tests for the row and the grouping; contract test: `/move`, then the bridge's folder and the Git view's root; e2e: `/wt`, then Changes, Git, Reveal and the sidebar agree, also after a reload |
+| W16.1 | Following a move: the session's folder, the row, the saved tab, the sidebar's grouping, the Folder line | Done, §6 |
 | W16.2 | Move to a new worktree…, Move to another folder…, and the bare commands | e2e: each, and a refusal shown |
 | W16.3 | The Git view's Worktrees section: list, open a session there, remove | Contract test in a throwaway repository: list, remove; e2e the same |
 | W16.4 | The palette; backlog and docs | e2e: each way in |
@@ -194,6 +194,31 @@ session object (nothing there); `omp config list --json` has them.
 Design corrected above: §2 (the settings), §3.1 (the folder on `session-move`, the success text
 replaced by the row, saving the tab on a new file and finding a moved one by id, the Branch
 line), §3.3 (`worktrees()` and no kind, refusing removal under a running session), W16.D8, D9.
+
+**W16.1, done the same day.** The session's folder is the newest `session-move` entry's `cwd`
+(`useSession`: `target` is reactive, so everything reading `target.cwd` follows); a
+`custom` message outside a turn syncs the entries, as no `turn_end` comes. The row reads "Moved
+to a worktree on w16-e2e" when the folder is a known worktree, else "Moved to ~/…"; omp's
+"Moved to …" text is dropped, its refusals stay. The tab is saved when its file or folder
+changes. A saved file that is gone opens where omp moved it: the same name in another of the
+store's folders (`sessions::moved`; by name, not by id as §3.1 said, since the name is kept).
+The session index reads each session's folder's `.git`: a worktree's names
+`<checkout>/.git/worktrees/<name>`, so its sessions list under the checkout's project with a
+branch mark ("In a worktree on …"), and the header, Home's cards and the project menu count
+them there. ompi keeps each link in `workspaces.json` once seen. This session gains a Folder line
+outside the project's own folder, and its Branch line reloads on a move. The e2e host lists a
+worktree of its workspace too.
+
+Checks: Rust test (a worktree's checkout and branch; a moved file found), unit tests (the row;
+the move's frames: a sync, omp's report dropped, a refusal kept), contract test (`/move` to a
+repository: the bridge's `git.status` has its root and branch; the entry parses). e2e, the
+workspace made a repository, `/wt w16-e2e` after one reply: header "workspace", the row, This
+session "Branch w16-e2e · 1 changed" and the Folder line; after stopping and restarting the
+harness the tab came back on the moved session, listed under workspace with the mark; a file
+the model then wrote went to the worktree, and Changes listed it. Not checked: Reveal (Finder
+can't be driven), and the fallback from a stale file in the app (the Rust test covers it).
+Seen, not changed: the typed `/wt` bubble stays under the row until a reload, as every slash
+command's does.
 
 **Not in W16:** more folders in a live session (`/add-dir`); a session whose folder is gone;
 moving a project with its sessions (`omp mv`); task isolation's switch and results; push, pull

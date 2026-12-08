@@ -80,6 +80,8 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0) }),
   z.object({ ...base, type: z.literal('branch_summary'), summary: z.string().catch('') }),
   z.object({ ...base, type: z.literal('label'), targetId: z.string(), label: z.string().optional() }),
+  // The session's folder moved, by `/wt` or `/move` (plans/W16-worktrees.md §6).
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
   // The memories omp recalled into a session's first turn (plans/W9-memory.md §6); written just

@@ -6,6 +6,9 @@
 //   OMPI_CONTRACT=1 OMPI_CONTRACT_MODEL=ollama/gemma4:latest OMPI_OMP=/path/to/omp bun test test/contract.test.ts
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { parseFrame } from '../app/utils/omp/frames'
 import { Inventory } from '../app/utils/omp/inventory'
 import { KeyProviders } from '../app/utils/omp/accounts'
@@ -197,6 +200,28 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('plan.enter')).toMatchObject({ ok: true, plan: { enabled: true } })
     expect(await omp.bridge('plan.exit')).toMatchObject({ ok: true, plan: { enabled: false } })
   })
+
+  test('after /move the bridge works in the new folder, and the move\'s entry parses', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-move-')))
+    let moved: string | undefined
+    try {
+      const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=other -c commit.gpgsign=false ${args}`.cwd(dir).quiet()
+      await git('init')
+      await git('commit', '--allow-empty', '-m', 'base')
+      const from = omp.frames.length
+      await data({ type: 'prompt', message: `/move ${dir}` })
+      await omp.waitFor(f => f.type === 'command_output' && omp.frames.indexOf(f) >= from)
+      expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: true, root: dir, branch: 'other' })
+      // omp files the moved session under the folder in its own store, outside `--session-dir`.
+      moved = SessionState.parse(await data({ type: 'get_state' })).sessionFile
+      const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
+      expect(entries.at(-1)).toMatchObject({ type: 'custom_message', customType: 'session-move', details: { cwd: dir } })
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+      if (moved && basename(dirname(moved)).endsWith(basename(dir))) rmSync(dirname(moved), { recursive: true, force: true })
+    }
+  }, 60_000)
 
   test('every frame omp sent is one ompi can parse or deliberately ignores', () => {
     const routed = new Set(['response', 'agent_start', 'agent_end', 'message_update', 'session_settled', 'prompt_result', 'available_commands_update'])

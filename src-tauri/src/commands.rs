@@ -305,12 +305,14 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     if !omp.info.supported {
         return Err(format!("omp {} is too old; ompi needs {} or later", omp.info.version, omp.info.min_version));
     }
+    // A file `/wt` or `/move` moved since the tab saved it is gone: open it where it went.
+    let resume = args.resume.map(|f| if Path::new(&f).exists() { f } else { sessions::moved(&omp.info.agent_dir, &f).unwrap_or(f) });
     let spawn = SpawnArgs {
         program: omp.info.path.clone().into(),
         env: omp.env.clone(),
         key: args.run_key.clone(),
         cwd: args.cwd,
-        resume: args.resume,
+        resume,
         model: args.model,
         api_key: args.api_key,
         extra_dirs: args.extra_dirs,

@@ -50,8 +50,8 @@ export type Item
   }
   | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
     /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
-     *  what omp recalled, shown when the row opens. */
-  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[] }
+     *  what omp recalled, shown when the row opens. `folder`: the session moved there. */
+  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -263,7 +263,9 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       continue
     }
     if (e.type === 'custom_message') {
-      items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })
+      items.push(e.customType === 'session-move'
+        ? { kind: 'event', entryId: e.id, icon: 'i-lucide-folder-input', text: `Moved to ${e.details.cwd}`, folder: e.details.cwd }
+        : { kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })
       continue
     }
     if (!seenMessage && (e.type === 'model_change' || e.type === 'thinking_level_change')) continue

@@ -7,6 +7,7 @@ import type { Session } from '~/composables/useSession'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import type { GitStatus } from '~/utils/omp/git'
+import { tildePath } from '~/utils/sessions'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
 
@@ -65,7 +66,13 @@ const k = (n: number) => compactK.format(n).toLowerCase()
 const ui = useUi()
 const stats = ref<SessionStats>()
 const repo = ref<GitStatus>()
-watch(() => [props.session.settled.value, props.session.handle.value] as const, async () => {
+const ws = useWorkspaces()
+/** Shown when the session works outside its project's folder: a worktree, or after `/move`. */
+const folder = computed(() => {
+  const cwd = props.session.target.cwd
+  return ws.byPath(cwd)?.path === cwd ? undefined : tildePath(cwd, ws.omp.value?.agentDir)
+})
+watch(() => [props.session.settled.value, props.session.handle.value, props.session.target.cwd] as const, async () => {
   if (props.session.handle.value === undefined) return
   stats.value = await props.session.stats().catch(() => stats.value)
   // The branch is normal state, so it shows here and in the Git view, not in the header
@@ -259,6 +266,15 @@ async function compact() {
       >
         <span>Branch</span><span class="truncate">{{ repo.branch ?? `detached at ${repo.head?.slice(0, 7) ?? '…'}` }}<span class="text-dimmed"> · {{ repo.staged.length + repo.unstaged.length ? `${repo.staged.length + repo.unstaged.length} changed` : 'clean' }}</span></span>
       </button>
+      <div
+        v-if="folder"
+        class="kv"
+      >
+        <span>Folder</span><span
+          class="truncate"
+          :title="session.target.cwd"
+        >{{ folder }}</span>
+      </div>
       <button
         type="button"
         class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"

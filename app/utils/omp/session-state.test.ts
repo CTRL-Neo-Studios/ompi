@@ -82,6 +82,17 @@ describe('session reducer', () => {
     expect(r.state.commandOutput.map(o => o.text)).toEqual(['compacted'])
   })
 
+  test('a move syncs the row omp saved and drops omp\'s report of it; a refusal stays', () => {
+    const r = run(frames([
+      { type: 'message_end', message: { role: 'custom', customType: 'session-move', content: 'moved', display: true, details: { fromCwd: '/p', cwd: '/w' } } },
+      { type: 'command_output', text: 'Moved to worktree /Users/u/.omp/wt/x-1 on branch x (cloned via apfs).' },
+      { type: 'command_output', text: 'Moved to /tmp/other.' },
+      { type: 'command_output', text: 'Worktree creation failed: Branch \'x\' already exists; pick another name.' },
+    ]))
+    expect(r.effects).toContainEqual({ type: 'sync' })
+    expect(r.state.commandOutput.map(o => o.text)).toEqual(['Worktree creation failed: Branch \'x\' already exists; pick another name.'])
+  })
+
   test('a crash mid-turn ends in exited with nothing live, open or stale', () => {
     const r = run([
       ...started,

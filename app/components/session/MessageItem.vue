@@ -11,6 +11,7 @@ import { mentionChip } from '~/utils/omp/mentions'
 import { MENTION_CHIPS } from '~/composables/useSessionHere'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
+import { tildePath } from '~/utils/sessions'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
@@ -28,6 +29,14 @@ const emit = defineEmits<{ rewind: [] }>()
 const toast = useToast()
 const { settings } = useSettings()
 const overlay = useOverlay()
+const ws = useWorkspaces()
+/** A move's row names the worktree's branch, else the folder (plans/W16 §3.1). */
+const moved = computed(() => {
+  const folder = props.item.kind === 'event' ? props.item.folder : undefined
+  if (!folder) return undefined
+  const wt = ws.worktreeOf(folder)
+  return wt ? `Moved to a worktree on ${wt.branch ?? 'no branch'}` : `Moved to ${tildePath(folder, ws.omp.value?.agentDir)}`
+})
 
 const editing = ref(false)
 const draft = ref<string[]>([])
@@ -192,6 +201,10 @@ async function arm(e: Event) {
           :class="{ 'rotate-90': memoriesOpen }"
         />
       </button>
+      <span
+        v-else-if="moved"
+        :title="item.kind === 'event' ? item.folder : undefined"
+      >{{ moved }}</span>
       <span v-else>{{ item.from ? `${item.from}: ${item.text}` : item.text }}</span>
       <div class="fade-rule to-right flex-1" />
     </div>

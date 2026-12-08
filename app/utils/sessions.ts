@@ -166,13 +166,14 @@ export interface ProjectFacts {
 }
 
 /** What a project's card shows, for every project at once: one pass over the session list, by
- *  `cwd`. Forks count as conversations of their own; copies don't. */
-export function projectFacts(list: readonly SessionMeta[], now = Date.now()): Map<string, ProjectFacts> {
+ *  `projectOf` (a worktree's sessions count with its checkout's). Forks count as conversations
+ *  of their own; copies don't. */
+export function projectFacts(list: readonly SessionMeta[], now = Date.now(), projectOf = (cwd: string) => cwd): Map<string, ProjectFacts> {
   const byCwd = new Map<string, SessionMeta[]>()
   for (const s of list) {
-    const l = byCwd.get(s.cwd)
+    const l = byCwd.get(projectOf(s.cwd))
     if (l) l.push(s)
-    else byCwd.set(s.cwd, [s])
+    else byCwd.set(projectOf(s.cwd), [s])
   }
   const out = new Map<string, ProjectFacts>()
   for (const [cwd, l] of byCwd) {

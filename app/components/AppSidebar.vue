@@ -72,7 +72,7 @@ interface Row {
 const listed = computed(() => {
   const all = ws.workspaces.value
   const n = settings.value.sidebar.projects
-  const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd] : [])))
+  const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [ws.homeOf(tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd)] : [])))
   return all.filter((w, i) => i < n || open.has(w.path))
 })
 const projects = computed(() =>
@@ -353,6 +353,12 @@ onBeforeUnmount(() => unregister?.())
                   class="label"
                   :class="{ 'font-medium text-highlighted': r.waiting }"
                 >{{ r.label ?? 'Untitled' }}</span>
+                <UIcon
+                  v-if="r.meta.cwd !== p.w.path && ws.worktreeOf(r.meta.cwd)"
+                  name="i-lucide-git-branch"
+                  class="size-3.5 shrink-0 text-dimmed"
+                  :title="`In a worktree on ${ws.worktreeOf(r.meta.cwd)?.branch ?? 'no branch'}`"
+                />
                 <component
                   :is="armed.has(r.meta.file) ? UTooltip : Bare"
                   v-if="r.copies"

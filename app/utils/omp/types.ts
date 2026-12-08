@@ -84,6 +84,9 @@ export interface SessionMeta {
   parentSession: string | null
   /** Set on a copy omp wrote because the session was open in another process. */
   continuationOf: string | null
+  /** The main checkout when `cwd` is a git worktree (a `/wt` session), and its branch. */
+  checkout?: string | null
+  branch?: string | null
 }
 
 export interface SessionsChanged {

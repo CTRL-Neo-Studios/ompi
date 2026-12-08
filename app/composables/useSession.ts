@@ -2,7 +2,7 @@
 // Frames and lifecycle events go into the reducer; its effects (entry syncs, state refreshes,
 // aborts, bridge replies) run here, in order. Persisted entries and the bridge live here too.
 // The tab registry caches one per session tab.
-import { computed, nextTick, ref, shallowRef } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { z } from 'zod'
 import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, withFileFacts } from '~/utils/omp/agents'
 import type { AgentFileFacts } from '~/utils/omp/agents'
@@ -126,7 +126,9 @@ function nextFrame(): Promise<void> {
 
 /** `key` must be stable for the tab across webview reloads: the Rust host reattaches by it.
  *  `api` is the Rust host; tests pass a fake. */
-export function createSession(target: SessionTarget, initialScope: Scope, key: string, api: HostApi = host) {
+export function createSession(opened: SessionTarget, initialScope: Scope, key: string, api: HostApi = host) {
+  // Reactive: `/wt` and `/move` change the folder (below), and what reads `target.cwd` follows.
+  const target = reactive(opened)
   const handle = ref<number>()
   const sessionFile = ref(target.file)
   const entries = shallowRef<Entry[]>([])
@@ -180,6 +182,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const tree = computed(() => buildTree(entries.value))
   /** Items keep their identity across syncs (see `buildItems`), so only changed ones re-render. */
   const items = computed<Item[]>(prev => perfSpan('items:build', () => buildItems(tree.value, leafId.value, prev)))
+  // The newest move in the file is where the session works now (plans/W16-worktrees.md §3.1).
+  watch(entries, (list) => {
+    const move = list.findLast(e => e.type === 'custom_message' && e.customType === 'session-move')
+    if (move?.type === 'custom_message' && move.customType === 'session-move') target.cwd = move.details.cwd
+  })
   const entryLabels = computed(() => labels(entries.value))
   const path = computed(() => activePath(tree.value, leafId.value))
   /** Files the agent changed on the current branch. */

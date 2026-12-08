@@ -134,10 +134,11 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     // The launcher waits for this line.
     println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
 
-    // Report only the e2e workspace's sessions, as the app reports only projects it knows.
+    // Report only the e2e workspace's sessions (its worktrees' too), as the app reports only
+    // projects it knows.
     let (sessions_tx, root) = (server.events.0.clone(), server.workspace.clone());
     let sink: crate::watch::Sink = Arc::new(move |mut c: crate::watch::SessionsChanged| {
-        c.upserted.retain(|m| Path::new(&m.cwd).starts_with(&root));
+        c.upserted.retain(|m| in_workspace(m, &root));
         if c.upserted.is_empty() && c.removed.is_empty() {
             return;
         }
@@ -305,7 +306,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
             let all = commands::session_list().await?;
-            to_value(all.into_iter().filter(|m| Path::new(&m.cwd).starts_with(&s.workspace)).collect::<Vec<_>>())
+            to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace)).collect::<Vec<_>>())
         }
         "session_open" => {
             let open: OpenArgs = arg(&args, "args")?;
@@ -386,4 +387,9 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "e2e_save_path" => Ok(Value::String(s.workspace.join("saved-plan.md").to_string_lossy().into_owned())),
         other => Err(format!("e2e host: unknown command {other}")),
     }
+}
+
+/// A session in the e2e workspace, or in a worktree of it (`/wt`).
+fn in_workspace(m: &crate::sessions::SessionMeta, root: &Path) -> bool {
+    Path::new(&m.cwd).starts_with(root) || m.checkout.as_deref().is_some_and(|c| Path::new(c).starts_with(root))
 }

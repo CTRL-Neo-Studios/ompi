@@ -133,6 +133,8 @@ export function useTabs(): Tabs {
         if (file) void modes.recordActive(file, id).catch(() => undefined)
       })
       watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch(() => undefined))
+      // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
+      watch([sess.sessionFile, () => sess.target.cwd], () => void persist())
     }
     return s
   }
@@ -143,8 +145,9 @@ export function useTabs(): Tabs {
     // A session tab is persisted by its file, so it resumes the same session after restart.
     const saved = recent.value.map((t) => {
       if (t.kind !== 'session') return t
-      const file = sessions.get(t.id)?.sessionFile.value ?? t.target.file
-      return file ? { ...t, target: { ...t.target, file } } : { id: t.id, kind: 'empty' as const }
+      const s = sessions.get(t.id)
+      const file = s?.sessionFile.value ?? t.target.file
+      return file ? { ...t, target: { ...t.target, file, cwd: s?.target.cwd ?? t.target.cwd } } : { id: t.id, kind: 'empty' as const }
     })
     await store.set('tabs', saved)
     for (const sess of sessions.values()) {

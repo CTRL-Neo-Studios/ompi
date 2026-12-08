@@ -134,6 +134,9 @@ const ACCESS_PREFIX = 'ompi-access:'
 /** omp's answer to `/forget-approvals`, which ompi sends from its menus: a notice, not text above
  *  the composer. */
 const FORGOTTEN = /^Remembered approvals forgotten/
+/** omp's report of a `/wt` or `/move` that worked: the `session-move` row says it (plans/W16
+ *  §3.1), and it is there after a reload, which this text isn't. Refusals still show. */
+const MOVED = /^Moved to (worktree )?\//
 
 export function initialCore(): SessionCore {
   return {
@@ -257,11 +260,16 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
     case 'command_output': {
       if (s.titling && TITLE_REPORT.test(f.text)) return step({ ...s, titling: false })
       if (FORGOTTEN.test(f.text)) return step(notice(s, 'info', stripAnsi(f.text)))
+      if (MOVED.test(f.text)) return step(s)
       const seq = s.seq + 1
       return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text: stripAnsi(f.text) }] })
     }
     case 'available_commands_update':
       return step({ ...s, commands: f.commands })
+    // A message omp adds outside a turn (the `session-move` row after `/wt` or `/move`) has no
+    // turn_end to sync it.
+    case 'message_end':
+      return f.message.role === 'other' && f.message.originalRole === 'custom' ? step(s, { type: 'sync' }) : step(s)
     case 'session_info_update':
       return step(s.info ? { ...s, info: { ...s.info, sessionName: f.title } } : s)
     case 'config_update':

@@ -23,7 +23,7 @@ const greeting = computed(() => {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
-const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === n.meta.cwd)).slice(0, 8))
+const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
 
 // The project: the one picked here, else the most recently used.
 const ADD = '·add'
@@ -79,7 +79,7 @@ function onKeydown(e: KeyboardEvent) {
 /** A filter shows once the grid is longer than a screenful. */
 const FILTER_FROM = 12
 const query = ref('')
-const facts = computed(() => projectFacts(ws.sessions.value, now.value.getTime()))
+const facts = computed(() => projectFacts(ws.sessions.value, now.value.getTime(), ws.homeOf))
 /** Projects with a session open in a view, and whether one runs or waits for the user. */
 const live = computed(() => {
   const out = new Map<string, { running: boolean, waiting: boolean }>()
@@ -87,8 +87,8 @@ const live = computed(() => {
     const s = t.kind === 'session' ? tabs.sessionOf(t.id) : undefined
     if (!s) continue
     const st = tabs.statusOf(t.id)
-    const was = out.get(s.target.cwd)
-    out.set(s.target.cwd, { running: !!was?.running || st.streaming || st.agents > 0, waiting: !!was?.waiting || st.needsInput })
+    const was = out.get(ws.homeOf(s.target.cwd))
+    out.set(ws.homeOf(s.target.cwd), { running: !!was?.running || st.streaming || st.agents > 0, waiting: !!was?.waiting || st.needsInput })
   }
   return out
 })

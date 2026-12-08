@@ -21,7 +21,7 @@ export function useProjectMenu(): (w: Workspace) => DropdownMenuItem[] {
       action: n === 1 ? 'Delete it' : `Delete ${n} sessions`,
     })
     if (!ok) return
-    for (const t of tabs.tabs.value) if (t.kind === 'session' && t.target.cwd === w.path) await tabs.close(t.id)
+    for (const t of tabs.tabs.value) if (t.kind === 'session' && ws.homeOf(tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd) === w.path) await tabs.close(t.id)
     await ws.deleteSessions(w.path)
     await ws.hideFolder(w.path)
     toast.add({ title: `Deleted ${n === 1 ? '1 session' : `${n} sessions`} in ${w.name}`, icon: 'i-lucide-trash', color: 'neutral' })
