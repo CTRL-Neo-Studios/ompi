@@ -144,6 +144,9 @@ function todoRow(a: Record<string, unknown>, running: boolean): { verb: string, 
   return { verb: verbs[running ? 0 : 1], subject }
 }
 
+/** omp's memory tools: their rows open the Memory view (plans/W9 §3.4). */
+export const MEMORY_TOOLS: ReadonlySet<string> = new Set(['recall', 'retain', 'reflect', 'memory_edit', 'learn'])
+
 /** [while running, once done] per `memory_edit` op. */
 const MEMORY_EDITS: Record<string, [string, string]> = {
   update: ['Changing a memory to', 'Changed a memory to'],

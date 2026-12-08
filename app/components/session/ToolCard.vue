@@ -6,7 +6,7 @@
 // itself is a card in the composer's request slot.
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import { toolCallView } from '~/utils/omp/tools'
+import { MEMORY_TOOLS, toolCallView } from '~/utils/omp/tools'
 import { clockText } from '~/utils/omp/agents'
 import { jobGlyph } from '~/utils/omp/jobs'
 import type { ToolView } from '~/utils/omp/transcript'
@@ -79,6 +79,7 @@ function contextMenu(): MenuItems {
   return [
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
+    ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
   ]
 }
 </script>
@@ -196,6 +197,14 @@ function contextMenu(): MenuItems {
         <template v-else>
           Show less
         </template>
+      </button>
+      <button
+        v-if="MEMORY_TOOLS.has(call.name)"
+        type="button"
+        class="more"
+        @click="openView('memory')"
+      >
+        Open Memory
       </button>
     </template>
   </div>

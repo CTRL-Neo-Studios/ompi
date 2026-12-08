@@ -1,7 +1,7 @@
 # W9 — Memory — plan
 
-Written 7 December 2026. Status: decisions taken (§4, the defaults); W9.0–W9.3 done (§6); W9.4
-next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: done (W9.0–W9.4, §6). Direction: interface first, commands
+second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.5 "Memory", §5 "Tools without wording" (`recall`, `retain`,
 `reflect`, `memory_edit`, `learn`).
 
@@ -143,7 +143,7 @@ a session is open.
 | W9.1 | Wording and icons for `recall`, `retain`, `reflect`, `memory_edit`, `learn`; the "Started with N memories" row from `memory_recall` | Done, §6 |
 | W9.2 | Settings › Memory; bridge ops for status and for turning memory on and off in a running session | Done, §6 |
 | W9.3 | The Memory view: list (Rust reader), search, open, add, edit, forget, clear; the read-only forms for the other kinds | Done, §6 |
-| W9.4 | The ways in; `/memory` opens the view; backlog and docs | e2e: each way in |
+| W9.4 | The ways in; `/memory` opens the view; backlog and docs | Done, §6 |
 
 ## 6. Findings
 
@@ -267,6 +267,13 @@ project"; the local kind's summary showed as a document; off showed Turn on in S
 Not done: facts omp derived aren't listed (search shows them, marked); the list reads only the
 project's own file, so with "every project together" scoping it lists the shared one; a mounted
 view refreshes after a turn, not on a change in Settings.
+
+**W9.4, done the same day.** The Memory view opens from the panel's view menu; from a memory
+tool's row (Open Memory under its output, and in its right-click menu); from "Started with N
+memories" (Open Memory under the list); from `/memory` typed in the composer, which ompi now
+handles instead of sending; and from Settings › Memory's "Open this project's memory", which
+goes to the session shown last. e2e, gemma4, the harness's omp folder: each way opened the view;
+`/memory` left no message in the conversation.
 
 ## 7. Not in this item
 

@@ -115,6 +115,13 @@ const KINDS = [
   { value: 'local', label: 'Session summaries', description: 'Summaries of sessions idle for 12 hours, written by a model when a session starts.' },
   { value: 'hindsight', label: 'Hindsight server', description: 'Whole sessions, sent to a Hindsight server, which keeps and recalls them.' },
 ]
+
+/** The session shown last: its project's memory opens in its panel. */
+const session = computed(() => tabs.recent.value.find(t => t.kind === 'session'))
+function openMemory(): void {
+  tabs.activate(session.value!.id)
+  openView('memory')
+}
 </script>
 
 <template>
@@ -122,6 +129,18 @@ const KINDS = [
     title="Memory"
     description="What omp remembers from one session to the next. omp in the terminal uses these settings too."
   >
+    <template
+      v-if="session"
+      #actions
+    >
+      <UButton
+        label="Open this project's memory"
+        size="sm"
+        variant="ghost"
+        trailing-icon="i-lucide-arrow-right"
+        @click="openMemory"
+      />
+    </template>
     <p
       v-if="loadError"
       class="text-sm text-error"

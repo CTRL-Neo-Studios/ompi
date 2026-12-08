@@ -11,9 +11,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 ## Now
 
-| ID | Item | Plan |
-|---|---|---|
-| W9 | Memory: what omp remembers shown in the conversation, turned on in Settings, and a view to look through, correct and clear it | [plans/W9-memory.md](plans/W9-memory.md); W9.0–W9.3 done; W9.4 (the ways in) next |
+Nothing. "Continue" starts the top of Next.
 
 ## Next
 
@@ -43,6 +41,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W8 | Accounts: Settings › Accounts signs in (browser or key), stores API keys, signs out; a session that can't start for want of a model says so and opens Accounts; `/login`, `/logout` and the model strip's "Add a provider…" open it | [plans/W8-accounts.md](plans/W8-accounts.md) |
 | W12 | Focus: the live line by the composer shows what is in progress; the side panel shows one view at a time at its own width; the Session view folds what is finished | [plans/W12-focus.md](plans/W12-focus.md) |
 | W13 | Interactivity: mermaid, svg, maths and table charts drawn in replies; artifacts only on request; pictures and answered questions open on a click; projects can be hidden or their sessions deleted; artifact list no longer freezes; browser tabs listed | [plans/W13-interactivity.md](plans/W13-interactivity.md) |
+| W9 | Memory: the memory tools in words, "Started with N memories" with Forget; Settings › Memory turns it on, with recall by meaning's download shown; the Memory view looks through, searches, adds, edits, forgets and clears what omp remembers; `/memory` opens it | [plans/W9-memory.md](plans/W9-memory.md) |
 
 ## Before the roadmap
 

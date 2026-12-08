@@ -208,6 +208,15 @@ async function arm(e: Event) {
           @click="forgetMemory(m.id)"
         />
       </li>
+      <li>
+        <UButton
+          label="Open Memory"
+          size="xs"
+          variant="ghost"
+          class="-ms-2"
+          @click="openView('memory')"
+        />
+      </li>
     </ul>
   </div>
 

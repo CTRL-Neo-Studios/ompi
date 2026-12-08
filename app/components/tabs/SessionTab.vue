@@ -54,6 +54,10 @@ async function onTuiCommand(name: string, args: string) {
       return
     case 'fork':
       return s.fork()
+    // omp prints its memory commands' Markdown; ompi shows memory in its own view (plans/W9).
+    case 'memory':
+      openView('memory')
+      return
     case 'tree':
     case 'branch':
     case 'rewind':

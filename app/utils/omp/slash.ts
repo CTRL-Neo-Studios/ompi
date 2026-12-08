@@ -11,11 +11,12 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
   { name: 'extensions', source: 'ompi', description: 'Show what this session loads' },
   { name: 'login', source: 'ompi', description: 'Sign in to a provider or add an API key (Settings › Accounts)' },
   { name: 'logout', source: 'ompi', description: 'Sign out of an account (Settings › Accounts)' },
+  { name: 'memory', source: 'ompi', description: 'Show what omp remembers about this project' },
 ]
 
 /** Commands ompi does itself, with its own UI, even where omp also offers them over RPC. `ompi`
  *  is the bridge's command and is never typed by hand. */
-const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'extensions', 'status', 'hub', 'subagents', 'queue', 'resume', 'settings', 'hotkeys', 'login', 'logout', 'quit', 'exit', 'q', 'ompi'])
+const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'extensions', 'status', 'hub', 'subagents', 'queue', 'resume', 'settings', 'hotkeys', 'login', 'logout', 'memory', 'quit', 'exit', 'q', 'ompi'])
 
 /** omp builtins that have run only in its terminal UI. Consulted only for a command omp's live
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
