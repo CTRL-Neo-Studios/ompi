@@ -1,7 +1,7 @@
 # W16 — Worktrees, and moving a session — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0–W16.3 done (§6);
-W16.4 next.
+Written 8 December 2026. Status: **done**, 8 December 2026 (§6). Decisions taken (§4, the
+defaults).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.4 "Worktrees", "Move a session".
 
@@ -131,7 +131,7 @@ By the rule, each thing on its level:
 | W16.1 | Following a move: the session's folder, the row, the saved tab, the sidebar's grouping, the Folder line | Done, §6 |
 | W16.2 | Move to a new worktree…, Move to another folder…, and the bare commands | Done, §6 |
 | W16.3 | The Git view's Worktrees section: list, open a session there, remove | Done, §6 |
-| W16.4 | Backlog and docs (the palette's items came with W16.2) | Docs read through |
+| W16.4 | Backlog and docs (the palette's items came with W16.2) | Done, §6 |
 
 ## 6. Findings
 
@@ -275,6 +275,11 @@ above, then Remove: the folder gone, git's list down to main, the section gone, 
 (`/private/var/…`), so in the e2e workspace (under `/var/…`) its sessions didn't group under
 the project and the header named the worktree's folder; worktrees `/wt` makes, and any under a
 path without a symlink, aren't affected. Not changed.
+
+**W16.4, done the same day.** Backlog §7.4's "Move a session" and "Worktrees" rows say what is
+built and what is left (`omp mv`; moving a closed session; `worktree.onStart`/`onExit`, which act
+only in omp's terminal; clearing across repositories; merging a branch back); its command list
+names the bare `/wt` and `/move`. W16 moved to Done in `ROADMAP.md`.
 
 **Not in W16:** more folders in a live session (`/add-dir`); a session whose folder is gone;
 moving a project with its sessions (`omp mv`); task isolation's switch and results; push, pull

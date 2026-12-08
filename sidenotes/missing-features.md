@@ -276,8 +276,8 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | A session whose folder is gone | omp offers to re-root it. | ompi starts omp in the recorded folder. | Noticing, and offering a folder. |
 | Generate a title | `/rename` with no title (RPC). | Rename by typing. | "Generate name". |
 | `/delete` typed | Deletes the session and starts a new one. | "TUI only", though the sidebar can delete. | Route it to ompi's delete. |
-| Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Nothing. | "Move to project…". Planned in W16 ([plans/W16-worktrees.md](../plans/W16-worktrees.md)); `omp mv` is not. |
-| Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Sent as typed. | Planned as W16 ([plans/W16-worktrees.md](../plans/W16-worktrees.md)): ompi following the move (today its tab keeps the old folder: omp says so only in a `session-move` entry and the session file's new place), the action, the session's worktree and branch shown, a list with removal. |
+| Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Move to another folder… (the palette, an open session's row, `/move` typed bare): a folder dialog, then `/move`; the session follows, with a row "Moved to …" (W16, [plans/W16-worktrees.md](../plans/W16-worktrees.md)). | `omp mv`; moving a closed session from its row. |
+| Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Move to a new worktree… (the palette, an open session's row, `/wt` typed bare) asks for the branch and says what goes along; the session follows and lists under its project with a branch mark; This session has a Folder line; the Git view lists the repository's worktrees with Open a session there and Remove… (W16). | `worktree.onStart` and `onExit` (they act only in omp's terminal); `omp worktree clear` across repositories; merging a worktree's branch back. |
 | More folders in a live session | `/add-dir`, `/remove-dir`, `/dirs` (RPC). | A per-project list passed at start; no editor for it found. | The session's folders with add and remove. |
 | Move between machines | `omp session pack`, `unpack`, `moved`; `omp session lease` says whether a running omp owns a session. | Nothing. | Export and import a bundle; "in use elsewhere" before resuming. |
 | Fork beside the original | `/fork pane`, `window` or `tab`. | Fork replaces the session in its tab. | "Fork into a new tab". |
@@ -417,7 +417,8 @@ From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`
 - **ompi does these itself:** `plan`, `new`, `fork`, `tree`, `branch`, `rewind`, `extensions`
   and its alias `status` (the Loaded tab, W5), `hub` and its alias `subagents` (Overview, where
   Agents are; W6), `login` and `logout` (Settings › Accounts, W8), `queue`, `resume`,
-  `settings`, `hotkeys`, `quit`, `exit`, `q`.
+  `settings`, `hotkeys`, `quit`, `exit`, `q`; and `wt` (`worktree`) and `move` (`cd`) typed
+  bare, which ask for the branch or the folder first (W16; with an argument they go to omp).
 - **Terminal only; ompi answers "TUI only":** `agents`, `btw`, `cleanse`, `clear`, `collab`,
   `copy`, `debug`, `delete`, `git`, `goal`, `guided-goal`, `join`, `leave`, `live`, `local`,
   `loop`, `omfg`, `open`, `pause`, `plan-review`, `record`, `restart`,

@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W16 | Worktrees and moving a session: ompi follows a session that `/wt` or `/move` took elsewhere; Move to a new worktree…, Move to another folder…; the repository's worktrees listed in the Git view, with removal | [plans/W16-worktrees.md](plans/W16-worktrees.md); W16.0–W16.3 done; W16.4 (backlog and docs) next |
+| — | Nothing in progress | |
 
 ## Next
 
@@ -45,6 +45,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W9 | Memory: the memory tools in words, "Started with N memories" with Forget; Settings › Memory turns it on, with recall by meaning's download shown; the Memory view looks through, searches, adds, edits, forgets and clears what omp remembers; `/memory` opens it | [plans/W9-memory.md](plans/W9-memory.md) |
 | W10 | Git: the Git view lists the working tree and diffs, stages and throws away by file and hunk, and commits with a written message or Amend; omp's own commits read "Committed *subject* · N files", `/commit` shows as typed, Have omp commit its work… sends it; `/git`, the palette, the Branch line and Show in Git open the view | [plans/W10-git.md](plans/W10-git.md) |
 | W15 | `@` mentions: typing `@` lists the project's files and folders with omp's own search; a sent message keeps its mentions in place as chips saying what omp did with each; also in a message to an agent | [plans/W15-mentions.md](plans/W15-mentions.md) |
+| W16 | Worktrees and moving a session: ompi follows a session `/wt` or `/move` took elsewhere (its folder, a row in the conversation, the saved tab, the sidebar under the main checkout with a branch mark); Move to a new worktree… and Move to another folder… from the palette, the session's row and the bare commands; the Git view lists the repository's worktrees with Open a session there and Remove… | [plans/W16-worktrees.md](plans/W16-worktrees.md) |
 
 ## Before the roadmap
 
