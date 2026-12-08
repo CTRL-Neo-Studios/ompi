@@ -1,7 +1,7 @@
 # W10 — The git view — plan
 
-Written 7 December 2026. Status: planned; waits on the decisions in §4. Direction: interface first,
-commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0 probe done (§6);
+W10.1 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Git view", "Commit", "Undo an edit", "Branch and status".
 
 ## 1. What it is for
@@ -62,15 +62,22 @@ By the rule, each thing on its level:
 
 A view in the side panel, wider than the lists (its width is kept, like every view's).
 
-- One line: the branch, and "3 changed · 1 staged". When a merge or rebase is in progress it says
-  so. In a folder that isn't a git repository, that is all it says.
+- One line: the branch, and "3 changed · 1 staged". It also says, when so: "detached at
+  0cf4fdf", "no commits yet", "merging: resolve the conflicts, then commit", "a worktree of
+  <folder>". In a folder that isn't a git repository, that is all it says.
+- The whole repository is listed, also when the session's folder is inside it; paths are from
+  the repository's top.
 - **Staged** and **Changes**, each a list of files: the path, what happened to it when it isn't
-  a plain edit ("new", "deleted", "renamed from …", "conflict"), and `+12 −3`. A file this
-  session changed has a dot; its menu has **Show the change**, which goes to the message that
-  made it (what Session › Changes does).
+  a plain edit ("new", "deleted", "renamed from …", "conflict"), and `+12 −3` (none for a new
+  file, a binary one or a conflict). A file this session changed has a dot; its menu has **Show
+  the change**, which goes to the message that made it (what Session › Changes does).
 - A file opens its diff under the lists: old and new line numbers, added and removed lines
-  coloured as in the conversation's edit rows. A picture shows as a picture; a binary or very
-  large file says so.
+  coloured as in the conversation's edit rows. A picture shows both versions; a binary file says
+  "binary, changed"; a diff over 900 KB says it is too large to show (a bridge reply can't pass
+  1 MiB, §6). A conflict shows the file with its markers and no actions: resolve it in the editor
+  or ask omp.
+- The list and each file's diff are fetched apart, so a repository with many changes costs one
+  list and one diff at a time.
 - It is read again when it opens, when a tool call that can change files ends, when a turn ends,
   and when the window comes back to the front. No timer.
 
@@ -88,7 +95,10 @@ A view in the side panel, wider than the lists (its width is kept, like every vi
 ### 3.3 omp's own commits (W10.3)
 
 - The conversation row for omp's commit reads "Committed *subject* · 3 files", and opens to the
-  hash and the paths, instead of a code-running row.
+  hash and the paths, instead of a code-running row. omp's `eval` result carries them
+  (`statusEvents` with `op: 'commit'`, and a view `{ sha, subject, paths, parent }`, §6).
+- `/commit`'s message to the model is a long "## Commit Request" text with the draft in it; its
+  bubble shows "/commit" and the instructions typed, and opens to the rest.
 - In the view, **Have omp commit its work…** sends `/commit` with what is typed as instructions:
   omp commits only the lines it and its subagents wrote, in this conversation.
 - Session › Changes rows get **Show in Git** and **Discard this file's changes…**.
@@ -115,7 +125,7 @@ an edit row's menu; the palette.
 
 | Phase | Work | Check |
 |---|---|---|
-| W10.0 | The rest of the probe: (a) a repository with 500 changed files and a 5 MB diff: how long, and how much fits in one bridge reply; (b) renamed, deleted, binary, image and conflicted files, a merge in progress, a detached HEAD, no commits yet, a session in a subfolder, a linked worktree, a folder that isn't a repository; (c) a failing `pre-commit` hook: what comes back; (d) `/commit` end to end: the shapes of its `eval` rows; (e) a one-line patch built by hand through `applyPatch` | Findings in §6 |
+| W10.0 | The rest of the probe: (a) a repository with 500 changed files and a 5 MB diff: how long, and how much fits in one bridge reply; (b) renamed, deleted, binary, image and conflicted files, a merge in progress, a detached HEAD, no commits yet, a session in a subfolder, a linked worktree, a folder that isn't a repository; (c) a failing `pre-commit` hook: what comes back; (d) `/commit` end to end: the shapes of its `eval` rows; (e) a one-line patch built by hand through `applyPatch` | Done, §6 |
 | W10.1 | The view to read: bridge ops for status and a file's diff; the lists, the diff, when it is read again; what a folder without git shows | Unit tests for the diff's parsing into lines and hunks; contract test for the ops; e2e in a repository made for it |
 | W10.2 | Acting: stage, unstage, discard (file and hunk), the commit box, Write a message, Amend | Unit test for cutting one hunk's patch; contract test in a throwaway repository: stage a hunk, discard, commit; e2e the same |
 | W10.3 | omp's commits: the conversation row, Have omp commit its work…, Show in Git and Discard on Session › Changes | Unit test for the row; e2e: omp edits, commits its work, the row and the view agree |
@@ -146,8 +156,38 @@ staged, one untracked).
   6c3b20467b on main · scope: / Selected: nothing".
 - **`pi.exec('git', …)`** also runs git from an extension, should a call be missing.
 
-From the source, not tried: hooks and signing on commit; `/commit`'s turn; the states in W10.0
-(b); large repositories.
+**W10.0, the same day, same setup**, one omp process working on nine repositories made for it
+(`GitModel` takes any folder, not only the session's):
+
+- **(a) Size.** 500 changed files: the list in 37 ms, with counts in 202 ms; the whole diff,
+  3.5 MB, in 42 ms. A bridge reply of 1,000,000 characters arrived; one of 5,000,000 never did
+  (omp's frame limit is 1 MiB, `maxFrameBytes: 1048576`, and nothing reported the loss). So the
+  list and each file's diff travel apart, and a diff near the limit isn't sent.
+- **(b) States.**
+  - A rename reads `renamed renamed.txt` with `origPath: rename-me.txt`; a deletion
+    `deleted … +0 −1`.
+  - A binary file and an image read `modified … +0 −0`; their content comes back as
+    `binary` and `image` on both sides, and git's diff says "Binary files … differ".
+  - A conflict reads `conflicted` with no counts and no diff from `diffText`; its content is the
+    file with its markers. `operationKind()` said `merge`.
+  - Detached HEAD: `branch: null`, `headSync: { kind: 'detached', commit }`.
+  - No commits yet: `head: null`, branch `main`, the file `untracked`.
+  - A session in a subfolder: the whole repository is listed (`inner/deep.txt`, `top.txt`), with
+    `prefixOf` giving `inner/`.
+  - A linked worktree: its own branch (`side`) and files, and `linkedWorktree()` names the main
+    one.
+  - Not a repository: `NotARepository`, "not a repository: /tmp/w10/plain".
+- **(c) A failing `pre-commit` hook:** `commit` threw with the hook's own words, "lint failed:
+  trailing spaces in a.txt", code `Cli`, and committed nothing.
+- **(d) `/commit`, gemma:** after gemma wrote `notes.txt` and README.md had a line added by
+  hand, `/commit` sent a "## Commit Request" message listing `✓ notes.txt +1 [Main]` and
+  README.md as unrecorded. gemma ran one `eval` cell, `d = await commit.draft()`, `take`, `commit
+  ("Feature: Add initial notes file")`; the result's details hold `statusEvents` (`op:
+  'commit'`, one per call) and a view `{ sha, subject, paths: ['notes.txt'], parent }`. The
+  commit held notes.txt only; README.md stayed changed.
+- **(e) One line:** a patch with one of three changed lines in a hunk, built by hand, staged
+  exactly that line through `applyPatch(…, { cached: true })`; applying it again was refused,
+  `PatchFailed`. So staging by line is possible later with ompi's own patch.
 
 **Also found, not for W10:** `/wt` and `/move` change the session's folder, and `get_state` has
 no folder field: a host learns of it only from the `session-move` entry and the session file's
