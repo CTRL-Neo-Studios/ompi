@@ -11,7 +11,7 @@ import { Inventory } from '../app/utils/omp/inventory'
 import { KeyProviders } from '../app/utils/omp/accounts'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
-import { GitDiff, GitStatus } from '../app/utils/omp/git'
+import { GitDiff, GitStatus, hunkPatch } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
@@ -72,7 +72,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 12, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 13, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -124,6 +124,47 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(status.unstaged.map(f => [f.kind, f.path, f.additions, f.deletions])).toEqual([['modified', 'a.txt', 1, 1], ['untracked', 'new.txt', undefined, undefined]])
     expect(GitDiff.parse(await omp.bridge('git.diff', { path: 'a.txt', kind: 'modified' }))).toMatchObject({ kind: 'text', diff: expect.stringContaining('@@ -1,2 +1,2 @@\n-one\n+ONE\n two') })
     expect(GitDiff.parse(await omp.bridge('git.diff', { path: 'new.txt', kind: 'untracked' }))).toEqual({ kind: 'text', diff: '@@ -0,0 +1,1 @@\n+fresh\n' })
+  }, 60_000)
+
+  test('the bridge stages, throws away and commits with omp\'s git engine', async () => {
+    // Goes on in the repository the test above made: a.txt changed, b.txt renamed and staged,
+    // new.txt untracked.
+    const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`.cwd(omp.cwd).quiet()
+    const status = async () => {
+      const s = GitStatus.parse(await omp.bridge('git.status'))
+      if (!s.repo) throw new Error('not a repository')
+      return { last: s.last?.subject, staged: s.staged.map(f => f.path), unstaged: s.unstaged.map(f => f.path) }
+    }
+    // What is staged gets committed, and nothing else.
+    expect(await omp.bridge('git.commit', { message: 'rename b' })).toMatchObject({ ok: true, sha: expect.any(String) })
+    expect(await status()).toEqual({ last: 'rename b', staged: [], unstaged: ['a.txt', 'new.txt'] })
+    // One hunk of two staged, unstaged and thrown away.
+    const ten = Array.from({ length: 10 }, (_, i) => `${i + 1}`)
+    await Bun.write(`${omp.cwd}/long.txt`, `${ten.join('\n')}\n`)
+    await git('add', 'long.txt')
+    await git('commit', '-m', 'long')
+    await Bun.write(`${omp.cwd}/long.txt`, `${['1x', ...ten.slice(1, 9), '10x'].join('\n')}\n`)
+    const diff = GitDiff.parse(await omp.bridge('git.diff', { path: 'long.txt', kind: 'modified' }))
+    if (diff.kind !== 'text') throw new Error(diff.kind)
+    const [first, second] = [hunkPatch(diff.diff, 0)!, hunkPatch(diff.diff, 1)!]
+    expect(await omp.bridge('git.apply', { patch: second, cached: true })).toMatchObject({ ok: true })
+    expect(await git('diff', '--cached', '--', 'long.txt').text()).toContain('+10x')
+    expect(await git('diff', '--cached', '--', 'long.txt').text()).not.toContain('+1x')
+    expect(await omp.bridge('git.apply', { patch: second, cached: true, reverse: true })).toMatchObject({ ok: true })
+    expect(await git('diff', '--cached', '--name-only').text()).toBe('')
+    expect(await omp.bridge('git.apply', { patch: first, reverse: true })).toMatchObject({ ok: true })
+    expect(await Bun.file(`${omp.cwd}/long.txt`).text()).toBe(`${[...ten.slice(0, 9), '10x'].join('\n')}\n`)
+    // Whole files: an untracked one thrown away is deleted; staging, then amending with it.
+    expect(await omp.bridge('git.discard', { paths: ['new.txt'] })).toMatchObject({ ok: true })
+    expect(await Bun.file(`${omp.cwd}/new.txt`).exists()).toBe(false)
+    expect(await omp.bridge('git.stage', { paths: [] })).toMatchObject({ ok: false, error: 'paths must name at least one file' })
+    expect(await omp.bridge('git.stage', { paths: ['a.txt'] })).toMatchObject({ ok: true })
+    expect(await omp.bridge('git.commit', { message: 'long, and a', amend: true })).toMatchObject({ ok: true })
+    expect(await status()).toEqual({ last: 'long, and a', staged: [], unstaged: ['long.txt'] })
+    // Nothing staged: everything is committed.
+    expect(await omp.bridge('git.commit', { message: 'the rest' })).toMatchObject({ ok: true })
+    expect(await status()).toEqual({ last: 'the rest', staged: [], unstaged: [] })
+    expect(await omp.bridge('git.commit', { message: 'again' })).toMatchObject({ ok: false, error: 'nothing to commit' })
   }, 60_000)
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {

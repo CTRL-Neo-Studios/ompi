@@ -13,13 +13,13 @@ type Reply = z.infer<typeof BridgeReply>
 export function createBridge(sendPrompt: (message: string) => Promise<unknown>, { timeoutMs = TIMEOUT_MS } = {}) {
   const waiters = new Map<string, (r: Reply) => void>()
   return {
-    /** Run a bridge op and parse its reply with `schema`. Settles within `timeoutMs`, even if
-     *  sending the prompt itself never returns. */
-    async call<T>(op: string, args: object, schema: z.ZodType<T>): Promise<T> {
+    /** Run a bridge op and parse its reply with `schema`. Settles within `timeoutMs` (longer for
+     *  ops that wait on a model or git's hooks), even if sending the prompt itself never returns. */
+    async call<T>(op: string, args: object, schema: z.ZodType<T>, wait = timeoutMs): Promise<T> {
       const req = `r${++seq}`
       let timer: ReturnType<typeof setTimeout> | undefined
       const reply = new Promise<Reply>((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`omp didn't answer the ${op} request.`)), timeoutMs)
+        timer = setTimeout(() => reject(new Error(`omp didn't answer the ${op} request.`)), wait)
         waiters.set(req, resolve)
         sendPrompt(`/ompi ${textToBase64url(JSON.stringify({ req, op, ...args }))}`).catch(reject)
       })

@@ -97,6 +97,9 @@ const Breakdown = z.object({
 
 /** Compaction and branch summaries answer only when they have finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
+/** A commit runs git's hooks and a written message waits on a model: both outlast the bridge's
+ *  30 s. Writing one took about 13 s with a local model (plans/W10 §6). */
+const GIT_WAIT_MS = 3 * 60_000
 /** The first page of a resumed session's file: small, so the first content shows fast. */
 const FIRST_PAGE_BYTES = 512 * 1024
 /** How much of a session's file is loaded at most; omp refuses replies past this size too. */
@@ -893,6 +896,18 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     gitStatus: afterStart(() => bridge.call('git.status', {}, GitStatus)),
     /** One file's change; `staged` for what is in the index. */
     gitDiff: afterStart((file: GitFile, staged: boolean) => bridge.call('git.diff', { path: file.path, origPath: file.origPath, kind: file.kind, staged }, GitDiff)),
+    /** Stage these files, or everything without `paths`. */
+    gitStage: afterStart((paths?: string[]) => bridge.call('git.stage', { paths }, z.object({}).passthrough())),
+    gitUnstage: afterStart((paths?: string[]) => bridge.call('git.unstage', { paths }, z.object({}).passthrough())),
+    /** Throw away these files' unstaged changes; an untracked file is deleted. */
+    gitDiscard: afterStart((paths: string[]) => bridge.call('git.discard', { paths }, z.object({}).passthrough())),
+    /** Apply one hunk's patch to the index (`cached`) or the working tree, or undo it (`reverse`). */
+    gitApply: afterStart((patch: string, how: { cached?: boolean, reverse?: boolean }) => bridge.call('git.apply', { patch, ...how }, z.object({}).passthrough())),
+    /** Commit what is staged (everything when nothing is), or amend the last commit. Hooks run,
+     *  so it may take a while. */
+    gitCommit: afterStart((message: string, amend: boolean) => bridge.call('git.commit', { message, amend }, z.object({ sha: z.string().nullable() }), GIT_WAIT_MS)),
+    /** A message for what is staged, from the model omp picks for commits. */
+    gitMessage: afterStart(() => bridge.call('git.message', {}, z.object({ summary: z.string(), body: z.string(), warning: z.string().optional() }), GIT_WAIT_MS)),
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,

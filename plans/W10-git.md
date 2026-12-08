@@ -1,7 +1,7 @@
 # W10 — The git view — plan
 
-Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0 and W10.1 done (§6);
-W10.2 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0–W10.2 done (§6);
+W10.3 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Git view", "Commit", "Undo an edit", "Branch and status".
 
 ## 1. What it is for
@@ -127,7 +127,7 @@ an edit row's menu; the palette.
 |---|---|---|
 | W10.0 | The rest of the probe: (a) a repository with 500 changed files and a 5 MB diff: how long, and how much fits in one bridge reply; (b) renamed, deleted, binary, image and conflicted files, a merge in progress, a detached HEAD, no commits yet, a session in a subfolder, a linked worktree, a folder that isn't a repository; (c) a failing `pre-commit` hook: what comes back; (d) `/commit` end to end: the shapes of its `eval` rows; (e) a one-line patch built by hand through `applyPatch` | Done, §6 |
 | W10.1 | The view to read: bridge ops for status and a file's diff; the lists, the diff, when it is read again; what a folder without git shows | Done, §6 |
-| W10.2 | Acting: stage, unstage, discard (file and hunk), the commit box, Write a message, Amend | Unit test for cutting one hunk's patch; contract test in a throwaway repository: stage a hunk, discard, commit; e2e the same |
+| W10.2 | Acting: stage, unstage, discard (file and hunk), the commit box, Write a message, Amend | Done, §6 |
 | W10.3 | omp's commits: the conversation row, Have omp commit its work…, Show in Git and Discard on Session › Changes | Unit test for the row; e2e: omp edits, commits its work, the row and the view agree |
 | W10.4 | The ways in; `/git` opens the view; backlog and docs | e2e: each way in |
 
@@ -206,6 +206,28 @@ listed `src/new.js` "renamed from src/old.js" under Staged, `img/logo.png`, `src
 and `src/hello.js` "new" with the dot under Changes; math.js's diff had its lines numbered on
 both sides and coloured; the picture showed before and after; hello.js read as one added line; a
 file changed outside ompi appeared after the refresh button; dark mode read the same.
+
+**W10.2, done the same day.** Bridge 13: `git.stage` and `git.unstage` (files, or everything),
+`git.discard` (unstaged changes only; an untracked file is deleted; staged changes stay until
+they are unstaged, so one click never loses both), `git.apply` (one hunk's patch, cut in `utils/omp/git.ts`
+`hunkPatch` from the file's diff, to the index, the working tree, or reversed), `git.commit`
+(what is staged, everything when nothing is and it isn't an amend; hooks run, their words come
+back as the error) and `git.message` (`generateGitCommit`, staging everything when nothing is,
+as `/git` does); `git.status` has the last commit's message for Amend. Commit and Write a
+message wait up to 3 minutes, past the bridge's 30 s. A rename's or an untracked file's diff
+goes by the whole file: neither has a hunk that applies on its own. The view: the commit box
+above the lists (Summary, Description, Amend, Write a message, Commit / Commit all / Amend,
+⌘↩ in the description), Stage all and Unstage all on the lists, Stage / Unstage / Throw away on
+a row while pointed at and in its menu, and on each hunk; throwing away asks first ("Throw away 2
+changed lines in long.txt?", "Delete scratch.txt?"). The contract test goes on in its repository:
+commit what is staged, stage and unstage one hunk of two, throw the other away, delete an
+untracked file, stage a file and amend, commit everything, and "nothing to commit". e2e, gemma4,
+a repository with a two-hunk change, a staged rename and an untracked file: staging the first
+hunk put long.txt in both lists; throwing away the second asked, then put line 18 back; Write a
+message filled "refactor: renamed module and update content" with two lines in 12 s; a failing
+`pre-commit` hook's "lint failed: long.txt has a typo" showed under the box and nothing was
+committed; without it, Commit committed both files and the box emptied, the button read Commit
+all; Amend filled the last message, and amending with scratch.txt staged put it in that commit.
 
 **Also found, not for W10:** `/wt` and `/move` change the session's folder, and `get_state` has
 no folder field: a host learns of it only from the `session-move` entry and the session file's

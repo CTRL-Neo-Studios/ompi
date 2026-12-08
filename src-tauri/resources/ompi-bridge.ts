@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 12
+const VERSION = 13
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -112,8 +112,15 @@ interface GitModelLike {
   branch: string | null
   staged: GitFile[]
   unstaged: GitFile[]
+  headCommit: { subject: string, body: string } | null
   refresh(): Promise<boolean>
   loadChangeStats(): Promise<unknown>
+  /** Both take every file when `files` is absent or empty. */
+  stage(files?: readonly { path: string }[]): Promise<void>
+  unstage(files?: readonly { path: string }[]): Promise<void>
+  discard(files: readonly GitFile[]): Promise<void>
+  commit(message: string, options?: { amend?: boolean }): Promise<void>
+  applyPatch(patch: string, options?: { cached?: boolean, reverse?: boolean }): Promise<void>
 }
 
 /** omp's native git repository (`@oh-my-pi/pi-natives/vcs`), the calls ompi makes. */
@@ -368,6 +375,18 @@ export default function ompiBridge(pi: ExtensionApi): void {
     if (!vcs.requireGit) throw new Error('this omp version has no git engine ompi can use')
     return vcs.requireGit(gitCwd(ctx))
   }
+  const gitModel = async (ctx: CommandContext): Promise<GitModelLike> => {
+    const { GitModel } = await loadGit()
+    if (!GitModel) throw new Error('this omp version has no git engine ompi can use')
+    return new GitModel(gitCwd(ctx))
+  }
+  /** The files an op names. Never empty: omp's model reads an empty list as every file. */
+  const gitPaths = (v: unknown): { path: string }[] => {
+    if (!Array.isArray(v) || !v.length) throw new Error('paths must name at least one file')
+    return v.map(p => ({ path: str(p, 'path') }))
+  }
+  let commitModule: Promise<{ generateGitCommit?(o: { cwd: string, stageIfEmpty?: boolean }): Promise<{ commit: { type: string, scope: string | null, summary: string, body: string[], footers?: string[] }, validationError: string | null }> }> | undefined
+  const loadCommit = () => (commitModule ??= import('@oh-my-pi/pi-coding-agent/commit/conventional/service'))
   /** The recall-by-meaning download `memory.warm` started in this process. */
   let warming: { done: boolean, error?: string } | undefined
 
@@ -593,11 +612,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
     async 'git.status'(_a, ctx) {
       const cwd = gitCwd(ctx)
       const vcs = await loadVcs()
-      const { GitModel } = await loadGit()
-      if (!vcs.requireGit || !GitModel) throw new Error('this omp version has no git engine ompi can use')
+      if (!vcs.requireGit) throw new Error('this omp version has no git engine ompi can use')
       if (!vcs.gitInfo?.(cwd)) return { repo: false }
       const repo = vcs.requireGit(cwd)
-      const m = new GitModel(cwd)
+      const m = await gitModel(ctx)
       await m.refresh()
       await m.loadChangeStats()
       const head = repo.headSync()
@@ -610,6 +628,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
         detached: head.kind === 'detached',
         operation: await repo.operationKind(),
         worktreeOf: repo.linkedWorktree()?.primaryRoot ?? null,
+        last: m.headCommit && { subject: m.headCommit.subject, body: m.headCommit.body },
         staged: m.staged.map(row),
         unstaged: m.unstaged.map(row),
       }
@@ -645,6 +664,60 @@ export default function ompiBridge(pi: ExtensionApi): void {
         return { kind: 'image', old: await blob(`${staged ? 'HEAD' : ''}:${path}`), new: after }
       }
       return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
+    },
+
+    /** Stage the files `paths` names, or everything without it (plans/W10 §3.2). */
+    async 'git.stage'(a, ctx) {
+      await (await gitModel(ctx)).stage(a.paths === undefined ? undefined : gitPaths(a.paths))
+      return {}
+    },
+    async 'git.unstage'(a, ctx) {
+      await (await gitModel(ctx)).unstage(a.paths === undefined ? undefined : gitPaths(a.paths))
+      return {}
+    },
+    /** Throw away the unstaged changes of the files `paths` names; an untracked one is deleted.
+     *  Staged changes are left: unstage them first. */
+    async 'git.discard'(a, ctx) {
+      const want = new Set(gitPaths(a.paths).map(f => f.path))
+      const m = await gitModel(ctx)
+      await m.refresh()
+      const files = m.unstaged.filter(f => want.has(f.path))
+      if (!files.length) throw new Error('nothing to discard: those files have no unstaged changes')
+      await m.discard(files)
+      return {}
+    },
+    /** Apply one hunk's patch: to the index (`cached`), to the working tree, or undo it
+     *  (`reverse`). How the view stages, unstages and throws away a hunk. */
+    async 'git.apply'(a, ctx) {
+      await (await gitModel(ctx)).applyPatch(str(a.patch, 'patch'), { cached: a.cached === true, reverse: a.reverse === true })
+      return {}
+    },
+    /** Commit what is staged, or everything when nothing is; `amend` replaces the last commit
+     *  with what is staged and this message. Hooks run; a refusal comes back as the error. */
+    async 'git.commit'(a, ctx) {
+      const message = str(a.message, 'message')
+      const amend = a.amend === true
+      const m = await gitModel(ctx)
+      await m.refresh()
+      if (!amend && !m.staged.length) {
+        if (!m.unstaged.length) throw new Error('nothing to commit')
+        await m.stage()
+      }
+      await m.commit(message, { amend })
+      return { sha: (await requireRepo(ctx)).headSync().commit ?? null }
+    },
+    /** A commit message for what is staged (everything gets staged when nothing is, as in
+     *  omp's `/git`), written by the model omp picks for commits. */
+    async 'git.message'(_a, ctx) {
+      const { generateGitCommit } = await loadCommit()
+      if (!generateGitCommit) throw new Error('this omp version can\'t write commit messages for ompi')
+      const { commit: c, validationError } = await generateGitCommit({ cwd: gitCwd(ctx), stageIfEmpty: true })
+      const body = c.body.map(d => `- ${d}`).join('\n')
+      return {
+        summary: `${c.type}${c.scope ? `(${c.scope})` : ''}: ${c.summary}`,
+        body: c.footers?.length ? `${body}\n\n${c.footers.join('\n')}` : body,
+        warning: validationError ?? undefined,
+      }
     },
 
     /** Every provider omp takes an API key for, with the variable it reads one from (absent when

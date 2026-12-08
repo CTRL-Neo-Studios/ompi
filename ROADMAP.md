@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W10 | The git view: the working tree, diffs, staging and committing in the side panel; omp's own commits in words | [plans/W10-git.md](plans/W10-git.md); W10.0–W10.1 done; W10.2 (staging and committing) next |
+| W10 | The git view: the working tree, diffs, staging and committing in the side panel; omp's own commits in words | [plans/W10-git.md](plans/W10-git.md); W10.0–W10.2 done; W10.3 (omp's own commits) next |
 
 ## Next
 

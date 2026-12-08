@@ -1,11 +1,17 @@
 <script setup lang="ts">
-// One file's change in the Git view (plans/W10-git.md §3.1): git's diff as numbered lines per
-// hunk, coloured like the conversation's edit rows; a picture's two versions; or why there is
-// nothing to draw.
-import type { GitDiff } from '~/utils/omp/git'
+// One file's change in the Git view (plans/W10-git.md §3.1–3.2): git's diff as numbered lines
+// per hunk, coloured like the conversation's edit rows, each hunk with what can be done to it; a
+// picture's two versions; or why there is nothing to draw.
+import type { GitDiff, HunkAction } from '~/utils/omp/git'
 import { parseUnifiedDiff } from '~/utils/omp/git'
 
-const props = defineProps<{ diff: GitDiff }>()
+const props = defineProps<{ diff: GitDiff, actions?: readonly HunkAction[], busy?: boolean }>()
+const emit = defineEmits<{ hunk: [action: HunkAction, index: number, changed: number] }>()
+const ACTION: Record<HunkAction, { label: string, icon: string }> = {
+  stage: { label: 'Stage this hunk', icon: 'i-lucide-plus' },
+  unstage: { label: 'Unstage this hunk', icon: 'i-lucide-minus' },
+  discard: { label: 'Throw away this hunk…', icon: 'i-lucide-undo-2' },
+}
 
 /** Lines drawn at most; a longer diff says how many more there are. */
 // ponytail: a cap, not virtual scrolling; one file's diff rarely runs past it.
@@ -39,7 +45,20 @@ const MARKER = /^(<{7}|={7}|>{7}|\|{7})( |$)/
         :key="i"
       >
         <div class="hunk">
-          {{ h.header }}
+          <span class="min-w-0 truncate">{{ h.header }}</span>
+          <UButton
+            v-for="a in actions"
+            :key="a"
+            :icon="ACTION[a].icon"
+            :aria-label="ACTION[a].label"
+            :title="ACTION[a].label"
+            :disabled="busy"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            class="shrink-0 font-sans first-of-type:ms-auto"
+            @click="emit('hunk', a, i, h.lines.filter(l => l.kind === 'add' || l.kind === 'del').length)"
+          />
         </div>
         <div
           v-for="(l, j) in h.lines"
@@ -116,7 +135,7 @@ const MARKER = /^(<{7}|={7}|>{7}|\|{7})( |$)/
 
 <style scoped>
 .gd { overflow: auto; border-radius: 8px; background: var(--ui-bg-elevated); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
-.hunk { position: sticky; left: 0; padding: 4px 12px 2px; color: var(--ui-text-dimmed); }
+.hunk { position: sticky; left: 0; display: flex; align-items: center; gap: 2px; padding: 2px 6px 0 12px; color: var(--ui-text-dimmed); }
 .line { display: flex; min-width: max-content; white-space: pre; }
 .line .n { flex: none; width: 3.2em; padding-right: .6em; text-align: right; color: var(--ui-text-dimmed); user-select: none; }
 .line .t { padding: 0 12px 0 4px; color: var(--ui-text-muted); }

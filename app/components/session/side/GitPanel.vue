@@ -1,18 +1,21 @@
 <script setup lang="ts">
-// The Git view (plans/W10-git.md §3.1): the repository around this session's folder, read with
-// omp's own git engine through the bridge. The branch and where it stands, the staged files and
-// the rest, and the chosen file's diff under them. Reference: shown when asked for, and read
-// again when it opens, after a turn, when the session's changes move, and when ompi comes back
-// to the front.
+// The Git view (plans/W10-git.md §3.1–3.2): the repository around this session's folder, read
+// and changed with omp's own git engine through the bridge. The branch and where it stands, the
+// commit box, the staged files and the rest, and the chosen file's diff under them. Reference:
+// shown when asked for, and read again when it opens, after a turn, when the session's changes
+// move, when ompi comes back to the front, and after each action in it.
+import ConfirmModal from '~/components/ConfirmModal.vue'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import { fileNote, standing } from '~/utils/omp/git'
-import type { GitDiff, GitFile, GitStatus } from '~/utils/omp/git'
+import { discardQuestion, fileNote, hunkPatch, standing } from '~/utils/omp/git'
+import type { GitDiff, GitFile, GitStatus, HunkAction } from '~/utils/omp/git'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
+const overlay = useOverlay()
+const toast = useToast()
 
 const status = ref<GitStatus>()
 const error = ref('')
@@ -21,18 +24,27 @@ const repo = computed(() => (status.value?.repo ? status.value : undefined))
 
 /** The file shown under the lists, and from which list. */
 const chosen = ref<{ path: string, staged: boolean }>()
+const chosenFile = computed(() => {
+  const c = chosen.value
+  return c && (c.staged ? repo.value?.staged : repo.value?.unstaged)?.find(f => f.path === c.path)
+})
 const diff = ref<GitDiff>()
 const diffError = ref('')
 
+/** A read asked for while one runs; it runs when that one ends, so an action's result shows. */
+let again = false
 async function load(): Promise<void> {
-  if (!props.session.caps.value.git || props.session.handle.value === undefined || loading.value) return
+  if (!props.session.caps.value.git || props.session.handle.value === undefined) return
+  if (loading.value) {
+    again = true
+    return
+  }
   loading.value = true
   try {
     status.value = await props.session.gitStatus()
     error.value = ''
-    const c = chosen.value
-    const still = c && (c.staged ? repo.value?.staged : repo.value?.unstaged)?.find(f => f.path === c.path)
-    if (still) await show(still, c.staged)
+    const still = chosenFile.value
+    if (still) await show(still, chosen.value!.staged)
     else chosen.value = diff.value = undefined
   }
   catch (e) {
@@ -40,6 +52,10 @@ async function load(): Promise<void> {
   }
   finally {
     loading.value = false
+    if (again) {
+      again = false
+      void load()
+    }
   }
 }
 watch([() => props.session.settled.value, () => props.session.caps.value.git, () => props.session.changes.value], () => void load(), { immediate: true })
@@ -58,6 +74,100 @@ async function show(f: GitFile, staged: boolean): Promise<void> {
 }
 const pick = (f: GitFile, staged: boolean) => (chosen.value?.path === f.path && chosen.value.staged === staged ? (chosen.value = diff.value = undefined) : void show(f, staged))
 
+/** An action on the repository is running; the others wait for it. */
+const busy = ref(false)
+async function act(what: string, run: () => Promise<unknown>): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await run()
+  }
+  catch (e) {
+    toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
+  }
+  finally {
+    busy.value = false
+    await load()
+  }
+}
+const ask = (q: { title: string, description: string, action: string }) => overlay.create(ConfirmModal, { destroyOnClose: true }).open(q).result
+/** A rename is two paths in the index: the new one and the one it left. */
+const pathsOf = (f: GitFile) => (f.origPath ? [f.path, f.origPath] : [f.path])
+const stage = (f: GitFile) => act(`stage ${name(f.path)}`, () => props.session.gitStage(pathsOf(f)))
+const unstage = (f: GitFile) => act(`unstage ${name(f.path)}`, () => props.session.gitUnstage(pathsOf(f)))
+async function discard(f: GitFile): Promise<void> {
+  if (await ask(discardQuestion(f))) await act(`throw away the changes to ${name(f.path)}`, () => props.session.gitDiscard([f.path]))
+}
+
+/** What each hunk of the chosen diff offers. A rename's or an untracked file's diff has no hunk
+ *  that applies on its own (`hunkPatch`), so those go by the whole file. */
+const hunkActions = computed((): HunkAction[] => {
+  const f = chosenFile.value
+  if (!f || diff.value?.kind !== 'text' || f.kind === 'renamed' || f.kind === 'untracked') return []
+  return chosen.value!.staged ? ['unstage'] : ['discard', 'stage']
+})
+const APPLY: Record<HunkAction, { cached?: boolean, reverse?: boolean }> = { stage: { cached: true }, unstage: { cached: true, reverse: true }, discard: { reverse: true } }
+async function onHunk(a: HunkAction, index: number, changed: number): Promise<void> {
+  const f = chosenFile.value
+  const patch = diff.value?.kind === 'text' ? hunkPatch(diff.value.diff, index) : undefined
+  if (!f || !patch) return
+  if (a === 'discard' && !(await ask(discardQuestion(f, changed)))) return
+  await act(`${a === 'discard' ? 'throw away' : a} the hunk`, () => props.session.gitApply(patch, APPLY[a]))
+}
+
+// The commit box (§3.2). A refusal (a hook, a merge in progress) needs the user, so it shows
+// under the box in omp's words rather than in a toast that goes away.
+const summary = ref('')
+const description = ref('')
+const amend = ref(false)
+const writing = ref(false)
+const committing = ref(false)
+const commitNote = ref<{ text: string, error: boolean }>()
+watch(amend, (on) => {
+  const last = repo.value?.last
+  if (on && last && !summary.value && !description.value) {
+    summary.value = last.subject
+    description.value = last.body
+  }
+})
+async function write(): Promise<void> {
+  writing.value = true
+  commitNote.value = undefined
+  try {
+    const m = await props.session.gitMessage()
+    summary.value = m.summary
+    description.value = m.body
+    if (m.warning) commitNote.value = { text: m.warning, error: false }
+  }
+  catch (e) {
+    commitNote.value = { text: errorText(e), error: true }
+  }
+  finally {
+    writing.value = false
+    // Writing stages everything when nothing was staged, as omp's /git does.
+    void load()
+  }
+}
+async function commit(): Promise<void> {
+  if (busy.value || writing.value || !summary.value.trim()) return
+  const body = description.value.trim()
+  busy.value = committing.value = true
+  commitNote.value = undefined
+  try {
+    await props.session.gitCommit(body ? `${summary.value.trim()}\n\n${body}` : summary.value.trim(), amend.value)
+    summary.value = description.value = ''
+    amend.value = false
+  }
+  catch (e) {
+    commitNote.value = { text: errorText(e), error: true }
+  }
+  finally {
+    busy.value = committing.value = false
+    await load()
+  }
+}
+const commitLabel = computed(() => (amend.value ? 'Amend' : repo.value?.staged.length ? 'Commit' : 'Commit all'))
+
 /** Files this session's tools changed, by path in the repository, with the message that did. */
 const mine = computed(() => {
   const root = repo.value?.root
@@ -66,7 +176,13 @@ const mine = computed(() => {
   return out
 })
 const absolute = (f: GitFile) => `${repo.value!.root}/${f.path}`
-const menuOf = (f: GitFile): MenuItems => [
+const menuOf = (f: GitFile, staged: boolean): MenuItems => [
+  staged
+    ? [{ label: 'Unstage', icon: 'i-lucide-minus', onSelect: () => void unstage(f) }]
+    : [
+        { label: 'Stage', icon: 'i-lucide-plus', onSelect: () => void stage(f) },
+        ...(f.kind === 'conflicted' ? [] : [{ label: 'Throw away the changes…', icon: 'i-lucide-undo-2', color: 'error' as const, onSelect: () => void discard(f) }]),
+      ],
   ...(mine.value.has(f.path) ? [[{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', mine.value.get(f.path)!) }]] : []),
   [...(f.kind === 'deleted' ? [] : [revealItem(absolute(f))]), copyItem('Copy path', f.path)],
 ]
@@ -140,44 +256,139 @@ const sections = computed(() => (repo.value
       >
         Nothing to commit: the working tree matches the last commit.
       </p>
+      <form
+        v-else
+        class="flex flex-col gap-1.5"
+        aria-label="Commit"
+        @submit.prevent="commit"
+      >
+        <UInput
+          v-model="summary"
+          placeholder="Summary"
+          aria-label="Summary"
+          size="sm"
+          :disabled="committing || writing"
+        />
+        <UTextarea
+          v-model="description"
+          placeholder="Description"
+          aria-label="Description"
+          size="sm"
+          :rows="2"
+          :maxrows="10"
+          autoresize
+          :disabled="committing || writing"
+          @keydown.meta.enter.prevent="commit"
+        />
+        <div class="flex items-center gap-2">
+          <USwitch
+            v-model="amend"
+            label="Amend"
+            size="xs"
+            :disabled="!repo.last || committing"
+          />
+          <UButton
+            label="Write a message"
+            icon="i-lucide-sparkles"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            class="ms-auto"
+            :loading="writing"
+            :disabled="busy"
+            @click="write"
+          />
+          <UButton
+            type="submit"
+            :label="commitLabel"
+            size="xs"
+            :loading="committing"
+            :disabled="busy || writing || !summary.trim()"
+          />
+        </div>
+        <p
+          v-if="commitNote"
+          class="text-xs whitespace-pre-wrap"
+          :class="commitNote.error ? 'text-error' : 'text-warning'"
+        >
+          {{ commitNote.text }}
+        </p>
+      </form>
+
       <section
         v-for="s in sections"
         :key="s.title"
       >
-        <div class="side-sec">
+        <div class="side-sec flex items-center gap-1">
           {{ s.title }} <span class="num">· {{ s.files.length }}</span>
+          <UButton
+            :label="s.staged ? 'Unstage all' : 'Stage all'"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            class="-my-1 ms-auto"
+            :disabled="busy"
+            @click="s.staged ? act('unstage everything', () => session.gitUnstage()) : act('stage everything', () => session.gitStage())"
+          />
         </div>
         <div class="flex flex-col">
-          <button
+          <div
             v-for="f in s.files"
             :key="f.path"
-            v-menu="() => menuOf(f)"
-            type="button"
+            v-menu="() => menuOf(f, s.staged)"
             class="row"
             :class="{ on: chosen?.path === f.path && chosen.staged === s.staged }"
-            :title="f.path"
-            :aria-expanded="chosen?.path === f.path && chosen.staged === s.staged"
-            @click="pick(f, s.staged)"
           >
-            <span
-              class="dot"
-              :class="{ mine: mine.has(f.path) }"
-              :title="mine.has(f.path) ? 'Changed in this session' : undefined"
-            />
-            <span
-              class="min-w-0 flex-1 truncate"
-              :class="{ 'line-through text-dimmed': f.kind === 'deleted' }"
-            ><span class="text-dimmed">{{ dir(f.path) }}</span>{{ name(f.path) }}</span>
-            <span
-              v-if="fileNote(f)"
-              class="shrink-0 text-xs"
-              :class="f.kind === 'conflicted' ? 'text-warning' : 'text-muted'"
-            >{{ fileNote(f) }}</span>
-            <span
-              v-if="f.additions || f.deletions"
-              class="num shrink-0 text-xs"
-            ><span class="text-success">+{{ f.additions ?? 0 }}</span> <span class="text-error">−{{ f.deletions ?? 0 }}</span></span>
-          </button>
+            <button
+              type="button"
+              class="pick"
+              :title="f.path"
+              :aria-expanded="chosen?.path === f.path && chosen.staged === s.staged"
+              @click="pick(f, s.staged)"
+            >
+              <span
+                class="dot"
+                :class="{ mine: mine.has(f.path) }"
+                :title="mine.has(f.path) ? 'Changed in this session' : undefined"
+              />
+              <span
+                class="min-w-0 flex-1 truncate"
+                :class="{ 'line-through text-dimmed': f.kind === 'deleted' }"
+              ><span class="text-dimmed">{{ dir(f.path) }}</span>{{ name(f.path) }}</span>
+              <span
+                v-if="fileNote(f)"
+                class="shrink-0 text-xs"
+                :class="f.kind === 'conflicted' ? 'text-warning' : 'text-muted'"
+              >{{ fileNote(f) }}</span>
+              <span
+                v-if="f.additions || f.deletions"
+                class="num shrink-0 text-xs"
+              ><span class="text-success">+{{ f.additions ?? 0 }}</span> <span class="text-error">−{{ f.deletions ?? 0 }}</span></span>
+            </button>
+            <div class="acts">
+              <UButton
+                v-if="!s.staged && f.kind !== 'conflicted'"
+                icon="i-lucide-undo-2"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`Throw away the changes to ${f.path}…`"
+                title="Throw away the changes…"
+                :disabled="busy"
+                @click="discard(f)"
+              />
+              <UButton
+                :icon="s.staged ? 'i-lucide-minus' : 'i-lucide-plus'"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`${s.staged ? 'Unstage' : 'Stage'} ${f.path}`"
+                :title="s.staged ? 'Unstage' : 'Stage'"
+                :disabled="busy"
+                @click="s.staged ? unstage(f) : stage(f)"
+              />
+            </div>
+          </div>
         </div>
       </section>
 
@@ -195,6 +406,9 @@ const sections = computed(() => (repo.value
         <GitDiff
           v-else-if="diff"
           :diff="diff"
+          :actions="hunkActions"
+          :busy="busy"
+          @hunk="onHunk"
         />
         <USkeleton
           v-else
@@ -211,8 +425,12 @@ const sections = computed(() => (repo.value
 
 <style scoped>
 .kv { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.row { display: flex; align-items: center; gap: 8px; margin: 0 -8px; padding: 2px 8px; border-radius: 6px; font-size: 13px; text-align: left; color: var(--ui-text); }
+.row { display: flex; align-items: center; margin: 0 -8px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
 .row:hover, .row.on { background: var(--ui-bg-elevated); }
+.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 2px 8px; text-align: left; }
+/* Shown while the row is pointed at; the path gives way to them. */
+.acts { display: none; align-items: center; padding-right: 2px; }
+.row:hover .acts, .row:focus-within .acts { display: flex; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
 .dot.mine { background: var(--ui-primary); }
 </style>
