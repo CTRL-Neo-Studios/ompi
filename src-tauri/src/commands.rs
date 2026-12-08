@@ -118,6 +118,12 @@ pub async fn omp_config_set(key: String, value: String) -> Res<serde_json::Value
     ompcfg::config_set(&key, &value).await
 }
 
+/// Bytes below the folders `paths` name (omp's embedding caches, while they download).
+#[tauri::command]
+pub async fn dir_bytes(paths: Vec<String>) -> u64 {
+    tokio::task::spawn_blocking(move || ompcfg::dir_bytes(&paths)).await.unwrap_or(0)
+}
+
 /// Store an API key for `provider` through `omp auth import`, the key on stdin.
 #[tauri::command]
 pub async fn omp_auth_key(provider: String, key: String) -> Res<()> {

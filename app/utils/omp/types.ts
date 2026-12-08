@@ -105,6 +105,8 @@ export interface BridgeCapabilities {
   inventory: boolean
   /** The bridge can list the providers omp takes an API key for. */
   keyProviders: boolean
+  /** The bridge can report and apply omp's memory settings (plans/W9). */
+  memory: boolean
 }
 
 export interface ContextBreakdown {

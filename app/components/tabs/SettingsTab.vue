@@ -8,6 +8,7 @@ import AccountsSection from '~/components/settings/AccountsSection.vue'
 import AboutSection from '~/components/settings/AboutSection.vue'
 import AppearanceSection from '~/components/settings/AppearanceSection.vue'
 import McpSection from '~/components/settings/McpSection.vue'
+import MemorySection from '~/components/settings/MemorySection.vue'
 import ModelsSection from '~/components/settings/ModelsSection.vue'
 import NotificationsSection from '~/components/settings/NotificationsSection.vue'
 import OmpSection from '~/components/settings/OmpSection.vue'
@@ -28,6 +29,7 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'projects', label: 'Projects', icon: 'i-lucide-folder', component: ProjectsSection },
   { id: 'accounts', label: 'Accounts', icon: 'i-lucide-key-round', component: AccountsSection },
   { id: 'models', label: 'Models', icon: 'i-lucide-cpu', component: ModelsSection },
+  { id: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit', component: MemorySection },
   { id: 'mcp', label: 'MCP servers', icon: 'i-lucide-plug', component: McpSection },
   { id: 'omp', label: 'omp settings', icon: 'i-lucide-sliders-horizontal', component: OmpSection },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'i-lucide-keyboard', component: ShortcutsSection },
@@ -56,6 +58,12 @@ const INDEX = computed<Entry[]>(() => [
   ...KNOWN_ROLES.map(r => ({ section: 'models' as const, row: `role-${r.role}`, label: `Model for ${r.role}`, words: `role model ${r.description}` })),
   { section: 'models', row: 'model-presets', label: 'Model presets', words: 'preset modelpreset roles save apply' },
   { section: 'mcp', row: '', label: 'MCP servers', words: 'mcp server tools add remove test stdio http sse command url headers env mcp.json' },
+  { section: 'memory', row: 'memory-on', label: 'Remember across sessions', words: 'memory remember recall retain mnemopi learn past sessions' },
+  { section: 'memory', row: 'memory-recall', label: 'Recall at the start of a session', words: 'memory recall first turn autorecall' },
+  { section: 'memory', row: 'memory-retain', label: 'Keep finished turns', words: 'memory retain transcript autoretain keep' },
+  { section: 'memory', row: 'memory-scope', label: 'Across projects', words: 'memory scoping project global bank' },
+  { section: 'memory', row: 'memory-meaning', label: 'Recall by meaning', words: 'memory embeddings semantic download fastembed' },
+  { section: 'memory', row: 'memory-kind', label: 'Other ways to remember', words: 'memory backend sharpshooter decisions local summaries hindsight server' },
   { section: 'omp', row: 'compaction-enabled', label: 'Compact automatically', words: 'omp compaction context summarise summarize auto' },
   { section: 'omp', row: 'compaction-threshold', label: 'Compact at', words: 'omp compaction threshold percent context window summarise summarize' },
   { section: 'omp', row: 'compaction-idle', label: 'Compact while idle', words: 'omp compaction context idle' },

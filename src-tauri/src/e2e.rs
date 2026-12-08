@@ -280,6 +280,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         // omp's CLI and agent folder already point at the isolated store (PI_CODING_AGENT_DIR).
         "omp_config_list" => to_value(commands::omp_config_list().await?),
         "omp_config_set" => to_value(commands::omp_config_set(arg(&args, "key")?, arg(&args, "value")?).await?),
+        "dir_bytes" => to_value(commands::dir_bytes(arg(&args, "paths")?).await),
         "omp_config_reset" => to_value(commands::omp_config_reset(arg(&args, "key")?).await?),
         "omp_auth_key" => to_value(commands::omp_auth_key(arg(&args, "provider")?, arg(&args, "key")?).await?),
         "omp_config_options" => to_value(commands::omp_config_options(arg(&args, "key")?).await?),

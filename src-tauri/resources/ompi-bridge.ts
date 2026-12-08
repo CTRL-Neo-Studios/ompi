@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 10
+const VERSION = 11
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2, plans/W13 §3): files the user asks
@@ -101,6 +101,8 @@ interface AgentSession {
   hasBuiltInTool?(name: string): boolean
   getEnabledToolNames?(): string[]
   refreshBaseSystemPrompt?(): Promise<void>
+  /** Resolves once a memory setting change has restarted the session's memory. */
+  settleMemoryBackend?(): Promise<void>
   setActiveToolsByName?(names: string[]): Promise<void>
   /** omp's settings, read with its `cfg…` handles (`extensibility/settings`). */
   settings?: unknown
@@ -140,6 +142,8 @@ interface CommandContext {
   /** Public extension API since omp 19.3. */
   getAsyncJobSnapshot?(): { running: Job[], recent: Job[] } | null
   cancelAsyncJob?(id: string): boolean
+  /** omp's memory, whichever kind `memory.backend` picks (`memory-backend/runtime.ts`). */
+  memory?: { status(): Promise<{ backend: string } & Record<string, unknown>>, search(query: string, options?: { limit?: number }): Promise<unknown> }
 }
 
 /** One background job, as `getAsyncJobSnapshot` lists it (the fields ompi shows). */
@@ -278,6 +282,16 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // the package root: `pi-ai/env-api-key` doesn't resolve inside omp 19.4.8's binary (why is unknown).
   let envKeysModule: Promise<{ listProvidersWithEnvKey?(): string[], getEnvApiKeyName?(provider: string): string | undefined }> | undefined
   const loadEnvKeys = () => (envKeysModule ??= import('@oh-my-pi/pi-ai'))
+  // Every setting omp declares, by id: the memory options live in modules an extension can't
+  // import (`mnemopi/*`, `sharpshooter/*`), but they all register here (plans/W9 §6).
+  let registryModule: Promise<{ all?(): { id: string, override(settings: unknown, value: unknown): void }[] }> | undefined
+  const loadRegistry = () => (registryModule ??= import('@oh-my-pi/pi-coding-agent/config/registry'))
+  let memoryModule: Promise<{ resolveMemoryBackend?(settings: unknown): Promise<{ diagnose?(agentDir: string, cwd: string, session: AgentSession): Promise<string | undefined> }> }> | undefined
+  const loadMemory = () => (memoryModule ??= import('@oh-my-pi/pi-coding-agent/memory-backend'))
+  let utilsModule: Promise<{ getFastembedCacheDir?(): string, getFastembedRuntimeDir?(): string }> | undefined
+  const loadUtils = () => (utilsModule ??= import('@oh-my-pi/pi-utils'))
+  /** The recall-by-meaning download `memory.warm` started in this process. */
+  let warming: { done: boolean, error?: string } | undefined
 
   /** Every capability is probed, never assumed: ompi hides what a newer omp no longer has. */
   const capabilities = async (s: AgentSession | undefined) => ({
@@ -381,8 +395,58 @@ export default function ompiBridge(pi: ExtensionApi): void {
   const ops: Record<string, Op> = {
     async hello(_a, ctx) {
       const s = main()
-      const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function' }
+      const memory = typeof ctx.memory?.status === 'function' && (await loadRegistry().then(m => typeof m.all === 'function', () => false))
+      const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function', memory }
       return { version: VERSION, capabilities: caps, ...(s ? planState(s) : { plan: { enabled: false } }) }
+    },
+
+    /** What omp's memory is and holds (plans/W9 §3.2), the folders recall by meaning downloads
+     *  into, and for sharpshooter the model it would use: "unavailable" means it keeps nothing. */
+    async 'memory.status'(_a, ctx) {
+      const s = requireSession()
+      if (!ctx.memory) throw new Error('this omp version has no memory API')
+      const status = await ctx.memory.status()
+      let model: string | undefined
+      if (status.backend === 'sharpshooter') {
+        const settings = s.settings as { getAgentDir?(): string }
+        const backend = await (await loadMemory()).resolveMemoryBackend?.(s.settings)
+        const report = await backend?.diagnose?.(settings.getAgentDir?.() ?? '', s.sessionManager?.getCwd?.() ?? ctx.cwd ?? '', s)
+        model = /^- Model: (.+)$/m.exec(report ?? '')?.[1]
+      }
+      const u = await loadUtils().catch(() => ({} as Awaited<ReturnType<typeof loadUtils>>))
+      const cacheDirs = [u.getFastembedCacheDir?.(), u.getFastembedRuntimeDir?.()].filter((d): d is string => !!d)
+      return { status, model, cacheDirs }
+    },
+
+    /** Apply memory settings to this running session; ompi has already stored them with
+     *  `omp config set`, which a running omp doesn't reread. omp restarts its memory to match. */
+    async 'memory.apply'(a, ctx) {
+      const s = requireSession()
+      const all = (await loadRegistry()).all?.() ?? []
+      const values = a.values && typeof a.values === 'object' ? a.values as Record<string, unknown> : {}
+      for (const [id, value] of Object.entries(values)) {
+        const setting = all.find(x => x.id === id)
+        if (!setting) throw new Error(`omp has no setting ${id}`)
+        setting.override(s.settings, value)
+      }
+      await s.settleMemoryBackend?.()
+      return { status: await ctx.memory?.status() }
+    },
+
+    /** Start the recall-by-meaning download now, with one search, rather than in the user's
+     *  next turn, where it waits without a word (20 s here). Returns at once; asked again, says
+     *  whether it is done. Off the network the search falls back to keywords and downloads nothing. */
+    async 'memory.warm'(_a, ctx) {
+      if (!ctx.memory) throw new Error('this omp version has no memory API')
+      if (!warming || warming.error) {
+        const w: { done: boolean, error?: string } = { done: false }
+        warming = w
+        ctx.memory.search('ompi warm-up', { limit: 1 }).then(() => (w.done = true), (e: unknown) => {
+          w.done = true
+          w.error = e instanceof Error ? e.message : String(e)
+        })
+      }
+      return { ...warming }
     },
 
     /** Every provider omp takes an API key for, with the variable it reads one from (absent when

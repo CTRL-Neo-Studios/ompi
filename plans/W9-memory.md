@@ -1,7 +1,7 @@
 # W9 — Memory — plan
 
-Written 7 December 2026. Status: decisions taken (§4, the defaults); W9.0 and W9.1 done (§6);
-W9.2 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: decisions taken (§4, the defaults); W9.0–W9.2 done (§6); W9.3
+next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.5 "Memory", §5 "Tools without wording" (`recall`, `retain`,
 `reflect`, `memory_edit`, `learn`).
 
@@ -141,7 +141,7 @@ a session is open.
 |---|---|---|
 | W9.0 | The rest of the probe: (a) recall by meaning: the download, offline; (b) a second session in a project that has memories; (c) options changed in a running session; (d) the SQLite file read from Rust while omp writes 1,000 rows; (e) sharpshooter and local turned on once each | Done, §6 |
 | W9.1 | Wording and icons for `recall`, `retain`, `reflect`, `memory_edit`, `learn`; the "Started with N memories" row from `memory_recall` | Done, §6 |
-| W9.2 | Settings › Memory; bridge ops for status and for turning memory on and off in a running session | Contract test for the ops; e2e: turn on with a session open, the model can `retain` without a restart; turn off |
+| W9.2 | Settings › Memory; bridge ops for status and for turning memory on and off in a running session | Done, §6 |
 | W9.3 | The Memory view: list (Rust reader), search, open, add, edit, forget, clear; the read-only forms for the other kinds | Rust tests for the reader on a fixture file; e2e in the harness's own omp folder: add, edit, forget, clear |
 | W9.4 | The ways in; `/memory` opens the view; backlog and docs | e2e: each way in |
 
@@ -220,6 +220,30 @@ to "Deploys happen on Fridays.", and answered "Fridays". The row appears once th
 load, not while it streams. Found on the way: a sent message's `[x]` was escaped to `\[x\]` for
 its bubble, which W13.5's maths read as a formula; bubbles now escape brackets as entities, and a
 `\[` or `\(` after a backslash is no longer maths.
+
+**W9.2, done the same day.** Settings › Memory (`MemorySection.vue`): the switch, what is kept
+with a link to Models, recall at the start, keep finished turns, across projects, recall by
+meaning, and "Other ways to remember" (Memories, Decisions, Session summaries, Hindsight server),
+with sharpshooter's model and hindsight's address and token. Each change is stored with `omp
+config set`, then applied to every running session with the bridge's `memory.apply` (bridge 11:
+`memory.status`, `memory.apply`, `memory.warm`; capability `memory`), which overrides the setting
+in that process; omp restarts its memory to match. Recall by meaning's download runs through
+`memory.warm` (one search, not awaited) while Rust's `dir_bytes` measures omp's two cache folders,
+which `memory.status` names. Contract test: status, applying `off`, an unknown setting refused.
+e2e, gemma4, with `PI_CONFIG_DIR` pointed away from `~/.omp`:
+
+- turning on recall by meaning in Settings showed "Getting recall by meaning ready… 227 of about
+  440 MB" rising each second to "Ready." in 12 s;
+- a session started with memory off, memory turned on in Settings, then in that session gemma
+  called `retain` ("Remembered The staging database lives in Frankfurt.") with no restart. Asked
+  with the tool's argument shape spelled out, it had first tried `retain` through `eval` twice;
+- Decisions showed its model, "Uses ollama/gemma4:latest" (the "unavailable" wording wasn't seen:
+  this omp folder resolves a model);
+- the switch off wrote `memory.backend: off`.
+
+Two things learned: with memory on, a session's first turn does the download itself, silently,
+if Settings didn't start it first; and the e2e page forwards host commands by name
+(`utils/e2e/ipc.ts`), so a new one needs adding there.
 
 ## 7. Not in this item
 

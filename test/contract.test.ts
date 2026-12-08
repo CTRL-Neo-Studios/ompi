@@ -71,7 +71,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 10, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 11, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -88,6 +88,15 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(Array.isArray(inventory.disabled)).toBe(true)
     const keys = KeyProviders.parse(await omp.bridge('keyProviders')).providers
     expect(keys.find(k => k.id === 'openai')?.env).toBe('OPENAI_API_KEY')
+  })
+
+  test('the bridge reports omp\'s memory and applies its settings by id', async () => {
+    // Off here (a protocol host's default): applying `off` again touches no memory files.
+    const status = await omp.bridge('memory.status')
+    expect(status).toMatchObject({ ok: true, status: { backend: 'off', active: false } })
+    expect((status.cacheDirs as string[]).map(d => d.split('/').pop())).toEqual(['fastembed', 'fastembed-runtime'])
+    expect(await omp.bridge('memory.apply', { values: { 'memory.backend': 'off' } })).toMatchObject({ ok: true, status: { backend: 'off' } })
+    expect(await omp.bridge('memory.apply', { values: { 'no.such.setting': 1 } })).toMatchObject({ ok: false, error: 'omp has no setting no.such.setting' })
   })
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {

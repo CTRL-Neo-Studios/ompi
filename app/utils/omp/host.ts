@@ -69,6 +69,8 @@ export const host = {
   /** `omp config set`: `value` is one argument (JSON for arrays and records). Resolves with the
    *  key as omp stored it; rejects with omp's own words when it refuses the value. */
   ompConfigSet: (key: string, value: string) => invoke<OmpConfigEntry>('omp_config_set', { key, value }),
+  /** Bytes in the folders `paths` name, files below them included; missing ones count 0. */
+  dirBytes: (paths: string[]) => invoke<number>('dir_bytes', { paths }),
   /** `omp config reset`: back to omp's default. Resolves with the key as it is afterwards. */
   ompConfigReset: (key: string) => invoke<OmpConfigEntry>('omp_config_reset', { key }),
   /** The values an enum key accepts. Only for keys of type `enum`. */

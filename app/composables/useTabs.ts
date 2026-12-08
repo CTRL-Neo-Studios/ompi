@@ -63,6 +63,8 @@ export interface Tabs {
   active: ComputedRef<Tab | undefined>
   activeSession: ComputedRef<Session | undefined>
   sessionOf(tabId: string): Session | undefined
+  /** Sessions whose omp process is running. */
+  running(): Session[]
   /** `agents`: how many of the task tool's agents are working. */
   statusOf(tabId: string): { streaming: boolean, needsInput: boolean, planning: boolean, exited: boolean, agents: number }
   /** Running and needs-input state of any session process, by session file, from `omp:status`. */
@@ -264,6 +266,7 @@ export function useTabs(): Tabs {
     recent,
     activeSession: computed(() => (active.value ? sessions.get(active.value.id) : undefined)),
     sessionOf: id => sessions.get(id),
+    running: () => [...sessions.values()].filter(s => s.handle.value !== undefined),
     statusOf(id) {
       const s = sessions.get(id)
       return {

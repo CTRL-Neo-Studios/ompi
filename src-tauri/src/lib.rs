@@ -131,6 +131,7 @@ pub fn run() {
             commands::workspace_rules_set,
             commands::omp_config_list,
             commands::omp_config_set,
+            commands::dir_bytes,
             commands::omp_config_reset,
             commands::omp_auth_key,
             commands::omp_config_options,

@@ -119,6 +119,19 @@ async fn mcp_file() -> Result<PathBuf, String> {
 /// One writer at a time: two saves must not both read the file before either writes it.
 static MCP_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Bytes in the folders `paths` name, all files below them; a missing one counts 0. Settings ›
+/// Memory watches omp's embedding caches with it while recall by meaning downloads (plans/W9).
+pub fn dir_bytes(paths: &[String]) -> u64 {
+    fn walk(p: &Path) -> u64 {
+        let Ok(meta) = std::fs::symlink_metadata(p) else { return 0 };
+        if !meta.is_dir() {
+            return meta.len();
+        }
+        std::fs::read_dir(p).map(|d| d.flatten().map(|e| walk(&e.path())).sum()).unwrap_or(0)
+    }
+    paths.iter().map(|p| walk(Path::new(p))).sum()
+}
+
 /// The `mcpServers` object of `<agentDir>/mcp.json`, in file order; `{}` when there is no file.
 pub async fn mcp_read() -> Result<Value, String> {
     read_servers(&mcp_file().await?)
@@ -542,6 +555,17 @@ async fn probe_http(server: &Value) -> Result<Found, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dir_bytes_counts_files_below_each_folder_and_skips_missing_ones() {
+        let root = std::env::temp_dir().join(format!("ompi-dir-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("a/one"), [0u8; 10]).unwrap();
+        std::fs::write(root.join("a/b/two"), [0u8; 5]).unwrap();
+        let s = |p: &str| root.join(p).to_string_lossy().into_owned();
+        assert_eq!(dir_bytes(&[s("a"), s("missing"), s("a/b/two")]), 20);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn valid_values_come_from_omps_error() {
