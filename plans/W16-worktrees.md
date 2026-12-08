@@ -1,6 +1,7 @@
 # W16 — Worktrees, and moving a session — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0 probe next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0 probe done (§6, the
+design corrected); W16.1 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.4 "Worktrees", "Move a session".
 
@@ -48,7 +49,8 @@ changes:
 
 **Settings:** `worktree.onStart` (off, ask, create: "fresh interactive sessions" start in a
 worktree), `worktree.onExit` (keep, ask, remove, force), `worktree.cleanSource`,
-`worktree.clone`, `worktree.base`. Whether the first two do anything under RPC is not checked.
+`worktree.clone`, `worktree.base`. Only the terminal reads the first two (§6): under RPC they do
+nothing.
 
 **Not there:** nothing merges a session's worktree branch back; that is git, or asking omp.
 Task isolation (`task.isolation.*`) and PR checkouts make worktrees of their own kinds in the
@@ -72,13 +74,15 @@ By the rule, each thing on its level:
 
 ### 3.1 Following a move (W16.1)
 
-- The session's folder is asked of omp when the session starts and whenever its file's path
-  changes, and everything that used the tab's first folder uses it: paths in Changes and the Git
-  view, Reveal, attached files, the project in the header, a new session "in this project", the
-  restart of its process.
+- The session's folder is asked of omp when the session starts and whenever a `session-move`
+  message arrives, and everything that used the tab's first folder uses it: paths in Changes,
+  This session's Branch line, Reveal, attached files, the project in the header, a new session
+  "in this project", the restart of its process.
 - The row in the conversation, drawn from the `session-move` entry, so it is there after a
-  reload.
-- The tab is saved with the new file and folder.
+  reload. omp's "Moved to …" text under the command says the same and goes; its refusals stay.
+- The tab is saved as soon as its file's path changes: omp deletes the old file, and a tab
+  saved with it opens as a new, empty session. Opening a saved file that is gone looks the
+  session up by its id (in the file's name) before starting a new one.
 - The sidebar lists a session that is in a worktree under the project of the main checkout, with
   a branch mark, not as a project of its own. ompi keeps the link the first time it sees it, so
   the session stays there after the worktree is removed.
@@ -98,10 +102,12 @@ By the rule, each thing on its level:
 ### 3.3 The repository's worktrees (W16.3)
 
 - In the Git view, folded: each worktree's branch, its folder, the sessions in it, and whether
-  it has uncommitted changes.
+  it has uncommitted changes. From the `vcs` binding's `worktrees()`, not `omp worktree list`,
+  which calls a `/wt` worktree a "pr-checkout" (§6), so no kind is shown.
 - On a row: **Open a session there**, Reveal, **Remove…**, which asks first and says what goes
-  (the folder, and its uncommitted changes when it has any; the branch and its commits stay). It
-  refuses while a session runs there.
+  (the folder, and its uncommitted changes when it has any; the branch and its commits stay).
+  ompi refuses while one of its sessions runs there: git removes a clean worktree under a
+  running session without a word (§6).
 
 ## 4. Decisions (defaults taken 8 December 2026)
 
@@ -114,14 +120,14 @@ By the rule, each thing on its level:
 | W16.D5 | `/move` | In W16: it breaks ompi the same way and is fixed by the same change |
 | W16.D6 | Where the list is | A folded section of the Git view, for this repository. The other way: Settings, for every repository, from `omp worktree list` |
 | W16.D7 | Merging a worktree's branch back | Not built; the row names the branch, and asking omp does it (as W10.D4) |
-| W16.D8 | Task isolation, PR checkouts, ovnfs checkouts | Not in W16: listed with their kind if git lists them, no actions of their own |
-| W16.D9 | The `worktree.*` settings | Stay raw keys; W16 only reads `worktree.cleanSource` to word its question |
+| W16.D8 | Task isolation, PR checkouts, ovnfs checkouts | Not in W16: listed as git lists them, no kind and no actions of their own |
+| W16.D9 | The `worktree.*` settings | Stay raw keys; W16 only reads `worktree.cleanSource` (from `omp config list --json`, as Settings does) to word its question |
 
 ## 5. Phases
 
 | Phase | Work | Check |
 |---|---|---|
-| W16.0 | Probe, in a repository made for it: (a) `/wt` and `/move` end to end: the frames in order, the new session file, the `session-move` entry as ompi parses it now, what the tab, header and sidebar show; (b) closing and reopening a moved session, and a restart of its process; (c) the refusals: no repository, no commit, an existing branch, a turn running; (d) what loads from the bridge: `worktrees()`, `worktreeRemove`, `session/session-worktree`; what `omp worktree list --json` calls a `/wt` worktree; (e) removing one with uncommitted changes, and one a session runs in; what happens to its branch; (f) whether `worktree.onStart` and `onExit` act under RPC | Findings in §6; the design corrected |
+| W16.0 | Probe, in a repository made for it: (a) `/wt` and `/move` end to end: the frames in order, the new session file, the `session-move` entry as ompi parses it now, what the tab, header and sidebar show; (b) closing and reopening a moved session, and a restart of its process; (c) the refusals: no repository, no commit, an existing branch, a turn running; (d) what loads from the bridge: `worktrees()`, `worktreeRemove`, `session/session-worktree`; what `omp worktree list --json` calls a `/wt` worktree; (e) removing one with uncommitted changes, and one a session runs in; what happens to its branch; (f) whether `worktree.onStart` and `onExit` act under RPC | Done, §6 |
 | W16.1 | Following a move: the session's folder, the row, the saved tab, the sidebar's grouping, the Folder line | Unit tests for the row and the grouping; contract test: `/move`, then the bridge's folder and the Git view's root; e2e: `/wt`, then Changes, Git, Reveal and the sidebar agree, also after a reload |
 | W16.2 | Move to a new worktree…, Move to another folder…, and the bare commands | e2e: each, and a refusal shown |
 | W16.3 | The Git view's Worktrees section: list, open a session there, remove | Contract test in a throwaway repository: list, remove; e2e the same |
@@ -129,7 +135,65 @@ By the rule, each thing on its level:
 
 ## 6. Findings
 
-None yet: W16.0 fills this.
+**W16.0, done 8 December 2026,** with omp 19.4.9 (updated from 19.4.8 since the plan), a
+throwaway extension beside the bridge, and omp spawned as ompi spawns it (`--mode rpc-ui`, the
+default session store, `--resume` on a file).
+
+**(a) `/wt` and `/move` end to end.** Both answer the prompt with `prompt_result`
+(`agentInvoked: false`), then: `session_info_update` (the same session id), the `session-move`
+message as `message_start`/`message_end` (`role: custom`, its text for the model), the
+`command_output` ("Moved to worktree /Users/…/.omp/wt/w16-probe-e267f3a on branch w16-probe
+(cloned via apfs, uncommitted changes carried over)." or "Moved to /private/var/…"), then
+`config_update` and `available_commands_update`. Afterwards `get_state.sessionFile` is the new
+path and the bridge's `sessionManager.getCwd()` the new folder. In the file the entry is
+`custom_message`, `customType: session-move`, `display: true`, `details: { fromCwd, cwd }`;
+ompi parses it as `other` today, so nothing shows after a reload. The file moves to the new
+folder's place in omp's store under the same name; **the old file is deleted**; the `session`
+header (line 2, after a `title` line) has the new `cwd` and every earlier path in
+`previousSessionFiles`. Worktrees go to `<omp's config folder>/wt/<branch>-<hash>`. The checkout
+left keeps its uncommitted changes (`worktree.cleanSource` off).
+
+In ompi today (e2e, the workspace made a repository, `/wt w16-e2e` after one reply): the
+command's output shows under its bubble; the header still says "workspace"; This session says
+"Branch main · clean", from the tab's first folder, which is wrong; the Git view is right
+("w16-e2e", "A worktree of workspace", `notes.md` changed), as it asks the bridge; the session
+is gone from the sidebar, under no project. After a page reload: "Untitled session", the `/wt`
+bubble and its output gone (slash commands aren't saved), no row for the move.
+
+**(b) Reopening.** `--resume <file>` opens the session in its own folder (the header's `cwd`),
+whatever folder the process starts in, so a restart needs only the right file. `--resume
+<id prefix>` finds a moved session from any folder. The risk is the tab: ompi saves a tab's
+file only when tabs change, not when the file's path does (`useTabs.persist`, read, not run),
+and the host starts a new session when the saved file is missing (`host.rs`). A session nothing
+was saved in yet (no reply) has no file at either place after a move.
+
+**(c) Refusals,** all as `command_output`, no error flag, the session untouched: "Worktree
+creation failed: Not inside a git repository: …", "… Cannot create a worktree: … has no
+commits.", "… Branch 'taken' already exists; pick another name.", "Directory does not exist:
+…", "Usage: /move <path>". **A turn running** is stopped (its `prompt_result` reads
+`aborted`), then the move goes ahead.
+
+**(d) What loads.** `requireGit(cwd)` from `@oh-my-pi/pi-natives/vcs` has `worktrees()`,
+`worktreeAdd`, `worktreeRemove`, `worktreePrune`, `worktreeToGit` and `linkedWorktree()`.
+`worktrees()` → `[{ path, head, branch: 'refs/heads/…', detached }]`, the main checkout first;
+from a worktree, `linkedWorktree()` → `{ root, primaryRoot }`. `session/session-worktree` loads,
+but `inspectSessionWorktree` takes omp's own record of a worktree the terminal made, not a
+path: not needed, `git status` of the folder says whether it has changes. `omp worktree list
+--json` lists a `/wt` worktree as `kind: "pr-checkout"` (it calls every linked worktree in that
+folder so), with `parentRepo` and `branch`.
+
+**(e) Removing.** `worktreeRemove(path, false)` on a worktree with changes returns `false` and
+removes nothing; with `force`, `true`, the folder and its changes gone. The branch stays either
+way. A clean worktree a session runs in is removed without force, and omp doesn't notice: the
+session goes on in a folder that is gone.
+
+**(f) Settings under RPC.** `worktree.onStart` and `worktree.onExit` are read only by
+`modes/interactive-mode.ts`; RPC never acts on them. The bridge can't read settings from the
+session object (nothing there); `omp config list --json` has them.
+
+Design corrected above: §2 (the settings), §3.1 (the folder on `session-move`, the success text
+replaced by the row, saving the tab on a new file and finding a moved one by id, the Branch
+line), §3.3 (`worktrees()` and no kind, refusing removal under a running session), W16.D8, D9.
 
 **Not in W16:** more folders in a live session (`/add-dir`); a session whose folder is gone;
 moving a project with its sessions (`omp mv`); task isolation's switch and results; push, pull
