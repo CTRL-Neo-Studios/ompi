@@ -12,7 +12,7 @@ import type { MenuItems } from '~/utils/menus'
 import { discardQuestion, fileNote, hunkPatch, standing } from '~/utils/omp/git'
 import type { GitDiff, GitFile, GitStatus, HunkAction } from '~/utils/omp/git'
 
-const props = defineProps<{ session: Session }>()
+const props = defineProps<{ session: Session, pick?: { path: string, seq: number } }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
 const overlay = useOverlay()
 const toast = useToast()
@@ -72,7 +72,7 @@ async function show(f: GitFile, staged: boolean): Promise<void> {
     diffError.value = errorText(e)
   }
 }
-const pick = (f: GitFile, staged: boolean) => (chosen.value?.path === f.path && chosen.value.staged === staged ? (chosen.value = diff.value = undefined) : void show(f, staged))
+const toggle = (f: GitFile, staged: boolean) => (chosen.value?.path === f.path && chosen.value.staged === staged ? (chosen.value = diff.value = undefined) : void show(f, staged))
 
 /** An action on the repository is running; the others wait for it. */
 const busy = ref(false)
@@ -175,6 +175,36 @@ const mine = computed(() => {
   if (root) for (const c of props.session.changes.value) if (c.path.startsWith(`${root}/`)) out.set(c.path.slice(root.length + 1), c.entryId)
   return out
 })
+const ompWork = computed(() => !!repo.value && [...repo.value.staged, ...repo.value.unstaged].some(f => mine.value.has(f.path)))
+
+// Show in Git (Session › Changes) names a file by its absolute path: its diff opens once the
+// lists are in, unstaged first.
+let picked = 0
+watch([() => props.pick?.seq, repo], () => {
+  const p = props.pick
+  const r = repo.value
+  if (!p || !r || p.seq === picked) return
+  picked = p.seq
+  const rel = p.path.startsWith(`${r.root}/`) ? p.path.slice(r.root.length + 1) : p.path
+  const un = r.unstaged.find(f => f.path === rel)
+  const f = un ?? r.staged.find(f => f.path === rel)
+  if (f) void show(f, !un)
+}, { immediate: true })
+
+// Have omp commit its work (§3.3): `/commit`, with what is typed as its instructions. omp
+// commits only the lines it and its subagents wrote, so the commit shows in the conversation.
+const askOpen = ref(false)
+const instructions = ref('')
+async function askOmp(): Promise<void> {
+  askOpen.value = false
+  try {
+    await props.session.prompt(`/commit ${instructions.value.trim()}`.trim())
+    instructions.value = ''
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t ask omp to commit', description: errorText(e), color: 'error' })
+  }
+}
 const absolute = (f: GitFile) => `${repo.value!.root}/${f.path}`
 const menuOf = (f: GitFile, staged: boolean): MenuItems => [
   staged
@@ -314,6 +344,44 @@ const sections = computed(() => (repo.value
           {{ commitNote.text }}
         </p>
       </form>
+      <UPopover
+        v-if="ompWork"
+        v-model:open="askOpen"
+        :content="{ align: 'start' }"
+      >
+        <UButton
+          label="Have omp commit its work…"
+          icon="i-lucide-git-commit-horizontal"
+          size="xs"
+          variant="ghost"
+          color="neutral"
+          class="-mt-3 -ms-2 self-start"
+          :disabled="session.streaming.value"
+        />
+        <template #content>
+          <form
+            class="flex w-72 flex-col gap-2 p-3"
+            @submit.prevent="askOmp"
+          >
+            <p class="text-xs text-muted">
+              omp commits only the lines it and its subagents wrote in this conversation, and leaves everything else as it is.
+            </p>
+            <UInput
+              v-model="instructions"
+              placeholder="Instructions, if any"
+              aria-label="Instructions"
+              size="sm"
+              autofocus
+            />
+            <UButton
+              type="submit"
+              label="Commit"
+              size="xs"
+              class="self-end"
+            />
+          </form>
+        </template>
+      </UPopover>
 
       <section
         v-for="s in sections"
@@ -344,7 +412,7 @@ const sections = computed(() => (repo.value
               class="pick"
               :title="f.path"
               :aria-expanded="chosen?.path === f.path && chosen.staged === s.staged"
-              @click="pick(f, s.staged)"
+              @click="toggle(f, s.staged)"
             >
               <span
                 class="dot"

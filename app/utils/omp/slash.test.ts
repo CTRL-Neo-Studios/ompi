@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { needsArgs, routeSlash, slashSuggestions } from './slash'
+import { needsArgs, routeSlash, slashSuggestions, typedCommand } from './slash'
 
 describe('slash commands', () => {
   test('TUI-only and ompi commands stay local; everything else goes to omp', () => {
@@ -35,5 +35,12 @@ describe('slash commands', () => {
     expect(slashSuggestions('/plan x', fromOmp)).toBeUndefined()
     expect(needsArgs({ name: 'x', source: 's', input: { hint: '<n>' } })).toBe(true)
     expect(needsArgs({ name: 'x', source: 's' })).toBe(false)
+  })
+
+  test('/commit\'s long request reads as what was typed', () => {
+    const rest = '\n\nCommit the changes you and your subagents made, nothing else.\n\n### Draft\n…'
+    expect(typedCommand(`## Commit Request\n\nThe user ran \`/commit\`${rest}`)).toBe('/commit')
+    expect(typedCommand(`## Commit Request\n\nThe user ran \`/commit\` with: only the docs${rest}`)).toBe('/commit only the docs')
+    expect(typedCommand('## Commit Request, as I wrote it myself')).toBeUndefined()
   })
 })

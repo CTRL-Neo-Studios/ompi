@@ -70,6 +70,10 @@ export interface SessionCore {
   pendingPlan?: ProposedPlan
   /** A prompt sent from idle, shown until its entry is persisted (or omp says it is done with it). */
   pendingPrompt?: { text: string, images: ImageBlock[] }
+  /** Bridge replies whose own `prompt_result` is still to come. Each op is a `/ompi` prompt, and
+   *  its result must not be taken for the pending prompt's: the Git view asks while `/commit` is
+   *  being drafted, and the bubble went. */
+  bridgeResults: number
   /** ompi asked omp for a title (`/rename`); its one-line report is not shown as command output. */
   titling: boolean
   seq: number
@@ -150,6 +154,7 @@ export function initialCore(): SessionCore {
     compacting: false,
     planning: false,
     seq: 0,
+    bridgeResults: 0,
   }
 }
 
@@ -205,7 +210,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
 
 /** Process gone: nothing live, nothing pending, no stale flags. Its jobs ended with it. */
 function ended(s: SessionCore): SessionCore {
-  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, jobs: { running: [], recent: s.jobs.recent } }
+  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, bridgeResults: 0, jobs: { running: [], recent: s.jobs.recent } }
 }
 
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
@@ -239,7 +244,9 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
         ...(s.planning ? [{ type: 'find-plan' } as const] : []),
       )
     // Sent once per prompt: a slash command that never reached the agent leaves nothing to sync.
+    // A bridge reply comes just before its own prompt's result, which is not the user's.
     case 'prompt_result':
+      if (s.bridgeResults > 0 && !f.agentInvoked) return step({ ...s, bridgeResults: s.bridgeResults - 1 })
       return step(s.pendingPrompt ? { ...s, pendingPrompt: undefined } : s)
     case 'session_settled':
       return step({ ...s, settled: true }, { type: 'refresh-state' })
@@ -286,7 +293,7 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
     case 'cancel':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== f.targetId) })
     case 'notify':
-      if (f.message.startsWith(BRIDGE_PREFIX)) return step(s, { type: 'bridge-reply', message: f.message })
+      if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
       if (f.message.startsWith(JOBS_PREFIX)) {
         const jobs = jobsOf(parseJson(f.message.slice(JOBS_PREFIX.length)))

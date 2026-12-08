@@ -80,6 +80,7 @@ function contextMenu(): MenuItems {
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
+    ...(v.commits ? [{ label: 'Open Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git') }, ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
   ]
 }
 </script>

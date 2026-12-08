@@ -25,6 +25,29 @@ describe('tool call views', () => {
     expect(v.images).toEqual([{ type: 'image', data: 'iVBOR', mimeType: 'image/png' }])
   })
 
+  test('an eval cell that commits reads as the commit, from what omp logged', () => {
+    const code = 'const d = await commit.draft()\nawait d.commit("fix(package): install peers", ["- why"])'
+    // Logged as omp 19.4 does, inside the draft summaries around it.
+    const text = 'Selected 9 change line(s).\nHEAD f79bfc28f3 on main\n[main 67ede9ab81] fix(package): install peers\n2 path(s): bun.lock, package.json\n\nRemaining:\nHEAD 67ede9ab81 on main'
+    expect(toolCallView(call('eval', { code }, { status: 'running' }))).toMatchObject({ verb: 'Committing', subject: 'fix(package): install peers' })
+    expect(toolCallView(call('eval', { code }, { result: { content: [{ type: 'text', text }] } }))).toMatchObject({
+      verb: 'Committed',
+      subject: 'fix(package): install peers',
+      after: '· 2 files',
+      icon: 'i-lucide-git-commit-horizontal',
+      content: '67ede9a on main  fix(package): install peers\n  bun.lock\n  package.json',
+      output: '',
+      rawArgs: undefined,
+      commits: [{ branch: 'main', sha: '67ede9ab81', subject: 'fix(package): install peers', paths: ['bun.lock', 'package.json'], amended: false }],
+    })
+    const two = `${text}\n[main 1234567890] docs: notes\namended 67ede9ab81 (parent f79bfc28f3)\n1 path(s): package.json`
+    expect(toolCallView(call('eval', { code }, { result: { content: [{ type: 'text', text: two }] } }))).toMatchObject({ verb: 'Made', subject: '2 commits', after: '· 2 files' })
+    expect(toolCallView(call('eval', { code }, { status: 'error', result: { content: [{ type: 'text', text: 'hook failed' }], isError: true } }))).toMatchObject({ verb: 'Couldn\'t commit', output: 'hook failed' })
+    // Code that drafts but doesn't commit, or commits nothing after all, is code.
+    expect(toolCallView(call('eval', { code: 'print(await commit.draft())' })).verb).toBe('Ran code')
+    expect(toolCallView(call('eval', { code }, { result: { content: [{ type: 'text', text: 'nothing selected' }] } })).verb).toBe('Ran code')
+  })
+
   test('rows read as a sentence with a running and a finished verb', () => {
     expect(toolCallView(call('read', { path: 'a.ts' }, { status: 'running' }))).toMatchObject({ verb: 'Reading', subject: 'a.ts' })
     expect(toolCallView(call('bash', { command: 'ls' }))).toMatchObject({ verb: 'Ran', subject: 'ls' })

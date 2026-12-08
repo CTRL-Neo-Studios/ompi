@@ -52,3 +52,11 @@ export function slashSuggestions(text: string, fromOmp: readonly SlashCommand[],
 
 /** A command that needs more typing before it can run (arguments or a subcommand). */
 export const needsArgs = (c: SlashCommand): boolean => !!c.input?.hint || !!c.subcommands?.length
+
+/** The command a user message was expanded from, as typed: `/commit` writes a long "## Commit
+ *  Request" with the draft for the model (omp's `prompts/commit-request.md`), and its bubble
+ *  shows `/commit` and the instructions instead (plans/W10-git.md §3.3). */
+export function typedCommand(text: string): string | undefined {
+  const m = /^## Commit Request\n\nThe user ran `\/commit`(?: with: ([\s\S]*?))?\n\nCommit the changes /.exec(text)
+  return m ? `/commit${m[1] ? ` ${m[1]}` : ''}` : undefined
+}

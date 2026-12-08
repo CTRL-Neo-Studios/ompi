@@ -49,6 +49,8 @@ export interface ToolCallView {
   removed?: number
   /** The jobs a `wait` call waits on, with how far each has got. */
   jobs?: WaitJob[]
+  /** Commits an `eval` cell made with omp's `commit` namespace. */
+  commits?: Commit[]
   /** Pictures the result carries: an image `read`, a screenshot, a figure from `eval`. */
   images: ImageBlock[]
 }
@@ -144,6 +146,42 @@ function todoRow(a: Record<string, unknown>, running: boolean): { verb: string, 
   return { verb: verbs[running ? 0 : 1], subject }
 }
 
+/** A commit omp's eval `commit` namespace made (plans/W10-git.md §3.3). */
+export interface Commit {
+  branch: string
+  sha: string
+  subject: string
+  paths: string[]
+  amended: boolean
+}
+// What `commit.commit()` and a draft's `commit()` log into the cell's output, per commit (omp's
+// `commit/selective/prelude-definition.ts`): `[main 67ede9ab81] subject`, maybe `amended …`,
+// then `5 path(s): a, b`.
+const COMMITTED = /^\[(\S+) ([0-9a-f]{7,40})\] (.+)\n(amended .*\n)?\d+ path\(s\): (.*)$/gm
+export const commitsOf = (output: string): Commit[] => [...output.matchAll(COMMITTED)].map(m => ({ branch: m[1]!, sha: m[2]!, subject: m[3]!, amended: !!m[4], paths: m[5]!.split(', ') }))
+
+/** An `eval` call that commits: "Committing *subject*", then "Committed *subject* · 3 files"
+ *  opening to the hashes and paths, or "Couldn't commit" with the error. Undefined for other
+ *  code, and for code that commits nothing after all. */
+function commitRow(a: Record<string, unknown>, output: string, status: ToolView['status']): { verb: string, subject: string, after?: string, content?: string, commits?: Commit[] } | undefined {
+  const code = str(a.code) ?? ''
+  if (!/\bcommit\.(?:draft|commit)\(/.test(code) || !/\.commit\(/.test(code)) return undefined
+  const said = /\.commit\(\s*(["'`])((?:\\.|(?!\1).)*)\1/.exec(code)?.[2] ?? ''
+  if (status === 'running') return { verb: 'Committing', subject: said }
+  if (status === 'error') return { verb: 'Couldn\'t commit', subject: said }
+  const commits = commitsOf(output)
+  if (!commits.length) return undefined
+  const files = new Set(commits.flatMap(c => c.paths)).size
+  const one = commits.length === 1 ? commits[0]! : undefined
+  return {
+    verb: one ? (one.amended ? 'Amended the last commit:' : 'Committed') : 'Made',
+    subject: one ? one.subject : `${commits.length} commits`,
+    after: `· ${files} ${files === 1 ? 'file' : 'files'}`,
+    content: commits.map(c => `${c.sha.slice(0, 7)} on ${c.branch}  ${c.subject}\n${c.paths.map(p => `  ${p}`).join('\n')}`).join('\n\n'),
+    commits,
+  }
+}
+
 /** omp's memory tools: their rows open the Memory view (plans/W9 §3.4). */
 export const MEMORY_TOOLS: ReadonlySet<string> = new Set(['recall', 'retain', 'reflect', 'memory_edit', 'learn'])
 
@@ -189,8 +227,9 @@ export function toolCallView(call: ToolView): ToolCallView {
   const jobs = call.name === 'wait' ? waitJobs(call.result?.details) : undefined
   const output = call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? ''
   const memory = memoryRow(call.name, a, call, output, running)
+  const commit = call.name === 'eval' ? commitRow(a, output, call.status) : undefined
   // Tools whose sentence comes from what they did, not a fixed verb.
-  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory
+  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
@@ -201,16 +240,18 @@ export function toolCallView(call: ToolView): ToolCallView {
     after: own ? own.after : verbs?.[2],
     added: lines?.filter(l => l.kind === 'add').length,
     removed: lines?.filter(l => l.kind === 'del').length,
-    icon: ICONS[call.name] ?? 'i-lucide-wrench',
+    icon: commit ? 'i-lucide-git-commit-horizontal' : ICONS[call.name] ?? 'i-lucide-wrench',
     subject: own?.subject ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
-    content: call.name === 'write' ? str(a.content) : memory?.content,
+    content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content,
     diff: lines,
-    output,
+    // A commit opens to its hashes and paths; the draft omp printed around them is for the model.
+    output: commit?.commits ? '' : output,
     images: call.result?.content.filter((b): b is ImageBlock => b.type === 'image') ?? [],
     // A picture says what the call was for; its raw arguments under it would only be noise.
-    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || memory || jobs || call.result?.content.some(b => b.type === 'image') ? undefined : a,
+    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || memory || jobs || commit || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
+    commits: commit?.commits,
   }
 }
 

@@ -12,7 +12,7 @@ import type { Session } from '~/composables/useSession'
 import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
-import { needsArgs, routeSlash, slashSuggestions } from '~/utils/omp/slash'
+import { needsArgs, routeSlash, slashSuggestions, typedCommand } from '~/utils/omp/slash'
 import { imageBlock } from '~/utils/omp/schema'
 import type { ImageBlock } from '~/utils/omp/schema'
 
@@ -264,7 +264,7 @@ const placeholder = computed(() =>
           :name="q.queue === 'steering' ? 'i-lucide-corner-down-right' : 'i-lucide-list-end'"
           class="size-4 text-muted"
         />
-        <span class="min-w-0 flex-1 truncate">{{ q.m }}</span>
+        <span class="min-w-0 flex-1 truncate">{{ typedCommand(q.m) ?? q.m }}</span>
         <span class="text-xs text-dimmed">{{ q.queue === "steering" ? "steering" : "after this turn" }}</span>
         <UButton
           icon="i-lucide-x"

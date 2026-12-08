@@ -208,6 +208,9 @@ describe('session reducer', () => {
     expect(run(frames([{ type: 'turn_end' }]), streaming).state.pendingPrompt).toBeUndefined()
     // A slash command never reaches the agent; prompt_result clears it.
     expect(run(frames([{ type: 'prompt_result', agentInvoked: false }]), sent).state.pendingPrompt).toBeUndefined()
+    // A bridge op's reply and result in between are not the prompt's.
+    const bridged = run(frames([{ type: 'extension_ui_request', id: 'u1', method: 'notify', message: 'ompi:{"req":"r1","ok":true}' }, { type: 'prompt_result', agentInvoked: false }]), sent).state
+    expect(bridged).toMatchObject({ pendingPrompt: { text: 'hi' }, bridgeResults: 0 })
     expect(run([{ type: 'prompted' }], sent).state.pendingPrompt).toBeUndefined()
     expect(run([{ type: 'exited' }], sent).state.pendingPrompt).toBeUndefined()
   })

@@ -1,7 +1,7 @@
 # W10 — The git view — plan
 
-Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0–W10.2 done (§6);
-W10.3 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0–W10.3 done (§6);
+W10.4 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Git view", "Commit", "Undo an edit", "Branch and status".
 
 ## 1. What it is for
@@ -128,7 +128,7 @@ an edit row's menu; the palette.
 | W10.0 | The rest of the probe: (a) a repository with 500 changed files and a 5 MB diff: how long, and how much fits in one bridge reply; (b) renamed, deleted, binary, image and conflicted files, a merge in progress, a detached HEAD, no commits yet, a session in a subfolder, a linked worktree, a folder that isn't a repository; (c) a failing `pre-commit` hook: what comes back; (d) `/commit` end to end: the shapes of its `eval` rows; (e) a one-line patch built by hand through `applyPatch` | Done, §6 |
 | W10.1 | The view to read: bridge ops for status and a file's diff; the lists, the diff, when it is read again; what a folder without git shows | Done, §6 |
 | W10.2 | Acting: stage, unstage, discard (file and hunk), the commit box, Write a message, Amend | Done, §6 |
-| W10.3 | omp's commits: the conversation row, Have omp commit its work…, Show in Git and Discard on Session › Changes | Unit test for the row; e2e: omp edits, commits its work, the row and the view agree |
+| W10.3 | omp's commits: the conversation row, Have omp commit its work…, Show in Git and Discard on Session › Changes | Done, §6 |
 | W10.4 | The ways in; `/git` opens the view; backlog and docs | e2e: each way in |
 
 ## 6. Findings
@@ -228,6 +228,36 @@ message filled "refactor: renamed module and update content" with two lines in 1
 `pre-commit` hook's "lint failed: long.txt has a typo" showed under the box and nothing was
 committed; without it, Commit committed both files and the box emptied, the button read Commit
 all; Amend filled the last message, and amending with scratch.txt staged put it in that commit.
+
+**W10.3, done 8 December 2026.** Correction to (d): the `statusEvents` hold only a line per
+call (`{ op: 'commit', detail: 'commit.commit("…")' }`), and `{ sha, subject, paths, parent }`
+is what the call returns to the cell, shown only when the model prints it. What every commit
+leaves is the line `commit()` logs into the cell's output: `[main 67ede9ab81] subject`, maybe
+`amended …`, then `2 path(s): a, b` (omp's `commit/selective/prelude-definition.ts`). The row
+(`utils/omp/tools.ts` `commitRow`, unit-tested): an `eval` call whose code drafts and commits
+reads "Committing *subject*", then "Committed *subject* · 2 files" opening to the short hash,
+branch and paths ("Made 2 commits · 3 files" for several, "Amended the last commit:" for an
+amend), or "Couldn't commit" with the error; its menu has Open Git and Copy hash; code that
+commits nothing after all stays "Ran code". `/commit`'s message (`utils/omp/slash.ts`
+`typedCommand`) shows as typed, "/commit subject "Add later"", with What omp was sent opening
+to the rest; Edit and resend starts from the typed command, and the queued-message line shows
+it the same way. The Git view's Have omp commit its work… (when a file this conversation
+changed is listed) sends `/commit` with the instructions typed. Session › Changes rows have
+Show in Git (the view opens on that file's diff) and Throw away this file's changes… (git's
+unstaged change to it, after asking; "Nothing to throw away" when it is committed or staged).
+**Bug found and fixed:** every bridge op is a `/ompi` prompt with its own `prompt_result`, which
+cleared the pending bubble of the prompt the user had just sent: the Git view reads the
+repository as a turn starts, so `/commit`'s bubble went until the turn ended. The reducer now
+counts bridge replies and lets each one's result pass (`session-state.ts` `bridgeResults`,
+tested). e2e, gemma4, the harness's folder a repository with the user's own change to
+notes.md: gemma wrote hello.txt and bye.txt; Have omp commit its work… with "use the subject
+"Add greetings"" showed the bubble at once, "Committing Add greetings" awaiting approval, then
+"Committed Add greetings · 2 files"; git had exactly those two files in that commit, notes.md
+still changed, and the view listed only notes.md. A denied commit read "Couldn't commit".
+Show in Git opened hello.txt's diff; Throw away asked, then put hello.txt back to its committed
+text; on a committed file it said there was nothing to throw away. Not fixed, seen on the way:
+after reloading the page during a turn, the composer kept "Steer the current turn" as its
+placeholder once idle.
 
 **Also found, not for W10:** `/wt` and `/move` change the session's folder, and `get_state` has
 no folder field: a host learns of it only from the `session-move` entry and the session file's

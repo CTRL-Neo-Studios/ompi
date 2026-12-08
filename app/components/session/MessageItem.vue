@@ -6,6 +6,7 @@ import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
+import { typedCommand } from '~/utils/omp/slash'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
 
@@ -33,6 +34,9 @@ const editor = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }[]>('editor')
  *  with Forget: a kept turn that got something wrong comes back as a memory (plans/W9 §6). */
 const memoriesOpen = ref(false)
 const forgotten = ref(new Set<string>())
+/** A message omp expanded from a command (`/commit`) shows as typed, and opens to the rest. */
+const typed = computed(() => (props.item.kind === 'user' ? typedCommand(props.item.text) : undefined))
+const sentOpen = ref(false)
 async function forgetMemory(id: string): Promise<void> {
   try {
     const status = await props.session.memoryForget(id)
@@ -49,7 +53,7 @@ const label = computed(() => (props.item.kind !== 'event' ? props.session.entryL
 const canEdit = computed(() => props.item.kind === 'user' || (props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant))
 
 async function startEdit() {
-  if (props.item.kind === 'user') draft.value = [props.item.text]
+  if (props.item.kind === 'user') draft.value = [typed.value ?? props.item.text]
   else if (props.item.kind === 'assistant') draft.value = textParts.value.map(p => p.text)
   editing.value = true
   await nextTick()
@@ -89,7 +93,7 @@ const time = computed(() => {
   return t ? new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''
 })
 
-const copyText = computed(() => (props.item.kind === 'user' ? props.item.text : props.replyText ?? textParts.value.map(p => p.text).join('\n\n')))
+const copyText = computed(() => (props.item.kind === 'user' ? typed.value ?? props.item.text : props.replyText ?? textParts.value.map(p => p.text).join('\n\n')))
 
 const menu = computed<DropdownMenuItem[][]>(() => {
   const item = props.item
@@ -299,8 +303,27 @@ async function arm(e: Event) {
         class="max-h-48 rounded-md border border-default"
         alt="Attached image"
       />
+      <template v-if="typed">
+        <p class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted">
+          {{ typed }}
+        </p>
+        <UButton
+          :label="sentOpen ? 'Hide what omp was sent' : 'What omp was sent'"
+          :trailing-icon="sentOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+          size="xs"
+          variant="link"
+          color="neutral"
+          :aria-expanded="sentOpen"
+          @click="sentOpen = !sentOpen"
+        />
+        <OmpMarkdown
+          v-if="sentOpen"
+          :value="item.text"
+          class="max-w-[85%] rounded-[10px] border border-default px-3 py-2 text-sm text-muted *:my-2 *:first:mt-0 *:last:mb-0"
+        />
+      </template>
       <OmpMarkdown
-        v-if="item.text && settings.composer.markdown"
+        v-else-if="item.text && settings.composer.markdown"
         :value="bubbleMarkdown(item.text)"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
       />

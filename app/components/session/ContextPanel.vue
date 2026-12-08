@@ -28,6 +28,8 @@ const VIEWS: { value: Exclude<SideView, 'artifact'>, label: string, icon: string
 const view = ref<SideView>('overview')
 const staged = ref<StagedArtifact>()
 const pick = ref<{ entryId: string, seq: number }>()
+/** The file `Show in Git` asked for, by its absolute path. */
+const gitPick = ref<{ path: string, seq: number }>()
 const visited = reactive(new Set<SideView>())
 watch(view, (v) => {
   visited.add(v)
@@ -41,6 +43,7 @@ function open(v: SideView, arg?: string, seq = 0): void {
     staged.value = { name: arg, path: artifactPath(file, arg) }
   }
   if (v === 'tree' && arg) pick.value = { entryId: arg, seq }
+  if (v === 'git' && arg) gitPick.value = { path: arg, seq }
   view.value = v
 }
 
@@ -179,6 +182,7 @@ function closeStage(): void {
       >
         <GitPanel
           :session="session"
+          :pick="gitPick"
           @reveal="emit('reveal', $event)"
         />
       </div>
