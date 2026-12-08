@@ -12,9 +12,9 @@
 
 import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { statSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 
-const VERSION = 13
+const VERSION = 14
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -387,6 +387,9 @@ export default function ompiBridge(pi: ExtensionApi): void {
   }
   let commitModule: Promise<{ generateGitCommit?(o: { cwd: string, stageIfEmpty?: boolean }): Promise<{ commit: { type: string, scope: string | null, summary: string, body: string[], footers?: string[] }, validationError: string | null }> }> | undefined
   const loadCommit = () => (commitModule ??= import('@oh-my-pi/pi-coding-agent/commit/conventional/service'))
+  // omp's own file search, the one its terminal's `@` list runs on (plans/W15-mentions.md §6).
+  let nativesModule: Promise<{ fuzzyFind?(o: { query: string, path: string, hidden?: boolean, gitignore?: boolean, cache?: boolean, maxResults?: number, timeoutMs?: number }): Promise<{ matches: { path: string, isDirectory: boolean }[], totalMatches: number }> }> | undefined
+  const loadNatives = () => (nativesModule ??= import('@oh-my-pi/pi-natives'))
   /** The recall-by-meaning download `memory.warm` started in this process. */
   let warming: { done: boolean, error?: string } | undefined
 
@@ -398,6 +401,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     browser: await loadTabs().then(m => typeof m.listTabs === 'function', () => false),
     inventory: await Promise.all([loadInventory(), loadSettings()]).then(([m, c]) => typeof m.loadAllExtensions === 'function' && !!c.cfgDisabledExtensions, () => false),
     keyProviders: await loadEnvKeys().then(m => typeof m.listProvidersWithEnvKey === 'function', () => false),
+    files: await loadNatives().then(m => typeof m.fuzzyFind === 'function', () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -664,6 +668,21 @@ export default function ompiBridge(pi: ExtensionApi): void {
         return { kind: 'image', old: await blob(`${staged ? 'HEAD' : ''}:${path}`), new: after }
       }
       return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
+    },
+
+    /** Files and folders in the session's folder that match `query`, as omp's `@` list finds
+     *  them: ignored ones left out, dot-files in, best first (plans/W15 §3.1). `src/comp` searches
+     *  inside `src/`. Paths are relative to the session's folder; a folder's has no `/` at the end. */
+    async 'files.find'(a, ctx) {
+      const { fuzzyFind } = await loadNatives()
+      if (!fuzzyFind) throw new Error('this omp version can\'t search files for ompi')
+      const cwd = gitCwd(ctx)
+      const query = typeof a.query === 'string' ? a.query : ''
+      const slash = query.lastIndexOf('/')
+      const inside = slash > 0 && (await stat(pathResolve(cwd, query.slice(0, slash))).then(s => s.isDirectory(), () => false))
+      const base = inside ? query.slice(0, slash + 1) : ''
+      const found = await fuzzyFind({ query: inside ? query.slice(slash + 1) : query, path: pathResolve(cwd, base), hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 })
+      return { matches: found.matches.map(m => ({ path: base + m.path.replace(/\/$/, ''), dir: m.isDirectory })) }
     },
 
     /** Stage the files `paths` names, or everything without it (plans/W10 §3.2). */

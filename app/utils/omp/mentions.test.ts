@@ -1,0 +1,47 @@
+// bun test app/utils/omp/mentions.test.ts
+import { describe, expect, test } from 'bun:test'
+import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from './mentions'
+
+describe('@ mentions', () => {
+  test('the mention being typed is the word at the caret that starts with @', () => {
+    expect(mentionAt('@')).toEqual({ length: 1, query: '', quoted: false })
+    expect(mentionAt('look at @src/comp')).toEqual({ length: 9, query: 'src/comp', quoted: false })
+    expect(mentionAt('(see @app')).toEqual({ length: 4, query: 'app', quoted: false })
+    expect(mentionAt('open @"with spa')).toEqual({ length: 10, query: 'with spa', quoted: true })
+    // Not a mention: inside a word, finished with a space, a closed quote.
+    expect(mentionAt('mail me@x')).toBeUndefined()
+    expect(mentionAt('@app ')).toBeUndefined()
+    expect(mentionAt('@"a b" ')).toBeUndefined()
+    expect(mentionAt('@"a b"')).toBeUndefined()
+    // The caret moved back into a mention: the rest of the word is replaced too.
+    expect(mentionTail('ocs/guide.md then', false)).toBe(12)
+    expect(mentionTail('a b.md" then', true)).toBe(7)
+    expect(mentionTail(' then', false)).toBe(0)
+    expect(fitBefore('@a.md ', ' then')).toBe('@a.md')
+    expect(fitBefore('@a.md ', '')).toBe('@a.md ')
+  })
+
+  test('picking writes the path omp resolves; a folder stays open for its contents', () => {
+    expect(mentionText({ path: 'app/app.vue', dir: false })).toBe('@app/app.vue ')
+    expect(mentionText({ path: 'app', dir: true })).toBe('@app/')
+    expect(mentionText({ path: 'my notes.txt', dir: false })).toBe('@"my notes.txt" ')
+    expect(mentionText({ path: 'my docs', dir: true })).toBe('@"my docs/')
+  })
+
+  test('the list: the name\'s match first, changed files first among equals, then omp\'s order', () => {
+    const found = [
+      { path: '.agents/skills/tauri/api', dir: true },
+      { path: 'app', dir: true },
+      { path: 'app/components/AppSidebar.vue', dir: false },
+      { path: 'app/app.vue', dir: false },
+      { path: 'app/utils/omp/happy.ts', dir: false },
+    ]
+    // `app/` and `app.vue` both match the name exactly; the one with changes goes first.
+    const ranked = rankFiles('app', found, new Set(['app/app.vue']), [])
+    expect(ranked.map(h => h.path)).toEqual(['app/app.vue', 'app', 'app/components/AppSidebar.vue', 'app/utils/omp/happy.ts', '.agents/skills/tauri/api'])
+    expect(ranked[0]!.dirty).toBe(true)
+    // Nothing typed: this conversation's files first, each once.
+    expect(rankFiles('', found, new Set(), ['app/app.vue', 'notes.md']).map(h => h.path).slice(0, 4)).toEqual(['app/app.vue', 'notes.md', '.agents/skills/tauri/api', 'app'])
+    expect(rankFiles('app', found, new Set(), [], 2)).toHaveLength(2)
+  })
+})

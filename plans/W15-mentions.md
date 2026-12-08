@@ -1,6 +1,6 @@
 # W15 — `@` mentions — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W15.0 probe done (§6); W15.1 next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W15.0–W15.1 done (§6); W15.2 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §6.1.
 
@@ -103,7 +103,7 @@ By the rule, each thing on its level:
 | Phase | Work | Check |
 |---|---|---|
 | W15.0 | Probe: (a) `fuzzyFind` from the bridge: does it load, how long cold and warm in this repository with its `node_modules`, what it leaves out; (b) over RPC with a local model, the `fileMention` entry for a text file, a picture, a folder, a quoted path, a path with `:12-40`, a missing path, a file over 5 MB; (c) whether a steer and a follow-up resolve mentions too; (d) what `@m:…` and `@git:…` do in an RPC prompt | Done, §6 |
-| W15.1 | The list: a bridge op for the search; the word at the caret, and putting the pick in its place, for both boxes; keys and mouse | Unit tests for the word at the caret and the replacement; contract test for the op; e2e: `@ap`, pick a file, pick into a folder, send |
+| W15.1 | The list: a bridge op for the search; the word at the caret, and putting the pick in its place, for both boxes; keys and mouse | Done, §6 |
 | W15.2 | Sent messages: mentions in place, what omp did with each | Unit tests for the message's parts and the chip's words; e2e: a file, a folder and a too-large file in one sentence |
 | W15.3 | The `/` list and the `@` list never both open; subagent composer; backlog and docs | e2e: `/` then `@` in one message |
 
@@ -148,3 +148,24 @@ By the rule, each thing on its level:
 **Design corrected:** a steer's, a follow-up's and a subagent message's mentions are paths
 only, and their chips say so (§3.1, §3.2); no line ranges; the empty list leaves ignored
 folders out (W15.D5).
+
+**W15.1, done the same day.** Bridge 14, capability `files`: `files.find { query }` runs omp's
+`fuzzyFind` in the session's folder (`src/comp` inside `src/`) and returns
+`{ matches: [{ path, dir }] }`, paths from the session's folder. `utils/omp/mentions.ts`
+(unit-tested): `mentionAt` (the mention at the caret: after a space, a bracket or a quote;
+quoted ones until their closing quote), `mentionTail` and `fitBefore` (picking with the caret
+back inside a mention replaces the whole word, without a doubled space), `mentionText`
+(`@path `, `@path/` for a folder, quoted when the path has a space), `rankFiles` (omp's tiers:
+the name, its start, a part, else omp's order; uncommitted files first among equals; with
+nothing typed this conversation's files first; 25 rows). The composer draws the list where the
+`/` list is, never both; each box reports the text before its caret (the plain one on key-up,
+click and change, the Markdown one from its selection); a dot marks uncommitted files, from one
+Git status read each time the list opens. Contract test: a folder listed inside, its ignored
+`node_modules` left out, a file found by name, nothing for nonsense. e2e, gemma4: `look at @no`
+listed `notes/`, `notes.md`, `notes.txt`; ↓ ↓ Enter wrote `@notes.txt `; `@do` Tab wrote
+`@docs/` and listed `a b.md` and `guide.md` inside it; Esc closed the list and typing brought
+it back; a click on `a b.md` wrote `@"docs/a b.md" `; sent, omp attached `notes.txt`,
+`docs/guide.md` and `docs/a b.md` and left the unfinished `@guid` as text. In the plain box the
+same, and with the caret moved back to `see @d|ocs/guide.md then`, picking replaced the whole
+mention. As expected until W15.2, the sent bubble still lifts the mentions out of the sentence
+("look at and also @guid").

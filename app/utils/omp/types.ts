@@ -121,6 +121,8 @@ export interface BridgeCapabilities {
   memory: boolean
   /** The bridge can read the repository with omp's git engine (plans/W10). */
   git: boolean
+  /** The bridge can search the session's folder with omp's file search (plans/W15). */
+  files: boolean
 }
 
 export interface ContextBreakdown {

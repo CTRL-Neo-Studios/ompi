@@ -72,7 +72,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 13, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 14, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -104,6 +104,21 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('memory.files')).toMatchObject({ ok: true, files: [] })
     expect(await omp.bridge('memory.forget', { id: 'x' })).toMatchObject({ ok: false, error: 'omp\'s memory isn\'t running in this session' })
   })
+
+  test('the bridge searches the session\'s folder as omp\'s @ list does', async () => {
+    await Bun.write(`${omp.cwd}/m/docs/guide.md`, '# guide\n')
+    await Bun.write(`${omp.cwd}/m/with space.txt`, 'x\n')
+    await Bun.write(`${omp.cwd}/m/node_modules/dep.js`, 'x\n')
+    await Bun.write(`${omp.cwd}/m/.gitignore`, 'node_modules\n')
+    const find = async (query: string) => ((await omp.bridge('files.find', { query })) as { matches: { path: string, dir: boolean }[] }).matches
+    // `m/` lists inside it, paths still from the session's folder; ignored folders are left out.
+    expect(await find('m/')).toEqual(expect.arrayContaining([{ path: 'm/docs', dir: true }, { path: 'm/with space.txt', dir: false }]))
+    expect((await find('m/')).some(h => h.path.includes('node_modules'))).toBe(false)
+    expect((await find('guide'))[0]).toEqual({ path: 'm/docs/guide.md', dir: false })
+    expect(await find('zzzz-nothing')).toEqual([])
+    // The git tests after this one read the folder's changes.
+    await Bun.$`rm -rf m`.cwd(omp.cwd)
+  }, 60_000)
 
   test('the bridge reads the repository with omp\'s git engine', async () => {
     // The session's folder isn't a repository yet; then it becomes one with one change of each kind.
