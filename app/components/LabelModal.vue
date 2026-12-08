@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Opened through useOverlay(): resolves with the trimmed label, or undefined when cancelled.
 // Replaces window.prompt(), which the macOS webview (WKWebView via wry) doesn't implement.
-const props = defineProps<{ title: string, initial?: string }>()
+// `description` says what saving does; `action` names the button.
+const props = defineProps<{ title: string, initial?: string, description?: string, action?: string }>()
 const emit = defineEmits<{ close: [label?: string] }>()
 const label = ref(props.initial ?? '')
 </script>
@@ -9,6 +10,7 @@ const label = ref(props.initial ?? '')
 <template>
   <UModal
     :title="title"
+    :description="description"
     :close="false"
   >
     <template #body>
@@ -33,7 +35,7 @@ const label = ref(props.initial ?? '')
       <UButton
         type="submit"
         form="label-form"
-        label="Save"
+        :label="action ?? 'Save'"
       />
     </template>
   </UModal>

@@ -38,7 +38,7 @@ defineShortcuts(chordMap('Session', {
 const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>('slot')
 const requests = { primary: () => slot.value?.primary() ?? false, dismiss: () => slot.value?.dismiss() ?? false }
 const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
-
+const move = useMoveSession()
 async function onTuiCommand(name: string, args: string) {
   const s = session.value
   const w = ws.byPath(s.target.cwd)
@@ -62,6 +62,12 @@ async function onTuiCommand(name: string, args: string) {
     case 'git':
       openView('git')
       return
+    case 'wt':
+    case 'worktree':
+      return move.toWorktree(s)
+    case 'move':
+    case 'cd':
+      return move.toFolder(s)
     case 'tree':
     case 'branch':
     case 'rewind':

@@ -45,7 +45,9 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
       const name = session?.state.value?.sessionName
       if (name) return name
       if (tab.kind !== 'session') return 'Session'
-      const meta = tab.target.file ? useWorkspaces().sessionByFile(tab.target.file) : undefined
+      // The session's own file: `/wt` and `/move` rename it (plans/W16 §6).
+      const file = session?.sessionFile.value ?? tab.target.file
+      const meta = file ? useWorkspaces().sessionByFile(file) : undefined
       return meta?.title ?? (tab.target.file ? 'Untitled session' : 'New session')
     },
     icon: () => 'i-lucide-message-square',

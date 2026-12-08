@@ -5,6 +5,7 @@ import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { openView, useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
+import { useMoveSession } from './useMoveSession'
 import { background } from '~/utils/background'
 import { distinctSessions } from '~/utils/sessions'
 import { kbds } from '~/utils/shortcuts'
@@ -27,6 +28,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   const u = useUi()
   const toast = useToast()
   const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+  const move = useMoveSession()
 
   const insert = (text: string) => {
     u.composerInsert.value = { text, seq: (u.composerInsert.value?.seq ?? 0) + 1 }
@@ -107,6 +109,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           { label: 'Show the repository (Git)', icon: 'i-lucide-git-compare', disabled: !s.caps.value.git, onSelect: () => openView('git') },
           { label: 'Forget remembered approvals', icon: 'i-lucide-eraser', onSelect: () => s.prompt('/forget-approvals') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
+          { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(s) },
+          { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
           { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },
         ],
       })

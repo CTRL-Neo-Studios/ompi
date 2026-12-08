@@ -89,7 +89,7 @@ describe('session reducer', () => {
       { type: 'command_output', text: 'Moved to /tmp/other.' },
       { type: 'command_output', text: 'Worktree creation failed: Branch \'x\' already exists; pick another name.' },
     ]))
-    expect(r.effects).toContainEqual({ type: 'sync' })
+    expect(r.effects).toEqual(expect.arrayContaining([{ type: 'sync' }, { type: 'refresh-state' }]))
     expect(r.state.commandOutput.map(o => o.text)).toEqual(['Worktree creation failed: Branch \'x\' already exists; pick another name.'])
   })
 

@@ -1,7 +1,7 @@
 # W16 — Worktrees, and moving a session — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0 and W16.1 done (§6);
-W16.2 next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0–W16.2 done (§6);
+W16.3 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.4 "Worktrees", "Move a session".
 
@@ -129,9 +129,9 @@ By the rule, each thing on its level:
 |---|---|---|
 | W16.0 | Probe, in a repository made for it: (a) `/wt` and `/move` end to end: the frames in order, the new session file, the `session-move` entry as ompi parses it now, what the tab, header and sidebar show; (b) closing and reopening a moved session, and a restart of its process; (c) the refusals: no repository, no commit, an existing branch, a turn running; (d) what loads from the bridge: `worktrees()`, `worktreeRemove`, `session/session-worktree`; what `omp worktree list --json` calls a `/wt` worktree; (e) removing one with uncommitted changes, and one a session runs in; what happens to its branch; (f) whether `worktree.onStart` and `onExit` act under RPC | Done, §6 |
 | W16.1 | Following a move: the session's folder, the row, the saved tab, the sidebar's grouping, the Folder line | Done, §6 |
-| W16.2 | Move to a new worktree…, Move to another folder…, and the bare commands | e2e: each, and a refusal shown |
+| W16.2 | Move to a new worktree…, Move to another folder…, and the bare commands | Done, §6 |
 | W16.3 | The Git view's Worktrees section: list, open a session there, remove | Contract test in a throwaway repository: list, remove; e2e the same |
-| W16.4 | The palette; backlog and docs | e2e: each way in |
+| W16.4 | Backlog and docs (the palette's items came with W16.2) | Docs read through |
 
 ## 6. Findings
 
@@ -219,6 +219,35 @@ the model then wrote went to the worktree, and Changes listed it. Not checked: R
 can't be driven), and the fallback from a stale file in the app (the Rust test covers it).
 Seen, not changed: the typed `/wt` bubble stays under the row until a reload, as every slash
 command's does.
+
+**W16.2, done the same day.** **Move to a new worktree…** and **Move to another folder…** are in
+the palette's This session group and on an open session's row in the sidebar (a closed session's
+row doesn't have them: it would have to open first), and `/wt` or `/move` typed bare (their
+aliases `/worktree` and `/cd` too) open them; with an argument they go to omp as typed
+(`useMoveSession`, `slash.ts` `MOVES`). The worktree question fills in omp's own default branch
+(`wt/<date>-<time>`) and says that omp copies the project to a new worktree in its own folder
+(not the exact path: omp's folder follows its config root), how many uncommitted changes go
+along and whether they stay here (`worktree.cleanSource`, from `omp config list`), and that a
+running turn is stopped. Outside a repository ompi says so instead of asking. The folder one is
+the folder dialog. Fixed on the way, found by this e2e:
+
+- After a live move the session's file path stayed the old one (omp's `config_update`, which
+  refreshed it, comes before the move): the tab's title fell back to "Untitled session" and the
+  row's menu didn't know the session was open. The `session-move` message now also refreshes the
+  state, outside a turn only.
+- A tab's title read the tab's first file, not the session's current one.
+- The session watcher reported files under the path the OS resolves (`/private/var/…`), the list
+  under the store's own (`/var/…`): where they differ (the e2e store, a symlinked home), a moved
+  session showed twice. Reports are now put back under the store's own path (`watch.rs`, its live
+  test checks it).
+
+e2e, the workspace a repository: `/wt` typed bare opened the question ("Its uncommitted change
+goes along and stays here too.", `wt/20261208-103746` filled in), `w16-e2e` moved it; the palette's
+item with `w16-e2e` again showed omp's refusal ("Worktree creation failed: Branch 'w16-e2e'
+already exists; pick another name."); the sidebar row's Move to another folder… (the harness's
+picker answers with the workspace) moved it back; `/move` typed bare did the same from a third
+worktree. Each time one row, the mark only in a worktree, the title kept. Not checked: the
+answer outside a repository, and `worktree.cleanSource` on.
 
 **Not in W16:** more folders in a live session (`/add-dir`); a session whose folder is gone;
 moving a project with its sessions (`omp mv`); task isolation's switch and results; push, pull

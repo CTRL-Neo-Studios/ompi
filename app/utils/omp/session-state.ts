@@ -267,9 +267,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
     case 'available_commands_update':
       return step({ ...s, commands: f.commands })
     // A message omp adds outside a turn (the `session-move` row after `/wt` or `/move`) has no
-    // turn_end to sync it.
+    // turn_end to sync it, and a move renames the session's file after omp's config_update.
     case 'message_end':
-      return f.message.role === 'other' && f.message.originalRole === 'custom' ? step(s, { type: 'sync' }) : step(s)
+      if (s.activity === 'streaming' || f.message.role !== 'other' || f.message.originalRole !== 'custom') return step(s)
+      return step(s, { type: 'sync' }, { type: 'refresh-state' })
     case 'session_info_update':
       return step(s.info ? { ...s, info: { ...s.info, sessionName: f.title } } : s)
     case 'config_update':

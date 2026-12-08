@@ -28,17 +28,20 @@ pub type Sink = Arc<dyn Fn(SessionsChanged) + Send + Sync>;
 pub fn start(agent_dir: &str, sink: Sink) -> Result<notify::RecommendedWatcher, String> {
     let root = sessions::root(agent_dir);
     std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let root = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
+    let real = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
     let (tx, rx) = mpsc::unbounded_channel::<PathBuf>();
+    // The OS reports resolved paths (`/private/var/…` for `/var/…`); the list and omp name files
+    // under the store's own path, so the reports are put back under it to match them.
+    let (watched, own) = (real.clone(), root.clone());
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res {
             for p in ev.paths {
-                let _ = tx.send(p);
+                let _ = tx.send(p.strip_prefix(&watched).map_or(p.clone(), |rest| own.join(rest)));
             }
         }
     })
     .map_err(|e| format!("session watcher: {e}"))?;
-    watcher.watch(&root, RecursiveMode::Recursive).map_err(|e| format!("session watcher: {e}"))?;
+    watcher.watch(&real, RecursiveMode::Recursive).map_err(|e| format!("session watcher: {e}"))?;
     tauri::async_runtime::spawn(report(root, rx, sink));
     Ok(watcher)
 }
@@ -116,6 +119,8 @@ mod live_tests {
         std::fs::write(dir.join("sessions/proj/n1.jsonl"), format!("{header}\n")).unwrap();
         let c = rx.recv_timeout(Duration::from_secs(5)).expect("a report");
         assert_eq!(c.upserted[0].id, "n1");
+        // Under the store's path as given, not as the OS resolves it (`/private/var/…` on macOS).
+        assert!(c.upserted[0].file.starts_with(dir.to_str().unwrap()), "{}", c.upserted[0].file);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

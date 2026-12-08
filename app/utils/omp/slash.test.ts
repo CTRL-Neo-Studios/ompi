@@ -23,6 +23,12 @@ describe('slash commands', () => {
     expect(routeSlash('/subagents', false)).toMatchObject({ kind: 'local', name: 'subagents' })
     // omp's /git is a terminal app; ompi opens its Git view (W10).
     expect(routeSlash('/git', false, [{ name: 'git', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'git' })
+    // Bare /wt and /move ask in ompi first; with a branch or a path they go to omp (W16).
+    const moves = [{ name: 'wt', source: 'builtin', aliases: ['worktree'] }, { name: 'move', source: 'builtin', aliases: ['cd'] }]
+    expect(routeSlash('/wt', false, moves)).toMatchObject({ kind: 'local', name: 'wt' })
+    expect(routeSlash('/cd ', false, moves)).toMatchObject({ kind: 'local', name: 'cd' })
+    expect(routeSlash('/wt feature/x', false, moves)).toEqual({ kind: 'send' })
+    expect(routeSlash('/move ~/code/other', false, moves)).toEqual({ kind: 'send' })
     expect(routeSlash('/unheard-of', false)).toEqual({ kind: 'send' })
   })
 

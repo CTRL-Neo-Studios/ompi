@@ -125,6 +125,8 @@ async function doDelete() {
 
 function sessionActions(r: Row): DropdownMenuItem[][] {
   const s = r.meta
+  const viewId = openFiles.value.get(s.file)
+  const live = viewId ? tabs.sessionOf(viewId) : undefined
   return [
     [
       { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => void rename(s) },
@@ -137,9 +139,17 @@ function sessionActions(r: Row): DropdownMenuItem[][] {
           }]
         : []),
     ],
+    // ponytail: only an open session moves; a closed one would need opening first.
+    ...(live
+      ? [[
+          { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(live) },
+          { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(live) },
+        ]]
+      : []),
     [{ label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = s) }],
   ]
 }
+const move = useMoveSession()
 
 // A row's "…" menu and its copies tooltip are each a Reka popper tree with a portal, so they mount
 // once the row is first hovered or focused, as on transcript messages (MessageItem's `arm`).

@@ -19,6 +19,10 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
  *  is the bridge's command and is never typed by hand. */
 const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'extensions', 'status', 'hub', 'subagents', 'queue', 'resume', 'settings', 'hotkeys', 'login', 'logout', 'memory', 'git', 'quit', 'exit', 'q', 'ompi'])
 
+/** omp's `/wt` and `/move` (and their aliases) typed bare: ompi asks for the branch or the folder
+ *  first (plans/W16-worktrees.md §3.2). With arguments they go to omp as typed. */
+const MOVES = new Set(['wt', 'worktree', 'move', 'cd'])
+
 /** omp builtins that have run only in its terminal UI. Consulted only for a command omp's live
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
  *  newer omp that adds one over RPC gets it sent. */
@@ -36,7 +40,7 @@ export function routeSlash(text: string, hasAttachments: boolean, fromOmp: reado
   if (!m || hasAttachments) return { kind: 'send' }
   const name = m[1]!
   const local = { kind: 'local' as const, name, args: m[2]!.trim() }
-  if (OMPI_HANDLED.has(name)) return local
+  if (OMPI_HANDLED.has(name) || (MOVES.has(name) && !local.args)) return local
   if (fromOmp.some(c => c.name === name || c.aliases?.includes(name))) return { kind: 'send' }
   return TUI_ONLY.has(name) ? local : { kind: 'send' }
 }
