@@ -132,7 +132,8 @@ terminal UI (6 December 2026).
   Typing `@` does nothing special, and there is no way to pick a folder.
 - **Missing:** the `@` list in the composer, with fuzzy matching on names and paths, folders,
   and keyboard selection, as the `/` menu already has. A mention could show as a chip inside
-  the text rather than only after it.
+  the text rather than only after it. Planned as W15
+  ([plans/W15-mentions.md](../plans/W15-mentions.md)).
 - **Not checked:** whether omp offers the file list over RPC (`rpc.md` names no such
   command; the terminal uses omp's native `fuzzyFind`/`listWorkspace`), so ompi may need its
   own index in Rust (walking the workspace, honouring `.gitignore`); which ignore rules omp
@@ -277,8 +278,8 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | A session whose folder is gone | omp offers to re-root it. | ompi starts omp in the recorded folder. | Noticing, and offering a folder. |
 | Generate a title | `/rename` with no title (RPC). | Rename by typing. | "Generate name". |
 | `/delete` typed | Deletes the session and starts a new one. | "TUI only", though the sidebar can delete. | Route it to ompi's delete. |
-| Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Nothing. | "Move to project…". |
-| Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Sent as typed. | The action; the session's worktree and branch shown; a list with cleanup. From the source (plans/W10 §6): `/wt` and `/move` change the session's folder, `get_state` has no folder field, and omp says so only in a `session-move` entry (`details: { fromCwd, cwd }`) and the session file's new place, so ompi's tab keeps the old folder. |
+| Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Nothing. | "Move to project…". Planned in W16 ([plans/W16-worktrees.md](../plans/W16-worktrees.md)); `omp mv` is not. |
+| Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Sent as typed. | Planned as W16 ([plans/W16-worktrees.md](../plans/W16-worktrees.md)): ompi following the move (today its tab keeps the old folder: omp says so only in a `session-move` entry and the session file's new place), the action, the session's worktree and branch shown, a list with removal. |
 | More folders in a live session | `/add-dir`, `/remove-dir`, `/dirs` (RPC). | A per-project list passed at start; no editor for it found. | The session's folders with add and remove. |
 | Move between machines | `omp session pack`, `unpack`, `moved`; `omp session lease` says whether a running omp owns a session. | Nothing. | Export and import a bundle; "in use elsewhere" before resuming. |
 | Fork beside the original | `/fork pane`, `window` or `tab`. | Fork replaces the session in its tab. | "Fork into a new tab". |
@@ -333,8 +334,8 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 |---|---|---|---|
 | Git view | `/git [revision]`: files and diffs, staging by file, hunk or line, discard, a commit box with a written message. | The Git view (W10, [plans/W10-git.md](../plans/W10-git.md)): files and diffs, staging by file and hunk, throwing away, a commit box with Write a message and Amend; `/git`, the palette, Session › This session and Show in Git open it. | Staging by line; a revision's commit (`/git <revision>`); push, pull, stash, switching branch. |
 | Commit | `/commit [instructions]` (RPC) commits only what omp and its subagents wrote; it never pushes. | Its bubble shows as typed; the commit reads "Committed *subject* · N files", opening to the hash and files; the Git view's Have omp commit its work… sends it (W10). | Nothing. |
-| Review | `/review` (RPC): local changes, a commit, a branch, a PR or MR; findings with priority, confidence, file and lines, and a verdict. | Sent as typed. | A target picker; a findings list that jumps to the code; the verdict. |
-| Annotate | `/annotate` (RPC): notes on lines of a diff, a file or a reply, sent back to omp. | Sent as typed. | Notes on lines. |
+| Review | `/review` (RPC): local changes, a commit, a branch, a PR or MR; findings with priority, confidence, file and lines, and a verdict. | Sent as typed. By omp's source its questions about what to review come as dialogs, which ompi draws as request cards (not yet seen, W17.0). | Planned as W17 ([plans/W17-review.md](../plans/W17-review.md)): the verdict and findings as a list, ways to start one, fixing and going to the code. |
+| Annotate | `/annotate` (RPC): notes on lines of a diff, a file or a reply, sent back to omp. Over RPC it sends nothing: its notes are written in a terminal overlay (W17 §2). | Sent as typed. | Notes on lines, written in ompi (on the Git view's diff) and sent in omp's format. |
 | Until CI is green | `/green` (RPC) fixes and pushes until the branch passes. | Sent as typed. | The command with its push warning. |
 | Fix diagnostics | `/cleanse [request]` with parallel subagents. | "TUI only". | The command. |
 | Write an AGENTS.md | `/init` (RPC). | Sent as typed. | "Create AGENTS.md" for a project without one. |
