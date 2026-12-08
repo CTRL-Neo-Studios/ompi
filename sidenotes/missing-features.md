@@ -127,18 +127,16 @@ terminal UI (6 December 2026).
   match on the name (`@ap` → `app/`, `app.vue`, `AppSidebar.vue`, `api/` folders in several
   places), and the list includes dot-folders (`.agents/`, `.github/`, `.claude/`). Picking one
   inserts the path (`@public/favicon.ico`), which omp attaches to the prompt as a file mention.
-- **In ompi today:** files can be attached with the paperclip or dropped on the composer; they
-  show as chips and are sent as `@path` mentions after the text (`Composer.vue`, `mention`).
-  Typing `@` does nothing special, and there is no way to pick a folder.
-- **Missing:** the `@` list in the composer, with fuzzy matching on names and paths, folders,
-  and keyboard selection, as the `/` menu already has. A mention could show as a chip inside
-  the text rather than only after it. Planned as W15
-  ([plans/W15-mentions.md](../plans/W15-mentions.md)).
-- **Checked (W15.0):** no file list over RPC, but omp's own search (`fuzzyFind`) runs from
-  ompi's bridge in milliseconds; typed queries leave ignored files out, the terminal's empty
-  list shows the folder as on disk. A folder mention attaches the folder's listing. Mentions in
-  a steer or a follow-up are not read, so the paperclip's files sent while omp works are paths
-  only today.
+- **In ompi today (W15, [plans/W15-mentions.md](../plans/W15-mentions.md)):** typing `@` lists
+  the project's files and folders with omp's own search, ranked as omp ranks them; ↑ ↓, Enter or
+  Tab, a click; a folder opens inside. A sent message keeps its mentions in place as chips saying
+  what omp did with each (lines, a folder's entries, too large, binary, not read in a steer).
+  The paperclip and dropping still attach files as chips above the text.
+- **Missing:** the terminal's other kinds after `@` (models, chats, git refs, MCP, SSH, secrets),
+  which do nothing over RPC; a mention as a chip while it is being written (W15.D3); `@~/` and
+  `@/` listing folders outside the project; line ranges (`@a.ts:12-40`), which omp
+  doesn't resolve over RPC. omp reads mentions only in a message that starts a turn, so a steer's
+  or a follow-up's mentions, the paperclip's included, are paths only.
 
 ### 6.2 Pasting images
 

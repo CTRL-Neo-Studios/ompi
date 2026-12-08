@@ -1,6 +1,6 @@
 # W15 — `@` mentions — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults); W15.0–W15.2 done (§6); W15.3 next.
+Written 8 December 2026. Status: **done**, 8 December 2026 (§6). Decisions taken (§4, the defaults).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §6.1.
 
@@ -105,7 +105,7 @@ By the rule, each thing on its level:
 | W15.0 | Probe: (a) `fuzzyFind` from the bridge: does it load, how long cold and warm in this repository with its `node_modules`, what it leaves out; (b) over RPC with a local model, the `fileMention` entry for a text file, a picture, a folder, a quoted path, a path with `:12-40`, a missing path, a file over 5 MB; (c) whether a steer and a follow-up resolve mentions too; (d) what `@m:…` and `@git:…` do in an RPC prompt | Done, §6 |
 | W15.1 | The list: a bridge op for the search; the word at the caret, and putting the pick in its place, for both boxes; keys and mouse | Done, §6 |
 | W15.2 | Sent messages: mentions in place, what omp did with each | Done, §6 |
-| W15.3 | The `/` list and the `@` list never both open; subagent composer; backlog and docs | e2e: `/` then `@` in one message |
+| W15.3 | The `/` list and the `@` list never both open; subagent composer; backlog and docs | Done, §6 |
 
 ## 6. Findings
 
@@ -188,3 +188,27 @@ code; the plain bubble draws pieces. Whether a read file is a folder is guessed 
 Finder and Copy path; a steer "Also mention @notes.txt" drew `notes.txt not read`; both survived
 a reload; the plain bubble and dark mode drew the same. Not seen: the paperclip's files, which
 use the same chip (the file dialog can't be driven in the harness).
+
+**W15.3, done the same day.** The two lists never open together: `/` lists only while the whole
+message is one word starting with `/`, and the `@` list only when that list is empty, so
+`/commit only @gui` lists the commands, then after Tab the files (e2e). The new-session hints
+add "@ files". A message to an agent draws its mentions as chips too (`UserText`, shared with the
+plain bubble), "not read", since such a message is no prompt. The agent composer's `@` list
+searches the session's folder (e2e: `@gui` → `docs/guide.md` while an agent ran). Backlog §6.1
+rewritten. Fixed on the way:
+
+- **The Markdown box's placeholder** stayed at the first one: UEditor sets it once. A function
+  now gives it, redrawn on a change (e2e: "Steer the current turn…" in the session, "Message
+  sleep-test-task…" with the agent open, back on Esc). The W10.3 note about it is answered.
+- **Two "waiting" lines in an agent's thread** (the user's report): the `wait` row said "Waiting"
+  and the status line under it "Waiting for a message", while the agent waited on its own
+  `sleep 150` job, and the row before read "Ran sleep 150". Now a call that went to the
+  background reads "Started sleep 150 in the background"; a wait on commands reads as them
+  running, "Running sleep 150" (several: "Running 3 jobs · 1 done"); on agents, "Waiting on
+  Alpha"; a wait read from a session file, with no report yet, names the jobs its agent started
+  and hasn't seen end (`transcript.ts` `markWaits`, unit-tested); the status line under a thread
+  that ends on a running row is left out; an agent's one-line state says "Waiting", not "Waiting
+  for a message", which omp's progress can't tell. e2e: "Started sleep 90 in the background"
+  and "Waited for sleep 90 · still running" in an agent's thread; an agent running `sleep 120`
+  showed one "Running sleep 120" row and no status line. A saved wait still waiting was not
+  caught live (gemma's returned at once); the unit test covers it.

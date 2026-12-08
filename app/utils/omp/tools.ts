@@ -75,18 +75,23 @@ function waitJobs(details: Record<string, unknown> | undefined): WaitJob[] | und
     : []))
 }
 
-/** "Waiting on 2 of 3 jobs · 1 done" as omp's tiles say it. omp's wait can return before every
- *  job ends, so once done it names the ones that finished (one or two by name) and counts the
- *  rest. All subagents read as agents. */
+/** A wait as what it waits on. While jobs run, the row is those jobs running ("Running sleep 150",
+ *  "Running 3 jobs · 1 done"): a wait on commands is the commands working. Agents read as
+ *  "Waiting on 2 of 3 agents". omp's wait can return before every job ends, so once done it names
+ *  the ones that finished (one or two by name) and counts the rest. */
 function waitRow(jobs: WaitJob[], running: boolean): { verb: string, subject: string, after?: string } {
   const noun = (n: number) => (jobs.every(j => j.agent) ? (n === 1 ? 'agent' : 'agents') : n === 1 ? 'job' : 'jobs')
   const ended = jobs.filter(j => j.status !== 'running')
-  const open = jobs.length - ended.length
-  if (running) return { verb: 'Waiting on', subject: `${open} of ${jobs.length} ${noun(jobs.length)}`, after: ended.length ? `· ${ended.length} done` : undefined }
+  const open = jobs.filter(j => j.status === 'running')
+  const done = ended.length ? `· ${ended.length} done` : undefined
+  if (running && open.length && !open.some(j => j.agent)) return { verb: 'Running', subject: jobNames(open.map(j => j.title)), after: done }
+  if (running && open.length && open.length <= 2) return { verb: 'Waiting on', subject: open.map(j => j.title).join(' and '), after: done }
+  if (running) return { verb: 'Waiting on', subject: `${open.length} of ${jobs.length} ${noun(jobs.length)}`, after: done }
   const named = ended.length ? ended : jobs
-  const after = !open ? undefined : ended.length ? `· ${open} still running` : '· still running'
+  const after = !open.length ? undefined : ended.length ? `· ${open.length} still running` : '· still running'
   return { verb: 'Waited for', subject: named.length <= 2 ? named.map(j => j.title).join(' and ') : `${named.length} ${noun(named.length)}`, after }
 }
+const jobNames = (titles: string[]) => (titles.length <= 2 ? titles.join(' and ') : `${titles.length} jobs`)
 
 /** [while running, once done] per tool. Unknown tools read as their name. */
 const VERBS: Record<string, [string, string, string?]> = {
@@ -228,16 +233,20 @@ export function toolCallView(call: ToolView): ToolCallView {
   const output = call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? ''
   const memory = memoryRow(call.name, a, call, output, running)
   const commit = call.name === 'eval' ? commitRow(a, output, call.status) : undefined
+  // A wait read from a session file has no report yet: the jobs its agent started before it.
+  const waiting = !jobs && running && call.waitsOn?.length ? { verb: 'Running', subject: jobNames(call.waitsOn) } : undefined
+  // A call that went to the background ended at once; its command goes on as a job.
+  const started = call.status === 'done' && (call.result?.details?.async as { state?: unknown } | undefined)?.state === 'running' ? { verb: 'Started', after: 'in the background' } : undefined
   // Tools whose sentence comes from what they did, not a fixed verb.
-  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit
+  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit ?? waiting
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
     return { verb: running ? 'Sending a message to' : 'Sent a message to', icon: 'i-lucide-send', subject: peer, content: str(a.content), output: '', images: [] }
   }
   return {
-    verb: own?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
-    after: own ? own.after : verbs?.[2],
+    verb: own?.verb ?? started?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
+    after: own ? own.after : started?.after ?? verbs?.[2],
     added: lines?.filter(l => l.kind === 'add').length,
     removed: lines?.filter(l => l.kind === 'del').length,
     icon: commit ? 'i-lucide-git-commit-horizontal' : ICONS[call.name] ?? 'i-lucide-wrench',

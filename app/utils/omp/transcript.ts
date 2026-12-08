@@ -22,6 +22,9 @@ export interface ToolView {
   /** A `write` the model is still writing: its arguments' JSON so far (`draftField` reads it).
    *  `args` holds only the path, once its string is complete. Live turn only. */
   draft?: string
+  /** A `wait` with no report yet: what the jobs its agent started and hasn't seen end are, as
+   *  their row names them (`markWaits`). Saved conversations only. */
+  waitsOn?: string[]
 }
 
 export interface Siblings {
@@ -267,6 +270,7 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     const ev = event(e)
     if (ev) items.push({ kind: 'event', entryId: e.id, ...ev })
   }
+  markWaits(items)
   if (!prev) return items
   const before = new Map(prev.map(i => [i.entryId, i]))
   let reused = 0
@@ -278,6 +282,26 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
   })
   return reused === items.length && items.length === prev.length ? prev : items
+}
+
+/** A saved conversation's `wait` that is still waiting has no report: omp writes one when it
+ *  returns. It waits on the jobs the agent started and hasn't seen end, so those are named on it
+ *  (its row then reads "Running sleep 150"): calls that went to the background, less the jobs a
+ *  wait since reported finished. */
+function markWaits(items: Item[]): void {
+  const open = new Map<string, string>()
+  for (const item of items) {
+    if (item.kind !== 'assistant') continue
+    for (const p of item.parts) {
+      if (p.kind !== 'tool') continue
+      const c = p.call
+      const job = c.result?.details?.async as { state?: unknown, jobId?: unknown } | undefined
+      if (typeof job?.jobId === 'string' && job.state === 'running') open.set(job.jobId, typeof c.args.command === 'string' ? c.args.command : c.intent ?? c.name)
+      const reported = c.name === 'wait' && Array.isArray(c.result?.details?.jobs) ? c.result.details.jobs as { id?: unknown, status?: unknown }[] : []
+      for (const j of reported) if (j.status !== 'running' && typeof j.id === 'string') open.delete(j.id)
+      if (c.name === 'wait' && c.status === 'running' && open.size) c.waitsOn = [...open.values()]
+    }
+  }
 }
 
 export interface RewindPlan {

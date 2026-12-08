@@ -257,7 +257,7 @@ still changed, and the view listed only notes.md. A denied commit read "Couldn't
 Show in Git opened hello.txt's diff; Throw away asked, then put hello.txt back to its committed
 text; on a committed file it said there was nothing to throw away. Not fixed, seen on the way:
 after reloading the page during a turn, the composer kept "Steer the current turn" as its
-placeholder once idle.
+placeholder once idle (fixed in W15.3).
 
 **W10.4, done the same day.** `/git` opens the view (ompi handles it even where omp's list names
 it; it is in the composer's suggestions); the palette's This session has "Show the repository

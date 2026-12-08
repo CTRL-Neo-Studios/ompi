@@ -130,3 +130,9 @@ export function chipOf(read: FileRead | undefined, path: string): Chip {
     default: return { note: n === undefined ? 'read' : `${n} ${n === 1 ? 'line' : 'lines'}`, folder }
   }
 }
+
+/** The chip for `path` in a message omp read as `read`: with a read, a path it didn't resolve is
+ *  text (undefined); without one (a steer, a follow-up, a message to an agent) every mention is
+ *  a path omp didn't read. */
+export const mentionChip = (read: Readonly<Record<string, FileRead>> | undefined, path: string): Chip | undefined =>
+  (!read ? chipOf(undefined, path) : read[path] && chipOf(read[path], path))

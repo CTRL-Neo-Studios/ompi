@@ -29,6 +29,14 @@ watch(text, (v) => {
   editor.commands.focus('end')
 })
 
+// UEditor configures its placeholder once, so the composer's changing one (steering, an agent's
+// name) stayed at the first. A function is read on every redraw; a change asks for one.
+const placeholderOption = { placeholder: () => props.placeholder }
+watch(() => props.placeholder, () => {
+  const editor = editorRef.value?.editor
+  editor?.view.dispatch(editor.state.tr)
+})
+
 function onUpdate(value: PmNode): void {
   sent = promptText(value)
   text.value = sent
@@ -129,7 +137,7 @@ defineExpose({
     :starter-kit="{ heading: false, blockquote: false, horizontalRule: false, link: false, underline: false, dropcursor: false, gapcursor: false, trailingNode: false }"
     :image="false"
     :mention="false"
-    :placeholder="placeholder"
+    :placeholder="placeholderOption"
     :extensions="[ComposerMarks, ComposerKeys, ComposerCaret]"
     :enable-input-rules="['bulletList', 'orderedList', 'codeBlock', 'composerMarks']"
     :enable-paste-rules="false"

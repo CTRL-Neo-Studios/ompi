@@ -290,7 +290,9 @@ export function doingOf(a: Agent): string {
   if (a.status === 'running') {
     const last = a.steps.at(-1)
     if (a.streaming === 'text' && a.output) return lastLine(a.output)
-    if (last?.tool === 'wait' && a.streaming !== 'thinking') return 'Waiting for a message'
+    // omp's wait blocks on the agent's jobs, the agents it asked, or a message: progress doesn't
+    // say which, so the line doesn't either. Its thread names the jobs (`markWaits`).
+    if (last?.tool === 'wait' && a.streaming !== 'thinking') return 'Waiting'
     if (a.streaming === 'thinking' || !last) return 'Thinking'
     return stepText(last)
   }

@@ -122,6 +122,24 @@ describe('transcript', () => {
     expect(items[2]!.kind === 'user' && items[2]!.read).toBeUndefined()
   })
 
+  test('a saved wait still waiting names the jobs its agent started and hasn\'t seen end', () => {
+    const bg = (id: string, jobId: string, command: string) => [
+      msg(`a${id}`, null, 'assistant', [{ type: 'toolCall', id: `c${id}`, name: 'bash', arguments: { command } }]),
+      msg(`r${id}`, `a${id}`, 'toolResult', [{ type: 'text', text: 'started' }], { toolCallId: `c${id}`, toolName: 'bash', isError: false, details: { async: { state: 'running', jobId, type: 'bash' } } }),
+    ]
+    const [a1, r1] = bg('1', 'j1', 'sleep 150')
+    const [a2, r2] = bg('2', 'j2', 'bun test')
+    const entries = parseEntries([
+      { ...a1!, parentId: null }, r1!, { ...a2!, parentId: 'r1' }, r2!,
+      // A first wait reported j2 done; the second, still waiting, waits on j1 alone.
+      msg('a3', 'r2', 'assistant', [{ type: 'toolCall', id: 'c3', name: 'wait', arguments: {} }]),
+      msg('r3', 'a3', 'toolResult', [], { toolCallId: 'c3', toolName: 'wait', isError: false, details: { op: 'wait', jobs: [{ id: 'j1', status: 'running' }, { id: 'j2', status: 'completed' }] } }),
+      msg('a4', 'r3', 'assistant', [{ type: 'toolCall', id: 'c4', name: 'wait', arguments: {} }]),
+    ])
+    const calls = buildItems(buildTree(entries), 'a4').flatMap(i => (i.kind === 'assistant' ? i.parts : [])).flatMap(p => (p.kind === 'tool' ? [p.call] : []))
+    expect(calls.map(c => [c.name, c.status, c.waitsOn])).toEqual([['bash', 'done', undefined], ['bash', 'done', undefined], ['wait', 'done', undefined], ['wait', 'running', ['sleep 150']]])
+  })
+
   test('live turn accumulates deltas per content block and tracks tools', () => {
     let live = emptyLive()
     const frames = [

@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W15 | `@` mentions: a list of the project's files and folders in the composer on `@`; mentions drawn in place in sent messages, with what omp did with each | [plans/W15-mentions.md](plans/W15-mentions.md); W15.0–W15.2 done; W15.3 (both lists, subagent composer, docs) next |
+| — | Nothing in progress | |
 
 ## Next
 
@@ -45,6 +45,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W13 | Interactivity: mermaid, svg, maths and table charts drawn in replies; artifacts only on request; pictures and answered questions open on a click; projects can be hidden or their sessions deleted; artifact list no longer freezes; browser tabs listed | [plans/W13-interactivity.md](plans/W13-interactivity.md) |
 | W9 | Memory: the memory tools in words, "Started with N memories" with Forget; Settings › Memory turns it on, with recall by meaning's download shown; the Memory view looks through, searches, adds, edits, forgets and clears what omp remembers; `/memory` opens it | [plans/W9-memory.md](plans/W9-memory.md) |
 | W10 | Git: the Git view lists the working tree and diffs, stages and throws away by file and hunk, and commits with a written message or Amend; omp's own commits read "Committed *subject* · N files", `/commit` shows as typed, Have omp commit its work… sends it; `/git`, the palette, the Branch line and Show in Git open the view | [plans/W10-git.md](plans/W10-git.md) |
+| W15 | `@` mentions: typing `@` lists the project's files and folders with omp's own search; a sent message keeps its mentions in place as chips saying what omp did with each; also in a message to an agent | [plans/W15-mentions.md](plans/W15-mentions.md) |
 
 ## Before the roadmap
 

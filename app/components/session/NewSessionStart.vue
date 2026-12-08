@@ -94,6 +94,7 @@ onMounted(() => useField().pulse())
       <template v-else>
         <span><UKbd value="enter" /> send</span>
         <span><UKbd value="/" /> commands</span>
+        <span v-if="session.caps.value.files"><UKbd value="@" /> files</span>
         <span v-if="session.caps.value.plan"><UKbd
           v-for="k in kbds('plan')"
           :key="k"
