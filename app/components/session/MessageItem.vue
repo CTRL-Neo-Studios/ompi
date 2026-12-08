@@ -29,8 +29,20 @@ const overlay = useOverlay()
 const editing = ref(false)
 const draft = ref<string[]>([])
 const editor = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }[]>('editor')
-/** An event with memories (omp recalled them into the session's first turn) opens to them. */
+/** An event with memories (omp recalled them into the session's first turn) opens to them, each
+ *  with Forget: a kept turn that got something wrong comes back as a memory (plans/W9 §6). */
 const memoriesOpen = ref(false)
+const forgotten = ref(new Set<string>())
+async function forgetMemory(id: string): Promise<void> {
+  try {
+    const status = await props.session.memoryForget(id)
+    if (status !== 'deleted' && status !== 'invalidated') throw new Error(status === 'not_editable' ? 'omp derived it from another memory.' : 'omp no longer has it.')
+    forgotten.value = new Set([...forgotten.value, id])
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t forget it', description: e instanceof Error ? e.message : String(e), color: 'error' })
+  }
+}
 
 const textParts = computed(() => (props.item.kind === 'assistant' ? props.item.parts.filter((p): p is Extract<Part, { kind: 'text' }> => p.kind === 'text') : []))
 const label = computed(() => (props.item.kind !== 'event' ? props.session.entryLabels.value.get(props.item.entryId) : undefined))
@@ -177,12 +189,24 @@ async function arm(e: Event) {
       class="mx-auto mb-2 flex max-w-prose flex-col gap-1.5 text-sm text-muted"
     >
       <li
-        v-for="(m, i) in item.memories"
-        :key="i"
-        class="line-clamp-3 whitespace-pre-line"
-        :title="m"
+        v-for="m in item.memories"
+        :key="m.id"
+        class="flex items-start gap-2"
+        :class="{ 'line-through opacity-60': forgotten.has(m.id) }"
       >
-        {{ m }}
+        <span
+          class="line-clamp-3 flex-1 whitespace-pre-line"
+          :title="m.text"
+        >{{ m.text }}</span>
+        <UButton
+          v-if="session.caps.value.memory && !forgotten.has(m.id)"
+          label="Forget"
+          size="xs"
+          variant="ghost"
+          color="error"
+          class="-my-0.5 shrink-0"
+          @click="forgetMemory(m.id)"
+        />
       </li>
     </ul>
   </div>

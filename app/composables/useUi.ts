@@ -5,7 +5,7 @@ import type { Ref } from 'vue'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is one artifact on the stage. */
-export type SideView = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded' | 'artifact'
+export type SideView = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded' | 'memory' | 'artifact'
 /** An artifact open on the stage (plans/ARTIFACTS.md §3.4): its name in `local/artifacts/` and
  *  its file on disk. */
 export interface StagedArtifact { name: string, path: string }

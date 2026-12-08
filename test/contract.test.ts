@@ -97,6 +97,11 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect((status.cacheDirs as string[]).map(d => d.split('/').pop())).toEqual(['fastembed', 'fastembed-runtime'])
     expect(await omp.bridge('memory.apply', { values: { 'memory.backend': 'off' } })).toMatchObject({ ok: true, status: { backend: 'off' } })
     expect(await omp.bridge('memory.apply', { values: { 'no.such.setting': 1 } })).toMatchObject({ ok: false, error: 'omp has no setting no.such.setting' })
+    // What the Memory view calls; with memory off they answer without touching any memory files.
+    expect(await omp.bridge('memory.search', { query: 'deploy' })).toMatchObject({ ok: true, result: { backend: 'off', count: 0, items: [] } })
+    expect(await omp.bridge('memory.run', { verb: 'stats' })).toMatchObject({ ok: true, text: '' })
+    expect(await omp.bridge('memory.files')).toMatchObject({ ok: true, files: [] })
+    expect(await omp.bridge('memory.forget', { id: 'x' })).toMatchObject({ ok: false, error: 'omp\'s memory isn\'t running in this session' })
   })
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {

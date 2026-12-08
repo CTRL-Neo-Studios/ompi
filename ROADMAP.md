@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W9 | Memory: what omp remembers shown in the conversation, turned on in Settings, and a view to look through, correct and clear it | [plans/W9-memory.md](plans/W9-memory.md); W9.0–W9.2 done; W9.3 (the Memory view) next |
+| W9 | Memory: what omp remembers shown in the conversation, turned on in Settings, and a view to look through, correct and clear it | [plans/W9-memory.md](plans/W9-memory.md); W9.0–W9.3 done; W9.4 (the ways in) next |
 
 ## Next
 

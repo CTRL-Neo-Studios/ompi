@@ -3,7 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
-import type { HostStatus, McpProbe, McpServer, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
+import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
 
 export interface OpenArgs {
   cwd: string
@@ -71,6 +71,8 @@ export const host = {
   ompConfigSet: (key: string, value: string) => invoke<OmpConfigEntry>('omp_config_set', { key, value }),
   /** Bytes in the folders `paths` name, files below them included; missing ones count 0. */
   dirBytes: (paths: string[]) => invoke<number>('dir_bytes', { paths }),
+  /** What omp remembers about a project, newest first, from the memory file omp's status names. */
+  memoryList: (db: string) => invoke<MemoryRow[]>('memory_list', { db }),
   /** `omp config reset`: back to omp's default. Resolves with the key as it is afterwards. */
   ompConfigReset: (key: string) => invoke<OmpConfigEntry>('omp_config_reset', { key }),
   /** The values an enum key accepts. Only for keys of type `enum`. */

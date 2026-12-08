@@ -22,6 +22,7 @@ const VIEWS: { value: Exclude<SideView, 'artifact'>, label: string, icon: string
   { value: 'tree', label: 'Tree', icon: 'i-lucide-git-branch' },
   { value: 'browser', label: 'Browser', icon: 'i-lucide-globe' },
   { value: 'loaded', label: 'Loaded', icon: 'i-lucide-layers' },
+  { value: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit' },
 ]
 const view = ref<SideView>('overview')
 const staged = ref<StagedArtifact>()
@@ -160,6 +161,14 @@ function closeStage(): void {
         class="body"
       >
         <LoadedPanel :session="session" />
+      </div>
+      <div
+        v-if="visited.has('memory')"
+        v-show="view === 'memory'"
+        v-fade-edges
+        class="body"
+      >
+        <MemoryPanel :session="session" />
       </div>
     </div>
   </div>

@@ -7,6 +7,7 @@ mod history;
 mod host;
 #[cfg(test)]
 mod host_tests;
+mod memory;
 mod omp;
 mod ompcfg;
 mod overlays;
@@ -132,6 +133,7 @@ pub fn run() {
             commands::omp_config_list,
             commands::omp_config_set,
             commands::dir_bytes,
+            commands::memory_list,
             commands::omp_config_reset,
             commands::omp_auth_key,
             commands::omp_config_options,

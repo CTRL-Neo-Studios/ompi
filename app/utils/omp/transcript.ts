@@ -2,6 +2,7 @@
 // Pure functions over parsed entries; the session composable feeds them.
 import { ProposeDetails } from './schema'
 import type { ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
+import { turnText } from './memory'
 
 export type Part
   = | { kind: 'text', text: string }
@@ -33,7 +34,7 @@ export type Item
     | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
     /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
      *  what omp recalled, shown when the row opens. */
-    | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: string[] }
+    | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[] }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -193,7 +194,7 @@ function assistantParts(content: readonly ContentBlock[], results: Map<string, T
   return parts
 }
 
-function event(e: Entry): { icon: string, text: string, memories?: string[] } | undefined {
+function event(e: Entry): { icon: string, text: string, memories?: { id: string, text: string }[] } | undefined {
   switch (e.type) {
     case 'model_change':
       return { icon: 'i-lucide-cpu', text: `Model: ${e.model}` }
@@ -207,7 +208,7 @@ function event(e: Entry): { icon: string, text: string, memories?: string[] } | 
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch' }
     case 'custom': {
       const n = e.data.memories.length
-      return n ? { icon: 'i-lucide-brain-circuit', text: `Started with ${n} ${n === 1 ? 'memory' : 'memories'}`, memories: e.data.memories.map(m => m.text) } : undefined
+      return n ? { icon: 'i-lucide-brain-circuit', text: `Started with ${n} ${n === 1 ? 'memory' : 'memories'}`, memories: e.data.memories.map(m => ({ id: m.id, text: turnText(m.text) })) } : undefined
     }
     default:
       return undefined

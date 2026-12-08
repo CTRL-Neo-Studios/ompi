@@ -91,6 +91,14 @@ interface SessionManager {
   appendModeChange?(mode: string, data?: object): void
 }
 
+/** A memory kind's hooks, as `/memory` calls them (`memory-backend/types.ts`). */
+interface MemoryBackend {
+  stats?(agentDir: string, cwd: string, session: AgentSession): Promise<string | undefined>
+  diagnose?(agentDir: string, cwd: string, session: AgentSession): Promise<string | undefined>
+  enqueue(agentDir: string, cwd: string, session: AgentSession): Promise<void>
+  clear(agentDir: string, cwd: string, session: AgentSession): Promise<void>
+}
+
 interface AgentSession {
   sessionManager?: SessionManager
   getPlanModeState?(): PlanModeState | undefined
@@ -103,6 +111,8 @@ interface AgentSession {
   refreshBaseSystemPrompt?(): Promise<void>
   /** Resolves once a memory setting change has restarted the session's memory. */
   settleMemoryBackend?(): Promise<void>
+  /** mnemopi's state while it is the memory in use (`mnemopi/state.ts`). */
+  getMnemopiSessionState?(): { editScopedMemory(op: 'update' | 'forget' | 'invalidate', id: string, options?: { content?: string }): Promise<{ status: string, bank?: string, store?: string }> } | undefined
   setActiveToolsByName?(names: string[]): Promise<void>
   /** omp's settings, read with its `cfg…` handles (`extensibility/settings`). */
   settings?: unknown
@@ -286,8 +296,27 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // import (`mnemopi/*`, `sharpshooter/*`), but they all register here (plans/W9 §6).
   let registryModule: Promise<{ all?(): { id: string, override(settings: unknown, value: unknown): void }[] }> | undefined
   const loadRegistry = () => (registryModule ??= import('@oh-my-pi/pi-coding-agent/config/registry'))
-  let memoryModule: Promise<{ resolveMemoryBackend?(settings: unknown): Promise<{ diagnose?(agentDir: string, cwd: string, session: AgentSession): Promise<string | undefined> }> }> | undefined
+  let memoryModule: Promise<{ resolveMemoryBackend?(settings: unknown): Promise<MemoryBackend> }> | undefined
   const loadMemory = () => (memoryModule ??= import('@oh-my-pi/pi-coding-agent/memory-backend'))
+  // Where the `local` kind keeps its files for a project; its parent holds every kind's folder.
+  let memoriesModule: Promise<{ getMemoryRoot?(agentDir: string, cwd: string): string }> | undefined
+  const loadMemories = () => (memoriesModule ??= import('@oh-my-pi/pi-coding-agent/memories'))
+  /** The session's memory backend with the folder and project its hooks take. */
+  const memoryOf = async (s: AgentSession, ctx: CommandContext) => {
+    const backend = await (await loadMemory()).resolveMemoryBackend?.(s.settings)
+    if (!backend) throw new Error('this omp version has no memory backends')
+    const agentDir = (s.settings as { getAgentDir?(): string }).getAgentDir?.() ?? ''
+    return { backend, agentDir, cwd: s.sessionManager?.getCwd?.() ?? ctx.cwd ?? '' }
+  }
+  const requireMemory = (ctx: CommandContext) => {
+    if (!ctx.memory) throw new Error('this omp version has no memory API')
+    return ctx.memory
+  }
+  const requireMnemopi = () => {
+    const st = requireSession().getMnemopiSessionState?.()
+    if (!st) throw new Error('omp\'s memory isn\'t running in this session')
+    return st
+  }
   let utilsModule: Promise<{ getFastembedCacheDir?(): string, getFastembedRuntimeDir?(): string }> | undefined
   const loadUtils = () => (utilsModule ??= import('@oh-my-pi/pi-utils'))
   /** The recall-by-meaning download `memory.warm` started in this process. */
@@ -408,10 +437,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const status = await ctx.memory.status()
       let model: string | undefined
       if (status.backend === 'sharpshooter') {
-        const settings = s.settings as { getAgentDir?(): string }
-        const backend = await (await loadMemory()).resolveMemoryBackend?.(s.settings)
-        const report = await backend?.diagnose?.(settings.getAgentDir?.() ?? '', s.sessionManager?.getCwd?.() ?? ctx.cwd ?? '', s)
-        model = /^- Model: (.+)$/m.exec(report ?? '')?.[1]
+        const m = await memoryOf(s, ctx)
+        model = /^- Model: (.+)$/m.exec(await m.backend.diagnose?.(m.agentDir, m.cwd, s) ?? '')?.[1]
       }
       const u = await loadUtils().catch(() => ({} as Awaited<ReturnType<typeof loadUtils>>))
       const cacheDirs = [u.getFastembedCacheDir?.(), u.getFastembedRuntimeDir?.()].filter((d): d is string => !!d)
@@ -447,6 +474,69 @@ export default function ompiBridge(pi: ExtensionApi): void {
         })
       }
       return { ...warming }
+    },
+
+    /** Search what omp remembers, ranked as the model would get it: 50 at most. */
+    async 'memory.search'(a, ctx) {
+      return { result: await requireMemory(ctx).search(str(a.query, 'query'), { limit: 50 }) }
+    },
+
+    /** Keep `content`, as `/memory` would. */
+    async 'memory.save'(a, ctx) {
+      return { result: await requireMemory(ctx).save({ content: str(a.content, 'content') }) }
+    },
+
+    /** Change one memory's text: only one kept as written; a summary or a derived fact can't be. */
+    async 'memory.update'(a) {
+      return { result: await requireMnemopi().editScopedMemory('update', str(a.id, 'id'), { content: str(a.content, 'content') }) }
+    },
+
+    /** Forget one memory: deleted when kept as written, retired when it is one of omp's summaries
+     *  (omp only deletes the former). A derived fact goes with its source. */
+    async 'memory.forget'(a) {
+      const st = requireMnemopi()
+      const id = str(a.id, 'id')
+      const r = await st.editScopedMemory('forget', id)
+      return { result: r.status === 'not_found' && r.store === 'episodic' ? await st.editScopedMemory('invalidate', id) : r }
+    },
+
+    /** omp's own reports and upkeep, as `/memory` runs them, without a line in the conversation:
+     *  `stats`, `diagnose` (Markdown), `sync`, `clear` (this project's memory). */
+    async 'memory.run'(a, ctx) {
+      const s = requireSession()
+      const { backend, agentDir, cwd } = await memoryOf(s, ctx)
+      switch (a.verb) {
+        case 'stats':
+          return { text: (await backend.stats?.(agentDir, cwd, s)) ?? '' }
+        case 'diagnose':
+          return { text: (await backend.diagnose?.(agentDir, cwd, s)) ?? '' }
+        case 'sync':
+          await backend.enqueue(agentDir, cwd, s)
+          return { text: '' }
+        case 'clear':
+          await backend.clear(agentDir, cwd, s)
+          await s.refreshBaseSystemPrompt?.()
+          return { text: '' }
+        default:
+          throw new Error(`unknown memory command ${String(a.verb)}`)
+      }
+    },
+
+    /** The files the `local` and `sharpshooter` kinds keep for this project, as Markdown; none
+     *  for the others. */
+    async 'memory.files'(_a, ctx) {
+      const s = requireSession()
+      const status = await requireMemory(ctx).status()
+      const { agentDir, cwd } = await memoryOf(s, ctx)
+      const root = (await loadMemories()).getMemoryRoot?.(agentDir, cwd)
+      if (!root) throw new Error('this omp version doesn\'t say where it keeps memory files')
+      const [dir, names]: [string, string[]] = status.backend === 'local'
+        ? [root, ['memory_summary.md', 'MEMORY.md', 'learned.md']]
+        : status.backend === 'sharpshooter' && typeof status.scope === 'string'
+          ? [pathResolve(pathDirname(root), 'sharpshooter', status.scope), ['architecture.md', 'product.md', 'style.md']]
+          : ['', []]
+      const files = await Promise.all(names.map(async name => ({ name, text: await readFile(pathResolve(dir, name), 'utf8').catch(() => '') })))
+      return { dir, files: files.filter(f => f.text.trim()) }
     },
 
     /** Every provider omp takes an API key for, with the variable it reads one from (absent when

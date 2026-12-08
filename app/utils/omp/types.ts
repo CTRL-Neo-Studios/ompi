@@ -56,6 +56,18 @@ export interface McpProbe {
   ms: number
 }
 
+/** One memory in a project's file, as the Rust reader lists it (`memory.rs`). */
+export interface MemoryRow {
+  id: string
+  /** `working`: as kept. `episodic`: omp's summary of older ones. */
+  store: 'working' | 'episodic'
+  content: string
+  source: string | null
+  timestamp: string | null
+  /** The omp session it came from. */
+  session: string | null
+}
+
 export interface SessionMeta {
   file: string
   id: string

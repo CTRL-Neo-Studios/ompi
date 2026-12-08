@@ -70,6 +70,11 @@ const MemoryStatus = z.object({
 })
 export type MemoryStatus = z.infer<typeof MemoryStatus>
 const Warming = z.object({ done: z.boolean(), error: z.string().optional() })
+/** A search hit: `source` `facts` marks a fact omp derived from another memory. */
+const MemoryHits = z.object({ result: z.object({ items: z.array(z.object({ id: z.string().optional(), content: z.string(), source: z.string().optional(), timestamp: z.string().optional() })).catch([]), message: z.string().optional() }) })
+export type MemoryHit = z.infer<typeof MemoryHits>['result']['items'][number]
+/** What omp did with an edit: `updated`, `deleted` or `invalidated`; `not_found`, `not_editable` when it couldn't. */
+const MemoryEdit = z.object({ result: z.object({ status: z.string() }) })
 /** `new_session` and `fork` answer `{cancelled: true}` when an extension vetoes the switch. */
 const Switched = z.object({ cancelled: z.boolean().catch(false) }).catch({ cancelled: false })
 function notCancelled(r: { cancelled: boolean }, what: string): void {
@@ -871,6 +876,17 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     },
     /** Start recall by meaning's download, or ask whether it is done. */
     warmMemory: afterStart(() => bridge.call('memory.warm', {}, Warming)),
+    /** Search what omp remembers, as the model's recall ranks it (50 at most). */
+    memorySearch: afterStart(async (query: string) => (await bridge.call('memory.search', { query }, MemoryHits)).result),
+    /** Keep `content`. Resolves with how many omp stored (0 with its reason). */
+    memorySave: afterStart(async (content: string) => (await bridge.call('memory.save', { content }, z.object({ result: z.object({ stored: z.number(), message: z.string().optional() }) }))).result),
+    memoryUpdate: afterStart(async (id: string, content: string) => (await bridge.call('memory.update', { id, content }, MemoryEdit)).result.status),
+    /** Delete a memory kept as written; retire one omp summarised. */
+    memoryForget: afterStart(async (id: string) => (await bridge.call('memory.forget', { id }, MemoryEdit)).result.status),
+    /** omp's `/memory stats` or `diagnose` (Markdown), `sync` or `clear`, without a line in the conversation. */
+    memoryRun: afterStart(async (verb: 'stats' | 'diagnose' | 'sync' | 'clear') => (await bridge.call('memory.run', { verb }, z.object({ text: z.string() }))).text),
+    /** The files the `local` and `sharpshooter` kinds keep for this project. */
+    memoryFiles: afterStart(() => bridge.call('memory.files', {}, z.object({ dir: z.string(), files: z.array(z.object({ name: z.string(), text: z.string() })) }))),
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,

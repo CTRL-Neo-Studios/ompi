@@ -75,7 +75,7 @@ describe('transcript', () => {
       msg('u1', 'r', 'user', 'When do we ship?'),
       msg('a1', 'u1', 'assistant', [{ type: 'text', text: 'Friday' }]),
     ])), 'a1')
-    expect(items[0]).toMatchObject({ kind: 'event', text: 'Started with 2 memories', memories: ['Ships on Fridays', 'Uses bun'] })
+    expect(items[0]).toMatchObject({ kind: 'event', text: 'Started with 2 memories', memories: [{ id: 'm1', text: 'Ships on Fridays' }, { id: 'm2', text: 'Uses bun' }] })
     expect(items.map(i => i.kind)).toEqual(['event', 'user', 'assistant'])
     // Nothing recalled (another project, or recall failed): no row.
     expect(buildItems(buildTree(parseEntries([recall('r', []), msg('u1', 'r', 'user', 'hi')])), 'u1').map(i => i.kind)).toEqual(['user'])

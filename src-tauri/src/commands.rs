@@ -187,6 +187,12 @@ pub async fn omp_history(days_from: i64, models_from: i64) -> Res<crate::history
         .map_err(|e| e.to_string())?
 }
 
+/// What omp remembers about a project: its memory file (`db`, as omp's memory status names it), read-only.
+#[tauri::command]
+pub async fn memory_list(db: String) -> Res<Vec<crate::memory::Memory>> {
+    tokio::task::spawn_blocking(move || crate::memory::list(&db)).await.map_err(|e| e.to_string())?
+}
+
 /// Run an omp subcommand that prints JSON, with no session and no stdin.
 async fn omp_json(what: &str, args: &[&str], timeout_secs: u64) -> Res<serde_json::Value> {
     let omp = omp::get().await?;
