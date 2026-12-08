@@ -6,6 +6,7 @@
 import type { Session } from '~/composables/useSession'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
+import type { GitStatus } from '~/utils/omp/git'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
 
@@ -63,9 +64,13 @@ const k = (n: number) => compactK.format(n).toLowerCase()
 // This session's totals (omp's `/session` numbers), after each turn.
 const ui = useUi()
 const stats = ref<SessionStats>()
+const repo = ref<GitStatus>()
 watch(() => [props.session.settled.value, props.session.handle.value] as const, async () => {
   if (props.session.handle.value === undefined) return
   stats.value = await props.session.stats().catch(() => stats.value)
+  // The branch is normal state, so it shows here and in the Git view, not in the header
+  // (plans/W10-git.md, W10.D5).
+  if (props.session.caps.value.git) repo.value = await props.session.gitStatus().catch(() => repo.value)
 }, { immediate: true })
 
 const compactNote = ref('')
@@ -245,6 +250,15 @@ async function compact() {
       <div class="kv">
         <span>Messages · tool calls</span><span class="num">{{ stats.userMessages + stats.assistantMessages }} · {{ stats.toolCalls }}</span>
       </div>
+      <button
+        v-if="repo?.repo"
+        type="button"
+        class="kv w-full text-left hover:text-highlighted"
+        title="Show the repository"
+        @click="openView('git')"
+      >
+        <span>Branch</span><span class="truncate">{{ repo.branch ?? `detached at ${repo.head?.slice(0, 7) ?? '…'}` }}<span class="text-dimmed"> · {{ repo.staged.length + repo.unstaged.length ? `${repo.staged.length + repo.unstaged.length} changed` : 'clean' }}</span></span>
+      </button>
       <button
         type="button"
         class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"

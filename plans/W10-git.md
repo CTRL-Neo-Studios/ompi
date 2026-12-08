@@ -1,7 +1,7 @@
 # W10 — The git view — plan
 
-Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0–W10.3 done (§6);
-W10.4 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: **done**, 8 December 2026 (§6). Decisions taken (§4, the defaults).
+Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Git view", "Commit", "Undo an edit", "Branch and status".
 
 ## 1. What it is for
@@ -129,7 +129,7 @@ an edit row's menu; the palette.
 | W10.1 | The view to read: bridge ops for status and a file's diff; the lists, the diff, when it is read again; what a folder without git shows | Done, §6 |
 | W10.2 | Acting: stage, unstage, discard (file and hunk), the commit box, Write a message, Amend | Done, §6 |
 | W10.3 | omp's commits: the conversation row, Have omp commit its work…, Show in Git and Discard on Session › Changes | Done, §6 |
-| W10.4 | The ways in; `/git` opens the view; backlog and docs | e2e: each way in |
+| W10.4 | The ways in; `/git` opens the view; backlog and docs | Done, §6 |
 
 ## 6. Findings
 
@@ -258,6 +258,17 @@ Show in Git opened hello.txt's diff; Throw away asked, then put hello.txt back t
 text; on a committed file it said there was nothing to throw away. Not fixed, seen on the way:
 after reloading the page during a turn, the composer kept "Steer the current turn" as its
 placeholder once idle.
+
+**W10.4, done the same day.** `/git` opens the view (ompi handles it even where omp's list names
+it; it is in the composer's suggestions); the palette's This session has "Show the repository
+(Git)"; an edit or write row's menu has Show in Git for each file it changed (none on a failed
+one); Session › This session has a Branch line ("main · 1 changed", "clean", "detached at …")
+that opens the view, as W10.D5 has it. Show in Git on a file git has no change to says so: "notes.txt
+has no change git sees: it is committed, or as it was." Backlog §7.7 rows updated. e2e, gemma4,
+the harness's folder a repository: `/git` switched the panel to Git; gemma edited notes.txt and
+the Branch line read "main · 1 changed" and opened Git; the edit row's Show in Git opened
+notes.txt's diff, the failed edit row before it had no such item; after committing it outside
+ompi, the same item showed the note; the palette's item, found by "repository", opened Git.
 
 **Also found, not for W10:** `/wt` and `/move` change the session's folder, and `get_state` has
 no folder field: a host learns of it only from the `session-move` entry and the session file's

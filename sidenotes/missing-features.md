@@ -331,15 +331,15 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Git view | `/git [revision]`: files and diffs, staging by file, hunk or line, discard, a commit box with a written message. | "TUI only". Changes lists what the session edited. | Planned as W10 ([plans/W10-git.md](../plans/W10-git.md)): a working-tree view with staging, discard and commit, on omp's own git engine through the bridge. Left out there: staging by line, a revision's commit, push and pull. |
-| Commit | `/commit [instructions]` (RPC) commits only what omp and its subagents wrote; it never pushes. | Sent as typed. | A Commit button with instructions, and the result (hash, message, files). |
+| Git view | `/git [revision]`: files and diffs, staging by file, hunk or line, discard, a commit box with a written message. | The Git view (W10, [plans/W10-git.md](../plans/W10-git.md)): files and diffs, staging by file and hunk, throwing away, a commit box with Write a message and Amend; `/git`, the palette, Session › This session and Show in Git open it. | Staging by line; a revision's commit (`/git <revision>`); push, pull, stash, switching branch. |
+| Commit | `/commit [instructions]` (RPC) commits only what omp and its subagents wrote; it never pushes. | Its bubble shows as typed; the commit reads "Committed *subject* · N files", opening to the hash and files; the Git view's Have omp commit its work… sends it (W10). | Nothing. |
 | Review | `/review` (RPC): local changes, a commit, a branch, a PR or MR; findings with priority, confidence, file and lines, and a verdict. | Sent as typed. | A target picker; a findings list that jumps to the code; the verdict. |
 | Annotate | `/annotate` (RPC): notes on lines of a diff, a file or a reply, sent back to omp. | Sent as typed. | Notes on lines. |
 | Until CI is green | `/green` (RPC) fixes and pushes until the branch passes. | Sent as typed. | The command with its push warning. |
 | Fix diagnostics | `/cleanse [request]` with parallel subagents. | "TUI only". | The command. |
 | Write an AGENTS.md | `/init` (RPC). | Sent as typed. | "Create AGENTS.md" for a project without one. |
-| Undo an edit | None in omp: ask it, or discard in `/git`. | Rewind is conversation only. | "Revert this file" in Changes; saying that rewind leaves files as they are. |
-| Branch and status | The status line shows the git branch, its state, and the PR. | Nothing found. | Branch and dirty state per session. |
+| Undo an edit | None in omp: ask it, or discard in `/git`. | Throw away this file's changes… in Session › Changes and the Git view: git's unstaged change, after asking (W10). Rewind is conversation only. | Undoing one edit's lines when later edits touched the file; saying that rewind leaves files as they are. |
+| Branch and status | The status line shows the git branch, its state, and the PR. | The branch and how many files changed in Session › This session and the Git view, which also says when a merge or rebase is in progress (W10). | The PR. |
 | GitHub and GitLab | Off by default (`github.enabled`, `gitlab.enabled`); need `gh` or `glab` signed in. | Raw keys. | Switches with "found and signed in" shown. |
 | Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). | Headless or visible; the last screenshot, tabs and visited pages (`BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history. |
 | Merge conflicts | omp numbers conflict blocks; `conflict://N`. | Nothing. | Optional: a list per file. |

@@ -180,6 +180,8 @@ const ompWork = computed(() => !!repo.value && [...repo.value.staged, ...repo.va
 // Show in Git (Session › Changes) names a file by its absolute path: its diff opens once the
 // lists are in, unstaged first.
 let picked = 0
+/** Said when the file asked for has nothing git sees as changed. */
+const pickNote = ref('')
 watch([() => props.pick?.seq, repo], () => {
   const p = props.pick
   const r = repo.value
@@ -188,6 +190,7 @@ watch([() => props.pick?.seq, repo], () => {
   const rel = p.path.startsWith(`${r.root}/`) ? p.path.slice(r.root.length + 1) : p.path
   const un = r.unstaged.find(f => f.path === rel)
   const f = un ?? r.staged.find(f => f.path === rel)
+  pickNote.value = f ? '' : `${name(rel)} has no change git sees: it is committed, or as it was.`
   if (f) void show(f, !un)
 }, { immediate: true })
 
@@ -460,6 +463,12 @@ const sections = computed(() => (repo.value
         </div>
       </section>
 
+      <p
+        v-if="pickNote && !chosen"
+        class="side-note"
+      >
+        {{ pickNote }}
+      </p>
       <section v-if="chosen">
         <div class="side-sec flex items-center gap-1">
           <span class="truncate">{{ chosen.path }}</span>

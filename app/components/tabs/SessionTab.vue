@@ -58,6 +58,10 @@ async function onTuiCommand(name: string, args: string) {
     case 'memory':
       openView('memory')
       return
+    // omp's `/git` is a terminal app; ompi has the Git view (plans/W10).
+    case 'git':
+      openView('git')
+      return
     case 'tree':
     case 'branch':
     case 'rewind':

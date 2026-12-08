@@ -21,6 +21,8 @@ describe('slash commands', () => {
     expect(routeSlash('/schedule in 1h ping', false)).toEqual({ kind: 'local', name: 'schedule', args: 'in 1h ping' })
     expect(routeSlash('/local notes.md', false)).toMatchObject({ kind: 'local', name: 'local' })
     expect(routeSlash('/subagents', false)).toMatchObject({ kind: 'local', name: 'subagents' })
+    // omp's /git is a terminal app; ompi opens its Git view (W10).
+    expect(routeSlash('/git', false, [{ name: 'git', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'git' })
     expect(routeSlash('/unheard-of', false)).toEqual({ kind: 'send' })
   })
 
@@ -30,7 +32,7 @@ describe('slash commands', () => {
       { name: 'ompi', source: 'extension' },
       { name: 'model', source: 'builtin', aliases: ['m'] },
     ]
-    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'extensions', 'login', 'logout', 'memory', 'compact', 'model'])
+    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'extensions', 'login', 'logout', 'memory', 'git', 'compact', 'model'])
     expect(slashSuggestions('/m', fromOmp)?.map(c => c.name)).toEqual(['memory', 'model'])
     expect(slashSuggestions('/plan x', fromOmp)).toBeUndefined()
     expect(needsArgs({ name: 'x', source: 's', input: { hint: '<n>' } })).toBe(true)

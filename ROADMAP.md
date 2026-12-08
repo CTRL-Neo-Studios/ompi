@@ -13,7 +13,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W10 | The git view: the working tree, diffs, staging and committing in the side panel; omp's own commits in words | [plans/W10-git.md](plans/W10-git.md); W10.0–W10.3 done; W10.4 (the ways in, `/git`) next |
+| — | Nothing in progress | |
 
 ## Next
 
@@ -43,6 +43,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W12 | Focus: the live line by the composer shows what is in progress; the side panel shows one view at a time at its own width; the Session view folds what is finished | [plans/W12-focus.md](plans/W12-focus.md) |
 | W13 | Interactivity: mermaid, svg, maths and table charts drawn in replies; artifacts only on request; pictures and answered questions open on a click; projects can be hidden or their sessions deleted; artifact list no longer freezes; browser tabs listed | [plans/W13-interactivity.md](plans/W13-interactivity.md) |
 | W9 | Memory: the memory tools in words, "Started with N memories" with Forget; Settings › Memory turns it on, with recall by meaning's download shown; the Memory view looks through, searches, adds, edits, forgets and clears what omp remembers; `/memory` opens it | [plans/W9-memory.md](plans/W9-memory.md) |
+| W10 | Git: the Git view lists the working tree and diffs, stages and throws away by file and hunk, and commits with a written message or Amend; omp's own commits read "Committed *subject* · N files", `/commit` shows as typed, Have omp commit its work… sends it; `/git`, the palette, the Branch line and Show in Git open the view | [plans/W10-git.md](plans/W10-git.md) |
 
 ## Before the roadmap
 

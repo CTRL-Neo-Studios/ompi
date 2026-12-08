@@ -104,6 +104,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           },
           { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
           { label: 'Show what this session loads', icon: 'i-lucide-layers', onSelect: () => openView('loaded') },
+          { label: 'Show the repository (Git)', icon: 'i-lucide-git-compare', disabled: !s.caps.value.git, onSelect: () => openView('git') },
           { label: 'Forget remembered approvals', icon: 'i-lucide-eraser', onSelect: () => s.prompt('/forget-approvals') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },

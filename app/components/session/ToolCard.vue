@@ -7,12 +7,15 @@
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { MEMORY_TOOLS, toolCallView } from '~/utils/omp/tools'
+import { changesOf } from '~/utils/omp/insights'
 import { clockText } from '~/utils/omp/agents'
 import { jobGlyph } from '~/utils/omp/jobs'
 import type { ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ call: ToolView, streaming?: boolean }>()
 const approval = useApproval(() => props.call.id)
+const session = useSessionHere()
+const changed = computed(() => (props.call.result ? changesOf(props.call.name, props.call.result.details, props.call.args, props.call.status === 'error').map(c => c.path) : []))
 
 const view = computed(() => toolCallView(props.call))
 const failed = computed(() => props.call.status === 'error')
@@ -81,6 +84,8 @@ function contextMenu(): MenuItems {
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
     ...(v.commits ? [{ label: 'Open Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git') }, ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
+    // The files an edit or write changed, each opening on its diff in the Git view (plans/W10 §3.4).
+    ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${p.slice(p.lastIndexOf('/') + 1)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', p) })) : []),
   ]
 }
 </script>
