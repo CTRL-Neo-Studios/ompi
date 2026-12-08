@@ -1,6 +1,6 @@
 # W15 — `@` mentions — plan
 
-Written 8 December 2026. Status: planned; decisions open (§4); W15.0 probe next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W15.0 probe done (§6); W15.1 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §6.1.
 
@@ -10,15 +10,15 @@ Pointing omp at a file means the paperclip's file dialog, a drop, or typing the 
 memory. A folder can't be picked at all. omp's terminal has a list for it: type `@`, a few
 letters, Enter.
 
-## 2. What omp gives a host (19.4.8: source read; to be probed, §6)
+## 2. What omp gives a host (19.4.8: source read, and probed, §6)
 
 **No list over RPC.** No command lists or searches the project's files.
 
-**The list's engine loads in an extension, probably.** omp's terminal list is
+**The list's engine loads in an extension** (probed). omp's terminal list is
 `fuzzyFind({ query, path, hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 })`
-from `@oh-my-pi/pi-natives` → `{ matches: [{ path, isDirectory, score }], totalMatches }`. Its
-sibling `@oh-my-pi/pi-natives/vcs` loads from ompi's bridge (W10); this entry is not yet tried.
-Around it, omp (`autocomplete/mentions/sources/files.ts`):
+from `@oh-my-pi/pi-natives` → `{ matches: [{ path, isDirectory, score }], totalMatches }`: paths
+relative to `path`, a folder's ending in `/`. Around it, omp
+(`autocomplete/mentions/sources/files.ts`):
 
 - shows 25, ranked: the name itself, a name that starts with what is typed, one that contains
   it, then fuzzy; files with uncommitted changes and files the session touched go up;
@@ -28,10 +28,11 @@ Around it, omp (`autocomplete/mentions/sources/files.ts`):
 - with `src/comp`, searches inside `src/`; with `../`, `~/` or `/`, lists that folder;
 - puts a path with a space in quotes; picking a folder keeps the list open inside it.
 
-**A mention in a prompt already works over RPC.** ompi's attachments rest on it. omp
-(`utils/file-mentions.ts`) finds `@path`, `@"a path"` and `@'a path'` at the start of a word,
-drops punctuation after a bare one, and resolves each against the session's folder; one that
-doesn't exist stays prose. Then, in a `fileMention` message after the user's
+**A mention in a prompt already works over RPC**, in a new message only (§6). ompi's attachments
+rest on it. omp (`utils/file-mentions.ts`) finds `@path`, `@"a path"` and `@'a path'` at the
+start of a word, drops punctuation after a bare one, and resolves each against the session's
+folder; one that doesn't exist stays prose. Then, in one `fileMention` message right after the
+user's, streamed live and saved
 (`files[]: { path, content, lineCount?, byteSize?, skippedReason?: 'tooLarge' | 'binary', image? }`):
 
 | Mentioned | What omp attaches |
@@ -43,7 +44,7 @@ doesn't exist stays prose. Then, in a `fileMention` message after the user's
 | A folder | Its entries with their ages, 500 at most |
 
 **Other kinds of mention** exist in the terminal: `@m:` models, `@chat:`, `@git:`, `@mcp:`,
-`@ssh:`, `@s:` secrets, `^`, `#N`. What a prompt over RPC does with them is not checked.
+`@ssh:`, `@s:` secrets, `^`, `#N`. Over RPC they do nothing: they stay in the text (§6).
 
 ompi today: two text boxes (plain, and the one that formats Markdown), neither doing anything on
 `@`. Attached files are chips above the text, sent as `@path` after it. A sent message has every
@@ -71,17 +72,21 @@ By the rule, each thing on its level:
   letters search the whole project as omp does.
 - Picking a file puts `@path ` in the text. Picking a folder puts `@path/` and lists inside it;
   a space after it mentions the folder itself.
-- In both text boxes, and in a subagent's composer.
+- In both text boxes. In a steer, a follow-up and a subagent's composer the list works too, but
+  omp doesn't read what such a message mentions (§6): the model gets the path as text and can
+  read it itself. The chip says so (§3.2).
+- Only what omp resolves is offered: no `:12-40` line ranges.
 
 ### 3.2 In the sent message (W15.2)
 
 - A mention typed in a sentence stays where it was, drawn as a path chip. The paperclip's files
   stay as chips above the text, as now.
 - A chip says what omp did with it, from the `fileMention` message: "212 lines", "folder, 38
-  entries", "too large, not read", "binary, not read". Its menu: Reveal, Copy path.
+  entries", "too large, not read", "binary, not read"; in a steer or a follow-up, "path only:
+  sent while omp was working". Its menu: Reveal, Copy path. The paperclip's chips say the same.
 - A mention of something that doesn't exist is drawn as the text it is.
 
-## 4. Decisions (defaults proposed; say to change)
+## 4. Decisions (defaults taken 8 December 2026)
 
 | # | Question | Default |
 |---|---|---|
@@ -89,7 +94,7 @@ By the rule, each thing on its level:
 | W15.D2 | What draws the list | ompi's own list, as the `/` menu is, fed by the word at the caret: one piece for both text boxes. The other way: Nuxt UI's editor mention menu, which covers only the formatting box |
 | W15.D3 | A mention while it is being written | Plain text, `@src/app.vue`. The other way: a chip inside the text, which needs the plain box replaced |
 | W15.D4 | Folders | Offered, with stepping into them, and attached as omp attaches them: a listing, not the files' contents |
-| W15.D5 | The list with nothing typed | This conversation's changed files first, then the folder's entries. The other way: the folder's entries only, as omp's terminal |
+| W15.D5 | The list with nothing typed | This conversation's changed files first, then the folder's entries as omp's search lists them: ignored folders such as `node_modules/` left out (§6). The other way: the folder's entries only, as omp's terminal |
 | W15.D6 | Models, chats, git refs, secrets and the rest after `@` | Not in W15: files and folders only |
 | W15.D7 | The paperclip and dropped files | As now: chips above the text, sent after it |
 
@@ -97,14 +102,49 @@ By the rule, each thing on its level:
 
 | Phase | Work | Check |
 |---|---|---|
-| W15.0 | Probe: (a) `fuzzyFind` from the bridge: does it load, how long cold and warm in this repository with its `node_modules`, what it leaves out; (b) over RPC with a local model, the `fileMention` entry for a text file, a picture, a folder, a quoted path, a path with `:12-40`, a missing path, a file over 5 MB; (c) whether a steer and a follow-up resolve mentions too; (d) what `@m:…` and `@git:…` do in an RPC prompt | Findings in §6; the design corrected |
+| W15.0 | Probe: (a) `fuzzyFind` from the bridge: does it load, how long cold and warm in this repository with its `node_modules`, what it leaves out; (b) over RPC with a local model, the `fileMention` entry for a text file, a picture, a folder, a quoted path, a path with `:12-40`, a missing path, a file over 5 MB; (c) whether a steer and a follow-up resolve mentions too; (d) what `@m:…` and `@git:…` do in an RPC prompt | Done, §6 |
 | W15.1 | The list: a bridge op for the search; the word at the caret, and putting the pick in its place, for both boxes; keys and mouse | Unit tests for the word at the caret and the replacement; contract test for the op; e2e: `@ap`, pick a file, pick into a folder, send |
 | W15.2 | Sent messages: mentions in place, what omp did with each | Unit tests for the message's parts and the chip's words; e2e: a file, a folder and a too-large file in one sentence |
 | W15.3 | The `/` list and the `@` list never both open; subagent composer; backlog and docs | e2e: `/` then `@` in one message |
 
 ## 6. Findings
 
-None yet: W15.0 fills this.
+**Probe, 8 December 2026.** omp 19.4.8, `ollama/gemma4`, a throwaway extension and scripts on
+`test/omp-rpc.ts` (not kept).
+
+- **(a) The search.** `fuzzyFind` imports in an extension at once (omp has it loaded). In this
+  repository (1,599 entries once ignored ones are left out): 7 ms cold, 1–2 ms warm. `ap` → 378
+  matches, best first `app/`, then `.agents/skills/tauri/api/`, `app/app.config.ts`,
+  `app/app.vue`, `app/components/AppSidebar.vue`; `compv` → `Composer.vue`,
+  `ComposerEditor.vue`. Ignored files are left out (`node_modules` → nothing), dot-folders are
+  in (`.github/`, `.agents/`). An empty query lists the top folders first (`.agents/`,
+  `.github/`, `app/`, `plans/`…), usable as the "nothing typed" list. Searching in `app/` gives
+  paths relative to it. omp's source clone (12,206 files): 35 ms cold, 3 ms warm; `~/Documents`,
+  not a repository: 697 ms cold. The home folder itself gives nothing, at once, whatever the
+  timeout; a folder that doesn't exist throws "Native directory scan failed".
+- **(b) What a prompt attaches.** One `fileMention` message after the user's, its files in the
+  order first mentioned, each once by its exact text; `message_start`/`message_end` frames for
+  it come live, and `get_messages` and the session file have it. ompi parses it today as an
+  unknown role and drops it.
+
+  | Mentioned | Attached |
+  |---|---|
+  | `@notes.txt`, and `@notes.txt,` | `{ path: 'notes.txt', lineCount: 2, content: '[notes.txt#0127]\n1:one\n2:two' }`: omp's numbered lines |
+  | `@"with space.txt"` | The same, path without quotes |
+  | `@docs` and `@docs/` | Both, separately: `{ lineCount: 3, content: 'a.md\nb.md\ninner/' }` (no ages for files just made) |
+  | `@pic.png` | `image: image/webp`, resized; `content` notes the size it is shown at |
+  | `@big.txt` (6 MB) | `{ byteSize: 6291456, skippedReason: 'tooLarge', content: '(skipped auto-read: too large, 6.0MB)' }` |
+  | `@bin.dat` | `{ byteSize: 6, skippedReason: 'binary' }` |
+  | `@missing.txt`, `@long.txt:12-40` | Nothing: prose. A line range doesn't resolve over RPC |
+  | `me@me.txt`, `x@notes.txt` | Nothing: not at the start of a word |
+- **(c) A steer and a follow-up** with `@long.txt` and `@docs/a.md` attached nothing: omp reads
+  mentions only in a prompt that starts a turn. ompi's paperclip has the same gap today. A
+  subagent's message is not probed; it goes by `irc`, not a prompt, so the same is expected.
+- **(d) `@m:gemma4 @git:main @chat:x ^notes #1`** stayed text: no model change, no entry.
 
 **Not in W15:** the other kinds of mention (§2); an inline `#N` marker for pasted pictures
 (backlog §6.2); the choice on pasting long text (§6.3); a suggested next prompt (§6.4).
+
+**Design corrected:** a steer's, a follow-up's and a subagent message's mentions are paths
+only, and their chips say so (§3.1, §3.2); no line ranges; the empty list leaves ignored
+folders out (W15.D5).

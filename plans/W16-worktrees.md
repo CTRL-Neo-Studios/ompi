@@ -1,6 +1,6 @@
 # W16 — Worktrees, and moving a session — plan
 
-Written 8 December 2026. Status: planned; decisions open (§4); W16.0 probe next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W16.0 probe next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.4 "Worktrees", "Move a session".
 
@@ -103,7 +103,7 @@ By the rule, each thing on its level:
   (the folder, and its uncommitted changes when it has any; the branch and its commits stay). It
   refuses while a session runs there.
 
-## 4. Decisions (defaults proposed; say to change)
+## 4. Decisions (defaults taken 8 December 2026)
 
 | # | Question | Default |
 |---|---|---|

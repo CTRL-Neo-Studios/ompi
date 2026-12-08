@@ -19,9 +19,9 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W15 | `@` mentions: a list of the project's files and folders in the composer on `@`; mentions drawn in place in sent messages, with what omp did with each | [plans/W15-mentions.md](plans/W15-mentions.md); decisions open; W15.0 probe first |
-| W16 | Worktrees and moving a session: ompi follows a session that `/wt` or `/move` took elsewhere; Move to a new worktree…, Move to another folder…; the repository's worktrees listed in the Git view, with removal | [plans/W16-worktrees.md](plans/W16-worktrees.md); decisions open; W16.0 probe first |
-| W17 | Review: omp's review drawn as a verdict and a list of findings in the conversation; Review… in the Git view; Fix this and Show in Git on a finding | [plans/W17-review.md](plans/W17-review.md); decisions open; W17.0 probe first |
+| W15 | `@` mentions: a list of the project's files and folders in the composer on `@`; mentions drawn in place in sent messages, with what omp did with each | [plans/W15-mentions.md](plans/W15-mentions.md); W15.0 probe done; W15.1 (the list) next |
+| W16 | Worktrees and moving a session: ompi follows a session that `/wt` or `/move` took elsewhere; Move to a new worktree…, Move to another folder…; the repository's worktrees listed in the Git view, with removal | [plans/W16-worktrees.md](plans/W16-worktrees.md); decisions taken (defaults); W16.0 probe first |
+| W17 | Review: omp's review drawn as a verdict and a list of findings in the conversation; Review… in the Git view; Fix this and Show in Git on a finding | [plans/W17-review.md](plans/W17-review.md); decisions taken (defaults); W17.0 probe first |
 
 ## Later
 

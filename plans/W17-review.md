@@ -1,6 +1,6 @@
 # W17 — Review — plan
 
-Written 8 December 2026. Status: planned; decisions open (§4); W17.0 probe next.
+Written 8 December 2026. Status: decisions taken (§4, the defaults); W17.0 probe next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Review", "Annotate".
 
@@ -94,7 +94,7 @@ By the rule, each thing on its level:
   file's diff at the lines, when the working tree has a change there; Reveal; Copy `file:line`.
 - On the review: **Fix these…** with the findings ticked, P0 and P1 by default.
 
-## 4. Decisions (defaults proposed; say to change)
+## 4. Decisions (defaults taken 8 December 2026)
 
 | # | Question | Default |
 |---|---|---|

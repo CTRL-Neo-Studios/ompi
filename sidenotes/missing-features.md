@@ -134,11 +134,11 @@ terminal UI (6 December 2026).
   and keyboard selection, as the `/` menu already has. A mention could show as a chip inside
   the text rather than only after it. Planned as W15
   ([plans/W15-mentions.md](../plans/W15-mentions.md)).
-- **Not checked:** whether omp offers the file list over RPC (`rpc.md` names no such
-  command; the terminal uses omp's native `fuzzyFind`/`listWorkspace`), so ompi may need its
-  own index in Rust (walking the workspace, honouring `.gitignore`); which ignore rules omp
-  applies to the list (the screenshot shows `node_modules/`, `dist/` and `.output/`, so it
-  isn't plain `.gitignore`); how omp resolves a folder mention.
+- **Checked (W15.0):** no file list over RPC, but omp's own search (`fuzzyFind`) runs from
+  ompi's bridge in milliseconds; typed queries leave ignored files out, the terminal's empty
+  list shows the folder as on disk. A folder mention attaches the folder's listing. Mentions in
+  a steer or a follow-up are not read, so the paperclip's files sent while omp works are paths
+  only today.
 
 ### 6.2 Pasting images
 
