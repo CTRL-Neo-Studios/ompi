@@ -20,6 +20,8 @@ import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
+import { GitDiff, GitStatus } from '~/utils/omp/git'
+import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
 import type { Item } from '~/utils/omp/transcript'
@@ -56,7 +58,7 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false) }),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
@@ -128,7 +130,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const leafId = ref<string | null>(null)
   /** Set when only the newest part of the history is loaded, because all of it is too large. */
   const partial = ref<{ shown: number }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false })
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -887,6 +889,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     memoryRun: afterStart(async (verb: 'stats' | 'diagnose' | 'sync' | 'clear') => (await bridge.call('memory.run', { verb }, z.object({ text: z.string() }))).text),
     /** The files the `local` and `sharpshooter` kinds keep for this project. */
     memoryFiles: afterStart(() => bridge.call('memory.files', {}, z.object({ dir: z.string(), files: z.array(z.object({ name: z.string(), text: z.string() })) }))),
+    /** The repository around the session's folder, with omp's git engine (plans/W10). */
+    gitStatus: afterStart(() => bridge.call('git.status', {}, GitStatus)),
+    /** One file's change; `staged` for what is in the index. */
+    gitDiff: afterStart((file: GitFile, staged: boolean) => bridge.call('git.diff', { path: file.path, origPath: file.origPath, kind: file.kind, staged }, GitDiff)),
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,

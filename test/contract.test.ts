@@ -11,6 +11,7 @@ import { Inventory } from '../app/utils/omp/inventory'
 import { KeyProviders } from '../app/utils/omp/accounts'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
+import { GitDiff, GitStatus } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
@@ -71,7 +72,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 11, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 12, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -103,6 +104,27 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('memory.files')).toMatchObject({ ok: true, files: [] })
     expect(await omp.bridge('memory.forget', { id: 'x' })).toMatchObject({ ok: false, error: 'omp\'s memory isn\'t running in this session' })
   })
+
+  test('the bridge reads the repository with omp\'s git engine', async () => {
+    // The session's folder isn't a repository yet; then it becomes one with one change of each kind.
+    expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: false })
+    const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c commit.gpgsign=false ${args}`.cwd(omp.cwd).quiet()
+    await git('init')
+    await Bun.write(`${omp.cwd}/a.txt`, 'one\ntwo\n')
+    await Bun.write(`${omp.cwd}/b.txt`, 'keep\n')
+    await git('add', '.')
+    await git('commit', '-m', 'base')
+    await Bun.write(`${omp.cwd}/a.txt`, 'ONE\ntwo\n')
+    await git('mv', 'b.txt', 'c.txt')
+    await Bun.write(`${omp.cwd}/new.txt`, 'fresh\n')
+    const status = GitStatus.parse(await omp.bridge('git.status'))
+    expect(status).toMatchObject({ repo: true, branch: 'main', detached: false, operation: null })
+    if (!status.repo) throw new Error('not a repository')
+    expect(status.staged).toEqual([expect.objectContaining({ kind: 'renamed', path: 'c.txt', origPath: 'b.txt' })])
+    expect(status.unstaged.map(f => [f.kind, f.path, f.additions, f.deletions])).toEqual([['modified', 'a.txt', 1, 1], ['untracked', 'new.txt', undefined, undefined]])
+    expect(GitDiff.parse(await omp.bridge('git.diff', { path: 'a.txt', kind: 'modified' }))).toMatchObject({ kind: 'text', diff: expect.stringContaining('@@ -1,2 +1,2 @@\n-one\n+ONE\n two') })
+    expect(GitDiff.parse(await omp.bridge('git.diff', { path: 'new.txt', kind: 'untracked' }))).toEqual({ kind: 'text', diff: '@@ -0,0 +1,1 @@\n+fresh\n' })
+  }, 60_000)
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {
     const stats = SessionStats.parse(await data({ type: 'get_session_stats' }))

@@ -96,9 +96,11 @@ watch(
 )
 
 // Each view has its own width (plans/W12-focus.md §3.2), dragged at the sidebar's inner edge and
-// remembered across launches: lists start at 272 px, an artifact on the stage at about half the
-// window (plans/ARTIFACTS.md §3.4). The chat keeps at least CHAT_MIN.
+// remembered across launches: lists start at 272 px, the Git view at 440 (its diffs need room,
+// plans/W10-git.md §3.1), an artifact on the stage at about half the window (plans/ARTIFACTS.md
+// §3.4). The chat keeps at least CHAT_MIN.
 const VIEW_MIN: Partial<Record<SideView, number>> = { artifact: 360 }
+const VIEW_START: Partial<Record<SideView, number>> = { git: 440 }
 const LIST_WIDTH = 272
 const CHAT_MIN = 400
 const viewWidths = useLocalStorage<Partial<Record<SideView, number>>>('ompi:view-widths', {})
@@ -109,7 +111,7 @@ const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
 const panelPx = computed(() => {
   const v = viewNow.value
   if (!v) return undefined
-  const preferred = viewWidths.value[v] ?? (v === 'artifact' ? windowWidth.value * 0.45 : LIST_WIDTH)
+  const preferred = viewWidths.value[v] ?? (v === 'artifact' ? windowWidth.value * 0.45 : VIEW_START[v] ?? LIST_WIDTH)
   return Math.round(Math.max(viewMin(v), Math.min(panelMax.value, preferred)))
 })
 const resizing = ref(false)

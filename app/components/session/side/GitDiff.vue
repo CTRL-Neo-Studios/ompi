@@ -1,0 +1,132 @@
+<script setup lang="ts">
+// One file's change in the Git view (plans/W10-git.md §3.1): git's diff as numbered lines per
+// hunk, coloured like the conversation's edit rows; a picture's two versions; or why there is
+// nothing to draw.
+import type { GitDiff } from '~/utils/omp/git'
+import { parseUnifiedDiff } from '~/utils/omp/git'
+
+const props = defineProps<{ diff: GitDiff }>()
+
+/** Lines drawn at most; a longer diff says how many more there are. */
+// ponytail: a cap, not virtual scrolling; one file's diff rarely runs past it.
+const MAX_LINES = 2000
+
+const hunks = computed(() => {
+  if (props.diff.kind !== 'text') return []
+  let left = MAX_LINES
+  return parseUnifiedDiff(props.diff.diff).flatMap((h) => {
+    if (left <= 0) return []
+    const lines = h.lines.slice(0, left)
+    left -= lines.length
+    return [{ ...h, lines }]
+  })
+})
+const total = computed(() => (props.diff.kind === 'text' ? parseUnifiedDiff(props.diff.diff).reduce((n, h) => n + h.lines.length, 0) : 0))
+const MARKER = /^(<{7}|={7}|>{7}|\|{7})( |$)/
+</script>
+
+<template>
+  <div class="gd">
+    <template v-if="diff.kind === 'text'">
+      <p
+        v-if="!hunks.length"
+        class="side-note px-3 py-2"
+      >
+        No change in the text (only its mode or name).
+      </p>
+      <section
+        v-for="(h, i) in hunks"
+        :key="i"
+      >
+        <div class="hunk">
+          {{ h.header }}
+        </div>
+        <div
+          v-for="(l, j) in h.lines"
+          :key="j"
+          class="line"
+          :class="l.kind"
+        >
+          <span class="n">{{ l.old }}</span><span class="n">{{ l.new }}</span><span class="t">{{ l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' ' }}{{ l.text }}</span>
+        </div>
+      </section>
+      <p
+        v-if="total > MAX_LINES"
+        class="side-note px-3 py-2"
+      >
+        {{ total - MAX_LINES }} more lines not shown.
+      </p>
+    </template>
+    <div
+      v-else-if="diff.kind === 'image'"
+      class="pics"
+    >
+      <figure v-if="diff.old">
+        <figcaption class="side-note">
+          Before
+        </figcaption>
+        <img
+          :src="diff.old"
+          alt="The picture before the change"
+        >
+      </figure>
+      <figure v-if="diff.new">
+        <figcaption class="side-note">
+          {{ diff.old ? 'After' : 'New' }}
+        </figcaption>
+        <img
+          :src="diff.new"
+          alt="The picture after the change"
+        >
+      </figure>
+      <p
+        v-if="!diff.old && !diff.new"
+        class="side-note"
+      >
+        A picture, too large to show here.
+      </p>
+    </div>
+    <p
+      v-else-if="diff.kind === 'binary'"
+      class="side-note px-3 py-2"
+    >
+      A binary file, changed.
+    </p>
+    <template v-else-if="diff.kind === 'conflict'">
+      <p class="side-note px-3 pt-2 pb-1">
+        Both sides changed these lines. Resolve them in your editor, or ask omp, then stage the file.
+      </p>
+      <div
+        v-for="(l, j) in diff.text.split('\n')"
+        :key="j"
+        class="line"
+        :class="{ marker: MARKER.test(l) }"
+      >
+        <span class="n">{{ j + 1 }}</span><span class="t">{{ l }}</span>
+      </div>
+    </template>
+    <p
+      v-else
+      class="side-note px-3 py-2"
+    >
+      Too large to show here ({{ (diff.bytes / 2 ** 20).toFixed(1) }} MB).
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.gd { overflow: auto; border-radius: 8px; background: var(--ui-bg-elevated); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
+.hunk { position: sticky; left: 0; padding: 4px 12px 2px; color: var(--ui-text-dimmed); }
+.line { display: flex; min-width: max-content; white-space: pre; }
+.line .n { flex: none; width: 3.2em; padding-right: .6em; text-align: right; color: var(--ui-text-dimmed); user-select: none; }
+.line .t { padding: 0 12px 0 4px; color: var(--ui-text-muted); }
+.line.add { background: color-mix(in oklab, var(--ui-success) 12%, transparent); }
+.line.add .t { color: var(--ui-success); }
+.line.del { background: color-mix(in oklab, var(--ui-error) 12%, transparent); }
+.line.del .t { color: var(--ui-error); }
+.line.note .t { color: var(--ui-text-dimmed); font-style: italic; }
+.line.marker { background: color-mix(in oklab, var(--ui-warning) 16%, transparent); }
+.line.marker .t { color: var(--ui-warning); }
+.pics { display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 12px; font-family: var(--font-sans); }
+.pics img { max-width: 100%; max-height: 14rem; border-radius: 6px; border: 1px solid var(--ui-border); background: repeating-conic-gradient(var(--ui-bg-accented) 0 25%, transparent 0 50%) 0 0 / 12px 12px; }
+</style>

@@ -119,6 +119,8 @@ export interface BridgeCapabilities {
   keyProviders: boolean
   /** The bridge can report and apply omp's memory settings (plans/W9). */
   memory: boolean
+  /** The bridge can read the repository with omp's git engine (plans/W10). */
+  git: boolean
 }
 
 export interface ContextBreakdown {

@@ -14,8 +14,15 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-const VERSION = 11
+const VERSION = 12
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
+/** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
+const DIFF_MAX = 900_000
+/** Each side of a changed picture; two fit under the frame limit once in base64. */
+const IMAGE_MAX = 300_000
+const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif' }
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i
+const dataUrl = (path: string, data: Uint8Array): string => `data:${IMAGE_TYPES[path.split('.').pop()!.toLowerCase()]};base64,${Buffer.from(data).toString('base64')}`
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2, plans/W13 §3): files the user asks
  *  for, shown beside the chat. ompi turns it off with `artifacts.set`. */
@@ -89,6 +96,34 @@ interface SessionManager {
   getEntries?(): Entry[]
   appendMessageToBranch?(message: AgentMessage, parentId: string | null): string
   appendModeChange?(mode: string, data?: object): void
+}
+
+/** A changed file as omp's git model lists it (`cli/git-tui/model/state.ts`). */
+interface GitFile {
+  readonly path: string
+  readonly origPath?: string
+  /** modified, added, deleted, renamed, untracked, conflicted */
+  readonly kind: string
+  readonly additions?: number
+  readonly deletions?: number
+}
+
+interface GitModelLike {
+  branch: string | null
+  staged: GitFile[]
+  unstaged: GitFile[]
+  refresh(): Promise<boolean>
+  loadChangeStats(): Promise<unknown>
+}
+
+/** omp's native git repository (`@oh-my-pi/pi-natives/vcs`), the calls ompi makes. */
+interface GitRepo {
+  info(): { repoRoot: string }
+  linkedWorktree(): { root: string, primaryRoot: string } | null
+  headSync(): { kind: string, branch?: string, commit?: string }
+  operationKind(): Promise<string | null>
+  diffText(options: { files?: string[], cached?: boolean }): Promise<string>
+  showBlob(spec: string, maxBytes?: number): Promise<{ data: Uint8Array, truncated: boolean }>
 }
 
 /** A memory kind's hooks, as `/memory` calls them (`memory-backend/types.ts`). */
@@ -319,6 +354,20 @@ export default function ompiBridge(pi: ExtensionApi): void {
   }
   let utilsModule: Promise<{ getFastembedCacheDir?(): string, getFastembedRuntimeDir?(): string }> | undefined
   const loadUtils = () => (utilsModule ??= import('@oh-my-pi/pi-utils'))
+  // omp's own git engine, the one its `/git` view runs on (plans/W10-git.md §2): `GitModel` for
+  // the lists, the native `vcs` binding for diffs and blobs. Both load from an extension (§6).
+  let gitModule: Promise<{ GitModel?: new (cwd: string) => GitModelLike }> | undefined
+  const loadGit = () => (gitModule ??= import('@oh-my-pi/pi-coding-agent/cli/git-tui/state'))
+  let vcsModule: Promise<{ requireGit?(dir: string): GitRepo, gitInfo?(dir: string): unknown }> | undefined
+  const loadVcs = () => (vcsModule ??= import('@oh-my-pi/pi-natives/vcs'))
+  const canGit = () => Promise.all([loadGit(), loadVcs()]).then(([g, v]) => typeof g.GitModel === 'function' && typeof v.requireGit === 'function', () => false)
+  /** The folder the session works in; the repository is the one around it. */
+  const gitCwd = (ctx: CommandContext): string => str(main()?.sessionManager?.getCwd?.() ?? ctx.cwd, 'the session\'s folder')
+  const requireRepo = async (ctx: CommandContext): Promise<GitRepo> => {
+    const vcs = await loadVcs()
+    if (!vcs.requireGit) throw new Error('this omp version has no git engine ompi can use')
+    return vcs.requireGit(gitCwd(ctx))
+  }
   /** The recall-by-meaning download `memory.warm` started in this process. */
   let warming: { done: boolean, error?: string } | undefined
 
@@ -425,7 +474,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     async hello(_a, ctx) {
       const s = main()
       const memory = typeof ctx.memory?.status === 'function' && (await loadRegistry().then(m => typeof m.all === 'function', () => false))
-      const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function', memory }
+      const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function', memory, git: await canGit() }
       return { version: VERSION, capabilities: caps, ...(s ? planState(s) : { plan: { enabled: false } }) }
     },
 
@@ -537,6 +586,65 @@ export default function ompiBridge(pi: ExtensionApi): void {
           : ['', []]
       const files = await Promise.all(names.map(async name => ({ name, text: await readFile(pathResolve(dir, name), 'utf8').catch(() => '') })))
       return { dir, files: files.filter(f => f.text.trim()) }
+    },
+
+    /** The repository around the session's folder: branch, what is in progress, and its staged
+     *  and unstaged files with counts (plans/W10 §3.1). `{ repo: false }` outside a repository. */
+    async 'git.status'(_a, ctx) {
+      const cwd = gitCwd(ctx)
+      const vcs = await loadVcs()
+      const { GitModel } = await loadGit()
+      if (!vcs.requireGit || !GitModel) throw new Error('this omp version has no git engine ompi can use')
+      if (!vcs.gitInfo?.(cwd)) return { repo: false }
+      const repo = vcs.requireGit(cwd)
+      const m = new GitModel(cwd)
+      await m.refresh()
+      await m.loadChangeStats()
+      const head = repo.headSync()
+      const row = (f: GitFile) => ({ path: f.path, origPath: f.origPath, kind: f.kind, additions: f.additions, deletions: f.deletions })
+      return {
+        repo: true,
+        root: repo.info().repoRoot,
+        branch: m.branch,
+        head: head.commit ?? null,
+        detached: head.kind === 'detached',
+        operation: await repo.operationKind(),
+        worktreeOf: repo.linkedWorktree()?.primaryRoot ?? null,
+        staged: m.staged.map(row),
+        unstaged: m.unstaged.map(row),
+      }
+    },
+
+    /** One file's change: git's unified diff (`text`), a picture's two versions (`image`),
+     *  `binary`, a conflicted file with its markers (`conflict`), or `tooLarge`, since a reply
+     *  past omp's 1 MiB frame limit never arrives (§6). Untracked files read as all added. */
+    async 'git.diff'(a, ctx) {
+      const repo = await requireRepo(ctx)
+      const path = str(a.path, 'path')
+      const abs = pathResolve(repo.info().repoRoot, path)
+      const staged = a.staged === true
+      if (a.kind === 'conflicted') {
+        const text = await readFile(abs, 'utf8')
+        return text.length > DIFF_MAX ? { kind: 'tooLarge', bytes: text.length } : { kind: 'conflict', text }
+      }
+      if (a.kind === 'untracked') {
+        const data = await readFile(abs)
+        if (data.includes(0)) return IMAGE.test(path) && data.length <= IMAGE_MAX ? { kind: 'image', new: dataUrl(path, data) } : { kind: 'binary' }
+        if (data.length > DIFF_MAX) return { kind: 'tooLarge', bytes: data.length }
+        const lines = data.toString('utf8').replace(/\n$/, '').split('\n')
+        return { kind: 'text', diff: `@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join('\n')}\n` }
+      }
+      const files = typeof a.origPath === 'string' && a.origPath ? [a.origPath, path] : [path]
+      const diff = await repo.diffText({ files, cached: staged })
+      if (/^Binary files /m.test(diff)) {
+        if (!IMAGE.test(path)) return { kind: 'binary' }
+        // Before and after: the last commit and the index for staged changes, the index and the
+        // file on disk for the rest.
+        const blob = (spec: string) => repo.showBlob(spec, IMAGE_MAX).then(b => (b.truncated ? undefined : dataUrl(path, b.data)), () => undefined)
+        const after = staged ? await blob(`:${path}`) : await readFile(abs).then(d => (d.length > IMAGE_MAX ? undefined : dataUrl(path, d)), () => undefined)
+        return { kind: 'image', old: await blob(`${staged ? 'HEAD' : ''}:${path}`), new: after }
+      }
+      return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
     },
 
     /** Every provider omp takes an API key for, with the variable it reads one from (absent when

@@ -1,7 +1,7 @@
 # W10 — The git view — plan
 
-Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0 probe done (§6);
-W10.1 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
+Written 7 December 2026. Status: decisions taken (§4, the defaults); W10.0 and W10.1 done (§6);
+W10.2 next. Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Git view", "Commit", "Undo an edit", "Branch and status".
 
 ## 1. What it is for
@@ -126,7 +126,7 @@ an edit row's menu; the palette.
 | Phase | Work | Check |
 |---|---|---|
 | W10.0 | The rest of the probe: (a) a repository with 500 changed files and a 5 MB diff: how long, and how much fits in one bridge reply; (b) renamed, deleted, binary, image and conflicted files, a merge in progress, a detached HEAD, no commits yet, a session in a subfolder, a linked worktree, a folder that isn't a repository; (c) a failing `pre-commit` hook: what comes back; (d) `/commit` end to end: the shapes of its `eval` rows; (e) a one-line patch built by hand through `applyPatch` | Done, §6 |
-| W10.1 | The view to read: bridge ops for status and a file's diff; the lists, the diff, when it is read again; what a folder without git shows | Unit tests for the diff's parsing into lines and hunks; contract test for the ops; e2e in a repository made for it |
+| W10.1 | The view to read: bridge ops for status and a file's diff; the lists, the diff, when it is read again; what a folder without git shows | Done, §6 |
 | W10.2 | Acting: stage, unstage, discard (file and hunk), the commit box, Write a message, Amend | Unit test for cutting one hunk's patch; contract test in a throwaway repository: stage a hunk, discard, commit; e2e the same |
 | W10.3 | omp's commits: the conversation row, Have omp commit its work…, Show in Git and Discard on Session › Changes | Unit test for the row; e2e: omp edits, commits its work, the row and the view agree |
 | W10.4 | The ways in; `/git` opens the view; backlog and docs | e2e: each way in |
@@ -188,6 +188,24 @@ staged, one untracked).
 - **(e) One line:** a patch with one of three changed lines in a hunk, built by hand, staged
   exactly that line through `applyPatch(…, { cached: true })`; applying it again was refused,
   `PatchFailed`. So staging by line is possible later with ompi's own patch.
+
+**W10.1, done the same day.** Bridge 12, capability `git`: `git.status` (`GitModel` with its
+counts; branch, head, detached, the operation in progress, the main checkout of a worktree;
+`{ repo: false }` outside a repository) and `git.diff` (git's diff for one file; an untracked
+file as all added; a picture's two versions from the index, the last commit or the disk, 300 KB
+each at most; `binary`; a conflict as the file with its markers; `tooLarge` past 900 KB). The
+Git view (`side/GitPanel.vue`, `GitDiff.vue`; 440 px to start): the branch and counts, where the
+repository stands, Staged and Changes with each file's note and counts, a dot on files this
+session changed (their menu has Show the change), and the chosen file's diff with old and new
+line numbers, at most 2,000 lines. Read again on opening, at a turn's end, when the session's
+changes move, on the window's focus, and with its refresh button. `utils/omp/git.ts` parses the
+diff (unit-tested, with where the repository stands); the contract test makes the session's
+folder a repository and checks both ops. e2e, gemma4, the harness's folder made a repository
+(a changed file, a staged rename, a changed picture), gemma writing `src/hello.js`: the view
+listed `src/new.js` "renamed from src/old.js" under Staged, `img/logo.png`, `src/math.js +2 −1`
+and `src/hello.js` "new" with the dot under Changes; math.js's diff had its lines numbered on
+both sides and coloured; the picture showed before and after; hello.js read as one added line; a
+file changed outside ompi appeared after the refresh button; dark mode read the same.
 
 **Also found, not for W10:** `/wt` and `/move` change the session's folder, and `get_state` has
 no folder field: a host learns of it only from the `session-move` entry and the session file's
