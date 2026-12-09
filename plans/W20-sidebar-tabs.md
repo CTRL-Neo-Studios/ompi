@@ -1,0 +1,116 @@
+# W20 — Sidebar tabs — plan
+
+Written 9 December 2026. Status: plan written, decisions proposed (§4), nothing built. W20.0, the
+probe, is next once the decisions are agreed.
+Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Asked
+for by the user in two steps: "a better browser window thing" (omp opens two tabs, ompi's one
+preview can't show them; "an ideal solution would be something like tabs"), then, after the three
+drawings of a tab-based ompi (`sidenotes/tabs.md`, `plans/mockups/ui-direction.html?layout=c`),
+"I kind of like the sidebar tabs idea". Builds on W12 (the side panel as one view), W13.4 (omp's
+browser tabs listed), W14 (the stage) and W19 (the catalog).
+
+## 1. What it is for
+
+The right sidebar shows one thing. Two kinds of thing outgrow that:
+
+- **Artifacts.** One can be on the stage. Opening a second replaces the first, so comparing a
+  document with the table it describes means going back and forth through the catalog.
+- **omp's browser.** omp can hold several tabs. The Browser view lists them as text and shows one
+  picture, the newest screenshot of any of them (W13.4), without saying which tab it is of.
+
+Tabs in the sidebar hold what is open, one shown at a time: the view the sidebar shows today,
+each artifact opened, each of omp's browser tabs. The rest of the window stays as it is.
+
+## 2. What omp gives a host
+
+| What | Where | Known |
+|---|---|---|
+| The tabs omp manages now | `tab-supervisor.ts` `listTabs()`: name, address, title, target, backend kind, persist. The bridge's `browser.tabs` already returns them | Used since W13.4 |
+| A picture of one tab | A screenshot is taken by `runInTab`, which needs a tool session; an extension has none (W13.0 (c), omp 19.4.5) | **To probe again** on 19.4.9: `getTab(name)` hands back the tab's session and its browser handle |
+| Which tab a screenshot in the conversation is of | W13.0 (c) found the transcript doesn't say. In 19.4.9's source the `browser` tool's result details carry the tab's `name` and its `screenshots`; code run in `eval` leaves `browser` status events | **To probe**: whether the name reaches the session file, for both tools |
+| A tab opening or closing | Nothing ompi listens to; the list is read when a turn settles | **To probe**: an event, or reading the list as browser calls end |
+| Closing a tab | `releaseTab(name)` | **To probe**: whether the bridge may call it, and what omp's own run makes of it |
+
+Artifacts need nothing new from omp: their files, versions and previews come from ompi's host.
+
+## 3. Design
+
+| What | Level | Where |
+|---|---|---|
+| The view the sidebar shows (Session, Artifacts, Tree, Browser, Loaded, Memory, Git) | Reference | The first tab, named for the view, with today's menu of the others. Alone, it is the header as it is today: no strip |
+| An artifact the user opened | Reference, asked for | A tab with its kind's icon and its title; the stage is its content. Several can be open |
+| A browser tab omp holds | Live | A tab with the page's title, there while omp has it; its content is that page's picture, address and title |
+| A tab that needs the user (a page's errors, a document's comments waiting on them) | Needs the user | A mark on the tab; nothing new in the conversation |
+
+### 3.1 The strip
+
+- It shows only while something besides the view is open. Close the last artifact, and omp its
+  last tab, and the sidebar's header is today's again.
+- The view's tab comes first and can't be closed. Artifacts follow in the order they were
+  opened, then omp's browser tabs in omp's order.
+- The tab shown keeps its whole name. The others give way first, down to their icons; past that
+  the strip scrolls. (Drawn in the mockup: four tabs are tight at 440 px.)
+- The sidebar's close button stays at the strip's end.
+
+### 3.2 Artifacts
+
+- Opening an artifact, from its tile, row, link in a reply, or the catalog, opens its tab, or
+  shows the one it has. The first artifact a turn makes still opens by itself and is shown, as
+  today (ARTIFACTS D5); later ones in the turn get a tab without taking the view.
+- A tab's close button closes the tab. The artifact stays in the catalog.
+- Stages stay as they were left while their tabs are open: version, source or preview, scroll,
+  the comments column. A page runs only while its tab is the one shown.
+- The whole-width switch (W14.6) applies to the sidebar with its strip, whichever tab is shown.
+
+### 3.3 omp's browser tabs
+
+- Each tab omp holds gets a tab, appearing and going as omp opens and closes them. A new one
+  doesn't take the view, and doesn't open the sidebar.
+- Its content: the page's picture, its address and title, Open in your browser, and, when the
+  picture came from the conversation, where it was taken. What the picture is depends on W20.0:
+  live if the bridge can take one without disturbing omp, else the newest screenshot of that tab,
+  else the address and title with "No picture of this tab yet".
+- A browser tool row in the conversation opens the tab it used, where the row says which.
+- The Browser view, under the first tab, keeps what belongs to the browser as a whole: the pages
+  visited in this session and the switch that shows omp's browser in a window. Its one screenshot
+  and its list of tabs go, replaced by the tabs.
+
+### 3.4 Width and keys
+
+- With only the view, the sidebar is as wide as that view, as today (W12). With a strip, it has
+  one width for every tab, the stage's, so the strip doesn't move under the pointer when another
+  tab is picked. Dragging the edge sets that one width.
+- Keys, listed in Settings › Shortcuts: next and previous sidebar tab, close the tab shown.
+  The stage's own keys (W14.6) act on the artifact whose tab is shown.
+
+## 4. Decisions (proposed; the user's word wanted on D3, D4, D6 and D7)
+
+| # | Question | Proposed |
+|---|---|---|
+| W20.D1 | What the first tab is | The view, with its menu: one tab for Session, Artifacts, Tree and the rest. The other way: each view a tab of its own, which fills the strip with things nobody opened |
+| W20.D2 | When the strip shows | Only while an artifact or a browser tab is open. The other way: always, a row for one tab |
+| W20.D3 | The sidebar's width | One width while there is a strip; each view's own while there is none. The other way: each tab its own width, and the strip moves when tabs change |
+| W20.D4 | How many artifacts stay open | Each in its own tab, kept as left, up to six; a seventh closes the one shown longest ago. The other way: one tab that the next artifact replaces unless pinned, as editors do |
+| W20.D5 | What stays mounted | Every open artifact's stage, hidden, so going back to one doesn't load it again (as W12 does for views); only the shown page runs. The other way: only the shown one, loaded again each time |
+| W20.D6 | Closing a browser tab | The user can't: omp's tabs are omp's, and go when it closes them. The other way: a close button that has omp release the tab, if W20.0 finds that safe |
+| W20.D7 | A browser tab's picture | Decided by W20.0: live, else the newest screenshot of that tab, else none. If live costs omp anything (focus, a viewport change, a slower run), the screenshot |
+| W20.D8 | Too many tabs | Give way to icons, then scroll. The other way: a menu of the ones that don't fit |
+| W20.D9 | Keys | ⌘⌥] and ⌘⌥[ for the next and previous tab, ⌘⌥W to close the one shown. To check: that none is taken by the system or the editor |
+| W20.D10 | What is remembered | The open tabs of a session, while the app runs. The other way: saved with the session's view, back after a restart |
+
+## 5. Phases
+
+| Phase | Work | Check |
+|---|---|---|
+| W20.0 | Probe: (a) which tab a browser result and its screenshot belong to, in the session file, for the `browser` tool and for `eval`, with gemma opening two tabs; (b) whether the bridge can take a tab's picture itself through `getTab`, per backend, what it costs and whether omp's run notices; (c) how to hear a tab open and close; (d) whether the bridge may release a tab; (e) the cost of several stages kept mounted: memory and long frames with a long document, a 50,000-row table and a page open together; (f) the strip at 360, 440 and 600 px with two to eight tabs | Findings in §6; D6 and D7 settled |
+| W20.1 | The strip and artifact tabs: the tabs of a sidebar as a model (open, show, close, which is shown next, the cap), several stages, the width rule, the whole width, the keys | Unit tests (the model); e2e: open three artifacts, switch, each as left; close one; a page runs only while shown; the strip goes with the last tab; widths; keys |
+| W20.2 | omp's browser tabs as tabs: the picture W20.0 allows, tabs following omp's, a browser row opening its tab, the Browser view trimmed | Contract test (what the bridge returns); e2e with gemma: two tabs opened, each with its own picture; one closed by omp goes |
+| W20.3 | Marks on tabs that need the user; Settings › Shortcuts; README, the backlog, W13's note on one screenshot; the mockup's note | e2e: a page's error marks its tab; docs read against the app |
+
+## 6. Findings
+
+None yet.
+
+**Not in W20:** tabs in the title row and tabs of any kind side by side (shapes A and B of
+`sidenotes/tabs.md`, kept as ideas); driving omp's browser from ompi (clicking in the picture);
+the user's own browser tabs; artifacts or pages in a window of their own.

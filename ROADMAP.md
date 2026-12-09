@@ -3,7 +3,7 @@
 The order of work, and the only place it is kept. "Continue" means the top of **Next**.
 
 - **Backlog:** everything not built, unordered, without IDs: `sidenotes/missing-features.md`.
-- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`.
+- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`.
 - **Item:** a piece of work agreed on. It gets the next `W` number when it is agreed, including
   requests that arrive mid-stream; the number is never reused or changed.
 - **Parts of an item** carry its ID: `W5.1` is its first phase, `W5.D2` its second decision.
@@ -20,13 +20,12 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W20 | Sidebar tabs: the right sidebar holds what is open as tabs, one shown at a time: the view it shows today, each artifact opened, and each of omp's browser tabs with its own picture. The shell stays | [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md); decisions proposed, waiting on the user's word; then W20.0, the probe |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W20 | Browser tabs: the Browser view shows one page, the newest screenshot, though omp can have several tabs open (the view lists them, W13). Each of omp's tabs as a tab of the view, with its own picture |
 | W21 | Plugins: an interface for omp's plugins, which it has from pi (`/plugins`, `omp plugin`: what is installed, on and off, features, config, doctor, reload). Not in ompi today: the commands go to omp as typed (backlog §7.10) |
 | W22 | A plugin marketplace: browse, install with a trust warning, upgrade and remove, on omp's own `/marketplace`. omp ships no marketplace of its own; the user adds sources, and its quick start names `anthropics/claude-plugins-official`. To settle in planning: whether pi has an official marketplace to offer first, else a known list (awesome-pi or the like). After W21 |
 | W23 | Conversations without a project: ask-and-ditch sessions tied to no folder, with a warning about them. Needs planning: where omp runs them, what they can't do, and what the warning says |
