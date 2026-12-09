@@ -1,7 +1,7 @@
 # W17 — Review — plan
 
-Written 8 December 2026. Status: decisions taken (§4, the defaults; W17.D8 added by the probe);
-W17.0–W17.3 done (§6); W17.4 next.
+Written 8 December 2026. Status: **done**, 9 December 2026 (§6). Decisions taken (§4, the
+defaults; W17.D8 added by the probe).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Review", "Annotate".
 
@@ -125,7 +125,7 @@ By the rule, each thing on its level:
 | W17.1 | The review block: putting the pieces together, the verdict, the findings, several reviewers, a failed one; `/review`'s bubble | Done, §6 |
 | W17.2 | Review… in the Git view and the palette; the request cards' wording | Done, §6 |
 | W17.3 | Fix this, Fix these…, Show in Git at the lines, Copy | Done, §6 |
-| W17.4 | Backlog and docs | — |
+| W17.4 | Backlog and docs | Done, §6 |
 
 ## 6. Findings
 
@@ -253,6 +253,10 @@ style point). Show in Git opened `stats.js`'s diff with line 3 marked. Fix these
 ticked; Fix 1 sent "Fix this finding from the review: [P1] Incorrect divisor…", omp changed the
 divisor back, and the Git view then showed `stats.js` with only the `max` change left, marked as
 this session's. Not checked: Copy (the clipboard) and Reveal (Finder).
+
+**W17.4, done the same day.** Backlog §7.7's Review row says what is built and what is left (a
+request reviewed in its own checkout, a security scan, `/green`, a list of requests); §8 notes
+that `/review`'s menu arrives as dialogs. W17 moved to Done in `ROADMAP.md`.
 
 **Not in W17:** notes on lines; a security scan (omp's `security-reviewer` agent); `/green`;
 GitHub and GitLab switches; reviewing in a checkout made for the request (omp's PR checkouts,

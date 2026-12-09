@@ -13,18 +13,19 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W17 | Review: omp's review drawn as a verdict and a list of findings in the conversation; Review… in the Git view; Fix this and Show in Git on a finding | [plans/W17-review.md](plans/W17-review.md); W17.0–W17.3 done; W17.4 (backlog and docs) next |
+| — | Nothing in progress | |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
+| W14 | Artifacts as tools: an artifact is a file the user and omp both work on; a document opens in a full Markdown editor with comments both ways, a table in a grid, a page, an image and code each in a tool of its own; the user's edits are saved, versioned and told to omp | [plans/W14-artifacts.md](plans/W14-artifacts.md); decisions taken; W14.0 probe first |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W14 | Artifacts as ompi's own, not Claude's: each kind a full tool where it opens. Docs are a full Markdown editing suite, with comments and replies to comments. Needs planning |
+| — | Nothing queued |
 
 ## Done
 
@@ -45,6 +46,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W10 | Git: the Git view lists the working tree and diffs, stages and throws away by file and hunk, and commits with a written message or Amend; omp's own commits read "Committed *subject* · N files", `/commit` shows as typed, Have omp commit its work… sends it; `/git`, the palette, the Branch line and Show in Git open the view | [plans/W10-git.md](plans/W10-git.md) |
 | W15 | `@` mentions: typing `@` lists the project's files and folders with omp's own search; a sent message keeps its mentions in place as chips saying what omp did with each; also in a message to an agent | [plans/W15-mentions.md](plans/W15-mentions.md) |
 | W16 | Worktrees and moving a session: ompi follows a session `/wt` or `/move` took elsewhere (its folder, a row in the conversation, the saved tab, the sidebar under the main checkout with a branch mark); Move to a new worktree… and Move to another folder… from the palette, the session's row and the bare commands; the Git view lists the repository's worktrees with Open a session there and Remove… | [plans/W16-worktrees.md](plans/W16-worktrees.md) |
+| W17 | Review: Review… in the Git view, Review changes… in the palette and `/review`; omp's questions as request cards in plain words; the verdict and findings drawn where the reviewers ran, with Fix this, Fix these…, Show in Git at the lines, Copy and Reveal; ompi turns on omp's structured task results so reviewers report as data | [plans/W17-review.md](plans/W17-review.md) |
 
 ## Before the roadmap
 

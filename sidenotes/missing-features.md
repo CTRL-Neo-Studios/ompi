@@ -20,7 +20,7 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 
 | # | Feature | Status | Plan |
 |---|---|---|---|
-| 1 | Ompi Artifacts | A0–A5 done; the one 53–88 ms frame on opening the stage was accepted (6 December) | `plans/ARTIFACTS.md` |
+| 1 | Ompi Artifacts | A0–A5 done; the one 53–88 ms frame on opening the stage was accepted (6 December). Next: W14, artifacts as tools the user edits, with comments | `plans/ARTIFACTS.md`, `plans/W14-artifacts.md` |
 | 2 | Computer use | Not started | none yet |
 | 3 | Hub | Not started | none yet |
 | 4 | Collab | Not started | none yet |
@@ -332,7 +332,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 |---|---|---|---|
 | Git view | `/git [revision]`: files and diffs, staging by file, hunk or line, discard, a commit box with a written message. | The Git view (W10, [plans/W10-git.md](../plans/W10-git.md)): files and diffs, staging by file and hunk, throwing away, a commit box with Write a message and Amend; `/git`, the palette, Session › This session and Show in Git open it. | Staging by line; a revision's commit (`/git <revision>`); push, pull, stash, switching branch. |
 | Commit | `/commit [instructions]` (RPC) commits only what omp and its subagents wrote; it never pushes. | Its bubble shows as typed; the commit reads "Committed *subject* · N files", opening to the hash and files; the Git view's Have omp commit its work… sends it (W10). | Nothing. |
-| Review | `/review` (RPC): local changes, a commit, a branch, a PR or MR; findings with priority, confidence, file and lines, and a verdict. | Sent as typed. By omp's source its questions about what to review come as dialogs, which ompi draws as request cards (not yet seen, W17.0). | Planned as W17 ([plans/W17-review.md](../plans/W17-review.md)): the verdict and findings as a list, ways to start one, fixing and going to the code. |
+| Review | `/review` (RPC): local changes, a commit, a branch, a PR or MR; findings with priority, confidence, file and lines, and a verdict. | W17 ([plans/W17-review.md](../plans/W17-review.md)): Review… in the Git view, Review changes… in the palette, `/review` typed; omp's questions as request cards in plain words; the verdict and findings drawn where the reviewers ran, with Fix this, Fix these…, Show in Git at the lines, Copy and Reveal. ompi turns on omp's `task.structured` so reviewers report as data. | A review of a pull request in its own checkout; a security scan (`security-reviewer`); `/green`; a list of requests. |
 | Annotate | `/annotate` (RPC): notes on lines of a diff, a file or a reply, sent back to omp. Over RPC it sends nothing: its notes are written in a terminal overlay (W17 §2). | Sent as typed. | Notes on lines, written in ompi (on the Git view's diff) and sent in omp's format. |
 | Until CI is green | `/green` (RPC) fixes and pushes until the branch passes. | Sent as typed. | The command with its push warning. |
 | Fix diagnostics | `/cleanse [request]` with parallel subagents. | "TUI only". | The command. |
@@ -427,5 +427,5 @@ From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`
   `/local` and `/subagents` went to the model as ordinary messages.
 - **Not checked:** how each RPC command's answer arrives, and whether the ones that open
   something in the terminal (`/mcp add`'s wizard, `/advisor configure`, `/todo edit`,
-  `/review`'s menu, `/usage reset`'s picker, `/marketplace`'s browser) arrive as dialogs ompi
-  can show.
+  `/usage reset`'s picker, `/marketplace`'s browser) arrive as dialogs ompi can show.
+  `/review`'s menu does (W17.0).
