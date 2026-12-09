@@ -1,7 +1,7 @@
 # W17 — Review — plan
 
 Written 8 December 2026. Status: decisions taken (§4, the defaults; W17.D8 added by the probe);
-W17.0 probe done (§6, the design corrected); W17.1 next.
+W17.0–W17.1 done (§6); W17.2 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Review", "Annotate".
 
@@ -122,7 +122,7 @@ By the rule, each thing on its level:
 | Phase | Work | Check |
 |---|---|---|
 | W17.0 | Probe, in a repository with a bug planted: (a) `/review` with nothing after it: the dialogs as frames, and how ompi draws each now; (b) where the reported pieces land with tasks in the background, with one reviewer and with several, and their exact shapes; a recording kept as a test fixture; (c) whether a local model keeps to the reporting protocol, and which model the `slow` role gets with one model set up; (d) `/review #1` with no `gh` signed in; outside a repository; with nothing changed; (e) how long it takes | Done, §6 |
-| W17.1 | The review block: putting the pieces together, the verdict, the findings, several reviewers, a failed one; `/review`'s bubble | Unit tests on the recording; e2e: review the planted bug, the block names it |
+| W17.1 | The review block: putting the pieces together, the verdict, the findings, several reviewers, a failed one; `/review`'s bubble | Done, §6 |
 | W17.2 | Review… in the Git view and the palette; the request cards' wording | e2e: each way in, each kind of target |
 | W17.3 | Fix this, Fix these…, Show in Git at the lines, Copy | e2e: a finding fixed, and the Git view shows the change |
 | W17.4 | Backlog and docs | — |
@@ -184,6 +184,34 @@ checked out: warning "No changes between feature and feature".
 Design corrected above: §2 (findings only with `task.structured`; `job_result`), §3.1 (where the
 block reads from; a reviewer's text shown as it is; the title), §3.2 (the base-branch list),
 W17.D8 (new).
+
+**W17.1, done 9 December 2026.** ompi's run overlay turns on `task.structured` (W17.D8,
+`overlays.rs`). The `job_result` entry is parsed (`schema.ts`), and so is `async-result`, kept
+hidden, for the agents' text answers. `review.ts` `reviewOf` puts a task call's reviewers
+together: each one's sections and its last whole object, which wins where it has a field;
+priorities read from 1 or "P1"; incorrect when any reviewer says so, the least sure reviewer's
+confidence, every finding most serious first; a reviewer that gave up keeps its reason (an aborted
+yield's `error`), one that reported no data keeps its text (`taskOutputs` reads the
+`<task-result>` envelopes); a task with no `reviewer` is no review. `buildItems` attaches the
+review to its `task` call, and `ReviewBlock.vue` draws it under the agents: "Found problems ·
+2 findings · 100% sure", the explanation, findings as `P1` (P0 red, P1 amber), title,
+`stats.js:4`, three shown and "N more", a click opening the body and "100% sure it is a real
+bug". `/review`'s bubble reads `/review` with "What omp was sent" (`typedCommand`), and a session
+that starts with one is titled "Review: uncommitted changes (staged + unstaged)" (`sessions.rs`
+`review_mode`). A detail found on the way: one malformed yield hid all of them (each is now read
+on its own), and omp writes the last yield with no `type` and an aborted one with no `data`.
+
+Checks: unit tests on the recording (the verdict and both bugs at `stats.js:4` and `:9`), on
+sections alone, several reviewers, a reviewer with text, a stopped one, one that gave up, a
+non-reviewer task; `/review`'s bubble; the title (Rust). e2e with gemma, the planted bug in the
+workspace, `task.structured` on through the overlay: the first reviewer gave up, and the block
+read "No verdict · review-stats-js gave up: Cannot analyze the diff for stats.js because the diff
+hunks were not provided…"; gemma started a second, which yielded, and its block read "Found
+problems · 2 findings · 100% sure", the explanation, "P2 Incorrect divisor for average calculation
+stats.js:5", "P2 Max function incorrectly skips first element… stats.js:10" (gemma's line numbers,
+one off), and a finding opened to its body. The header read "Review: uncommitted changes (staged +
+unstaged)", the bubble `/review`. So gemma keeps to the protocol once it has the `yield` tool
+(§6 (c) left that open).
 
 **Not in W17:** notes on lines; a security scan (omp's `security-reviewer` agent); `/green`;
 GitHub and GitLab switches; reviewing in a checkout made for the request (omp's PR checkouts,

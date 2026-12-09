@@ -5,6 +5,7 @@ import ArtifactCard from '~/components/session/ArtifactCard.vue'
 import AskCard from '~/components/session/AskCard.vue'
 import AgentsBlock from '~/components/session/agents/AgentsBlock.vue'
 import ToolCard from '~/components/session/ToolCard.vue'
+import ReviewBlock from '~/components/session/ReviewBlock.vue'
 import { artifactTargets } from '~/utils/omp/artifacts'
 import { askSummary } from '~/utils/omp/questions'
 import type { Part, ToolView } from '~/utils/omp/transcript'
@@ -109,6 +110,10 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
           v-else
           :call="c"
           :streaming="streaming"
+        />
+        <ReviewBlock
+          v-if="c.review"
+          :review="c.review"
         />
       </template>
     </div>

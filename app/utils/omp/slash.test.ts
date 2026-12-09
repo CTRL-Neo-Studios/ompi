@@ -51,4 +51,10 @@ describe('slash commands', () => {
     expect(typedCommand(`## Commit Request\n\nThe user ran \`/commit\` with: only the docs${rest}`)).toBe('/commit only the docs')
     expect(typedCommand('## Commit Request, as I wrote it myself')).toBeUndefined()
   })
+
+  test('/review\'s request reads as what was typed', () => {
+    expect(typedCommand('## Code Review Request\n\n### Mode\n\nReviewing uncommitted changes (staged + unstaged)\n\n…')).toBe('/review')
+    expect(typedCommand('## Code Review Request\n\nMode: custom instructions.\n…')).toBe('/review')
+    expect(typedCommand('## Code Review Request: please look at this')).toBeUndefined()
+  })
 })

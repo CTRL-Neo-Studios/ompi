@@ -5,6 +5,8 @@ import type { ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolR
 import { turnText } from './memory'
 import { splitAttachments } from './mentions'
 import type { FileRead } from './mentions'
+import { reviewOf, taskOutputs } from './review'
+import type { Review } from './review'
 
 export type Part
   = | { kind: 'text', text: string }
@@ -25,6 +27,9 @@ export interface ToolView {
   /** A `wait` with no report yet: what the jobs its agent started and hasn't seen end are, as
    *  their row names them (`markWaits`). Saved conversations only. */
   waitsOn?: string[]
+  /** A `task` call's review, once its reviewers have ended (plans/W17 §3.1). Saved
+   *  conversations only: omp writes it when the agents end. */
+  review?: Review
 }
 
 export interface Siblings {
@@ -203,6 +208,7 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
     case 'branch_summary':
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch' }
     case 'custom': {
+      if (e.customType !== 'memory_recall') return undefined
       const n = e.data.memories.length
       return n ? { icon: 'i-lucide-brain-circuit', text: `Started with ${n} ${n === 1 ? 'memory' : 'memories'}`, memories: e.data.memories.map(m => ({ id: m.id, text: turnText(m.text) })) } : undefined
     }
@@ -228,10 +234,16 @@ function same(a: unknown, b: unknown): boolean {
 export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): Item[] {
   const path = activePath(tree, leafId)
   const results = new Map<string, ToolResult>()
+  /** Background `task` calls whose agents have ended, by call id, and each agent's answer. */
+  const jobs = new Map<string, unknown[]>()
+  const outputs = new Map<string, string>()
   for (const e of path) {
     if (e.type === 'message' && e.message.role === 'toolResult') {
       results.set(e.message.toolCallId, { content: e.message.content, details: e.message.details, isError: e.message.isError })
+      if (e.message.toolName === 'wait' || e.message.toolName === 'task') taskOutputs(textOf(e.message.content), outputs)
     }
+    else if (e.type === 'custom' && e.customType === 'job_result') jobs.set(e.toolCallId, e.progress)
+    else if (e.type === 'custom_message' && e.customType === 'async-result') taskOutputs(e.content, outputs)
   }
   const items: Item[] = []
   let seenMessage = false
@@ -263,6 +275,7 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       continue
     }
     if (e.type === 'custom_message') {
+      if (e.customType === 'async-result') continue
       items.push(e.customType === 'session-move'
         ? { kind: 'event', entryId: e.id, icon: 'i-lucide-folder-input', text: `Moved to ${e.details.cwd}`, folder: e.details.cwd }
         : { kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })
@@ -273,6 +286,7 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     if (ev) items.push({ kind: 'event', entryId: e.id, ...ev })
   }
   markWaits(items)
+  if (jobs.size) attachReviews(items, jobs, outputs)
   if (!prev) return items
   const before = new Map(prev.map(i => [i.entryId, i]))
   let reused = 0
@@ -302,6 +316,20 @@ function markWaits(items: Item[]): void {
       const reported = c.name === 'wait' && Array.isArray(c.result?.details?.jobs) ? c.result.details.jobs as { id?: unknown, status?: unknown }[] : []
       for (const j of reported) if (j.status !== 'running' && typeof j.id === 'string') open.delete(j.id)
       if (c.name === 'wait' && c.status === 'running' && open.size) c.waitsOn = [...open.values()]
+    }
+  }
+}
+
+/** A `task` call that started omp's reviewers gets their review, from the `job_result` omp saved
+ *  when they ended. */
+function attachReviews(items: Item[], jobs: ReadonlyMap<string, unknown[]>, outputs: ReadonlyMap<string, string>): void {
+  for (const item of items) {
+    if (item.kind !== 'assistant') continue
+    for (const p of item.parts) {
+      if (p.kind !== 'tool' || p.call.name !== 'task') continue
+      const progress = jobs.get(p.call.id)
+      const review = progress && reviewOf(progress, outputs)
+      if (review) p.call.review = review
     }
   }
 }

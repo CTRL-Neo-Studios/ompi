@@ -289,7 +289,8 @@ fn first_prompt(lines: impl Iterator<Item = std::io::Result<String>>) -> Option<
             serde_json::Value::Array(blocks) => blocks.iter().filter_map(|b| b.get("text")?.as_str()).collect::<Vec<_>>().join(" "),
             _ => continue,
         };
-        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // `/review` sends a long "## Code Review Request"; its Mode line says what is reviewed.
+        let one_line = review_mode(&text).map_or_else(|| text.split_whitespace().collect::<Vec<_>>().join(" "), |m| format!("Review: {}", m.strip_prefix("Reviewing ").unwrap_or(m)));
         if one_line.is_empty() {
             continue;
         }
@@ -300,6 +301,14 @@ fn first_prompt(lines: impl Iterator<Item = std::io::Result<String>>) -> Option<
         return Some(out);
     }
     None
+}
+
+/// The Mode line of omp's `/review` request (plans/W17-review.md §3.1): "Reviewing uncommitted
+/// changes (staged + unstaged)", "custom instructions".
+fn review_mode(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("## Code Review Request\n\n")?;
+    let line = rest.strip_prefix("### Mode\n\n").or_else(|| rest.strip_prefix("Mode: "))?.lines().next()?;
+    Some(line.trim().trim_end_matches('.')).filter(|l| !l.is_empty())
 }
 
 /// Resolve `file` and require it to be a `.jsonl` directly inside a project folder of the store.
@@ -679,5 +688,13 @@ mod tests {
         let gone = d.path.join("sessions/-proj/t_s1.jsonl");
         assert_eq!(moved(&agent, &gone.to_string_lossy()).as_deref(), Some(&*f.to_string_lossy()));
         assert_eq!(moved(&agent, &d.path.join("sessions/-proj/nope.jsonl").to_string_lossy()), None);
+    }
+
+    #[test]
+    fn a_review_session_is_titled_by_what_it_reviews() {
+        let prompt = |text: &str| first_prompt(std::iter::once(Ok(serde_json::json!({ "type": "message", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }).to_string())));
+        assert_eq!(prompt("## Code Review Request\n\n### Mode\n\nReviewing commit `90558ee`\n\n### Changed Files").as_deref(), Some("Review: commit `90558ee`"));
+        assert_eq!(prompt("## Code Review Request\n\nMode: custom instructions.\n").as_deref(), Some("Review: custom instructions"));
+        assert_eq!(prompt("## Code Review Request: mine").as_deref(), Some("## Code Review Request: mine"));
     }
 }

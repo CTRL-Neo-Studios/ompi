@@ -13,13 +13,12 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing in progress | |
+| W17 | Review: omp's review drawn as a verdict and a list of findings in the conversation; Review… in the Git view; Fix this and Show in Git on a finding | [plans/W17-review.md](plans/W17-review.md); W17.0–W17.1 done; W17.2 (Review… in the Git view and the palette) next |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W17 | Review: omp's review drawn as a verdict and a list of findings in the conversation; Review… in the Git view; Fix this and Show in Git on a finding | [plans/W17-review.md](plans/W17-review.md); decisions taken (defaults); W17.0 probe first |
 
 ## Later
 

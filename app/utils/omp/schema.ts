@@ -87,6 +87,13 @@ export const Entry = z.union([
   // The memories omp recalled into a session's first turn (plans/W9-memory.md §6); written just
   // before that turn's user message. Empty when nothing matched or recall failed.
   z.object({ ...base, type: z.literal('custom'), customType: z.literal('memory_recall'), data: z.object({ memories: z.array(z.object({ id: z.string(), text: z.string() })).catch([]) }) }),
+  // A background `task` call's agents all ended (plans/W17-review.md §6): their rows, with what
+  // each reported through `yield`.
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('job_result'), data: z.object({ toolCallId: z.string(), result: z.object({ details: z.object({ progress: z.array(z.unknown()).catch([]) }).catch({ progress: [] }) }).catch({ details: { progress: [] } }) }) })
+    .transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: e.type, customType: e.customType, toolCallId: e.data.toolCallId, progress: e.data.result.details.progress })),
+  // A background job's result given to the model when nothing waited for it; its text holds the
+  // agents' answers (`<task-result>`).
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('async-result'), content: z.string().catch('') }),
   z.object({ ...base, type: z.string() }).transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'other' as const, originalType: e.type })),
 ])
 export type Entry = z.infer<typeof Entry>

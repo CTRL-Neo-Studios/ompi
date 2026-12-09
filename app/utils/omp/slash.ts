@@ -63,5 +63,7 @@ export const needsArgs = (c: SlashCommand): boolean => !!c.input?.hint || !!c.su
  *  shows `/commit` and the instructions instead (plans/W10-git.md §3.3). */
 export function typedCommand(text: string): string | undefined {
   const m = /^## Commit Request\n\nThe user ran `\/commit`(?: with: ([\s\S]*?))?\n\nCommit the changes /.exec(text)
-  return m ? `/commit${m[1] ? ` ${m[1]}` : ''}` : undefined
+  if (m) return `/commit${m[1] ? ` ${m[1]}` : ''}`
+  // `/review`'s "## Code Review Request" (plans/W17-review.md §3.1).
+  return /^## Code Review Request\n\n(?:### Mode\n|Mode: )/.test(text) ? '/review' : undefined
 }
