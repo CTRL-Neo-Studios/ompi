@@ -44,7 +44,17 @@ function theme(): ViewTheme {
   }
 }
 const colorMode = useColorMode()
-const post = (m: Record<string, unknown>) => frame.value?.contentWindow?.postMessage({ ompi: 'view', ...m }, '*')
+/** The frame has loaded its page: until then what the extension sends waits here. */
+const loaded = ref(false)
+const waiting: Record<string, unknown>[] = []
+const post = (m: Record<string, unknown>) => {
+  if (!loaded.value) return void waiting.push(m)
+  frame.value?.contentWindow?.postMessage({ ompi: 'view', ...m }, '*')
+}
+function onLoad(): void {
+  loaded.value = true
+  for (const m of waiting.splice(0)) post(m)
+}
 watch(() => colorMode.value, () => nextTick(() => post({ kind: 'theme', theme: theme() })))
 
 /** What each plugin's views saved, kept by ompi (`ompi.save`). */
@@ -52,6 +62,7 @@ const STATE = 'plugin-views.json'
 const stateKey = () => props.view.plugin
 watch(() => props.view.key, async () => {
   url.value = undefined
+  loaded.value = false
   error.value = undefined
   pageErrors.value = []
   try {
@@ -70,9 +81,7 @@ async function save(state: unknown): Promise<void> {
 }
 
 // The extension's messages to its page.
-const stop = props.session.onViewMessage((plugin, data) => {
-  if (plugin === props.view.plugin) post({ kind: 'message', data })
-})
+const stop = props.session.onViewMessage(props.view.plugin, data => post({ kind: 'message', data }))
 onBeforeUnmount(stop)
 
 // The frame's origin is "null", so its messages are known by their window, nothing else.
@@ -122,6 +131,7 @@ async function openLink(href: string): Promise<void> {
       referrerpolicy="no-referrer"
       :title="view.title"
       class="min-h-0 w-full flex-1 rounded-lg border-0"
+      @load="onLoad"
     />
     <USkeleton
       v-else

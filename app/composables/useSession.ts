@@ -444,7 +444,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           break
         case 'view':
           if (eff.open) openView('plugin-view', `${eff.plugin}/${eff.open}`)
-          if (eff.data !== undefined) for (const f of viewListeners) f(eff.plugin, eff.data)
+          if (eff.data !== undefined) deliverView(eff.plugin, eff.data)
           break
         case 'full-access':
           scope.value = 'yolo'
@@ -703,8 +703,17 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     }
   }
 
-  /** Who hears what plugins' extensions send their views: `(plugin, data)`. */
-  const viewListeners = new Set<(plugin: string, data: unknown) => void>()
+  /** Who hears what each plugin's extension sends its views, by plugin. */
+  const viewListeners = new Map<string, Set<(data: unknown) => void>>()
+  /** What came for a plugin whose view isn't open yet (an extension that opens it and sends at
+   *  once): its view gets it when it starts listening. */
+  const viewBacklog = new Map<string, unknown[]>()
+  function deliverView(plugin: string, data: unknown): void {
+    const fs = viewListeners.get(plugin)
+    if (fs?.size) for (const f of fs) f(data)
+    // ponytail: the newest 20 per plugin; a view that never opens keeps them until the tab closes.
+    else viewBacklog.set(plugin, [...(viewBacklog.get(plugin) ?? []), data].slice(-20))
+  }
   /** A view's `ompi.call(name, data)`, answered by its plugin's extension. */
   async function viewCall(plugin: string, name: string, data: unknown): Promise<unknown> {
     await ready()
@@ -908,10 +917,14 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     loadingPlugin,
     pluginErrors: view('pluginErrors'),
     viewCall,
-    /** Hear what plugins' extensions send their views; returns the function that stops it. */
-    onViewMessage(f: (plugin: string, data: unknown) => void): () => void {
-      viewListeners.add(f)
-      return () => viewListeners.delete(f)
+    /** Hear what `plugin`'s extension sends its view, starting with what came before; returns the
+     *  function that stops it. */
+    onViewMessage(plugin: string, f: (data: unknown) => void): () => void {
+      const fs = viewListeners.get(plugin) ?? new Set()
+      viewListeners.set(plugin, fs.add(f))
+      for (const d of viewBacklog.get(plugin) ?? []) f(d)
+      viewBacklog.delete(plugin)
+      return () => fs.delete(f)
     },
     /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
     ensureRunning(): Promise<void> {

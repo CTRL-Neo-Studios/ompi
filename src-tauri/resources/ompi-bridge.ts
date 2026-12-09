@@ -664,7 +664,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
           JSON.parse(pkg)
         }
         catch (e) {
-          throw new Error(`${folder}/package.json isn't valid JSON (${e instanceof Error ? e.message : String(e)}). Write it as plain JSON, with no Markdown fences, then offer it again.`)
+          throw new Error(`${folder}/package.json isn't valid JSON (${e instanceof Error ? e.message : String(e)}). Write it as plain JSON, with no Markdown fences, then offer it again.`, { cause: e })
         }
         if (!ctx?.ui.select) throw new Error('ompi can\'t show the offer.')
         const choice = await ctx.ui.select(OFFER_PREFIX + JSON.stringify({ folder }), [OFFER_ON, OFFER_NOT_NOW])

@@ -265,19 +265,21 @@ let state = boot.state ?? null
 let n = 0
 const waiting = new Map()
 const hearers = new Set()
+// Messages that came before the page listened: the first `on` gets them.
+const early = []
 Object.defineProperty(window, 'ompi', { value: Object.freeze({
   get state() { return state },
   save(v) { const s = JSON.stringify(v ?? null); if (s.length > 100000) throw new Error('ompi.save keeps up to 100 KB'); state = JSON.parse(s); post({ kind: 'save', state }) },
   compose(text) { post({ kind: 'compose', text: String(text) }) },
   call(name, data) { const id = ++n; post({ kind: 'call', id, name: String(name), data: data ?? null }); return new Promise((res, rej) => waiting.set(id, { res, rej })) },
-  on(f) { hearers.add(f); return () => hearers.delete(f) },
+  on(f) { hearers.add(f); if (hearers.size === 1) for (const d of early.splice(0)) setTimeout(() => f(d)); return () => hearers.delete(f) },
 }) })
 addEventListener('message', e => {
   const d = e.data
   if (e.source !== parent || !d || d.ompi !== 'view') return
   if (d.kind === 'theme') theme(d.theme)
   else if (d.kind === 'reply') { const w = waiting.get(d.id); if (w) { waiting.delete(d.id); d.ok ? w.res(d.data) : w.rej(new Error(d.error)) } }
-  else if (d.kind === 'message') for (const f of hearers) f(d.data)
+  else if (d.kind === 'message') { if (hearers.size) for (const f of hearers) f(d.data); else early.push(d.data) }
 })
 })()</script>"#;
 

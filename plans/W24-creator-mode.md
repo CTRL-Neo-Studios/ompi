@@ -1,6 +1,7 @@
 # W24 — Creator Mode — plan
 
-Written 9 December 2026. Status: plan written, decisions proposed (§4), nothing built.
+Written 9 December 2026. Status: done 9 December 2026; the decisions as proposed (§4), the
+user's word given.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". The
 roadmap's words: "Creator Mode, after DeepSeek Harness's: the user has omp make plugins for
 their own harness, as pi means them to; and since they are made from ompi, with the matching
@@ -166,7 +167,7 @@ for its view to be shown; that shows in the conversation first, as an artifact o
 | Its own drawing of a tool card or message | Not carried over RPC; the generic card |
 | A new look for ompi | No |
 
-## 4. Decisions (proposed; the user's word wanted on D2, D3, D5, D6 and D7)
+## 4. Decisions (taken as proposed, 9 December 2026)
 
 | # | Question | Proposed |
 |---|---|---|
@@ -194,7 +195,49 @@ for its view to be shown; that shows in the conversation first, as an artifact o
 
 ## 6. Findings
 
-None yet.
+Probed and checked in the test harness on 9 December 2026, omp 19.4.9, model gemma4 (local).
+
+- **W24.0 (a), linking into an open session.** `omp plugin link <folder> --json` answers the
+  plugin's record. ompi's `plugins.reload` after the link did not bring the new extension's
+  commands into the open process; a new process had them. D4 stands: the session restarts.
+- **W24.0 (b), failures.** An extension that throws when it is imported reaches only omp's
+  stderr ("Failed to load extension <path>: …"), before the page attaches; the host turns that
+  line into an `extension_error` frame (`event: "load"`) and keeps it with the frames an attach
+  replays. One that throws in a handler arrives as omp's own `extension_error` frame
+  (`extensionPath: "command:<name>"`). Both show as an error in the conversation, for any plugin
+  (D11).
+- **W24.0 (c), the bus.** `pi.events` is shared by every extension of a process, both ways, and a
+  function in the payload (`reply`, `fail`) works: the bridge relays a view's calls without the
+  plugin knowing ompi's wire. The contract test covers it with a fixture extension.
+- **W24.0 (d), omp's docs.** omp carries 136 docs reachable as `omp://`, among them
+  `skills/authoring-extensions.md` and `extensions.md`, which the instruction names.
+- **W24.0 (e), waiting for the user.** `ctx.ui.select` inside a tool's `execute` sends a select
+  dialog over RPC and waits for the answer; the offer card answers it. Without `approval: 'read'`
+  omp's own approval asked first, so the user was asked twice.
+- **The offer tool only in the mode.** `pi.setActiveTools` takes `offer_plugin` out at
+  `session_start` and back in with Creator Mode; `get_state` shows it come and go (contract test).
+- **omp lists a linked plugin by its link** (`<plugins>/node_modules/<name>`), not the folder it
+  was linked from; the host follows the link to tell a made plugin (`madeIn`) and to see that a
+  new version is already linked.
+- **gemma4 made a working plugin** from one sentence: it read the guide and omp's docs, wrote
+  `package.json` and `index.ts`, and offered them. Its first `package.json` was wrapped in a
+  Markdown fence; the offer tool now refuses a `package.json` that isn't JSON, with what to fix,
+  before the user sees a card. After Turn it on the session restarted, "Turned on coin-flip; it
+  loaded" showed, and asked to, it called `flip_coin` in the same conversation. Left to itself it
+  tried to run the plugin as a shell command instead (the user denied it): a small model's
+  limit, not ompi's.
+- **Views.** A fixture plugin's view opened from the sidebar's view menu, read its extension
+  (`ompi.call` answered 5), kept a counter across closing the tab and across a restart of the
+  harness, put text in the composer, and was blocked from the network and from the parent page.
+  `/demo-send` opened the view and its message arrived: messages that come before a view listens
+  wait for it, in the session and in the page.
+- **A plugin that fails to load:** "Turned on bad-demo; it didn't load: …: bad-demo breaks on
+  load", and omp set about fixing it. Remove and delete its files took it out of omp and its
+  folder away; Change it… opened Creator Mode with the folder in the composer.
+- **Not checked:** the turn-end restart in the Tern browser's page, which stopped answering at
+  that moment in two runs (no CPU load; the same steps in Chromium worked every time); a theme
+  change reaching an open view; a view in the built app's `artifact://` scheme (the harness serves
+  it over HTTP).
 
 **Not in W24:** a place of its own in the window for a plugin (D7); plugin code inside ompi's
 page, and a new look for ompi (D6); omp installing by itself (D3); sharing and publishing

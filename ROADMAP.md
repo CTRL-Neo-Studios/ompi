@@ -20,7 +20,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W24 | Creator Mode, after DeepSeek Harness's: the user says what their harness should do, omp writes it as an ordinary omp plugin, ompi offers it to be turned on, loads it into the conversation it was made in, and has omp try it. A plugin made this way can bring a view of its own into ompi: a page in a sidebar tab that can reach only its own plugin | [plans/W24-creator-mode.md](plans/W24-creator-mode.md); decisions proposed, waiting on the user's word; then W24.0, the probe |
+| — | Nothing queued | |
 
 ## Later
 
@@ -55,6 +55,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W21 | Plugins: Settings › Plugins lists the plugins omp has installed, each with its switch, features, settings (secrets never shown again), check, upgrade and removal; a change reaches open sessions at once, and a plugin with extensions or tools offers to restart them. `/plugins` opens it | [plans/W21-plugins.md](plans/W21-plugins.md) |
 | W22 | Finding and installing plugins: Settings › Plugins › Find searches pi's own catalog (npm's `pi-package`s) and the marketplaces the user adds, Anthropic's offered in one click; every install comes after a warning that says where the plugin comes from, what it adds and what it can do, and says beforehand when omp will refuse it. Check for updates marks what is behind. `/marketplace` opens Find | [plans/W22-marketplace.md](plans/W22-marketplace.md) |
 | W23 | Conversations without a project: "No project" on Home, the palette, ⌘⇧N. omp runs in an empty folder ompi makes for each, on "Ask first", memory off; the empty state and the header's "No project" say what that means, with Move to a project… and Give it a folder…. They group under "No project" in the sidebar; Delete removes the folder too (counting what omp wrote there), Delete all… clears them | [plans/W23-no-project.md](plans/W23-no-project.md) |
+| W24 | Creator Mode: a third mode beside Build and Plan (and Make a plugin… in Settings › Plugins and the palette). omp reads ompi's guide and its own docs, writes an ordinary omp plugin in ompi's made-plugins folder and offers it; the card says what it adds and what turning it on means. Turn it on links it, the session starts again when the turn ends, and omp is told whether it loaded and tries it. A plugin can bring views: pages in sidebar tabs that can reach only their own extension. Made plugins say so in Settings › Plugins, with Change it… and Remove with their files; any plugin that fails to load says so in the conversation | [plans/W24-creator-mode.md](plans/W24-creator-mode.md) |
 
 ## Before the roadmap
 
