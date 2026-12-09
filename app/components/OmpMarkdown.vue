@@ -70,7 +70,12 @@ function withBody(nodes: unknown[], body: string): unknown[] | undefined {
 
 <script setup lang="ts">
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ value: string, streaming?: boolean }>()
+const props = defineProps<{
+  value: string
+  streaming?: boolean
+  /** Highlight code at once, not when it comes near the view: a copy for print is never in view. */
+  eager?: boolean
+}>()
 
 // While streaming, each closed block is its own Markdown whose document never changes, so a delta
 // re-parses only the open tail. Keys are indices: when the tail closes, its instance stays (it
@@ -161,7 +166,7 @@ watch(() => props.streaming && splitBlocks(paced.value), (list) => {
 // scroller clips an observer rooted at the viewport, so the root is the scroller itself.
 const highlight = ref(false)
 watchEffect(() => {
-  if (props.streaming) highlight.value = true
+  if (props.streaming || props.eager) highlight.value = true
 })
 const whole = useTemplateRef<{ $el: Element }>('whole')
 let observer: IntersectionObserver | undefined

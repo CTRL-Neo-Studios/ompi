@@ -1012,7 +1012,10 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         v-if="printable && kind === 'document'"
         class="print-root light"
       >
-        <OmpMarkdown :value="typed ?? text" />
+        <OmpMarkdown
+          :value="typed ?? text"
+          eager
+        />
       </article>
     </Teleport>
   </section>
