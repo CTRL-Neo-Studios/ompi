@@ -20,14 +20,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W21 | Plugins: Settings › Plugins lists the plugins omp has installed, each with its switch, features, settings, check, upgrade and removal, and applies a change to open sessions | [plans/W21-plugins.md](plans/W21-plugins.md); decisions proposed, waiting on the user's word; then W21.0, the probe |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W21 | Plugins: an interface for omp's plugins, which it has from pi (`/plugins`, `omp plugin`: what is installed, on and off, features, config, doctor, reload). Not in ompi today: the commands go to omp as typed (backlog §7.10) |
-| W22 | A plugin marketplace: browse, install with a trust warning, upgrade and remove, on omp's own `/marketplace`. omp ships no marketplace of its own; the user adds sources, and its quick start names `anthropics/claude-plugins-official`. To settle in planning: whether pi has an official marketplace to offer first, else a known list (awesome-pi or the like). After W21 |
+| W22 | A plugin marketplace: browse, and install with a trust warning, on omp's own `/marketplace` (upgrading and removing an installed plugin are W21's). omp ships no marketplace of its own; the user adds sources, and its quick start names `anthropics/claude-plugins-official`. To settle in planning: whether pi has an official marketplace to offer first, else a known list (awesome-pi or the like). After W21 |
 | W23 | Conversations without a project: ask-and-ditch sessions tied to no folder, with a warning about them. Needs planning: where omp runs them, what they can't do, and what the warning says |
 | W24 | Creator Mode, after DeepSeek Harness's: the user has omp make plugins for their own harness, as pi means them to; and since they are made from ompi, with the matching interface in ompi. Needs research (DeepSeek Harness's mode, pi's plugin model, how a plugin could bring interface into ompi) and planning. After W21 |
 | W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't been measured in the built app |
