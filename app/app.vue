@@ -82,7 +82,8 @@ const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value 
 
 /** Session views whose side panel has been shown, so it keeps its state across switches. */
 const sideVisited = reactive(new Set<string>())
-/** The view each session's side panel shows, which sets the sidebar's width. */
+/** What sets the width of each session's side panel: its view, or `artifact` while it has a
+ *  strip of tabs (plans/W20-sidebar-tabs.md §3.4). */
 const sideView = reactive(new Map<string, SideView>())
 watch(
   () => [tabs.activeId.value, showRight.value, tabs.tabs.value] as const,
@@ -97,9 +98,9 @@ watch(
 
 // Each view has its own width (plans/W12-focus.md §3.2), dragged at the sidebar's inner edge and
 // remembered across launches: lists start at 272 px, the Git view at 440 (its diffs need room,
-// plans/W10-git.md §3.1), the Artifacts view at 360 (two columns of tiles, plans/W19 §3.4), an
-// artifact on the stage at about half the window (plans/ARTIFACTS.md §3.4). The chat keeps at
-// least CHAT_MIN.
+// plans/W10-git.md §3.1), the Artifacts view at 360 (two columns of tiles, plans/W19 §3.4). While
+// artifacts are open in tabs every tab has one width, the stage's, about half the window at first
+// (plans/ARTIFACTS.md §3.4, W20.D3). The chat keeps at least CHAT_MIN.
 const VIEW_MIN: Partial<Record<SideView, number>> = { artifact: 360 }
 const VIEW_START: Partial<Record<SideView, number>> = { git: 440, artifacts: 360 }
 const LIST_WIDTH = 272
@@ -109,8 +110,8 @@ const { width: windowWidth } = useWindowSize()
 const viewNow = computed(() => (showRight.value && tabs.activeId.value ? sideView.get(tabs.activeId.value) ?? 'overview' : undefined))
 const panelMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - CHAT_MIN)
 const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
-/** An artifact's stage over the whole width (plans/W14-artifacts.md §3.6): the panel between the
- *  sidebars shrinks to their margin and hides. */
+/** The sidebar with its tabs over the whole width (plans/W14-artifacts.md §3.6, W20 §3.2): the
+ *  panel between the sidebars shrinks to their margin and hides. */
 const stageWide = computed(() => ui.stageWide.value && viewNow.value === 'artifact')
 const panelPx = computed(() => {
   const v = viewNow.value

@@ -1,0 +1,66 @@
+<script setup lang="ts">
+// One of omp's browser tabs, in a sidebar tab of its own (plans/W20-sidebar-tabs.md §3.3): its
+// title and address, and its newest screenshot from the conversation. omp's tab can't be pictured
+// live without costing omp (W20.0 (b)), so the picture is as old as omp's last look.
+import { openUrl } from '@tauri-apps/plugin-opener'
+import type { BrowserTab } from '~/composables/useSession'
+import type { BrowserShot } from '~/utils/omp/insights'
+
+defineProps<{ tab: BrowserTab, shot?: BrowserShot }>()
+const emit = defineEmits<{ reveal: [entryId: string] }>()
+</script>
+
+<template>
+  <div class="side-pane">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0 flex-1">
+        <h2 class="truncate text-sm font-medium text-highlighted">
+          {{ tab.title || tab.name }}
+        </h2>
+        <p
+          class="truncate text-xs text-dimmed"
+          :title="tab.url"
+        >
+          {{ tab.url || 'No page yet' }}
+        </p>
+      </div>
+      <UButton
+        v-if="tab.url"
+        icon="i-lucide-external-link"
+        size="xs"
+        variant="ghost"
+        aria-label="Open in your browser"
+        title="Open in your browser"
+        @click="openUrl(tab.url).catch(() => undefined)"
+      />
+    </div>
+    <div class="shot">
+      <OmpImage
+        v-if="shot"
+        :image="shot.image"
+        :alt="`omp's latest screenshot of ${tab.title || tab.name}`"
+      />
+      <p
+        v-else
+        class="side-note grid aspect-[16/10] place-items-center px-4 text-center"
+      >
+        No picture of this tab yet.
+      </p>
+    </div>
+    <button
+      v-if="shot"
+      type="button"
+      class="side-note -mt-2 flex items-center gap-1 self-start hover:text-highlighted"
+      @click="emit('reveal', shot.entryId)"
+    >
+      omp's latest look at it. Show where it was taken<UIcon
+        name="i-lucide-chevron-right"
+        class="size-3.5"
+      />
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.shot { overflow: hidden; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-bg); }
+</style>

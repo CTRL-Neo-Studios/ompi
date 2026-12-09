@@ -121,11 +121,15 @@ export function changedFiles(path: Entry[]): ChangedFile[] {
 
 // ── Browser ──────────────────────────────────────────────────────────────────────────────
 
+export interface BrowserShot { image: ImageBlock, entryId: string }
 export interface BrowserActivity {
   /** URLs the agent opened or navigated to, oldest first, without repeats. */
   urls: string[]
-  /** The newest screenshot a browser call returned, and the assistant message that asked for it. */
-  screenshot?: { image: ImageBlock, entryId: string }
+  /** The newest screenshot of each tab, by the tab's name, and the assistant message that asked
+   *  for it (plans/W20-sidebar-tabs.md §6, W20.0 (a)). */
+  shots: Record<string, BrowserShot>
+  /** Browser results on the path: a new one may have opened or closed a tab. */
+  results: number
 }
 
 /** `statusEvents` of an eval result's cells that came from the browser prelude. */
@@ -138,27 +142,38 @@ function browserEvents(details: Rec | undefined): string[] {
 
 const URL_IN = /\bhttps?:\/\/\S+/
 
-/** Browser use is code in omp's `eval` tool; each browser call leaves a status event, and a
- *  screenshot comes back as an image in the result. */
+/** Browser use is code in omp's `eval` tool; each browser call leaves a status event naming its
+ *  tab (`one.screenshot({…})`), and the screenshots come back as images in the result, in the
+ *  order of those events. omp's `browser` tool names its tab in the details. */
 export function browserActivity(path: Entry[]): BrowserActivity {
   const urls: string[] = []
-  let screenshot: BrowserActivity['screenshot']
+  const shots: Record<string, BrowserShot> = {}
+  let results = 0
   let caller = ''
   for (const e of path) {
     if (e.type !== 'message') continue
     if (e.message.role === 'assistant') caller = e.id
     if (e.message.role !== 'toolResult') continue
     const m = e.message
-    const events = m.toolName === 'browser' ? ['browser'] : browserEvents(m.details)
-    if (!events.length) continue
+    const direct = m.toolName === 'browser'
+    const events = direct ? [] : browserEvents(m.details)
+    if (!direct && !events.length) continue
+    results++
     for (const ev of events) {
       const url = URL_IN.exec(ev)?.[0]
       if (url && !urls.includes(url)) urls.push(url)
     }
-    const shot = m.content.filter(b => b.type === 'image').at(-1)
-    if (shot?.type === 'image') screenshot = { image: shot, entryId: caller || e.id }
+    // ponytail: a tab is named up to its first dot, so a name with a dot in it is cut there;
+    // and an image with no `screenshot` event of its own (one taken in a `run` body) goes
+    // unattributed, or shifts the pairing. Pair by something sturdier if omp records one.
+    const tabs = direct ? [] : events.filter(ev => ev.includes('.screenshot(')).map(ev => ev.slice(0, ev.indexOf('.')))
+    const name = direct ? str((m.details as Rec | undefined)?.name) ?? 'main' : undefined
+    m.content.filter(b => b.type === 'image').forEach((image, k) => {
+      const tab = name ?? tabs[k]
+      if (tab && image.type === 'image') shots[tab] = { image, entryId: caller || e.id }
+    })
   }
-  return { urls, screenshot }
+  return { urls, shots, results }
 }
 
 // ── Tree search ──────────────────────────────────────────────────────────────────────────

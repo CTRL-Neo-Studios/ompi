@@ -20,7 +20,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W20 | Sidebar tabs: the right sidebar holds what is open as tabs, one shown at a time: the view it shows today, each artifact opened, and each of omp's browser tabs with its own picture. The shell stays | [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md); decisions taken; W20.0, the probe, next |
+| — | Nothing queued | |
 
 ## Later
 
@@ -55,6 +55,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W18 | Fold work: a run of thinking and tool calls in a reply folds under one head, "Working" with the last steps open while it goes on, "Worked for …" with its lines added and removed and a strip of its kinds of step once done; a click opens it; Settings › Appearance › Fold work | [plans/W18-fold.md](plans/W18-fold.md) |
 | W19 | Artifacts in the conversation, and their catalog: a change to an artifact is a row that opens it and folds with the work; each reply ends with one tile per artifact it made or changed; an artifact's name in what omp says opens it; the Artifacts view is a grid of tiles with previews | [plans/W19-artifact-fold.md](plans/W19-artifact-fold.md) |
 | W14 | Artifacts as tools: an artifact is a file the user and omp both work on. A document opens in a Markdown editor with comments both ways, a table in a grid that keeps the file's form, a page with its sizes, console and Point at…, an image with zoom and PNG export, code in an editor; the user's edits are saved, versioned and told to omp; the stage takes the whole width, a document prints. Left to check in the built app: printing and the clipboard | [plans/W14-artifacts.md](plans/W14-artifacts.md) |
+| W20 | Sidebar tabs: the right sidebar holds what is open as tabs, one shown at a time: the view, each artifact opened (up to six, each kept as left), and each of omp's browser tabs with omp's latest screenshot of it. Tabs are marked when something waits on the user; ⌘⌥→ and ⌘⌥← step through them, ⌘⌥W closes one | [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md) |
 
 ## Before the roadmap
 

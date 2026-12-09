@@ -3,7 +3,7 @@
 // listed shortcut is always the one that works. Composer keys are handled by the composer's own
 // key handler (Composer.vue); they are listed here so Settings can show them.
 
-export type ShortcutGroup = 'App' | 'Session' | 'Artifact' | 'Composer'
+export type ShortcutGroup = 'App' | 'Session' | 'Sidebar' | 'Artifact' | 'Composer'
 
 export interface Shortcut {
   /** `defineShortcuts` form: modifiers and key joined with `_`, e.g. `meta_shift_t`. */
@@ -28,11 +28,16 @@ export const SHORTCUTS = {
   settings: { chord: 'meta_,', label: 'Settings', group: 'App' },
   model: { chord: 'meta_m', label: 'Change model', group: 'Session' },
   plan: { chord: 'meta_shift_p', label: 'Plan mode', group: 'Session' },
+  // ⌥ with a bracket can't be bound: `defineShortcuts` matches ⌥ chords by key code, and a
+  // bracket's code isn't its key.
+  sideNext: { chord: 'meta_alt_arrowright', label: 'Next sidebar tab', group: 'Sidebar' },
+  sidePrev: { chord: 'meta_alt_arrowleft', label: 'Previous sidebar tab', group: 'Sidebar' },
+  sideClose: { chord: 'meta_alt_w', label: 'Close the sidebar tab shown', group: 'Sidebar' },
+  stageWide: { chord: 'meta_shift_f', label: 'The sidebar over the whole width, or beside the conversation', group: 'Sidebar' },
   stagePrev: { chord: 'meta_[', label: 'Previous version of the open artifact', group: 'Artifact' },
   stageNext: { chord: 'meta_]', label: 'Next version of the open artifact', group: 'Artifact' },
   stageSource: { chord: 'meta_shift_u', label: 'Preview or source of the open artifact', group: 'Artifact' },
   stageChange: { chord: 'meta_shift_e', label: 'Ask omp to change the open artifact', group: 'Artifact' },
-  stageWide: { chord: 'meta_shift_f', label: 'The open artifact over the whole width, or beside the conversation', group: 'Artifact' },
   stageComments: { chord: 'meta_shift_c', label: 'Show or hide the open document\'s comments', group: 'Artifact' },
   stagePrint: { chord: 'meta_p', label: 'Print the open document', group: 'Artifact' },
   send: { chord: 'enter', label: 'Send', group: 'Composer' },
@@ -58,7 +63,7 @@ export function chordMap<G extends ShortcutGroup, H>(_group: G, handlers: Record
 
 /** The table by group, in display order. */
 export function shortcutGroups(): { group: ShortcutGroup, items: { id: ShortcutId, label: string, keys: string[] }[] }[] {
-  const groups: ShortcutGroup[] = ['App', 'Session', 'Artifact', 'Composer']
+  const groups: ShortcutGroup[] = ['App', 'Session', 'Sidebar', 'Artifact', 'Composer']
   return groups.map(group => ({
     group,
     items: (Object.keys(SHORTCUTS) as ShortcutId[]).filter(id => SHORTCUTS[id].group === group).map(id => ({ id, label: SHORTCUTS[id].label, keys: kbds(id) })),

@@ -34,20 +34,21 @@ export function provideSession(s: Session) {
 
   // D5 (plans/ARTIFACTS.md): the first artifact a turn creates opens on the stage, if this
   // session is in front, as soon as the model starts writing it, so the stage shows it coming;
-  // later ones in the turn, and updates, don't take the view.
+  // later ones in the turn get a tab behind it (plans/W20-sidebar-tabs.md §3.2), and updates
+  // don't take the view.
   const tabs = useTabs()
-  let opened = false
+  const opened = new Set<string>()
   watch(s.settled, (settled) => {
-    if (!settled) opened = false
+    if (!settled) opened.clear()
   })
   watch(() => s.live.value.tools, (tools) => {
-    if (opened) return
     for (const call of tools.values()) {
-      const name = call.status === 'error' ? undefined : artifactTargets(call).find(n => created(n, call.id))
-      if (!name) continue
-      opened = true
-      if (tabs.activeSession.value === s) openView('artifact', name)
-      return
+      if (call.status === 'error') continue
+      for (const name of artifactTargets(call)) {
+        if (opened.has(name) || !created(name, call.id)) continue
+        if (tabs.activeSession.value === s) openView('artifact', name, undefined, opened.size > 0)
+        opened.add(name)
+      }
     }
   })
 }

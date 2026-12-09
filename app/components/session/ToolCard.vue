@@ -76,7 +76,8 @@ const shownBlocks = computed(() => {
 })
 
 function onRow() {
-  if (isBrowser.value) openView('browser')
+  // omp's `browser` tool names its tab ("main" when it doesn't); the sidebar shows that tab.
+  if (isBrowser.value) openView('browser', typeof props.call.args.name === 'string' ? props.call.args.name : 'main')
   else if (artifact.value) openView('artifact', artifact.value)
   else if (hasBody.value) shown.value = shown.value === 'folded' ? (settings.value.transcript.tools === 'expanded' || lineCount.value <= PREVIEW_LINES ? 'all' : 'preview') : 'folded'
 }

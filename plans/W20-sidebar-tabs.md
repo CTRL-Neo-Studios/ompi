@@ -1,7 +1,7 @@
 # W20 — Sidebar tabs — plan
 
-Written 9 December 2026. Status: decisions taken (§4: the user agreed the proposed defaults on
-9 December 2026), nothing built. W20.0, the probe, is next, on the user's word.
+Written 9 December 2026. Status: done, 9 December 2026 (§6). The decisions (§4) are the proposed
+defaults the user agreed to, with D7 and D9 settled by what W20.0 and W20.1 found.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Asked
 for by the user in two steps: "a better browser window thing" (omp opens two tabs, ompi's one
 preview can't show them; "an ideal solution would be something like tabs"), then, after the three
@@ -93,9 +93,9 @@ Artifacts need nothing new from omp: their files, versions and previews come fro
 | W20.D4 | How many artifacts stay open | Each in its own tab, kept as left, up to six; a seventh closes the one shown longest ago. The other way: one tab that the next artifact replaces unless pinned, as editors do |
 | W20.D5 | What stays mounted | Every open artifact's stage, hidden, so going back to one doesn't load it again (as W12 does for views); only the shown page runs. The other way: only the shown one, loaded again each time |
 | W20.D6 | Closing a browser tab | The user can't: omp's tabs are omp's, and go when it closes them. The other way: a close button that has omp release the tab, if W20.0 finds that safe |
-| W20.D7 | A browser tab's picture | Decided by W20.0: live, else the newest screenshot of that tab, else none. If live costs omp anything (focus, a viewport change, a slower run), the screenshot |
+| W20.D7 | A browser tab's picture | The newest screenshot of that tab, from the conversation (W20.0 (b): a live picture costs omp; see §6). The other way: a live picture, which needs a capture omp offers a host |
 | W20.D8 | Too many tabs | Give way to icons, then scroll. The other way: a menu of the ones that don't fit |
-| W20.D9 | Keys | ⌘⌥] and ⌘⌥[ for the next and previous tab, ⌘⌥W to close the one shown. To check: that none is taken by the system or the editor |
+| W20.D9 | Keys | ⌘⌥→ and ⌘⌥← for the next and previous tab, ⌘⌥W to close the one shown; ⌘⇧F, the whole width, moved from the stage to the strip. ⌘⌥] and ⌘⌥[ were proposed and can't be bound (§6) |
 | W20.D10 | What is remembered | The open tabs of a session, while the app runs. The other way: saved with the session's view, back after a restart |
 
 ## 5. Phases
@@ -109,7 +109,64 @@ Artifacts need nothing new from omp: their files, versions and previews come fro
 
 ## 6. Findings
 
-None yet.
+- **W20.0 (a), which tab a picture is of (probed, omp 19.4.9).** gemma4 opened tabs "one" and
+  "two" in one `eval` cell and took a screenshot of two, then of one. The session file keeps
+  each browser call as a status event of its cell (`details.cells[].statusEvents[]`, `op:
+  "browser"`), and the detail names the tab: `open one https://example.com/`,
+  `two.screenshot({"fullPage":true})`, `one.screenshot(…)`, `close one`. The images come in
+  the result in the same order as the `screenshot` events. So the k-th image of a result is the
+  picture of the tab named in its k-th `<tab>.screenshot(` event. Ceiling: a picture made in a
+  `tab.run(…)` body, or any other image the cell prints, has no event of its own; those stay
+  unattributed. omp's `browser` tool, where a model calls it directly, has the tab's `name` and
+  its `screenshots` in the result's details (source, not probed).
+- **W20.0 (b), a live picture.** omp's only way into a tab is `runInTab`, and what it costs omp
+  rules it out (source, `tab-supervisor.ts`): a run refreshes the tab's idle clock, so a tab
+  ompi looks at is never closed as idle; it resumes a settle-frozen page; and while it runs, a
+  call omp makes on the same tab fails with "Tab is busy". So D7 is the newest screenshot per
+  tab.
+- **W20.0 (c), tabs opening and closing.** No event reaches ompi. A tab opens and closes in a
+  browser call, which ends as a tool result with its status events, so the list is read again
+  when such a result arrives and when a turn settles. omp also closes tabs idle for
+  `browser.idleCloseSec` (30 minutes by default) on a timer between turns; such a tab stays in
+  the strip until the next read.
+- **W20.0 (d), releasing a tab.** Not needed: by D6 the user doesn't close omp's tabs.
+- **W20.0 (e) and (f).** The cost of six stages kept mounted wasn't measured; six is the cap
+  (D4), and a page's frame exists only while its tab is shown, so at most one page runs. The
+  strip was looked at in the harness at 614 px with six tabs: the shown one whole, the others
+  down to their icons.
+- **W20.1, the strip and artifact tabs.** `utils/side-tabs.ts` holds the model (open, the cap,
+  which tab shows after a close, stepping round), unit-tested. `ContextPanel` keeps a stage per
+  open artifact, hidden but mounted; the view's tab opens its menu while shown and shows the
+  view otherwise. The stage lost its back arrow, and its whole-width button and ⌘⇧F moved to
+  the strip. A page reloads when its tab is shown again (its frame goes while hidden). e2e in
+  the harness: three artifacts opened from the Artifacts view, each its own tab; a page set to
+  Source kept it across switches; only the shown page had a frame; one width (614 px) for
+  every tab and the view; ⌘⌥→, ⌘⌥← round the view and the tabs; ⌘⇧F took the whole width with
+  the view shown; a seventh artifact closed the one shown longest ago, not the first opened;
+  ⌘⌥W closed the shown tab and showed its neighbour; closing the last took the strip away, the
+  width back to the view's (360 px) and ended the whole width; a turn that made two artifacts
+  showed the first and opened the second behind it. Found on the way: two view requests in one
+  tick reached the panel as the last alone; the panel now handles each as it is made. ⌘⌥] and
+  ⌘⌥[ can't be bound: Nuxt UI's `defineShortcuts` matches a chord with ⌥ by key code, and a
+  bracket's code (`BracketRight`) isn't the `]` it is given.
+- **W20.2, omp's browser tabs.** `browserActivity` (insights.ts) pairs each result's images with
+  its `<tab>.screenshot(` events and keeps the newest picture per tab name, unit-tested with two
+  tabs in one cell and with omp's `browser` tool. `ContextPanel` reads omp's tab list when a
+  turn settles and when a browser result lands; each tab is a strip tab with a globe, the page's
+  title, and, where two tabs share a title, omp's name for each before it. Its content
+  (`BrowserTabView.vue`) is the title, the address, Open in your browser, the picture through
+  `OmpImage` (a saved screenshot is a blob reference, which the old Browser view put straight
+  into a `data:` address; read in the code, not seen), and "Show where it was taken". The
+  Browser view keeps the window switch and the pages
+  visited. A `browser` tool row opens the tab it names. e2e with gemma4: tabs "one"
+  (example.com) and "two" (example.org) appeared as two tabs, each with its own picture (the two
+  images differ); omp closing "one" took its tab away.
+- **W20.3, marks.** A stage says when something waits on the user: a page's errors, or a
+  comment thread whose last word is omp's; its tab gets a warning dot on its icon and "waiting
+  on you" in its name. A page that stops keeps its last run's console, so the mark stays while
+  its tab is hidden; a new run or another version starts a new one. e2e: gemma4 wrote a page
+  that calls a missing function; its tab was marked, shown and hidden. The comment mark wasn't
+  run.
 
 **Not in W20:** tabs in the title row and tabs of any kind side by side (shapes A and B of
 `sidenotes/tabs.md`, kept as ideas); driving omp's browser from ompi (clicking in the picture);

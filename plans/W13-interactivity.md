@@ -126,7 +126,8 @@ W13.0 hasn't run; W13.1 was taken first. What it found:
   a tool session an extension doesn't have. Screenshots in the transcript don't say which tab
   they came from. So W13.4 can list the tabs with address and title and keep the one newest
   screenshot, or ask omp for a per-tab capture; a decision for the user.
-- **W13.4, browser tabs (option A, chosen by the user).** The Browser view lists every tab omp
+- **W13.4, browser tabs (option A, chosen by the user; since W20 each tab is a sidebar tab with
+  its own screenshot, plans/W20-sidebar-tabs.md).** The Browser view lists every tab omp
   has open, title and address, the last one marked; a tab opens its address in the user's
   browser. The newest screenshot opens full-window, and a line under it says it is the newest of
   any tab and reveals where it was taken. e2e: gemma4 opened tabs "one" and "two"; both listed,

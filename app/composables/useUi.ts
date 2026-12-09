@@ -4,11 +4,8 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
- *  `artifact` is one artifact on the stage. */
+ *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md). */
 export type SideView = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact'
-/** An artifact open on the stage (plans/ARTIFACTS.md §3.4): its name in `local/artifacts/` and
- *  its file on disk. */
-export interface StagedArtifact { name: string, path: string }
 /** Settings' sections (`SettingsTab`). */
 export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'memory' | 'mcp' | 'omp' | 'shortcuts' | 'about'
 
@@ -23,8 +20,8 @@ export interface UiState {
   sidebarCollapsed: Ref<boolean>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
    *  the tree entry to pick out, or the artifact to open; `lines`, the lines of the file Git
-   *  shows to pick out (a review's finding). */
-  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], seq: number } | undefined>
+   *  shows to pick out (a review's finding); `quiet`, open an artifact's tab without showing it. */
+  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], quiet?: boolean, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
@@ -60,11 +57,12 @@ export function useUi(): UiState {
 export const viewHandled = { seq: 0 }
 
 /** Open the right sidebar on a view: `tree` with an entry picks out that turn, `artifact` takes
- *  an artifact's name in `local/artifacts/` and opens it on the stage. */
-export function openView(view: SideView, arg?: string, lines?: [number, number]): void {
+ *  an artifact's name in `local/artifacts/` and opens its tab. `quiet` opens that tab behind the
+ *  one shown, and leaves the sidebar as it is. */
+export function openView(view: SideView, arg?: string, lines?: [number, number], quiet = false): void {
   const u = useUi()
-  u.sidePanelOpen.value = true
-  u.viewRequest.value = { view, arg, lines, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
+  if (!quiet) u.sidePanelOpen.value = true
+  u.viewRequest.value = { view, arg, lines, quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
 }
 
 /** Scroll the active session's transcript to an entry. The transcript mounts only its newest

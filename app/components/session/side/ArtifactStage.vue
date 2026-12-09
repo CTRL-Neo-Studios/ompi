@@ -24,8 +24,10 @@ import type { DocumentStats } from './DocumentEditor.vue'
 import { locate, reviewPrompt, sendPrompt, waitingForOmp } from '~/utils/omp/comments'
 import type { Thread } from '~/utils/omp/comments'
 
-const props = defineProps<{ session: Session, name: string, path: string }>()
-const emit = defineEmits<{ close: [] }>()
+/** `active`: its tab is the one shown in the sidebar (plans/W20-sidebar-tabs.md §3.2). */
+const props = defineProps<{ session: Session, name: string, path: string, active: boolean }>()
+/** `needs`: something here waits on the user, which marks the artifact's tab. */
+const emit = defineEmits<{ needs: [on: boolean] }>()
 const toast = useToast()
 const report = (description: string) => toast.add({ title: 'Artifact', description, color: 'error' })
 
@@ -295,10 +297,10 @@ watch(() => props.name, () => (wrap.value = undefined))
 
 // Pages are served on the `artifact:` scheme under a token good for one load (Rust `pages.rs`),
 // so every new version, allowed host or reload asks for a new one. The frame exists only while
-// this session is in front, so one page runs at a time.
+// this session is in front and the page's tab is shown, so one page runs at a time.
 const tabs = useTabs()
 const front = computed(() => tabs.activeSession.value === props.session)
-const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && index.value >= 0 && !writing.value)
+const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && props.active && index.value >= 0 && !writing.value)
 /** Hosts the user let each page load from, by session file and artifact (D3). */
 const allowedHosts = useLocalStorage<Record<string, string[]>>('ompi:artifact-hosts', {})
 const hostsKey = computed(() => `${props.session.sessionFile.value}#${props.name}`)
@@ -334,13 +336,20 @@ const frameStyle = computed(() => {
   const scale = Math.min(1, boxW.value / w)
   return { width: `${w}px`, height: `${boxH.value / scale}px`, transform: `scale(${scale})`, transformOrigin: 'top left', marginLeft: `${(boxW.value - w * scale) / 2}px` }
 })
+/** The version the console's lines are about. */
+let shownVersion = -1
 watch([livePage, index, hosts, reloads], async () => {
   pageUrl.value = undefined
-  consoleLines.value = []
-  blocked.value = []
   picking.value = false
   const file = props.session.sessionFile.value
   const i = index.value
+  // A page that stops (its tab hidden, its session behind) keeps what its last run reported, so
+  // its errors still mark the tab; a new run, or another version, starts a new console.
+  if (livePage.value || i !== shownVersion) {
+    consoleLines.value = []
+    blocked.value = []
+  }
+  shownVersion = i
   if (!livePage.value || !file) return
   try {
     const url = await host.artifactPage(file, props.name, i, hosts.value)
@@ -414,6 +423,10 @@ watch(commentCalls, loadComments)
 watch(openThreads, (n, was) => {
   if (n && !was) showComments.value = true
 })
+// What waits on the user marks the tab (plans/W20-sidebar-tabs.md §3): the page's errors, or a
+// thread whose last word is omp's.
+const needsUser = computed(() => pageErrors.value.length > 0 || comments.threads.value.some(t => !t.resolved && t.messages.at(-1)?.by !== 'user'))
+watch(needsUser, on => emit('needs', on), { immediate: true })
 
 function startComment(anchor: Pick<Thread, 'quote' | 'prefix' | 'suffix'>): void {
   pending.value = anchor
@@ -443,12 +456,11 @@ function step(by: number): void {
 }
 const ui = useUi()
 const root = useTemplateRef<HTMLElement>('root')
-/** Its session is in front, its view is the one shown, and the sidebar is open. */
+/** Its session is in front, its tab is the one shown, and the sidebar is open. */
 const shown = () => front.value && !!root.value?.offsetParent && !root.value.closest('[inert]')
 const whileShown = (fn: () => void) => ({ usingInput: true, handler: () => shown() && fn() })
 // Not while the source editor has the keys: there ⌘[ and ⌘] indent.
 const outsideEditor = (fn: () => void) => whileShown(() => !document.activeElement?.closest('.cm-editor') && fn())
-onBeforeUnmount(() => (ui.stageWide.value = false))
 
 // Printing a document (§3.2): a copy of it, drawn as a reply draws Markdown, goes in the body,
 // where the print stylesheet shows it and hides the app (main.css, `.print-root`). The copy
@@ -472,7 +484,6 @@ defineShortcuts(chordMap('Artifact', {
     if (hasPreview.value) mode.value = mode.value === 'source' ? 'preview' : 'source'
   }),
   stageChange: outsideEditor(askForChange),
-  stageWide: whileShown(() => (ui.stageWide.value = !ui.stageWide.value)),
   stageComments: whileShown(() => {
     if (kind.value === 'document' && !showSource.value) showComments.value = !showComments.value
   }),
@@ -546,14 +557,6 @@ const menu = computed<DropdownMenuItem[][]>(() => [
     :aria-label="titleOf(name)"
   >
     <header class="flex items-center gap-1.5 px-2 pb-2">
-      <UButton
-        icon="i-lucide-arrow-left"
-        size="xs"
-        variant="ghost"
-        aria-label="Back to the details"
-        title="Back to the details"
-        @click="emit('close')"
-      />
       <div class="min-w-0 flex-1">
         <h2 class="truncate text-sm font-medium text-highlighted">
           {{ titleOf(name) }}
@@ -668,19 +671,6 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           variant="ghost"
           aria-label="Ask omp to change it"
           @click="askForChange"
-        />
-      </UTooltip>
-      <UTooltip
-        :text="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
-        :kbds="kbds('stageWide')"
-      >
-        <UButton
-          :icon="ui.stageWide.value ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
-          size="xs"
-          variant="ghost"
-          :aria-label="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
-          :aria-pressed="ui.stageWide.value"
-          @click="ui.stageWide.value = !ui.stageWide.value"
         />
       </UTooltip>
       <UDropdownMenu

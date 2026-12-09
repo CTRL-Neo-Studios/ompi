@@ -38,7 +38,8 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
   on fork.
 - **In ompi today:** on request omp writes a page, document, image, table or program as one
   file in `local://artifacts/`. A reply ends with a tile for each; they open on a stage beside
-  the chat with every version, and each kind has its tool: a Markdown editor with comments both
+  the chat, each in a sidebar tab of its own (W20), with every version, and each kind has its
+  tool: a Markdown editor with comments both
   ways, a grid, a page's sizes, console and Point at…, an image's zoom and PNG export, a code
   editor. The user's edits are saved, versioned and told to omp. The Artifacts tab is a grid of
   them with previews, then every other file in the session's folder.
@@ -345,7 +346,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Undo an edit | None in omp: ask it, or discard in `/git`. | Throw away this file's changes… in Session › Changes and the Git view: git's unstaged change, after asking (W10). Rewind is conversation only. | Undoing one edit's lines when later edits touched the file; saying that rewind leaves files as they are. |
 | Branch and status | The status line shows the git branch, its state, and the PR. | The branch and how many files changed in Session › This session and the Git view, which also says when a merge or rebase is in progress (W10). | The PR. |
 | GitHub and GitLab | Off by default (`github.enabled`, `gitlab.enabled`); need `gh` or `glab` signed in. | Raw keys. | Switches with "found and signed in" shown. |
-| Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). | Headless or visible; the last screenshot, tabs and visited pages (`BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history. |
+| Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). | Headless or visible; each tab omp holds is a sidebar tab with omp's latest screenshot of it, and the pages visited (W20; `BrowserTabView.vue`, `BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history; a live picture of a tab (W20.0 (b)). |
 | Merge conflicts | omp numbers conflict blocks; `conflict://N`. | Nothing. | Optional: a list per file. |
 | SSH hosts | `/ssh add`, `list`, `remove` (RPC). | Sent as typed. | A hosts list. |
 

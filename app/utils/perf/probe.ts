@@ -764,8 +764,8 @@ async function artifactPages(): Promise<void> {
   Object.assign(detail, { loads, appTimerStallMs: Math.round(stall), appCsp, messages })
 }
 
-/** Close the stage in front, if one is open. */
-const closeStage = () => shown('.stage button[aria-label="Back to the details"]')?.click()
+/** Close the artifact tab shown in front, if one is. */
+const closeStage = () => shown('.side-tab.on .tab-close')?.click()
 
 /** `artifact-open` (plans/ARTIFACTS.md A5): open a page and a document from the fixture's
  *  artifacts (the runner puts `test/perf/pages/` there) on the stage, each twice, until it shows
