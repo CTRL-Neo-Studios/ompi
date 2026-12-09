@@ -150,7 +150,8 @@ watch(content, (c) => {
 })
 
 function onEdit(text: string): void {
-  if (!editable.value) return
+  // Editors also report text they were given; only a change from the file is the user's.
+  if (!editable.value || (draft === undefined && text === base)) return
   draft = text
   clearTimeout(timer)
   timer = setTimeout(() => void flush(), SAVE_AFTER)
@@ -621,10 +622,18 @@ const menu = computed<DropdownMenuItem[][]>(() => [
       />
     </div>
     <div
-      v-else-if="showSource && content?.kind === 'text' && !error"
+      v-else-if="(showSource || kind === 'document') && content?.kind === 'text' && !error"
       class="flex min-h-0 flex-1 flex-col px-2 pb-2"
     >
+      <LazyDocumentEditor
+        v-if="kind === 'document' && !showSource"
+        class="min-h-0 flex-1 px-2"
+        :value="editorText"
+        :readonly="!editable"
+        @change="onEdit"
+      />
       <SourceEditor
+        v-else
         class="min-h-0 flex-1"
         :value="editorText"
         :name="name"

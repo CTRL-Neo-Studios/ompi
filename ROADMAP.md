@@ -19,7 +19,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W14 | Artifacts as tools: an artifact is a file the user and omp both work on; a document opens in a full Markdown editor with comments both ways, a table in a grid, a page, an image and code each in a tool of its own; the user's edits are saved, versioned and told to omp | [plans/W14-artifacts.md](plans/W14-artifacts.md); decisions taken; W14.0 and W14.1 (editing by hand) done, W14.2 next |
+| W14 | Artifacts as tools: an artifact is a file the user and omp both work on; a document opens in a full Markdown editor with comments both ways, a table in a grid, a page, an image and code each in a tool of its own; the user's edits are saved, versioned and told to omp | [plans/W14-artifacts.md](plans/W14-artifacts.md); decisions taken (D2 now `codemirror-rich-obsidian-editor`); W14.0 and W14.1 (editing by hand) done; W14.2's probe done, W14.2 next |
 
 ## Later
 

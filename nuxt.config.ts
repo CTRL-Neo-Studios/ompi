@@ -36,6 +36,9 @@ export default defineNuxtConfig({
       strictPort: true,
     },
     optimizeDeps: {
+      // The document editor ships `.vue` files and must share CodeMirror's packages with the
+      // source editor (one `@codemirror/state`), so Vite compiles it with the app.
+      exclude: ['@type32/codemirror-rich-obsidian-editor'],
       include: [
         '@tauri-apps/plugin-store',
         '@comark/vue',

@@ -1,7 +1,8 @@
 # W14 — Artifacts as tools — plan
 
 Written 9 December 2026. Status: decisions taken (§4: D1, D2, D3 and D7 by the user, the rest
-the defaults); W14.0 (§6) and W14.1 done, W14.2 next.
+the defaults; D2 changed by the user after W14.1); W14.0 (§6) and W14.1 done; W14.2's probe done
+(§6 (i)), W14.2 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Builds
 on `plans/ARTIFACTS.md` (A0–A5) and W13 (artifacts only on request). Backlog:
 `sidenotes/missing-features.md` §1.
@@ -51,14 +52,10 @@ composer. A page runs in a sandboxed frame with no network (§4 there); that sta
 
 | Piece | From | Use |
 |---|---|---|
-| TipTap 3.35, with Nuxt UI's Editor, its toolbar, drag handle, `/` menu, mention and emoji menus | `@nuxt/ui` (the composer uses it) | The document editor |
-| `@tiptap/markdown` | the same | Markdown in and out |
-| Task lists | `@tiptap/extension-list` | Check boxes |
-| `prosemirror-tables`, `prosemirror-changeset` | `@tiptap/pm` | Tables in a document; what changed between two versions |
+| TipTap 3.35, with Nuxt UI's Editor | `@nuxt/ui` (the composer uses it) | The composer only; documents moved off it (W14.D2) |
 | shiki, comark, temml, beautiful-mermaid | W13 | Code colours; maths and diagrams drawn in a document as in a reply |
-
-**Not installed:** TipTap's table extension (`@tiptap/extension-table`), and any code editor. Both
-approved (W14.D2, W14.D3); sizes in §6.
+| CodeMirror 6 with five languages | W14.1 | Source of every kind |
+| `@type32/codemirror-rich-obsidian-editor` 0.5, with `katex` and `vue-codemirror6` | W14.2's probe | The document editor: the Markdown drawn as it reads, edited in place |
 
 ## 3. Design
 
@@ -98,18 +95,18 @@ By the rule, each thing on its level:
 
 ### 3.2 Documents: the Markdown editor (W14.2)
 
-- **Writing.** Headings, bold, italic, strike, inline code, links, lists, task lists, quotes, code
-  blocks with a language and colours, tables, pictures, rules. Maths, mermaid and svg blocks draw
-  as they do in a reply and open to their source on a click.
+- **Writing.** Headings, bold, italic, strike, inline code, links, lists, task lists, quotes,
+  callouts (`> [!note]`, as GitHub draws them), code blocks with a language and colours, tables,
+  pictures, rules, maths. Mermaid and svg blocks draw as they do in a reply and open to their
+  source on a click.
 - **Ways to do it.** A toolbar on the selection; `/` for blocks; a handle to drag a block; the
-  usual keys; Markdown typed as Markdown (`## `, `- `, `**`).
+  usual keys; Markdown typed as Markdown (`## `, `- `, `**`), its marks shown on the line being
+  edited. A table is a grid: click a cell to edit it, right-click for rows, columns and alignment.
 - **Around it.** An outline of the headings; find and replace; a word count.
-- **The file stays Markdown.** What the editor has no shape for (raw HTML, HTML comments,
-  footnotes, reference links, definition lists) stays as a block of source, never dropped.
-  Opening a document never rewrites it, and a change rewrites only the blocks it touched: the
-  others keep their text as it was (§6 (b)).
-- **Long documents.** Past a size the editor is slow to open (11,000 lines: 392 ms); such a
-  document opens as source with Preview beside it. W14.2 sets the size; about 3,000 lines.
+- **The file stays Markdown, byte for byte.** The editor edits the Markdown itself, so only what
+  the user types changes in the file; nothing is reformatted, and what it can't draw (raw HTML,
+  comments, reference links) shows as text. Obsidian's own syntax (`[[links]]`, `#tags`,
+  `==highlights==`, `%%comments%%`) is off: ompi's chat doesn't draw it, so it stays text.
 - **What omp changed.** After omp edits the document, the changed parts are marked until seen.
   "Show changes" compares any two versions.
 - **Out.** Copy as Markdown or as formatted text; save as `.md` or `.html`; print (which is how a
@@ -163,12 +160,13 @@ Not built: drawing on an image, editing a page by clicking on it, running code.
 
 ## 4. Decisions (taken 9 December 2026)
 
-The user chose D1, D2, D3 and D7 (comments both ways) as below; the others are the defaults.
+The user chose D1, D2, D3 and D7 (comments both ways) as below; the others are the defaults. D2
+was changed by the user on 9 December, after W14.1, and D11 fell with it.
 
 | # | Question | Taken |
 |---|---|---|
 | W14.D1 | How much is in W14 | All five kinds, documents and comments first. Not chosen: documents and comments only, the other kinds a later item |
-| W14.D2 | The document editor | TipTap through Nuxt UI's Editor, already installed, plus `@tiptap/extension-table` (**a new dependency**, same family, approved; 5 KB compressed). Without it a document's tables are dropped (§6 (b)). Not chosen: no tables in documents, shown as source |
+| W14.D2 | The document editor | `@type32/codemirror-rich-obsidian-editor` (**new dependencies**, approved: it, `katex`, `vue-codemirror6`): CodeMirror drawing the Markdown as it reads, so the file is edited, never converted (§6 (i)). Was: TipTap through Nuxt UI's Editor plus its table extension, which restyled 1–65% of a document's lines and dropped what it had no shape for (§6 (b)) |
 | W14.D3 | The code editor | CodeMirror 6 (**a new dependency**, approved), for Code and for every kind's Source, loaded on first use (126 KB compressed, about 80 KB more for Markdown with the languages of its code blocks). Not chosen: a plain text box with the coloured view beside it |
 | W14.D4 | Where the user's versions are kept | By ompi, in `.ompi/` in the session folder, so a fork copies them and deleting the session removes them (§6 (e)). The other way: none; only the newest file |
 | W14.D5 | Where comments are kept | In `.ompi/` beside the versions. The other way: inside the Markdown, as marks omp reads with the text, which then show in any export |
@@ -177,7 +175,7 @@ The user chose D1, D2, D3 and D7 (comments both ways) as below; the others are t
 | W14.D8 | Comments on the other kinds | Documents only. Later: on a cell, an element of a page, a place on an image |
 | W14.D9 | Where an artifact opens | The stage, with a whole-width switch. The other way: its own tab |
 | W14.D10 | Artifacts beyond a session | Not in W14: an artifact belongs to its session; Save as… takes it out. Later: a library, or keeping one in the project |
-| W14.D11 | Opening a document that the editor would write differently | Never rewritten on opening; a change rewrites only the blocks it touched, so the rest keeps its list marks, spacing and table layout (§6 (b)). Not chosen: let the first change restyle the whole file (up to 65% of its lines) |
+| W14.D11 | Opening a document that the editor would write differently | Falls with D2: the editor writes nothing it wasn't told to. Was: rewrite only the blocks a change touched |
 
 ## 5. Phases
 
@@ -185,7 +183,7 @@ The user chose D1, D2, D3 and D7 (comments both ways) as below; the others are t
 |---|---|---|
 | W14.0 | Probe: (a) omp when the file changed under it: what `edit` says over RPC, whether the model reads again, whether the hidden note helps, with gemma and a larger model; (b) Markdown through `@tiptap/markdown` and back, on documents omp wrote and on a file of hard cases: what is lost, what is restyled, and keeping the rest as source blocks; (c) the editor on a long document: time to open, time per keystroke, against the 50 ms long frame of `plans/PERFORMANCE-2.md`; (d) a bridge tool: whether it loads over RPC, asks for approval, reaches subagents, and how its result arrives; (e) what a fork copies of the session's folder, and where ompi's own files can sit without showing to omp as artifacts; (f) how often a thread's words are still found after a document changes; (g) inside the page's sandbox: what it logs, and picking an element, both by message only; (h) CodeMirror and the table extension: size added, and that they run under the app's content rules; a table of 50,000 rows | Done 9 December 2026: §6 |
 | W14.1 | Editing by hand: the host's save, saving after a pause, read-only while omp writes, the user's versions in `.ompi/` and bringing one back, the note to omp and the row, "omp's change left out your edits"; Source editable for every kind, in CodeMirror (W14.D3, so W14.5's code editor is this one) | Done 9 December 2026. Rust tests (containment, a link out of the folder, a file changed since loading, one version per run); unit tests (lines the user added gone, the row); e2e with gemma: edited a document's source by hand, it saved and showed "Edited by you"; asked omp for a change: "You edited Fruit notes" showed, omp read the file first and its edit landed on the user's text; Restore made an old version the newest; omp's `write` without the user's line raised "omp's change left out 1 line you added", and Bring them back filled the composer; a change on disk while typing kept the text as a version and said so |
-| W14.2 | The document editor, with the table extension, source blocks for what it can't shape, rewriting only touched blocks, and long documents as source | Unit tests on the round trip of W14.0's files (an untouched document saves byte for byte; one changed word changes one block); e2e: write, restyle, a table, a task list, reload, and the file on disk is the Markdown expected |
+| W14.2 | The document editor on `codemirror-rich-obsidian-editor`: Obsidian's syntax off, the app's faces, mermaid and svg blocks through ompi's renderers, find and replace, the outline and word count, what omp changed, the way out. Probe done 9 December (§6 (i)): documents already open in it and save byte for byte | e2e: type, restyle, a table cell, a task, `/` and the selection toolbar by hand (the test driver couldn't reach them), reload, and the file on disk differs only where typed; a long document opens under the 50 ms frame |
 | W14.3 | Comments: threads, where they point, the tool, Send to omp, Have omp comment | Unit tests (finding a thread's words after edits); contract test for the tool; e2e: comment, send, omp replies and edits, resolve |
 | W14.4 | The grid | Unit tests (the file's form kept, kinds of column); e2e: edit, sort, add a column, paste a range; the file on disk |
 | W14.5 | Page, image and code tools | e2e: each, on an artifact omp made |
@@ -256,6 +254,38 @@ for code blocks) 624 KB, 209 KB; JavaScript alone 169 KB, JSON 136 KB. The app's
 already allow both (`script-src 'self'`, `style-src 'unsafe-inline'`). A CSV of 50,000 rows
 (2.5 MB) parses with `parseTable` in 13 ms and writes back, byte for byte, in 13 ms. `UTable`
 draws only the rows in view with `virtualize`; drawing 50,000 rows is W14.4's check.
+
+**(i) The Obsidian-flavoured editor, in ompi** (9 December, after W14.1; the user asked whether it
+could replace TipTap). Version 0.5.0, in WebKit through the e2e harness, on a 62-line file of hard
+cases written over an artifact gemma made:
+
+- **The file.** Typing two words in a quote changed that one line on disk; editing a table cell
+  changed only that cell, with no re-padding. Read-only on older versions and back to editable on
+  the newest; dark mode follows the app.
+- **Speed.** Its core alone, earlier the same day: 11,000 lines open in 20 ms (TipTap 392 ms),
+  1.1 ms per keystroke.
+- **Loading.** Through its `/vue` entry, not its Nuxt module: the module adds a second stylesheet
+  that imports Tailwind and Nuxt UI again and sets its own fonts. Vite compiles it with the app
+  (`optimizeDeps.exclude`, it ships `.vue` files), so CodeMirror stays one copy. `<LazyDocumentEditor>`
+  puts it in its own chunk, 371 KB (113 KB compressed), loaded with the first document.
+- **Its stylesheet** still imports Tailwind and Nuxt UI, so importing it into `main.css` repeats
+  them: the start-up CSS grows from 330 KB to 405 KB (47 to 58 KB compressed). The fix is upstream:
+  a stylesheet without those imports. Its fonts follow the app's through `--font-editor` and
+  `--font-editor-code`.
+- **Obsidian's syntax off.** Lezer's `remove` doesn't reach parsers added in the same
+  `configure`, so it did nothing; replacing each parser by one of the same name that never
+  matches works. `[[x]]` then reads as a link `[x]` (its known issue: `[text]` styled as a link).
+- **Drawn differently from a reply:** setext headings stay text (Obsidian's rule), indented code
+  shows as inline code, `\|` in a table cell and `\*` keep their backslash, mermaid shows as code
+  until ompi's renderer is given to it (`specialCodeBlockMap`). Callouts draw; ompi's chat shows
+  them as quotes. Its `/comark` plugin works with comark 0.10 (links, tags, highlights, callouts,
+  task statuses), but with that syntax off only callouts would need it.
+- **Not reached by the test driver:** keys typed into a table cell (text put in through the page
+  landed in the file), the selection toolbar and the `/` menu (the menu needs CodeMirror's
+  `input.type` event). The block drag handle showed. W14.2 checks these by hand.
+- **Missing for W14.2:** find and replace has no UI (its search is driven by a prop); CodeMirror's
+  own search panel and keys go in. Maths is KaTeX's, not temml's; its stylesheet is in the
+  start-up CSS.
 
 **Not in W14:** publishing and share links; a library across sessions; artifacts of several
 files; pages that need a build step, call the model or store data; several people in one

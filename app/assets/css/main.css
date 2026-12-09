@@ -1,6 +1,7 @@
 /* Every palette variable is kept, since the accent picker can choose any of them at runtime. */
 @import "tailwindcss" theme(static);
 @import "@nuxt/ui";
+@import "@type32/codemirror-rich-obsidian-editor/tailwind.css";
 
 /* Nerd Font icons in session titles and output (UI-POLISH E4) sit in the private-use area, which
    Geist lacks. This face covers only that range, from a Nerd Font already installed, so other
@@ -20,6 +21,9 @@
 @theme {
   --font-sans: 'Geist', 'ompi-symbols', sans-serif;
   --font-mono: 'Geist Mono', 'ompi-symbols', monospace;
+  /* The document editor (W14.2) writes in the app's faces. */
+  --font-editor: var(--font-sans);
+  --font-editor-code: var(--font-mono);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
 }
 
