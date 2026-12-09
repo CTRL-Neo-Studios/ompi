@@ -1,7 +1,7 @@
 # W14 — Artifacts as tools — plan
 
 Written 9 December 2026. Status: decisions taken (§4: D1, D2, D3 and D7 by the user, the rest
-the defaults); W14.0 done (§6), W14.1 next.
+the defaults); W14.0 (§6) and W14.1 done, W14.2 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Builds
 on `plans/ARTIFACTS.md` (A0–A5) and W13 (artifacts only on request). Backlog:
 `sidenotes/missing-features.md` §1.
@@ -68,7 +68,7 @@ By the rule, each thing on its level:
 |---|---|---|
 | The artifact being worked on | Reference: asked for, one at a time | The stage |
 | omp writing it | Live | Its card and the live line, as today; the tool shows the text coming in |
-| The user changed it | What happened in the conversation | A row, "You edited Theme notes", before the next message |
+| The user changed it | What happened in the conversation | A row, "You edited Theme notes", under the next message: it rides on the note omp gets |
 | Comments sent to omp, and its answers | What the user said and the model did | In the conversation first: the message "3 comments on Theme notes", then omp's rows; the threads show in the document |
 | A change omp made that would lose the user's unsaved text | Needs the user | In the tool, at once |
 | Versions, source, export | Reference | The stage's header and menu |
@@ -79,10 +79,10 @@ By the rule, each thing on its level:
   once, and never over a change it hasn't seen (the file on disk must be the one the tool
   loaded). ompi's own files (versions, comments) sit in `.ompi/` in the session folder: forks copy
   it, the artifact list skips dot folders, and it is outside `local://`, so omp doesn't see it.
-- **No Save button.** Changes save after a short pause; the header says "Saved".
+- **No Save button.** Changes save after a short pause; the header says "Edited by you" and when.
 - **While omp writes that file** the tool is read-only and shows its text coming in. When omp is
-  done the tool loads the new file and marks what changed. Text the user typed in between is not
-  lost: it is kept as a version, and the tool says so.
+  done the tool loads the new file (marking what changed is the document editor's, §3.2). Text
+  the user typed in between is not lost: it is kept as a version, and the tool says so.
 - **Versions.** The user's changes join the version list. One version per run of edits: it closes
   when omp next touches the file, when the stage closes, or after some minutes without typing.
   ompi keeps these itself, in the session's folder, since no transcript holds them. Any version
@@ -184,7 +184,7 @@ The user chose D1, D2, D3 and D7 (comments both ways) as below; the others are t
 | Phase | Work | Check |
 |---|---|---|
 | W14.0 | Probe: (a) omp when the file changed under it: what `edit` says over RPC, whether the model reads again, whether the hidden note helps, with gemma and a larger model; (b) Markdown through `@tiptap/markdown` and back, on documents omp wrote and on a file of hard cases: what is lost, what is restyled, and keeping the rest as source blocks; (c) the editor on a long document: time to open, time per keystroke, against the 50 ms long frame of `plans/PERFORMANCE-2.md`; (d) a bridge tool: whether it loads over RPC, asks for approval, reaches subagents, and how its result arrives; (e) what a fork copies of the session's folder, and where ompi's own files can sit without showing to omp as artifacts; (f) how often a thread's words are still found after a document changes; (g) inside the page's sandbox: what it logs, and picking an element, both by message only; (h) CodeMirror and the table extension: size added, and that they run under the app's content rules; a table of 50,000 rows | Done 9 December 2026: §6 |
-| W14.1 | Editing by hand: the host's save, saving after a pause, read-only while omp writes, the user's versions in `.ompi/` and bringing one back, the note to omp and the row, "omp's change left out your edits"; Source editable for every kind | Rust tests (containment, a file changed since loading); unit tests (version runs, the note, lines the user added gone); e2e: edit a document by hand, ask omp for a change, and omp's edit lands on the user's text |
+| W14.1 | Editing by hand: the host's save, saving after a pause, read-only while omp writes, the user's versions in `.ompi/` and bringing one back, the note to omp and the row, "omp's change left out your edits"; Source editable for every kind, in CodeMirror (W14.D3, so W14.5's code editor is this one) | Done 9 December 2026. Rust tests (containment, a link out of the folder, a file changed since loading, one version per run); unit tests (lines the user added gone, the row); e2e with gemma: edited a document's source by hand, it saved and showed "Edited by you"; asked omp for a change: "You edited Fruit notes" showed, omp read the file first and its edit landed on the user's text; Restore made an old version the newest; omp's `write` without the user's line raised "omp's change left out 1 line you added", and Bring them back filled the composer; a change on disk while typing kept the text as a version and said so |
 | W14.2 | The document editor, with the table extension, source blocks for what it can't shape, rewriting only touched blocks, and long documents as source | Unit tests on the round trip of W14.0's files (an untouched document saves byte for byte; one changed word changes one block); e2e: write, restyle, a table, a task list, reload, and the file on disk is the Markdown expected |
 | W14.3 | Comments: threads, where they point, the tool, Send to omp, Have omp comment | Unit tests (finding a thread's words after edits); contract test for the tool; e2e: comment, send, omp replies and edits, resolve |
 | W14.4 | The grid | Unit tests (the file's form kept, kinds of column); e2e: edit, sort, add a column, paste a range; the file on disk |

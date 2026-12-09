@@ -4,14 +4,15 @@
 // source, and while omp writes it, its text as it comes. A page runs in a sandboxed frame (§4):
 // no access to the app, no network unless the user allows a host for that artifact, and it
 // reports its errors and blocked loads here. Asking for a change and sending the errors only
-// fill in the composer (§3.6).
+// fill in the composer (§3.6). The newest version's source is the user's to edit
+// (plans/W14-artifacts.md §3.1).
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { ask, save } from '@tauri-apps/plugin-dialog'
 import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
-import { KIND_LABEL, artifactTargets, blockedHost, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from '~/utils/omp/artifacts'
+import { KIND_LABEL, artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
 import type { ArtifactContent, ArtifactVersion } from '~/utils/omp/host'
 import { draftTail } from '~/utils/omp/live'
@@ -107,8 +108,128 @@ const written = computed(() => {
   const all = String(c?.args.content ?? '').split('\n')
   return { text: all.slice(-TAIL_LINES).join('\n'), lines: c ? all.length : 0 }
 })
-watch(() => !!writing.value, (now, was) => {
-  if (was && !now) void loadVersions()
+
+// ── Editing by hand (plans/W14-artifacts.md §3.1) ─────────────────────────────────────────
+// The user edits the newest version's source. It saves after a pause, as one version per run of
+// edits, and only over the file the editor started from; omp is told before the next message.
+const SAVE_AFTER = 800
+/** A run of edits ends after this long without a save, or when omp touches the file. */
+const RUN_GAP = 5 * 60_000
+/** omp is writing or editing this artifact: the editor waits. */
+const busy = computed(() => {
+  for (const c of props.session.live.value.tools.values())
+    if ((c.name === 'write' || c.name === 'edit') && c.status === 'running' && artifactTargets(c).includes(props.name)) return true
+  return false
+})
+const newest = computed(() => index.value >= 0 && index.value === versions.value.length - 1)
+const editable = computed(() => newest.value && !busy.value && content.value?.kind === 'text' && !content.value.truncated)
+/** What the editor shows. */
+const editorText = ref('')
+/** The user's text not saved yet. */
+let draft: string | undefined
+/** The file as the editor last loaded or saved it: all a save may write over. */
+let base: string | undefined
+let run = 0
+let lastSave = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+let saving: Promise<void> = Promise.resolve()
+/** A save found the file changed: the next load replaces the editor's text. */
+let reloadEditor = false
+/** The version that keeps the user's text, after the file changed under the editor. */
+const keptAt = ref<number>()
+
+watch(content, (c) => {
+  if (c?.kind !== 'text') return
+  // The user's newer text stays until it is saved.
+  if (draft !== undefined && newest.value && !reloadEditor) return
+  editorText.value = c.text
+  if (newest.value) {
+    base = c.text
+    reloadEditor = false
+  }
+})
+
+function onEdit(text: string): void {
+  if (!editable.value) return
+  draft = text
+  clearTimeout(timer)
+  timer = setTimeout(() => void flush(), SAVE_AFTER)
+}
+
+/** Save what the user typed, now. Saves run one at a time, each over the last one's file. */
+function flush(): Promise<void> {
+  clearTimeout(timer)
+  const file = props.session.sessionFile.value
+  const name = props.name
+  saving = saving.then(async () => {
+    let kept = false
+    while (draft !== undefined && file && base !== undefined) {
+      const text = draft
+      draft = undefined
+      if (!run || Date.now() - lastSave > RUN_GAP) run = Date.now()
+      lastSave = Date.now()
+      if (await host.artifactWrite(file, name, text, base, run)) {
+        base = text
+        props.session.noteEdited(name)
+      }
+      else {
+        // Changed under the editor: this text, and any typed since, is kept as a version.
+        kept = true
+        run = 0
+      }
+    }
+    reloadEditor ||= kept
+    await loadVersions()
+    if (kept) keptAt.value = versions.value.findLastIndex(v => v.tool === 'user')
+  }).catch((e: unknown) => {
+    report(errorText(e))
+  })
+  return saving
+}
+onBeforeUnmount(() => {
+  if (draft !== undefined) void flush()
+})
+
+watch(busy, (now) => {
+  // omp touching the file ends the run; what the user typed is saved first. Once omp is done,
+  // its version loads.
+  if (now && draft !== undefined) void flush()
+  run = 0
+  if (!now) void loadVersions()
+})
+
+/** Make the version shown the newest again: one more version, the user's. */
+async function restore(): Promise<void> {
+  const file = props.session.sessionFile.value
+  const c = content.value
+  if (!file || c?.kind !== 'text' || c.truncated) return
+  await saving
+  const last = await host.artifactVersion(file, props.name, versions.value.length - 1)
+  if (last.kind !== 'text' || last.truncated) throw new Error('The newest version is too large to replace here.')
+  run = 0
+  if (!await host.artifactWrite(file, props.name, c.text, last.text, Date.now())) throw new Error('The file just changed. Try again.')
+  props.session.noteEdited(props.name)
+  // Follow the newest version, which is now this one.
+  index.value = -1
+  await loadVersions()
+}
+
+/** Lines the user added that omp's newest version left out (W14 §6 (a): a model can read the
+ *  file and still write it back from memory). */
+const dropped = ref<string[]>([])
+watch(() => versions.value.length, async () => {
+  dropped.value = []
+  const v = versions.value
+  const n = v.length
+  const file = props.session.sessionFile.value
+  if (!file || n < 3 || v[n - 2]!.tool !== 'user' || (v[n - 1]!.tool !== 'write' && v[n - 1]!.tool !== 'edit')) return
+  try {
+    const [a, b, c] = await Promise.all([n - 3, n - 2, n - 1].map(i => host.artifactVersion(file, props.name, i)))
+    if (a?.kind === 'text' && b?.kind === 'text' && c?.kind === 'text') dropped.value = droppedLines(a.text, b.text, c.text)
+  }
+  catch {
+    // A version that can't be read: nothing to compare.
+  }
 })
 const stream = useTemplateRef<HTMLElement>('stream')
 // Follows the end while the reader is there; scrolling up stops it.
@@ -191,13 +312,15 @@ function compose(text: string): void {
 }
 const url = computed(() => `local://artifacts/${props.name}`)
 const askForChange = () => compose(`Change ${url.value}: `)
+const bringBack = () => compose(`Your last change to ${url.value} left out lines I had added. Put them back where they belong:\n\n\`\`\`text\n${dropped.value.join('\n')}\n\`\`\``)
 const sendErrors = () => compose(`The page ${url.value} reports these errors. Fix them.\n\n\`\`\`text\n${pageErrors.value.join('\n\n')}\n\`\`\``)
 
 // Keys for the stage in front (Settings › Shortcuts); they work while typing in the composer.
 function step(by: number): void {
   if (versions.value.length) index.value = Math.max(0, Math.min(versions.value.length - 1, index.value + by))
 }
-const onFront = (fn: () => void) => ({ usingInput: true, handler: () => front.value && fn() })
+// Not while the source editor has the keys: there ⌘[ and ⌘] indent.
+const onFront = (fn: () => void) => ({ usingInput: true, handler: () => front.value && !document.activeElement?.closest('.cm-editor') && fn() })
 defineShortcuts(chordMap('Artifact', {
   stagePrev: onFront(() => step(-1)),
   stageNext: onFront(() => step(1)),
@@ -236,7 +359,7 @@ const versionLine = computed(() => {
   const v = version.value
   if (!v) return ''
   // A file no write or edit made has only its disk version: nothing "changed" it.
-  const how = v.tool === 'disk' ? (versions.value.length > 1 ? 'Changed on disk' : 'On disk') : v.tool === 'write' ? 'Written' : 'Edited'
+  const how = v.tool === 'disk' ? (versions.value.length > 1 ? 'Changed on disk' : 'On disk') : v.tool === 'user' ? 'Edited by you' : v.tool === 'write' ? 'Written' : 'Edited'
   return `${how}${v.agent && v.agent !== 'Main' ? ` by ${v.agent}` : ''} · ${when(v.at)}`
 })
 
@@ -321,6 +444,15 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         :aria-expanded="showErrors"
         @click="showErrors = !showErrors"
       />
+      <UButton
+        v-if="!newest && index >= 0 && content?.kind === 'text' && !content.truncated && !busy"
+        label="Restore"
+        icon="i-lucide-history"
+        size="xs"
+        variant="ghost"
+        title="Make this version the newest; the versions after it stay"
+        @click="background(restore, report)"
+      />
       <UFieldGroup
         v-if="hasPreview"
         size="xs"
@@ -378,6 +510,63 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         @click="allow"
       />
     </div>
+    <!-- Needs the user (W14 §3): omp's change lost text they wrote. -->
+    <div
+      v-if="dropped.length && newest"
+      class="mx-2 mb-2 flex items-center gap-2 rounded-md bg-elevated px-3 py-2 text-xs text-muted"
+    >
+      <UIcon
+        name="i-lucide-triangle-alert"
+        class="size-4 shrink-0 text-warning"
+      />
+      <span class="min-w-0 flex-1">omp's change left out <span class="num">{{ dropped.length }}</span> {{ dropped.length === 1 ? 'line' : 'lines' }} you added.</span>
+      <UButton
+        label="Show yours"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        @click="index = versions.length - 2"
+      />
+      <UButton
+        label="Bring them back"
+        title="Puts a request in the message box, for you to send"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        @click="bringBack"
+      />
+      <UButton
+        icon="i-lucide-x"
+        size="xs"
+        variant="ghost"
+        aria-label="Dismiss"
+        @click="dropped = []"
+      />
+    </div>
+    <div
+      v-if="keptAt !== undefined && keptAt >= 0"
+      class="mx-2 mb-2 flex items-center gap-2 rounded-md bg-elevated px-3 py-2 text-xs text-muted"
+    >
+      <UIcon
+        name="i-lucide-info"
+        class="size-4 shrink-0"
+      />
+      <span class="min-w-0 flex-1">The file changed while you were typing. Your text is kept as version <span class="num">{{ keptAt + 1 }}</span>.</span>
+      <UButton
+        label="Show it"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        @click="index = keptAt"
+      />
+      <UButton
+        icon="i-lucide-x"
+        size="xs"
+        variant="ghost"
+        aria-label="Dismiss"
+        @click="keptAt = undefined"
+      />
+    </div>
     <div
       v-if="showErrors && pageErrors.length"
       class="mx-2 mb-2 rounded-md bg-elevated px-3 py-2 text-xs text-muted"
@@ -430,6 +619,24 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         v-else
         class="h-32 w-full"
       />
+    </div>
+    <div
+      v-else-if="showSource && content?.kind === 'text' && !error"
+      class="flex min-h-0 flex-1 flex-col px-2 pb-2"
+    >
+      <SourceEditor
+        class="min-h-0 flex-1"
+        :value="editorText"
+        :name="name"
+        :readonly="!editable"
+        @change="onEdit"
+      />
+      <p
+        v-if="content.truncated"
+        class="px-2 pt-2 text-xs text-muted"
+      >
+        Showing the first 512 kB, so it can't be edited here. Save it or open it in its app for the rest.
+      </p>
     </div>
     <div
       v-else

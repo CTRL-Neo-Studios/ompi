@@ -297,6 +297,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "artifact_history" => to_value(commands::artifact_history(arg(&args, "file")?).await?),
         "artifact_version" => to_value(commands::artifact_version(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?).await?),
         "artifact_save" => to_value(commands::artifact_save(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?, arg(&args, "dest")?).await?),
+        "artifact_write" => to_value(commands::artifact_write(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "text")?, arg(&args, "base")?, arg(&args, "run")?).await?),
         "artifact_page" => {
             let agent = crate::omp::get().await?.info.agent_dir.clone();
             let token = s.pages.register(&agent, &arg::<String>(&args, "file")?, &arg::<String>(&args, "name")?, arg(&args, "index")?, arg(&args, "hosts")?)?;

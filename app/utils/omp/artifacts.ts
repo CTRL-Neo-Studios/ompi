@@ -77,6 +77,17 @@ export function sourceBlock(name: string, text: string): string {
   return `${fence}${LANGS[ext] ?? ext}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`
 }
 
+/** Lines the user added (in `mine`, not in `before`) that omp's next version (`theirs`) left out
+ *  (plans/W14-artifacts.md §3.1). Lines are compared trimmed; blank ones don't count. */
+// ponytail: a line the user added that omp then moved and reworded counts as dropped; a diff
+// that follows moves would tell, if this warns too often.
+export function droppedLines(before: string, mine: string, theirs: string): string[] {
+  const lines = (s: string) => new Set(s.split('\n').map(l => l.trim()).filter(Boolean))
+  const had = lines(before)
+  const kept = lines(theirs)
+  return [...lines(mine)].filter(l => !had.has(l) && !kept.has(l))
+}
+
 /** What a page's script in front reports (Rust `pages.rs`, `PRELUDE`). */
 export type PageMessage
   = | { kind: 'error', text: string }

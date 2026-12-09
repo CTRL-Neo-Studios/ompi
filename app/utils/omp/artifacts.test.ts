@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, firstCalls, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from './artifacts'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, droppedLines, firstCalls, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from './artifacts'
 import type { Item, ToolView } from './transcript'
 
 const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
@@ -56,6 +56,20 @@ describe('tool calls', () => {
     const write = (id: string, status: ToolView['status'] = 'done') => ({ ...view('write', { path: 'local://artifacts/a.html', content: 'x' }, status, status === 'error'), id })
     const items = [reply([write('failed', 'error')]), reply([write('w1'), view('edit', { input: '[local://artifacts/b.md#1]\nCUT 1' })]), reply([write('w2')])]
     expect([...firstCalls(items)]).toEqual([['a.html', 'w1'], ['b.md', 'c']])
+  })
+})
+
+describe('the user\'s edits', () => {
+  const before = '# Fruit\n\n- apples\n- pears\n'
+  const mine = '# Fruit\n\n- apples\n- quince\n- cherries\n\n'
+  test('omp\'s version without lines the user added drops them', () => {
+    // gemma, W14 §6 (a): read the file, then wrote it back from memory.
+    expect(droppedLines(before, mine, '# Fruit\n\n- green apples\n- pears\n')).toEqual(['- quince', '- cherries'])
+  })
+  test('omp\'s version that keeps them, moved or re-indented, drops nothing', () => {
+    expect(droppedLines(before, mine, '# Fruit (sorted)\n\n  - cherries\n- green apples\n- quince\n')).toEqual([])
+    // Lines the user removed are the user's to remove; they never count.
+    expect(droppedLines(before, '# Fruit\n', '# Fruit\n')).toEqual([])
   })
 })
 

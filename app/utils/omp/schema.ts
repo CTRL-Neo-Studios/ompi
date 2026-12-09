@@ -84,6 +84,10 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
+  // The note ompi's bridge gave omp that the user edited these artifacts (plans/W14-artifacts.md
+  // §3.1); it may ride on another of the bridge's messages, so it gets a type of its own.
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.string().startsWith('ompi-'), details: z.object({ edited: z.array(z.string()).min(1) }) })
+    .transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'artifacts_edited' as const, names: e.details.edited })),
   // The memories omp recalled into a session's first turn (plans/W9-memory.md §6); written just
   // before that turn's user message. Empty when nothing matched or recall failed.
   z.object({ ...base, type: z.literal('custom'), customType: z.literal('memory_recall'), data: z.object({ memories: z.array(z.object({ id: z.string(), text: z.string() })).catch([]) }) }),

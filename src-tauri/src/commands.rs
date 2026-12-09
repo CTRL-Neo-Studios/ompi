@@ -239,6 +239,14 @@ pub async fn artifact_version(file: String, name: String, index: usize) -> Res<a
     tokio::task::spawn_blocking(move || artifacts::version(&agent, &file, &name, index)).await.map_err(|e| e.to_string())?
 }
 
+/// Save the user's text of artifact `name`, kept as version `run`; the file is written only if
+/// it is still `base`. Returns whether it was (plans/W14-artifacts.md §3.1).
+#[tauri::command]
+pub async fn artifact_write(file: String, name: String, text: String, base: String, run: u64) -> Res<bool> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::write(&agent, &file, &name, &text, &base, run)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn artifact_save(file: String, name: String, index: usize, dest: String) -> Res<()> {
     let agent = omp::get().await?.info.agent_dir.clone();

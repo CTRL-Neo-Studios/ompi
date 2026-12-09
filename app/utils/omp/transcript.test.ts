@@ -148,6 +148,18 @@ describe('transcript', () => {
     expect(buildItems(buildTree(entries), 'm1').at(-1)).toMatchObject({ kind: 'event', text: 'Moved to /w/x-1', folder: '/w/x-1' })
   })
 
+  test('the bridge\'s note that the user edited artifacts is a row, whatever message it rode on', () => {
+    const note = (id: string, parentId: string, customType: string, details?: object) => ({ type: 'custom_message', id, parentId, timestamp: 't', customType, content: 'note', display: false, details })
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'hi' }]),
+      note('n1', 'u1', 'ompi-edited', { edited: ['theme-notes.md', 'prices.csv'] }),
+      note('n2', 'n1', 'ompi-artifacts', { edited: ['theme-notes.md'] }),
+      // The bridge's other messages, without edits, show nothing.
+      note('n3', 'n2', 'ompi-mode'),
+    ])
+    expect(buildItems(buildTree(entries), 'n3').filter(i => i.kind === 'event').map(i => i.kind === 'event' && i.text)).toEqual(['You edited Theme notes, Prices', 'You edited Theme notes'])
+  })
+
   test('live turn accumulates deltas per content block and tracks tools', () => {
     let live = emptyLive()
     const frames = [

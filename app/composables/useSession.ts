@@ -539,6 +539,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   // ── Turns ──────────────────────────────────────────────────────────────────────────────
 
+  /** Artifacts the user edited since the last prompt; the bridge tells omp at the next turn
+   *  (plans/W14-artifacts.md §3.1). Kept here, so an edit made while no process runs counts. */
+  const edited = new Set<string>()
+
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
     if (!message.trim() && !images?.length) return
@@ -546,6 +550,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const steer = streaming.value
     if (!steer) dispatch({ type: 'prompted', text: message, images })
     if (!message.startsWith('/')) promptedHere = true
+    // A failed note mustn't stop the message; the edits stay for the next one.
+    if (edited.size && caps.value.modes) {
+      const names = [...edited]
+      await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
+    }
     await api.request(need(), {
       type: 'prompt',
       message,
@@ -876,6 +885,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await api.setScope(runKey, next, planning.value)
     },
     setPlanning: afterStart(setPlanning),
+    /** The user edited artifact `name` in ompi; omp is told before the next message. */
+    noteEdited(name: string): void {
+      edited.add(name)
+    },
     /** Tell a running process whether omp should make artifacts; one that starts later reads it then. */
     async setArtifacts(on: boolean): Promise<void> {
       if (handle.value === undefined || !caps.value.modes) return

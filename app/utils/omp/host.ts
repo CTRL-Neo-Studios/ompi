@@ -31,8 +31,9 @@ export type ArtifactContent
     | { kind: 'image', mime: string, base64: string }
     | { kind: 'binary', size: number }
 
-/** One saved state of an artifact. `disk`: the file differs from the last write or edit. */
-export interface ArtifactVersion { at: number, agent: string, tool: 'write' | 'edit' | 'disk', size: number }
+/** One saved state of an artifact. `user`: the user's edits in ompi, one per run of them;
+ *  `disk`: the file differs from the last of the others. */
+export interface ArtifactVersion { at: number, agent: string, tool: 'write' | 'edit' | 'user' | 'disk', size: number }
 /** An artifact (a file name in the session's `local/artifacts/`) and its versions, oldest first. */
 export interface ArtifactHistory { name: string, versions: ArtifactVersion[] }
 
@@ -103,6 +104,9 @@ export const host = {
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
   /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path). */
   artifactSave: (file: string, name: string, index: number, dest: string) => invoke('artifact_save', { file, name, index, dest }),
+  /** Save the user's `text` of artifact `name` as version `run` (one per run of edits), then to
+   *  the file if it still holds `base`. Whether the file was written. */
+  artifactWrite: (file: string, name: string, text: string, base: string, run: number) => invoke<boolean>('artifact_write', { file, name, text, base, run }),
   /** Register version `index` of page artifact `name` for a sandboxed frame, allowed to load
    *  from `hosts`; the URL the frame may load, once. */
   artifactPage: (file: string, name: string, index: number, hosts: string[]) => invoke<string>('artifact_page', { file, name, index, hosts }),

@@ -14,7 +14,7 @@ import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from '
 import { realpathSync, statSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 
-const VERSION = 15
+const VERSION = 16
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -235,7 +235,7 @@ interface ExtensionApi {
 
 interface BeforeAgentStart {
   systemPrompt?: string[]
-  message?: { customType: string, content: string, display: boolean }
+  message?: { customType: string, content: string, display: boolean, details?: unknown }
 }
 
 interface ToolCall {
@@ -449,6 +449,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
   let artifacts = true
   /** The artifacts message went out in this process, or the session already had it. */
   let artifactsTold = false
+  /** Artifacts the user edited in ompi since the last turn began (plans/W14-artifacts.md §3.1). */
+  const edited = new Set<string>()
 
   // Two channels, because models differ in what they honour: the instructions join the system
   // prompt of every request while the mode is active (they outlive compaction), and the first
@@ -466,9 +468,18 @@ export default function ompiBridge(pi: ExtensionApi): void {
       if (!had) tell = ARTIFACTS
     }
     // One message per turn: a mode change that comes at the same time rides along.
-    const content = [tell, announce].filter(Boolean).join('\n\n')
-    const message = content ? { customType: tell ? 'ompi-artifacts' : 'ompi-mode', content, display: false } : undefined
+    // Without this, a whole-file `write` drops the user's text (W14 §6 (a)); omp's `edit` refuses
+    // a changed file on its own.
+    const note = edited.size
+      ? `The user edited ${[...edited].map(n => `local://artifacts/${n}`).join(', ')} by hand since you last read ${edited.size === 1 ? 'it' : 'them'}. Read ${edited.size === 1 ? 'it' : 'each'} again before you change ${edited.size === 1 ? 'it' : 'them'}, and keep the user's changes.`
+      : undefined
+    const content = [tell, announce, note].filter(Boolean).join('\n\n')
+    // ompi shows `details.edited` in the conversation ("You edited …").
+    const message = content
+      ? { customType: tell ? 'ompi-artifacts' : note ? 'ompi-edited' : 'ompi-mode', content, display: false, ...(note ? { details: { edited: [...edited] } } : {}) }
+      : undefined
     announce = undefined
+    edited.clear()
     const added = [
       DRAWINGS,
       ...(artifacts ? [ARTIFACTS] : []),
@@ -858,6 +869,14 @@ export default function ompiBridge(pi: ExtensionApi): void {
     async 'artifacts.set'(a) {
       artifacts = a.on === true
       return { on: artifacts }
+    },
+
+    /** The user edited these artifacts (file names in `local://artifacts/`); the next turn is told. */
+    async 'artifacts.edited'(a) {
+      for (const n of Array.isArray(a.names) ? a.names : []) {
+        if (typeof n === 'string') edited.add(n)
+      }
+      return { edited: [...edited] }
     },
 
     async 'plan.enter'(a) {

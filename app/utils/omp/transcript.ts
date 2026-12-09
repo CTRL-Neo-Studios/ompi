@@ -7,6 +7,7 @@ import { splitAttachments } from './mentions'
 import type { FileRead } from './mentions'
 import { reviewOf, taskOutputs } from './review'
 import type { Review } from './review'
+import { titleOf } from './artifacts'
 
 export type Part
   = | { kind: 'text', text: string }
@@ -132,7 +133,7 @@ const messageRole = (e: Entry): string | undefined => (e.type === 'message' ? e.
 
 /** Entries the transcript doesn't render (context notices, extension state, …). omp inserts
  *  them between a branch point and the next message, so each resend gets its own one. */
-const isHidden = (e: Entry) => e.type === 'other' || e.type === 'custom_message' || e.type === 'custom'
+const isHidden = (e: Entry) => e.type === 'other' || e.type === 'custom_message' || e.type === 'custom' || e.type === 'artifacts_edited'
 
 /** The visible branch point above an entry: its parent, skipping hidden entries. */
 function branchPoint(tree: Tree, entry: Entry): string | null {
@@ -272,6 +273,10 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
           time: e.timestamp,
         })
       }
+      continue
+    }
+    if (e.type === 'artifacts_edited') {
+      items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-pencil-line', text: `You edited ${e.names.map(n => titleOf(n)).join(', ')}` })
       continue
     }
     if (e.type === 'custom_message') {
