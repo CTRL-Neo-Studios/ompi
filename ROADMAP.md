@@ -20,13 +20,12 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W24 | Creator Mode, after DeepSeek Harness's: the user says what their harness should do, omp writes it as an ordinary omp plugin, ompi offers it to be turned on, loads it into the conversation it was made in, and has omp try it. A plugin made this way can bring a view of its own into ompi: a page in a sidebar tab that can reach only its own plugin | [plans/W24-creator-mode.md](plans/W24-creator-mode.md); decisions proposed, waiting on the user's word; then W24.0, the probe |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W24 | Creator Mode, after DeepSeek Harness's: the user has omp make plugins for their own harness, as pi means them to; and since they are made from ompi, with the matching interface in ompi. Needs research (DeepSeek Harness's mode, pi's plugin model, how a plugin could bring interface into ompi) and planning. After W21 |
 | W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't been measured in the built app |
 
 ## Done

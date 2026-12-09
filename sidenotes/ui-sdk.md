@@ -35,7 +35,9 @@ For the features of ompi as a harness interface:
 
 - **Creator Mode (W24).** A plugin made from ompi is meant to bring its own interface. A
   primitive that is the same in every framework, written by an agent with a skill made for it,
-  is one way a plugin's interface could be described and drawn in ompi.
+  is one way a plugin's interface could be described and drawn in ompi. W24's plan
+  (`plans/W24-creator-mode.md`, D6) proposes a page in a frame instead; such a page could still
+  use the library if it carries it.
 - **omp driving an interface.** If "drive" means an agent can read and operate a UI SDK
   component through tools, that is a way for omp to operate interface a plugin, or ompi, shows.
 
