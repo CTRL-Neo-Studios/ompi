@@ -1,5 +1,6 @@
 // What a tool call shows: omp's tool names and argument shapes, so cards don't need to know them.
 import type { ImageBlock } from './schema'
+import { titleOf } from './artifacts'
 import type { Part, ToolView } from './transcript'
 
 const ICONS: Record<string, string> = {
@@ -22,6 +23,7 @@ const ICONS: Record<string, string> = {
   reflect: 'i-lucide-lightbulb',
   memory_edit: 'i-lucide-brain-cog',
   learn: 'i-lucide-graduation-cap',
+  artifact_comments: 'i-lucide-message-square-text',
 }
 
 export interface DiffLine {
@@ -223,6 +225,14 @@ function memoryRow(name: string, a: Record<string, unknown>, call: ToolView, out
   return undefined
 }
 
+/** The comments tool (plans/W14-artifacts.md §3.3): what it did, on which document. */
+function commentRow(a: Record<string, unknown>, running: boolean): { verb: string, subject: string, content?: string } {
+  const subject = titleOf(String(a.artifact ?? '').replace(/^local:\/\/artifacts\//, ''))
+  if (a.op === 'reply') return { verb: running ? 'Replying to a comment on' : 'Replied to a comment on', subject, content: str(a.text) }
+  if (a.op === 'add') return { verb: running ? 'Commenting on' : 'Commented on', subject, content: str(a.text) }
+  return { verb: running ? 'Reading the comments on' : 'Read the comments on', subject }
+}
+
 export function toolCallView(call: ToolView): ToolCallView {
   const a = call.args
   const diff = str(call.result?.details?.diff)
@@ -238,7 +248,8 @@ export function toolCallView(call: ToolView): ToolCallView {
   // A call that went to the background ended at once; its command goes on as a job.
   const started = call.status === 'done' && (call.result?.details?.async as { state?: unknown } | undefined)?.state === 'running' ? { verb: 'Started', after: 'in the background' } : undefined
   // Tools whose sentence comes from what they did, not a fixed verb.
-  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit ?? waiting
+  const comment = call.name === 'artifact_comments' ? commentRow(a, running) : undefined
+  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit ?? comment ?? waiting
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
@@ -252,13 +263,13 @@ export function toolCallView(call: ToolView): ToolCallView {
     icon: commit ? 'i-lucide-git-commit-horizontal' : ICONS[call.name] ?? 'i-lucide-wrench',
     subject: own?.subject ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
-    content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content,
+    content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content ?? comment?.content,
     diff: lines,
     // A commit opens to its hashes and paths; the draft omp printed around them is for the model.
     output: commit?.commits ? '' : output,
     images: call.result?.content.filter((b): b is ImageBlock => b.type === 'image') ?? [],
     // A picture says what the call was for; its raw arguments under it would only be noise.
-    rawArgs: ['bash', 'write', 'edit'].includes(call.name) || memory || jobs || commit || call.result?.content.some(b => b.type === 'image') ? undefined : a,
+    rawArgs: ['bash', 'write', 'edit', 'artifact_comments'].includes(call.name) || memory || jobs || commit || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
     commits: commit?.commits,
   }

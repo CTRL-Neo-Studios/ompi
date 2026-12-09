@@ -38,11 +38,20 @@ const theme = EditorView.theme({
   '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--ui-text-dimmed)', border: 'none' },
   '.cm-activeLine': { backgroundColor: 'var(--ui-bg-muted)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--ui-text-muted)' },
-  '.cm-selectionMatch, .cm-searchMatch': { backgroundColor: 'var(--ui-bg-accented)' },
-  '.cm-panels': { backgroundColor: 'var(--ui-bg-elevated)', color: 'var(--ui-text)' },
-  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--ui-border)' },
-  '.cm-tooltip': { backgroundColor: 'var(--ui-bg)', border: '1px solid var(--ui-border)' },
   '.cm-foldPlaceholder': { backgroundColor: 'var(--ui-bg-elevated)', border: 'none', color: 'var(--ui-text-muted)' },
+})
+
+/** Search, its panel and tooltips in the app's colours; the document editor uses them too. */
+export const panels = EditorView.theme({
+  '.cm-selectionMatch, .cm-searchMatch': { backgroundColor: 'var(--ui-bg-accented)' },
+  '.cm-searchMatch-selected': { backgroundColor: 'color-mix(in oklab, var(--ui-primary) 30%, transparent)' },
+  '.cm-panels': { backgroundColor: 'var(--ui-bg)', color: 'var(--ui-text)', fontFamily: 'var(--font-sans)', fontSize: '12px' },
+  '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--ui-border)' },
+  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--ui-border)' },
+  '.cm-panel.cm-search input, .cm-panel.cm-search button': { font: 'inherit', color: 'inherit', borderRadius: '6px' },
+  '.cm-textfield': { backgroundColor: 'var(--ui-bg)', border: '1px solid var(--ui-border-accented)' },
+  '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--ui-bg)', border: '1px solid var(--ui-border-accented)' },
+  '.cm-tooltip': { backgroundColor: 'var(--ui-bg)', border: '1px solid var(--ui-border)' },
 })
 
 const colours = HighlightStyle.define([
@@ -77,6 +86,7 @@ export async function createEditor(parent: HTMLElement, opts: { doc: string, nam
     extensions: [
       basicSetup,
       theme,
+      panels,
       syntaxHighlighting(colours),
       ...(UNWRAPPED[ext] ? [] : [EditorView.lineWrapping]),
       ...(language ? [language] : []),

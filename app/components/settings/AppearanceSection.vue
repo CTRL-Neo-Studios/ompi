@@ -154,6 +154,17 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
           </button>
         </div>
       </SettingRow>
+      <SettingRow
+        id="fold-work"
+        label="Fold work"
+        description="A run of thinking and tool calls folds under one line: what it did and how long it took, with an icon for each kind of step. A click opens it. What the model says, asks or makes always shows."
+      >
+        <USwitch
+          :model-value="transcript.work"
+          aria-label="Fold work"
+          @update:model-value="v => save(update('transcript', { work: v }))"
+        />
+      </SettingRow>
     </div>
 
     <h3 class="mt-2 text-sm font-medium text-highlighted">

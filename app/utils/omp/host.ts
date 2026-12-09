@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
+import type { CommentEvent } from './comments'
 
 export interface OpenArgs {
   cwd: string
@@ -102,8 +103,13 @@ export const host = {
   artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
   /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
-  /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path). */
-  artifactSave: (file: string, name: string, index: number, dest: string) => invoke('artifact_save', { file, name, index, dest }),
+  /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path); or
+   *  `converted`, that version in another form (a document as a web page). */
+  artifactSave: (file: string, name: string, index: number, dest: string, converted?: string) => invoke('artifact_save', { file, name, index, dest, converted }),
+  /** The comments log of artifact `name` (`utils/omp/comments.ts`); empty when it has none. */
+  artifactComments: (file: string, name: string) => invoke<string>('artifact_comments', { file, name }),
+  /** Add one event to the comments log of artifact `name`. */
+  artifactComment: (file: string, name: string, event: CommentEvent) => invoke('artifact_comment', { file, name, event: JSON.stringify(event) }),
   /** Save the user's `text` of artifact `name` as version `run` (one per run of edits), then to
    *  the file if it still holds `base`. Whether the file was written. */
   artifactWrite: (file: string, name: string, text: string, base: string, run: number) => invoke<boolean>('artifact_write', { file, name, text, base, run }),

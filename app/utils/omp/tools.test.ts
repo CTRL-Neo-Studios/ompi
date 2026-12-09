@@ -77,6 +77,16 @@ describe('tool call views', () => {
     expect(toolCallView(call('edit', { input: 'no header' }, { result: { content: [], details: { path: '/w/x.ts' } } })).subject).toBe('/w/x.ts')
   })
 
+  test('the comments tool reads as what omp did on which document (W14 §3.3)', () => {
+    const row = (args: Record<string, unknown>, status: ToolView['status'] = 'done') => {
+      const v = toolCallView(call('artifact_comments', args, { status }))
+      return [v.verb, v.subject, v.content].filter(Boolean).join(' | ')
+    }
+    expect(row({ op: 'list', artifact: 'local://artifacts/trip-plan.md' })).toBe('Read the comments on | Trip plan')
+    expect(row({ op: 'reply', artifact: 'local://artifacts/trip-plan.md', id: 'a', text: 'Changed to Sintra.' })).toBe('Replied to a comment on | Trip plan | Changed to Sintra.')
+    expect(row({ op: 'add', artifact: 'trip-plan.md', quote: 'Porto', text: 'Why Porto?' }, 'running')).toBe('Commenting on | Trip plan | Why Porto?')
+  })
+
   test('memory tools read as what was recalled, kept or changed', () => {
     const done = (name: string, args: Record<string, unknown>, text = '', details?: Record<string, unknown>) => {
       const v = toolCallView(call(name, args, { result: { content: [{ type: 'text', text }], details } }))

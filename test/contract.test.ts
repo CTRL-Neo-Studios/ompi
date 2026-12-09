@@ -75,7 +75,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 16, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 17, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -92,6 +92,11 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(Array.isArray(inventory.disabled)).toBe(true)
     const keys = KeyProviders.parse(await omp.bridge('keyProviders')).providers
     expect(keys.find(k => k.id === 'openai')?.env).toBe('OPENAI_API_KEY')
+  })
+
+  test('the bridge gives omp its comments tool, always loaded (plans/W14-artifacts.md §3.3)', async () => {
+    const state = await data({ type: 'get_state' })
+    expect(JSON.stringify(state)).toContain('artifact_comments')
   })
 
   test('the bridge reports omp\'s memory and applies its settings by id', async () => {

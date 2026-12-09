@@ -1,8 +1,7 @@
 # W14 — Artifacts as tools — plan
 
 Written 9 December 2026. Status: decisions taken (§4: D1, D2, D3 and D7 by the user, the rest
-the defaults; D2 changed by the user after W14.1); W14.0 (§6) and W14.1 done; W14.2's probe done
-(§6 (i)), W14.2 next.
+the defaults; D2 changed by the user after W14.1); W14.0 (§6) to W14.4 done, W14.5 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Builds
 on `plans/ARTIFACTS.md` (A0–A5) and W13 (artifacts only on request). Backlog:
 `sidenotes/missing-features.md` §1.
@@ -102,44 +101,60 @@ By the rule, each thing on its level:
 - **Ways to do it.** A toolbar on the selection; `/` for blocks; a handle to drag a block; the
   usual keys; Markdown typed as Markdown (`## `, `- `, `**`), its marks shown on the line being
   edited. A table is a grid: click a cell to edit it, right-click for rows, columns and alignment.
-- **Around it.** An outline of the headings; find and replace; a word count.
+- **Around it.** An outline of the headings (the header's outline menu jumps to one); find and
+  replace (⌘F, CodeMirror's search panel); a word count (the header).
 - **The file stays Markdown, byte for byte.** The editor edits the Markdown itself, so only what
   the user types changes in the file; nothing is reformatted, and what it can't draw (raw HTML,
   comments, reference links) shows as text. Obsidian's own syntax (`[[links]]`, `#tags`,
   `==highlights==`, `%%comments%%`) is off: ompi's chat doesn't draw it, so it stays text.
-- **What omp changed.** After omp edits the document, the changed parts are marked until seen.
-  "Show changes" compares any two versions.
-- **Out.** Copy as Markdown or as formatted text; save as `.md` or `.html`; print (which is how a
-  PDF is made).
+- **What omp changed.** After omp edits the document while it is open, the lines it changed are
+  marked until the user types. The header's switch marks what any version changed from the one
+  before it; comparing two versions further apart is not built.
+- **Out.** Copy as Markdown or as formatted text; Save as… `.md` or a web page (`.html`, the
+  Markdown drawn as a reply draws it). Print, which is how a PDF is made, moves to W14.6: it needs
+  the built app to check. Meanwhile a saved web page prints from the browser.
 
 ### 3.3 Comments (W14.3, documents)
 
-- **Writing one.** Select text, Comment. The text is marked and the thread sits beside it (in the
-  margin when the stage is wide, on a click when it isn't). A comment can also be on the whole
-  document. Reply, resolve, reopen, delete.
-- **Both ways.** The user and omp both write in threads. **Send to omp** sends the open threads.
-  omp answers each one: it changes the document, or replies, or both. **Have omp comment** asks
-  omp to read the document and leave comments instead of changing it.
+- **Writing one.** Select text, then Comment on the selection toolbar or in the comments column.
+  The words are marked; the threads sit in a column beside the document, opened from the header's
+  comments button (with the number open) or by clicking marked words. A comment can also be on
+  the whole document. Reply, resolve, reopen, delete; resolved threads fold away. Threads lined up
+  in the margin beside their words are not built: the column lists them in order.
+- **Both ways.** The user and omp both write in threads. **Send to omp** sends the threads that
+  wait for an answer (open, the user's word last) as a message in the conversation. omp answers
+  each one: it changes the document, or replies, or both. **Have omp comment** asks omp to read
+  the document and leave comments instead of changing it.
 - **Where a thread points.** At the words it was made on, kept with 32 characters before and
   after, so it survives edits by either side: the exact words first, the surroundings to choose
   among several, a near match (typos fixed) next. When those fail the thread says "the text this
-  was on has changed" and stays at the nearest place.
-- **Where they are kept.** In `.ompi/` in the session folder, not inside the Markdown: the file
-  stays clean for export.
-- **How omp reads and answers.** Through a tool the bridge gives it (list, reply), so an answer
-  has a checked shape and shows in the conversation as a row ("Replied to 2 comments on Theme
-  notes"). The tool is always loaded (not left for omp to search for), needs no approval, and
-  works from subagents; it finds the session from the calling agent's transcript.
+  was on has changed" and stays unmarked.
+- **Where they are kept.** `.ompi/comments/<name>.jsonl` in the session folder, not inside the
+  Markdown, so the file stays clean for export. A log of events (a thread, a reply, resolve,
+  reopen, delete), one line each, which ompi and omp's tool both append to: neither can write over
+  the other's.
+- **How omp reads and answers.** Through `artifact_comments`, a tool the bridge gives it (`list`,
+  `reply`, `add`), so an answer has a checked shape and shows in the conversation as a row
+  ("Replied to a comment on Trip plan", "Commented on Trip plan"). The tool is always loaded (not
+  left for omp to search for), needs no approval, and finds the session's folder from the main
+  session's file. omp doesn't resolve (W14.D7). The artifacts instruction tells omp to use it.
 
 ### 3.4 Tables: the grid (W14.4)
 
 - Edit a cell; add, delete and move rows and columns; undo.
-- Sort and filter by column; find; columns resize; the header row can be turned off.
+- Sort and filter by column; find; columns resize; the header row can be turned off. Sorting,
+  filters and find change the view, never the file; rows don't move while it is sorted or
+  filtered. Whether the header row is on isn't kept.
 - Numbers and dates are told from text: a number column gets a sum and an average under it, and
   a selection can be charted with ompi's own charts.
 - Copy and paste a range, to and from a spreadsheet.
-- Every row, not the first 5,000: only the rows in view are drawn (`UTable`'s `virtualize`).
-- Saving keeps the file's own form (comma or tab, quotes, line ends).
+- Every row, not the first 5,000: only the rows in view are drawn. Built on a fixed row height,
+  not `UTable`'s `virtualize`: a grid's cells select as a range and edit in place, which a table
+  of rows doesn't. A CSV or TSV is read up to 16 MB (other text 512 kB).
+- Saving keeps the file's own form (comma or tab, quotes, line ends): rows the user didn't touch
+  are written as they were read.
+
+Not built: alignment (a CSV has none to keep; numbers and dates align right).
 
 ### 3.5 Pages, images, code (W14.5)
 
@@ -169,7 +184,7 @@ was changed by the user on 9 December, after W14.1, and D11 fell with it.
 | W14.D2 | The document editor | `@type32/codemirror-rich-obsidian-editor` (**new dependencies**, approved: it, `katex`, `vue-codemirror6`): CodeMirror drawing the Markdown as it reads, so the file is edited, never converted (§6 (i)). Was: TipTap through Nuxt UI's Editor plus its table extension, which restyled 1–65% of a document's lines and dropped what it had no shape for (§6 (b)) |
 | W14.D3 | The code editor | CodeMirror 6 (**a new dependency**, approved), for Code and for every kind's Source, loaded on first use (126 KB compressed, about 80 KB more for Markdown with the languages of its code blocks). Not chosen: a plain text box with the coloured view beside it |
 | W14.D4 | Where the user's versions are kept | By ompi, in `.ompi/` in the session folder, so a fork copies them and deleting the session removes them (§6 (e)). The other way: none; only the newest file |
-| W14.D5 | Where comments are kept | In `.ompi/` beside the versions. The other way: inside the Markdown, as marks omp reads with the text, which then show in any export |
+| W14.D5 | Where comments are kept | In `.ompi/comments/`, a log both sides append to (§3.3). The other way: inside the Markdown, as marks omp reads with the text, which then show in any export |
 | W14.D6 | How omp answers comments | A tool from the bridge: it loads over RPC, needs no approval, reaches subagents, and its calls arrive as ordinary tool rows (§6 (d)). Not chosen: omp edits the comments file with `edit` |
 | W14.D7 | Who resolves a thread | The user; omp replies and says what it changed. The other way: omp resolves what it fixed |
 | W14.D8 | Comments on the other kinds | Documents only. Later: on a cell, an element of a page, a place on an image |
@@ -183,11 +198,11 @@ was changed by the user on 9 December, after W14.1, and D11 fell with it.
 |---|---|---|
 | W14.0 | Probe: (a) omp when the file changed under it: what `edit` says over RPC, whether the model reads again, whether the hidden note helps, with gemma and a larger model; (b) Markdown through `@tiptap/markdown` and back, on documents omp wrote and on a file of hard cases: what is lost, what is restyled, and keeping the rest as source blocks; (c) the editor on a long document: time to open, time per keystroke, against the 50 ms long frame of `plans/PERFORMANCE-2.md`; (d) a bridge tool: whether it loads over RPC, asks for approval, reaches subagents, and how its result arrives; (e) what a fork copies of the session's folder, and where ompi's own files can sit without showing to omp as artifacts; (f) how often a thread's words are still found after a document changes; (g) inside the page's sandbox: what it logs, and picking an element, both by message only; (h) CodeMirror and the table extension: size added, and that they run under the app's content rules; a table of 50,000 rows | Done 9 December 2026: §6 |
 | W14.1 | Editing by hand: the host's save, saving after a pause, read-only while omp writes, the user's versions in `.ompi/` and bringing one back, the note to omp and the row, "omp's change left out your edits"; Source editable for every kind, in CodeMirror (W14.D3, so W14.5's code editor is this one) | Done 9 December 2026. Rust tests (containment, a link out of the folder, a file changed since loading, one version per run); unit tests (lines the user added gone, the row); e2e with gemma: edited a document's source by hand, it saved and showed "Edited by you"; asked omp for a change: "You edited Fruit notes" showed, omp read the file first and its edit landed on the user's text; Restore made an old version the newest; omp's `write` without the user's line raised "omp's change left out 1 line you added", and Bring them back filled the composer; a change on disk while typing kept the text as a version and said so |
-| W14.2 | The document editor on `codemirror-rich-obsidian-editor`: Obsidian's syntax off, the app's faces, mermaid and svg blocks through ompi's renderers, find and replace, the outline and word count, what omp changed, the way out. Probe done 9 December (§6 (i)): documents already open in it and save byte for byte | e2e: type, restyle, a table cell, a task, `/` and the selection toolbar by hand (the test driver couldn't reach them), reload, and the file on disk differs only where typed; a long document opens under the 50 ms frame |
-| W14.3 | Comments: threads, where they point, the tool, Send to omp, Have omp comment | Unit tests (finding a thread's words after edits); contract test for the tool; e2e: comment, send, omp replies and edits, resolve |
-| W14.4 | The grid | Unit tests (the file's form kept, kinds of column); e2e: edit, sort, add a column, paste a range; the file on disk |
+| W14.2 | The document editor on `codemirror-rich-obsidian-editor`: Obsidian's syntax off, the app's faces, mermaid and svg blocks through ompi's renderers, find and replace, the outline and word count, what omp changed, the way out | Done 9 December 2026 (§6 (j)). Unit tests (changed lines, words); e2e with gemma: typing changed only the typed text on disk; mermaid and svg drew; the outline jumped; ⌘F found; omp's `write` marked the one line it changed, and typing cleared the marks; the switch marked an older version's changes |
+| W14.3 | Comments: threads, where they point, the tool, Send to omp, Have omp comment | Done 9 December 2026 (§6 (k)). Unit tests (the log folded, finding a thread's words after edits, the tool's rows); Rust test (the log, names, whole lines); contract test (the tool is loaded); e2e with gemma: commented on selected words, sent it, omp replied through the tool and the reply showed in the column; resolve and delete; Have omp comment added three marked threads |
+| W14.4 | The grid | Done 9 December 2026 (§6 (l)). Unit tests (reading, the file's form kept byte for byte, a changed row in the file's form, a range as a spreadsheet pastes it, kinds of column); e2e: edit, undo and redo, paste a 3 × 2 range, insert a column, delete and move a row, sort, filter, find, header row off, sums, a chart of the selection; the file on disk changed only where edited; 50,000 rows |
 | W14.5 | Page, image and code tools | e2e: each, on an artifact omp made |
-| W14.6 | Keys, the instruction's text, the backlog and docs | e2e: each way in |
+| W14.6 | Keys, printing a document (in the built app), the instruction's text, the backlog and docs | e2e: each way in; print in the built app |
 
 ## 6. Findings
 
@@ -286,6 +301,54 @@ cases written over an artifact gemma made:
 - **Missing for W14.2:** find and replace has no UI (its search is driven by a prop); CodeMirror's
   own search panel and keys go in. Maths is KaTeX's, not temml's; its stylesheet is in the
   start-up CSS.
+
+**(j) W14.2 in the e2e harness** (WebKit, gemma, a 109-line trip plan written over an artifact
+gemma made):
+
+- **Drawings.** A ```mermaid flowchart and a ```svg drawing drew in place through `useDrawing`, the
+  code `OmpPre` used, now shared.
+- **What changed.** Keyed on the newest version, not the count of versions: omp's `write` can
+  replace a "Changed on disk" version, leaving the count the same. The marks are set after the
+  editor takes the new text (`flush: 'post'`); before, they were worked out on the old text and
+  came out empty.
+- **The outline** jumped to "Budget"; the menu gave focus back to its button on closing, which
+  took it from the editor, so the menu no longer does.
+- **Speed.** Opening the 109-line plan: no frame over 35 ms. Opening 11,000 lines with 1,000
+  tables: one frame of 55 ms. Reloading those 11,000 lines into an open editor: 99 ms, as the
+  editor works out the change from the text it had.
+- **Not reached by the test driver:** its typed keys aren't CodeMirror's `input.type`, so the `/`
+  menu stayed shut; a transaction marked `input.type` opened it (Heading 1, Heading 2, Bullet
+  list, Code block, Table). The selection toolbar needs the window focused, which the test
+  window never is. "Copy as formatted text" writes to the clipboard through Tauri, which the
+  harness doesn't stand in for; the HTML it writes was checked by itself.
+
+**(k) W14.3 in the e2e harness** (WebKit, gemma, a 13-line trip plan):
+
+- **Writing.** Words selected with the mouse, then "Comment on the selection": the thread was
+  logged with its 32 characters either side, and its words marked.
+- **Send to omp.** The message "1 comment on Trip plan …" went to the conversation; gemma called
+  the tool twice (a reply, and a comment of its own on the same words), both shown as rows and in
+  the column as each call ended. It said it changed the document and didn't: the reply is the
+  model's word, not a check.
+- **Have omp comment.** Four `add` calls: three landed, marked in the document; one quoted words
+  that aren't in it, and the tool's error said to copy them as they are.
+- **Not reached by the test driver:** the selection toolbar's Comment (the window isn't focused,
+  §6 (j)); the column's own button did the same.
+
+**(l) W14.4 in the e2e harness** (WebKit, a 4-row CSV with CRLF ends and quoted fields, and one
+of 50,000 rows, 1.5 MB):
+
+- **The file.** Each change rewrote only its rows: an edited cell's row, quoted where it held a
+  comma; the others kept their quotes and CRLF ends. Inserting a column rewrote every row, as it
+  must.
+- **Ranges.** A 3 × 2 range pasted as tab-separated text, its quoted `"5,000"` read as one cell;
+  copying gave tab-separated text back.
+- **50,000 rows.** Opened in 151 ms with 32 rows drawn; scrolling 4,000 px a frame, the longest
+  frame was 25 ms; sorting by a number column took 236 ms; an edit, through its save, 48 ms at
+  most a frame (the 50 ms of `plans/PERFORMANCE-2.md`).
+- **Not reached by the test driver:** keys typed into the grid. The window isn't focused, so an
+  edit box lost the focus after each key (§6 (j)); edits, Enter, arrows, undo and paste were sent
+  to the page as events instead.
 
 **Not in W14:** publishing and share links; a library across sessions; artifacts of several
 files; pages that need a build step, call the model or store data; several people in one

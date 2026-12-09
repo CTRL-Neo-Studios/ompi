@@ -113,6 +113,8 @@ pub fn run() {
             commands::artifact_version,
             commands::artifact_save,
             commands::artifact_write,
+            commands::artifact_comments,
+            commands::artifact_comment,
             commands::artifact_page,
             commands::session_list,
             commands::session_open,

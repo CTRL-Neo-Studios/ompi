@@ -247,10 +247,24 @@ pub async fn artifact_write(file: String, name: String, text: String, base: Stri
     tokio::task::spawn_blocking(move || artifacts::write(&agent, &file, &name, &text, &base, run)).await.map_err(|e| e.to_string())?
 }
 
+/// The comments log of artifact `name` (plans/W14-artifacts.md §3.3).
 #[tauri::command]
-pub async fn artifact_save(file: String, name: String, index: usize, dest: String) -> Res<()> {
+pub async fn artifact_comments(file: String, name: String) -> Res<String> {
     let agent = omp::get().await?.info.agent_dir.clone();
-    tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest)).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || artifacts::comments(&agent, &file, &name)).await.map_err(|e| e.to_string())?
+}
+
+/// Add one event to the comments log of artifact `name`.
+#[tauri::command]
+pub async fn artifact_comment(file: String, name: String, event: String) -> Res<()> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::comment(&agent, &file, &name, &event)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn artifact_save(file: String, name: String, index: usize, dest: String, converted: Option<String>) -> Res<()> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest, converted.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 /// Register version `index` of page artifact `name` for a sandboxed frame, allowed to load from

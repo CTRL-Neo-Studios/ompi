@@ -10,11 +10,11 @@
 // The interfaces below describe omp internals that are not public API. `hello` reports
 // which ones exist so ompi can hide features whose functions disappeared in a newer omp.
 
-import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from 'node:path'
+import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { realpathSync, statSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 
-const VERSION = 16
+const VERSION = 17
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -39,7 +39,9 @@ Pick the kind by extension:
 - \`.csv\` or \`.tsv\` table.
 - any other text extension: code.
 
-To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file.
+To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file. The user edits artifacts too: read one again before you change it, and keep their changes.
+
+The user can comment on a document artifact. Read and answer comments with the \`artifact_comments\` tool, not by editing files: for each, change the document, reply, or both, and say in the reply what you changed.
 
 Reply with one line saying what you made or changed. Don't repeat its content in the reply.`
 
@@ -89,6 +91,7 @@ interface PlanModeState {
 }
 
 interface SessionManager {
+  getSessionFile?(): string | undefined
   getCwd?(): string
   getAdditionalDirectories?(): string[]
   addWorkspaceDirectory?(directory: string): Promise<string | null>
@@ -226,11 +229,62 @@ interface ApprovalRequested {
 
 interface ExtensionApi {
   pi?: { AgentRegistry?: { global?(): { list?(): AgentRef[] } } }
+  /** omp's TypeBox, for tool parameters. */
+  typebox?: { Type: TypeBuilder }
   registerCommand(name: string, options: { description: string, handler(args: string, ctx: CommandContext): Promise<void> }): void
+  registerTool?(tool: ToolDefinition): void
   on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
   on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => BeforeAgentStart | undefined): void
   on?(event: 'tool_execution_end' | 'agent_end', handler: (event: unknown, ctx: CommandContext) => void): void
+}
+
+/** The parts of TypeBox the bridge's tool uses. */
+interface TypeBuilder {
+  Object(props: Record<string, unknown>): unknown
+  String(opts?: object): unknown
+  Optional(t: unknown): unknown
+  Union(ts: unknown[]): unknown
+  Literal(v: string): unknown
+}
+
+interface ToolDefinition {
+  name: string
+  label: string
+  description: string
+  parameters: unknown
+  loadMode?: 'essential' | 'discoverable'
+  approval?: 'read' | 'write' | 'exec'
+  execute(toolCallId: string, params: Record<string, unknown>): Promise<{ content: { type: 'text', text: string }[], details?: unknown }>
+}
+
+/** A thread of comments, as `app/utils/omp/comments.ts` folds them (keep the two in step). */
+interface CommentThread {
+  id: string
+  quote: string
+  messages: { by: string, text: string }[]
+  resolved: boolean
+}
+
+function foldComments(log: string): CommentThread[] {
+  const threads = new Map<string, CommentThread>()
+  for (const line of log.split('\n')) {
+    let e: Record<string, unknown>
+    try {
+      e = JSON.parse(line) as Record<string, unknown>
+    }
+    catch {
+      continue
+    }
+    const id = String(e.id)
+    const t = threads.get(id)
+    if (e.type === 'thread' && !t) threads.set(id, { id, quote: String(e.quote ?? ''), messages: [{ by: String(e.by), text: String(e.text) }], resolved: false })
+    else if (e.type === 'reply' && t) t.messages.push({ by: String(e.by), text: String(e.text) })
+    else if (e.type === 'resolve' && t) t.resolved = true
+    else if (e.type === 'reopen' && t) t.resolved = false
+    else if (e.type === 'delete') threads.delete(id)
+  }
+  return [...threads.values()]
 }
 
 interface BeforeAgentStart {
@@ -487,6 +541,68 @@ export default function ompiBridge(pi: ExtensionApi): void {
     ]
     return { systemPrompt: [...e.systemPrompt, ...added], ...(message ? { message } : {}) }
   })
+
+  // Comments on document artifacts (plans/W14-artifacts.md §3.3): omp lists, answers and adds
+  // them here. Each change is one line appended to the log ompi appends to as well, so neither
+  // loses the other's. Always loaded, so omp needn't search for it (W14 §6 (d)).
+  const Type = pi.typebox?.Type
+  if (Type) {
+    pi.registerTool?.({
+      name: 'artifact_comments',
+      label: 'Comments',
+      description: 'Read, answer and add comments on a document artifact (local://artifacts/<name>.md). op "list": its open threads, each with an id, the words it is on and its messages. op "reply": answer thread `id` with `text`. op "add": a new comment `text` on the exact words `quote` of the document (no quote: on the whole document). The user resolves threads.',
+      parameters: Type.Object({
+        op: Type.Union([Type.Literal('list'), Type.Literal('reply'), Type.Literal('add')]),
+        artifact: Type.String({ description: 'local://artifacts/<name>' }),
+        id: Type.Optional(Type.String()),
+        text: Type.Optional(Type.String()),
+        quote: Type.Optional(Type.String()),
+      }),
+      loadMode: 'essential',
+      approval: 'write',
+      async execute(_id, p) {
+        const name = str(p.artifact, 'artifact').replace(/^local:\/\/artifacts\//, '')
+        if (!/^[^/\\.][^/\\]*$/.test(name)) throw new Error(`${String(p.artifact)} is not an artifact: name one as local://artifacts/<name>`)
+        const file = main()?.sessionManager?.getSessionFile?.()
+        if (!file) throw new Error('This session has no folder yet.')
+        const folder = file.replace(/\.jsonl$/, '')
+        const log = pathJoin(folder, '.ompi', 'comments', `${name}.jsonl`)
+        const threads = foldComments(await readFile(log, 'utf8').catch(() => ''))
+        const append = async (e: object) => {
+          await mkdir(pathDirname(log), { recursive: true })
+          await appendFile(log, `${JSON.stringify({ ...e, at: Date.now() })}\n`)
+        }
+        const done = (text: string, details: object) => ({ content: [{ type: 'text' as const, text }], details: { artifact: name, op: p.op, ...details } })
+        if (p.op === 'reply') {
+          const id = str(p.id, 'id')
+          if (!threads.some(t => t.id === id)) throw new Error(`No thread ${id} on ${name}; list them first.`)
+          await append({ type: 'reply', id, by: 'omp', text: str(p.text, 'text') })
+          return done(`Replied to ${id}.`, { id })
+        }
+        if (p.op === 'add') {
+          const text = str(p.text, 'text')
+          const quote = typeof p.quote === 'string' ? p.quote : ''
+          let prefix = ''
+          let suffix = ''
+          if (quote) {
+            const doc = await readFile(pathJoin(folder, 'local', 'artifacts', name), 'utf8')
+            const at = doc.indexOf(quote)
+            if (at < 0) throw new Error('The quote isn\'t in the document word for word; copy the words as they are.')
+            prefix = doc.slice(Math.max(0, at - 32), at)
+            suffix = doc.slice(at + quote.length, at + quote.length + 32)
+          }
+          const id = Math.random().toString(36).slice(2, 10)
+          await append({ type: 'thread', id, by: 'omp', quote, prefix, suffix, text })
+          return done(`Added comment ${id}.`, { id })
+        }
+        const open = threads.filter(t => !t.resolved)
+        const text = open.length
+          ? open.map(t => `[${t.id}] ${t.quote ? `on “${t.quote}”` : 'on the whole document'}\n${t.messages.map(m => `  ${m.by}: ${m.text}`).join('\n')}`).join('\n\n')
+          : 'No open comments.'
+        return done(text, { count: open.length })
+      },
+    })
+  }
 
   // Background jobs (plans/JOBS-TODOS.md §3.2). omp has no job event for extensions, so the
   // snapshot is read once a second and sent as `ompi-jobs:` when it changed, until nothing runs

@@ -37,7 +37,7 @@ const MAX_ROWS = 30
 const MAX_SERIES = 4
 const NUMBER = /^([-+]?)[$€£¥]?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(%|×|x|[a-zA-Zµ/]{1,4})?$/
 /** A cell's number and its unit ("" for none). */
-const numberOf = (text: string): { n: number, unit: string } | undefined => {
+export const numberOf = (text: string): { n: number, unit: string } | undefined => {
   const m = NUMBER.exec(text.trim())
   return m ? { n: Number(m[2]!.replace(/,/g, '')) * (m[1] === '-' ? -1 : 1), unit: m[3] ?? '' } : undefined
 }

@@ -54,6 +54,8 @@ export interface Settings {
     tools: Fold
     /** The model's thinking. */
     thinking: Fold
+    /** Runs of thinking and tool calls fold under one head (plans/W18-fold.md). */
+    work: boolean
   }
   notifications: {
     /** A session that isn't in front asks a question or wants an approval. */
@@ -85,7 +87,7 @@ export const SIDEBAR_PROJECTS = { min: 3, max: 50 } as const
 
 export const DEFAULT_SETTINGS: Settings = {
   appearance: { preset: 'default', theme: 'system', accent: 'orange' },
-  transcript: { tools: 'preview', thinking: 'folded' },
+  transcript: { tools: 'preview', thinking: 'folded', work: true },
   notifications: { needsInput: true, finished: false },
   artifacts: { make: true },
   sidebar: { projects: 12 },
@@ -104,6 +106,7 @@ const Schema = z.object({
   transcript: z.object({
     tools: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.tools),
     thinking: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.thinking),
+    work: field(z.boolean(), d.transcript.work),
   }).catch(d.transcript),
   notifications: z.object({
     needsInput: field(z.boolean(), d.notifications.needsInput),

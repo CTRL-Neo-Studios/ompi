@@ -19,7 +19,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W14 | Artifacts as tools: an artifact is a file the user and omp both work on; a document opens in a full Markdown editor with comments both ways, a table in a grid, a page, an image and code each in a tool of its own; the user's edits are saved, versioned and told to omp | [plans/W14-artifacts.md](plans/W14-artifacts.md); decisions taken (D2 now `codemirror-rich-obsidian-editor`); W14.0 and W14.1 (editing by hand) done; W14.2's probe done, W14.2 next |
+| W14 | Artifacts as tools: an artifact is a file the user and omp both work on; a document opens in a full Markdown editor with comments both ways, a table in a grid, a page, an image and code each in a tool of its own; the user's edits are saved, versioned and told to omp | [plans/W14-artifacts.md](plans/W14-artifacts.md); decisions taken (D2 now `codemirror-rich-obsidian-editor`); W14.0 to W14.4 (editing by hand, the document editor, comments, the grid) done; W14.5 (page, image and code tools) next |
 
 ## Later
 
@@ -47,6 +47,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W15 | `@` mentions: typing `@` lists the project's files and folders with omp's own search; a sent message keeps its mentions in place as chips saying what omp did with each; also in a message to an agent | [plans/W15-mentions.md](plans/W15-mentions.md) |
 | W16 | Worktrees and moving a session: ompi follows a session `/wt` or `/move` took elsewhere (its folder, a row in the conversation, the saved tab, the sidebar under the main checkout with a branch mark); Move to a new worktree… and Move to another folder… from the palette, the session's row and the bare commands; the Git view lists the repository's worktrees with Open a session there and Remove… | [plans/W16-worktrees.md](plans/W16-worktrees.md) |
 | W17 | Review: Review… in the Git view, Review changes… in the palette and `/review`; omp's questions as request cards in plain words; the verdict and findings drawn where the reviewers ran, with Fix this, Fix these…, Show in Git at the lines, Copy and Reveal; ompi turns on omp's structured task results so reviewers report as data | [plans/W17-review.md](plans/W17-review.md) |
+| W18 | Fold work: a run of thinking and tool calls in a reply folds under one head, "Working" with the last steps open while it goes on, "Worked for …" with its lines added and removed and a strip of its kinds of step once done; a click opens it; Settings › Appearance › Fold work | [plans/W18-fold.md](plans/W18-fold.md) |
 
 ## Before the roadmap
 

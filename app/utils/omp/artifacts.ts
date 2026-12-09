@@ -33,37 +33,6 @@ export function titleOf(name: string): string {
   return title.charAt(0).toUpperCase() + title.slice(1) || name
 }
 
-/** Rows of a CSV (`,`) or TSV (`\t`) text. A quoted field may hold the delimiter, line breaks
- *  and doubled quotes; CRLF line ends and a final line break are allowed. */
-export function parseTable(text: string, delimiter: ',' | '\t'): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let quoted = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!
-    if (quoted) {
-      if (c !== '"') field += c
-      else if (text[i + 1] === '"') field += text[++i]
-      else quoted = false
-    }
-    else if (c === '"' && field === '') quoted = true
-    else if (c === delimiter) {
-      row.push(field)
-      field = ''
-    }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++
-      rows.push([...row, field])
-      row = []
-      field = ''
-    }
-    else field += c
-  }
-  if (field || row.length) rows.push([...row, field])
-  return rows
-}
-
 /** Shiki's name for a file's language, where the extension isn't it already. */
 const LANGS: Record<string, string> = { htm: 'html', md: 'markdown', yml: 'yaml', sh: 'bash', zsh: 'bash', mjs: 'js', cjs: 'js', mts: 'ts', cts: 'ts' }
 

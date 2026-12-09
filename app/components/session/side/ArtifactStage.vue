@@ -7,17 +7,21 @@
 // fill in the composer (§3.6). The newest version's source is the user's to edit
 // (plans/W14-artifacts.md §3.1).
 import type { DropdownMenuItem } from '@nuxt/ui'
-import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { writeHtml, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { ask, save } from '@tauri-apps/plugin-dialog'
 import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
-import { KIND_LABEL, artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, parseTable, sourceBlock, titleOf } from '~/utils/omp/artifacts'
+import { KIND_LABEL, artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, sourceBlock, titleOf } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
 import type { ArtifactContent, ArtifactVersion } from '~/utils/omp/host'
 import { draftTail } from '~/utils/omp/live'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import { vMenu } from '~/utils/menus'
+import { documentHtml, htmlPage } from '~/utils/document-html'
+import type { DocumentStats } from './DocumentEditor.vue'
+import { locate, reviewPrompt, sendPrompt, waitingForOmp } from '~/utils/omp/comments'
+import type { Thread } from '~/utils/omp/comments'
 
 const props = defineProps<{ session: Session, name: string, path: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -153,6 +157,7 @@ function onEdit(text: string): void {
   // Editors also report text they were given; only a change from the file is the user's.
   if (!editable.value || (draft === undefined && text === base)) return
   draft = text
+  showChanges.value = false
   clearTimeout(timer)
   timer = setTimeout(() => void flush(), SAVE_AFTER)
 }
@@ -215,10 +220,39 @@ async function restore(): Promise<void> {
   await loadVersions()
 }
 
+// ── Documents (plans/W14-artifacts.md §3.2) ────────────────────────────────────────────────
+const docEditor = useTemplateRef<{ jump: (pos: number) => void, commentOnSelection: () => boolean }>('docEditor')
+/** The document's headings and word count, from its editor. */
+const stats = ref<DocumentStats>()
+const LEVEL_PAD: Record<number, string> = { 1: '', 2: 'pl-4', 3: 'pl-7', 4: 'pl-10', 5: 'pl-12', 6: 'pl-14' }
+const outline = computed<DropdownMenuItem[]>(() => (stats.value?.headings ?? []).map(h => ({ label: h.text, class: LEVEL_PAD[h.level], onSelect: () => docEditor.value?.jump(h.from) })))
+/** Mark what the version shown changed from the one before it: on by itself when omp's new
+ *  version lands while the document is open, off once the user types. */
+const showChanges = ref(false)
+const previousText = ref<string>()
+// Keyed on the newest version, not the count: omp's write can replace a "Changed on disk" one.
+watch(() => versions.value.at(-1), (v, was) => {
+  if (was && v && v.at !== was.at && (v.tool === 'write' || v.tool === 'edit')) showChanges.value = true
+})
+watch([showChanges, index], async ([on, i]) => {
+  previousText.value = undefined
+  const file = props.session.sessionFile.value
+  if (!on || i < 1 || !file || kind.value !== 'document') return
+  try {
+    // Versions before the newest never change, so the cache keeps them.
+    const c = cache.get(i - 1) ?? await host.artifactVersion(file, props.name, i - 1)
+    cache.set(i - 1, c)
+    if (showChanges.value && index.value === i && c.kind === 'text') previousText.value = c.text
+  }
+  catch (e) {
+    report(errorText(e))
+  }
+})
+
 /** Lines the user added that omp's newest version left out (W14 §6 (a): a model can read the
  *  file and still write it back from memory). */
 const dropped = ref<string[]>([])
-watch(() => versions.value.length, async () => {
+watch(() => versions.value.at(-1)?.at, async () => {
   dropped.value = []
   const v = versions.value
   const n = v.length
@@ -312,6 +346,48 @@ function compose(text: string): void {
   ui.composerInsert.value = { text, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
 }
 const url = computed(() => `local://artifacts/${props.name}`)
+// ── Comments (plans/W14-artifacts.md §3.3) ─────────────────────────────────────────────────
+const comments = useArtifactComments(props.session, () => props.name)
+const showComments = ref(false)
+const activeThread = ref<string>()
+/** A thread being written, on these words. */
+const pending = ref<Pick<Thread, 'quote' | 'prefix' | 'suffix'>>()
+const openThreads = computed(() => comments.threads.value.filter(t => !t.resolved).length)
+const loadComments = () => background(() => kind.value === 'document' ? comments.load() : undefined, report)
+watch(() => props.name, loadComments, { immediate: true })
+watch(() => props.session.settled.value, loadComments)
+// omp's answers show as each call to its comments tool ends, not only when the turn does.
+const commentCalls = computed(() => {
+  let n = 0
+  for (const c of props.session.live.value.tools.values()) {
+    if (c.name === 'artifact_comments' && c.status !== 'running') n++
+  }
+  return n
+})
+watch(commentCalls, loadComments)
+// Open threads show beside the document by themselves, once.
+watch(openThreads, (n, was) => {
+  if (n && !was) showComments.value = true
+})
+
+function startComment(anchor: Pick<Thread, 'quote' | 'prefix' | 'suffix'>): void {
+  pending.value = anchor
+  showComments.value = true
+}
+function openThread(id: string): void {
+  activeThread.value = id
+  showComments.value = true
+}
+/** Bring a thread's words into view. */
+function showThread(id: string): void {
+  const t = comments.threads.value.find(x => x.id === id)
+  const at = t && locate(editorText.value, t)
+  if (at) docEditor.value?.jump(at.from)
+}
+const canAsk = computed(() => props.session.handle.value !== undefined)
+const sendComments = () => background(() => props.session.prompt(sendPrompt(url.value, titleOf(props.name), waitingForOmp(comments.threads.value))), report)
+const askForComments = () => background(() => props.session.prompt(reviewPrompt(url.value)), report)
+
 const askForChange = () => compose(`Change ${url.value}: `)
 const bringBack = () => compose(`Your last change to ${url.value} left out lines I had added. Put them back where they belong:\n\n\`\`\`text\n${dropped.value.join('\n')}\n\`\`\``)
 const sendErrors = () => compose(`The page ${url.value} reports these errors. Fix them.\n\n\`\`\`text\n${pageErrors.value.join('\n\n')}\n\`\`\``)
@@ -339,21 +415,6 @@ const image = computed(() => {
   return c?.kind === 'text' && /\.svg$/i.test(props.name) ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.text)}` : undefined
 })
 
-// Tables: the first row is the header; a click on a column sorts by it, then reverses.
-const MAX_ROWS = 5000
-const table = computed(() => (kind.value === 'table' && content.value?.kind === 'text' ? parseTable(text.value, /\.tsv$/i.test(props.name) ? '\t' : ',') : []))
-const sort = ref<{ col: number, dir: 1 | -1 }>()
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-const rows = computed(() => {
-  const body = table.value.slice(1)
-  const s = sort.value
-  const sorted = s ? [...body].sort((a, b) => s.dir * collator.compare(a[s.col] ?? '', b[s.col] ?? '')) : body
-  return sorted.slice(0, MAX_ROWS)
-})
-function sortBy(col: number): void {
-  sort.value = sort.value?.col === col ? { col, dir: sort.value.dir === 1 ? -1 : 1 } : { col, dir: 1 }
-}
-
 const version = computed(() => versions.value[index.value])
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const versionLine = computed(() => {
@@ -366,15 +427,19 @@ const versionLine = computed(() => {
 
 async function saveAs(): Promise<void> {
   const file = props.session.sessionFile.value
-  const dest = await save({ defaultPath: props.name, title: 'Save artifact' })
+  // A document can also go out as a web page, its Markdown drawn (§3.2).
+  const filters = kind.value === 'document' ? [{ name: 'Markdown', extensions: ['md'] }, { name: 'Web page', extensions: ['html'] }] : undefined
+  const dest = await save({ defaultPath: props.name, title: 'Save artifact', filters })
   if (!file || !dest) return
-  await host.artifactSave(file, props.name, index.value, dest)
+  const page = kind.value === 'document' && /\.html?$/i.test(dest) ? htmlPage(titleOf(props.name), await documentHtml(text.value)) : undefined
+  await host.artifactSave(file, props.name, index.value, dest, page)
   toast.add({ title: 'Saved', description: dest, icon: 'i-lucide-check' })
 }
 
 const menu = computed<DropdownMenuItem[][]>(() => [
   [
     { label: 'Copy', icon: 'i-lucide-copy', disabled: content.value?.kind !== 'text', onSelect: () => background(() => writeText(text.value), report) },
+    ...(kind.value === 'document' ? [{ label: 'Copy as formatted text', icon: 'i-lucide-clipboard-type', disabled: content.value?.kind !== 'text', onSelect: () => background(async () => writeHtml(await documentHtml(text.value), text.value), report) }] : []),
     { label: 'Save as…', icon: 'i-lucide-download', disabled: index.value < 0, onSelect: () => background(saveAs, report) },
   ],
   [
@@ -409,6 +474,8 @@ const menu = computed<DropdownMenuItem[][]>(() => [
             · Writing… <span class="num">{{ written.lines.toLocaleString() }}</span> {{ written.lines === 1 ? 'line' : 'lines' }}
           </template><template v-else-if="versionLine">
             · {{ versionLine }}
+          </template><template v-if="kind === 'document' && stats && !showSource">
+            · <span class="num">{{ stats.words.toLocaleString() }}</span> {{ stats.words === 1 ? 'word' : 'words' }}
           </template>
         </p>
       </div>
@@ -444,6 +511,40 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         :aria-label="`${pageErrors.length} ${pageErrors.length === 1 ? 'error' : 'errors'} in the page`"
         :aria-expanded="showErrors"
         @click="showErrors = !showErrors"
+      />
+      <UButton
+        v-if="kind === 'document' && !showSource && index > 0"
+        icon="i-lucide-diff"
+        size="xs"
+        :variant="showChanges ? 'soft' : 'ghost'"
+        :aria-pressed="showChanges"
+        aria-label="Mark what this version changed"
+        title="Mark what this version changed"
+        @click="showChanges = !showChanges"
+      />
+      <UDropdownMenu
+        v-if="kind === 'document' && !showSource && outline.length"
+        :items="outline"
+        :content="{ align: 'end', onCloseAutoFocus: (e: Event) => e.preventDefault() }"
+      >
+        <UButton
+          icon="i-lucide-list-tree"
+          size="xs"
+          variant="ghost"
+          aria-label="Outline"
+          title="Outline"
+        />
+      </UDropdownMenu>
+      <UButton
+        v-if="kind === 'document' && !showSource"
+        icon="i-lucide-message-square-text"
+        size="xs"
+        :variant="showComments ? 'soft' : 'ghost'"
+        :label="openThreads ? String(openThreads) : undefined"
+        :aria-pressed="showComments"
+        :aria-label="`Comments${openThreads ? `, ${openThreads} open` : ''}`"
+        title="Comments"
+        @click="showComments = !showComments"
       />
       <UButton
         v-if="!newest && index >= 0 && content?.kind === 'text' && !content.truncated && !busy"
@@ -622,30 +723,59 @@ const menu = computed<DropdownMenuItem[][]>(() => [
       />
     </div>
     <div
-      v-else-if="(showSource || kind === 'document') && content?.kind === 'text' && !error"
-      class="flex min-h-0 flex-1 flex-col px-2 pb-2"
+      v-else-if="(showSource || kind === 'document' || kind === 'table') && content?.kind === 'text' && !error"
+      class="flex min-h-0 flex-1 px-2 pb-2"
     >
-      <LazyDocumentEditor
-        v-if="kind === 'document' && !showSource"
-        class="min-h-0 flex-1 px-2"
-        :value="editorText"
-        :readonly="!editable"
-        @change="onEdit"
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <LazyDocumentEditor
+          v-if="kind === 'document' && !showSource"
+          ref="docEditor"
+          class="min-h-0 flex-1 px-2"
+          :value="editorText"
+          :readonly="!editable"
+          :previous="previousText"
+          :threads="comments.threads.value"
+          :active-thread="activeThread"
+          @change="onEdit"
+          @stats="stats = $event"
+          @comment="startComment"
+          @thread="openThread"
+        />
+        <TableGrid
+          v-else-if="kind === 'table' && !showSource"
+          class="min-h-0 flex-1"
+          :value="editorText"
+          :name="name"
+          :readonly="!editable"
+          @change="onEdit"
+        />
+        <SourceEditor
+          v-else
+          class="min-h-0 flex-1"
+          :value="editorText"
+          :name="name"
+          :readonly="!editable"
+          @change="onEdit"
+        />
+        <p
+          v-if="content.truncated"
+          class="px-2 pt-2 text-xs text-muted"
+        >
+          Showing the first {{ kind === 'table' ? '16 MB' : '512 kB' }}, so it can't be edited here. Save it or open it in its app for the rest.
+        </p>
+      </div>
+      <CommentsPanel
+        v-if="showComments && kind === 'document' && !showSource"
+        v-model:active="activeThread"
+        v-model:pending="pending"
+        :comments="comments"
+        :text="editorText"
+        :can-ask="canAsk"
+        @select="showThread"
+        @send="sendComments"
+        @review="askForComments"
+        @comment-selection="docEditor?.commentOnSelection() || report('Select the words to comment on first.')"
       />
-      <SourceEditor
-        v-else
-        class="min-h-0 flex-1"
-        :value="editorText"
-        :name="name"
-        :readonly="!editable"
-        @change="onEdit"
-      />
-      <p
-        v-if="content.truncated"
-        class="px-2 pt-2 text-xs text-muted"
-      >
-        Showing the first 512 kB, so it can't be edited here. Save it or open it in its app for the rest.
-      </p>
     </div>
     <div
       v-else
@@ -675,45 +805,6 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           :alt="titleOf(name)"
           class="mx-auto max-w-full"
         >
-        <table
-          v-else-if="kind === 'table' && !showSource"
-          class="tbl"
-        >
-          <thead>
-            <tr>
-              <th
-                v-for="(h, c) in table[0]"
-                :key="c"
-                :aria-sort="sort?.col === c ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined"
-              >
-                <button
-                  type="button"
-                  @click="sortBy(c)"
-                >
-                  {{ h }}
-                  <UIcon
-                    v-if="sort?.col === c"
-                    :name="sort.dir === 1 ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
-                    class="size-3"
-                  />
-                </button>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="(r, i) in rows"
-              :key="i"
-            >
-              <td
-                v-for="(cell, c) in r"
-                :key="c"
-              >
-                {{ cell }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
         <OmpMarkdown
           v-else-if="kind === 'document' && !showSource"
           :value="text"
@@ -722,12 +813,6 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           v-else
           :value="sourceBlock(name, text)"
         />
-        <p
-          v-if="kind === 'table' && !showSource && table.length - 1 > MAX_ROWS"
-          class="mt-2 text-xs text-muted"
-        >
-          Showing the first <span class="num">{{ MAX_ROWS.toLocaleString() }}</span> of <span class="num">{{ (table.length - 1).toLocaleString() }}</span> rows.
-        </p>
         <p
           v-if="content.kind === 'text' && content.truncated"
           class="mt-2 text-xs text-muted"
@@ -741,11 +826,6 @@ const menu = computed<DropdownMenuItem[][]>(() => [
 
 <style scoped>
 .stage { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
-.tbl th, .tbl td { padding: 5px 8px; border-bottom: 1px solid var(--ui-border-muted); text-align: left; vertical-align: top; white-space: pre-wrap; color: var(--ui-text); }
-.tbl th { position: sticky; top: 0; background: var(--ground); font-weight: 500; color: var(--ui-text-highlighted); }
-.tbl th button { display: inline-flex; align-items: center; gap: 4px; }
-.tbl tbody tr:hover { background: var(--ui-bg-elevated); }
 /* Pages are written for a white page; the frame gives them one in every theme. */
 .page { display: block; width: 100%; height: 100%; border: 0; border-radius: 8px; background: #fff; }
 /* What omp is writing, as it comes: plain text, no highlighting per delta. */
