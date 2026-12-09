@@ -20,13 +20,12 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W23 | Conversations without a project: a question asked with no folder of the user's behind it. omp runs in an empty folder ompi makes for it, asks before it writes or runs anything, and says once what "no project" means; the conversation is thrown away by deleting it, or moved to a project to keep | [plans/W23-no-project.md](plans/W23-no-project.md); decisions proposed, waiting on the user's word; then W23.0, the probe |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W23 | Conversations without a project: ask-and-ditch sessions tied to no folder, with a warning about them. Needs planning: where omp runs them, what they can't do, and what the warning says |
 | W24 | Creator Mode, after DeepSeek Harness's: the user has omp make plugins for their own harness, as pi means them to; and since they are made from ompi, with the matching interface in ompi. Needs research (DeepSeek Harness's mode, pi's plugin model, how a plugin could bring interface into ompi) and planning. After W21 |
 | W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't been measured in the built app |
 
