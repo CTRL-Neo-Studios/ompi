@@ -181,22 +181,46 @@ export function notesMessage(form: HtmlForm, notes: Record<number, string | unde
   return lines.length ? `Notes on my answers:\n${lines.join('\n')}` : undefined
 }
 
-/** A dialog as the UI shows it, in ompi's own terms. */
+/** A dialog as the UI shows it, in ompi's own terms. A choice's `value` is what omp is sent,
+ *  `label` what the card says. */
 export type DialogView
   = | { kind: 'questions', questions: readonly AskQuestion[] }
     | { kind: 'form', form: HtmlForm }
-    | { kind: 'choice', title: string, options: { value: string, description?: string }[] }
+    | { kind: 'choice', title: string, options: { value: string, label: string, description?: string }[] }
     | { kind: 'confirm', title: string, message: string }
     | { kind: 'text', title: string, multiline: boolean, placeholder?: string, prefill: string }
 
-export function dialogView(d: Dialog): DialogView {
+/** omp's `/review` questions in words (plans/W17-review.md §3.2); omp is answered with its own. */
+const TITLES: Record<string, string> = {
+  'Review Mode': 'What should omp review?',
+  'Select base branch to compare against': 'Compare with which branch?',
+  'Select commit to review': 'Which commit?',
+}
+const BASE_BRANCH = 'Select base branch to compare against'
+
+/** Options numbered "1. …", "2. …" in order read without the numbers: the card is a list. */
+function choiceLabels(options: readonly string[]): string[] {
+  const numbered = options.length > 1 && options.every((o, i) => o.startsWith(`${i + 1}. `))
+  return numbered ? options.map(o => o.slice(o.indexOf(' ') + 1)) : [...options]
+}
+
+/** `checkedOut`: the branch the session is on, which omp's base-branch question lists and then
+ *  refuses ("No changes between feature and feature"); it goes last, saying so. */
+export function dialogView(d: Dialog, checkedOut?: string): DialogView {
   switch (d.method) {
     case 'ask':
       return { kind: 'questions', questions: d.questions }
     case 'form':
       return { kind: 'form', form: parseHtmlForm(d.html) }
-    case 'select':
-      return { kind: 'choice', title: d.title, options: d.options.map((value, i) => ({ value, description: d.optionDetails?.[i]?.description })) }
+    case 'select': {
+      const labels = choiceLabels(d.options)
+      const options = d.options.map((value, i) => ({ value, label: labels[i]!, description: d.optionDetails?.[i]?.description }))
+      if (d.title === BASE_BRANCH && checkedOut) {
+        const at = options.findIndex(o => o.value === checkedOut)
+        if (at >= 0) options.push({ ...options.splice(at, 1)[0]!, description: 'Checked out: nothing to compare' })
+      }
+      return { kind: 'choice', title: TITLES[d.title] ?? d.title, options }
+    }
     case 'confirm':
       return { kind: 'confirm', title: d.title, message: d.message }
     case 'input':

@@ -104,8 +104,18 @@ describe('dialog views', () => {
     expect(dialogView({ id: 'b', method: 'input', title: 'Name' })).toMatchObject({ kind: 'text', multiline: false, prefill: '' })
     expect(dialogView({ id: 'c', method: 'confirm', title: 'Sure?', message: 'Really' })).toEqual({ kind: 'confirm', title: 'Sure?', message: 'Really' })
     expect(dialogView({ id: 'd', method: 'select', title: 'Pick', options: ['a'], optionDetails: [{ description: 'first' }] }))
-      .toEqual({ kind: 'choice', title: 'Pick', options: [{ value: 'a', description: 'first' }] })
+      .toEqual({ kind: 'choice', title: 'Pick', options: [{ value: 'a', label: 'a', description: 'first' }] })
     expect(cancel()).toEqual({ cancelled: true })
     expect(cancel(true)).toEqual({ cancelled: true, timedOut: true })
+  })
+
+  test('omp\'s /review questions read well; omp is answered with its own words', () => {
+    const mode = dialogView({ id: 'm', method: 'select', title: 'Review Mode', options: ['1. Review against a base branch (PR Style)', '2. Review uncommitted changes', '3. Review a specific commit'] })
+    expect(mode).toMatchObject({ title: 'What should omp review?', options: [{ value: '1. Review against a base branch (PR Style)', label: 'Review against a base branch (PR Style)' }, { label: 'Review uncommitted changes' }, { label: 'Review a specific commit' }] })
+    // Numbers kept unless the whole list counts 1, 2, 3…
+    expect(dialogView({ id: 'v', method: 'select', title: 'Pick', options: ['2. two', 'other'] })).toMatchObject({ options: [{ label: '2. two' }, { label: 'other' }] })
+    // The branch checked out goes last: omp refuses to compare it with itself.
+    const base = dialogView({ id: 'b', method: 'select', title: 'Select base branch to compare against', options: ['feature', 'main'] }, 'feature')
+    expect(base).toEqual({ kind: 'choice', title: 'Compare with which branch?', options: [{ value: 'main', label: 'main' }, { value: 'feature', label: 'feature', description: 'Checked out: nothing to compare' }] })
   })
 })

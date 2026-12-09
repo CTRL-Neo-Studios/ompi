@@ -1,7 +1,7 @@
 # W17 — Review — plan
 
 Written 8 December 2026. Status: decisions taken (§4, the defaults; W17.D8 added by the probe);
-W17.0–W17.1 done (§6); W17.2 next.
+W17.0–W17.2 done (§6); W17.3 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Review", "Annotate".
 
@@ -123,7 +123,7 @@ By the rule, each thing on its level:
 |---|---|---|
 | W17.0 | Probe, in a repository with a bug planted: (a) `/review` with nothing after it: the dialogs as frames, and how ompi draws each now; (b) where the reported pieces land with tasks in the background, with one reviewer and with several, and their exact shapes; a recording kept as a test fixture; (c) whether a local model keeps to the reporting protocol, and which model the `slow` role gets with one model set up; (d) `/review #1` with no `gh` signed in; outside a repository; with nothing changed; (e) how long it takes | Done, §6 |
 | W17.1 | The review block: putting the pieces together, the verdict, the findings, several reviewers, a failed one; `/review`'s bubble | Done, §6 |
-| W17.2 | Review… in the Git view and the palette; the request cards' wording | e2e: each way in, each kind of target |
+| W17.2 | Review… in the Git view and the palette; the request cards' wording | Done, §6 |
 | W17.3 | Fix this, Fix these…, Show in Git at the lines, Copy | e2e: a finding fixed, and the Git view shows the change |
 | W17.4 | Backlog and docs | — |
 
@@ -212,6 +212,29 @@ stats.js:5", "P2 Max function incorrectly skips first element… stats.js:10" (g
 one off), and a finding opened to its body. The header read "Review: uncommitted changes (staged +
 unstaged)", the bubble `/review`. So gemma keeps to the protocol once it has the `yield` tool
 (§6 (c) left that open).
+
+**W17.2, done 9 December 2026.** **Review…** sits beside Have omp commit its work… in the Git view
+(shown with any repository): a popover says what omp's reviewers do and that omp asks next what
+to review, with a box for what to look at; it sends `/review <that>`. The palette's This session
+has **Review changes…**, which sends `/review`; `/review` typed works as before. omp's questions
+read as ompi's: a list numbered "1. …", "2. …" in order loses its numbers (omp still gets its
+own words), "Review Mode" reads "What should omp review?", the branch question "Compare with
+which branch?", the commit one "Which commit?" (`requests.ts` `dialogView`); a choice of more than
+8 gets a filter and scrolls. The branch the session is on goes last, "Checked out: nothing to
+compare". It comes from the last status the Git view or This session read (`useSession`
+`lastGit`): a bridge call made while omp's question is open waits behind the `/review` that asked
+it (found here), so the card can't ask. With neither read yet, the order is omp's.
+
+Checks: unit tests (numbers dropped only from a list counting 1, 2, 3; the titles; the branch
+last). e2e, the workspace a repository on `feature` (10 commits ahead of `main`, one file
+changed): the Git view's Review… with "the notes" sent `/review the notes`; "What should omp
+review?" listed four choices without numbers (omp drops Custom when instructions are given);
+the branch question listed `main`, then `feature` "Checked out: nothing to compare"; `main` gave
+the title "Review: changes between `main` and `feature` (PR-style)". The palette's Review changes…,
+then "Review a specific commit": 11 commits with a filter; "note 7" left one, which gave "Review:
+commit `2f139e7`". `/review` typed, then "Review a specific PR/MR": omp's notice "Failed to
+resolve repository for PR picker: GitHub repository context is unavailable…" (no `gh`). Each
+review was stopped once omp sent its request. Not checked: Custom review instructions' text box.
 
 **Not in W17:** notes on lines; a security scan (omp's `security-reviewer` agent); `/green`;
 GitHub and GitLab switches; reviewing in a checkout made for the request (omp's PR checkouts,

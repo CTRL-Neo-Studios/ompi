@@ -136,6 +136,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Set when only the newest part of the history is loaded, because all of it is too large. */
   const partial = ref<{ shown: number }>()
   const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false })
+  /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
+   *  waits behind the slash command that asked the dialog (plans/W17 §6). */
+  const lastGit = shallowRef<GitStatus>()
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -900,7 +903,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** The files the `local` and `sharpshooter` kinds keep for this project. */
     memoryFiles: afterStart(() => bridge.call('memory.files', {}, z.object({ dir: z.string(), files: z.array(z.object({ name: z.string(), text: z.string() })) }))),
     /** The repository around the session's folder, with omp's git engine (plans/W10). */
-    gitStatus: afterStart(() => bridge.call('git.status', {}, GitStatus)),
+    gitStatus: afterStart(async () => (lastGit.value = await bridge.call('git.status', {}, GitStatus))),
+    lastGit,
     /** One file's change; `staged` for what is in the index. */
     gitDiff: afterStart((file: GitFile, staged: boolean) => bridge.call('git.diff', { path: file.path, origPath: file.origPath, kind: file.kind, staged }, GitDiff)),
     /** Stage these files, or everything without `paths`. */

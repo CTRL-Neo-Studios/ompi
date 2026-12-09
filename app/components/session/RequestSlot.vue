@@ -106,7 +106,22 @@ const formOf = (d: Dialog) => (d.method === 'ask' ? askForm(d.questions) : d.met
 const questionsForm = computed(() => (shown.value?.kind === 'questions' ? formOf(shown.value.dialog) : undefined))
 
 const typed = ref('')
-const view = computed(() => (shown.value?.kind === 'dialog' ? dialogView(shown.value.dialog) : undefined))
+/** omp's base-branch question lists the branch the session is on, which it then refuses: the
+ *  last status the Git view or This session read says which (see `dialogView`). */
+const view = computed(() => {
+  if (shown.value?.kind !== 'dialog') return undefined
+  const git = props.session.lastGit.value
+  return dialogView(shown.value.dialog, git?.repo ? (git.branch ?? undefined) : undefined)
+})
+/** A long list (branches, commits) gets a filter. */
+const LONG = 8
+const filter = ref('')
+watch(view, () => (filter.value = ''))
+const choices = computed(() => {
+  if (view.value?.kind !== 'choice') return []
+  const q = filter.value.trim().toLowerCase()
+  return q ? view.value.options.filter(o => o.label.toLowerCase().includes(q)) : view.value.options
+})
 watch(view, v => (typed.value = v?.kind === 'text' ? v.prefill : ''))
 
 // --- time limits: a dialog omp limits answers itself as cancelled when time runs out
@@ -310,20 +325,39 @@ watch(() => current.value?.key, async (k) => {
             {{ view.title }}
           </div>
           <template v-if="view.kind === 'choice'">
-            <div class="mt-2.5 flex flex-col gap-1">
+            <UInput
+              v-if="view.options.length > LONG"
+              v-model="filter"
+              placeholder="Filter"
+              aria-label="Filter the choices"
+              size="sm"
+              icon="i-lucide-search"
+              class="mt-2.5 w-full"
+              autofocus
+            />
+            <div
+              class="mt-2.5 flex flex-col gap-1"
+              :class="{ 'max-h-72 overflow-y-auto': view.options.length > LONG }"
+            >
               <button
-                v-for="o in view.options"
+                v-for="o in choices"
                 :key="o.value"
                 type="button"
                 class="choice"
                 @click="reply(shown.dialog, choose(o.value))"
               >
-                <span class="text-highlighted">{{ o.value }}</span>
+                <span class="text-highlighted">{{ o.label }}</span>
                 <span
                   v-if="o.description"
                   class="block text-xs text-muted"
                 >{{ o.description }}</span>
               </button>
+              <p
+                v-if="!choices.length"
+                class="text-xs text-muted"
+              >
+                Nothing matches.
+              </p>
             </div>
             <div class="btns mt-2.5">
               <UButton

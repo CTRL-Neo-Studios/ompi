@@ -210,6 +210,21 @@ async function askOmp(): Promise<void> {
     toast.add({ title: 'Couldn\'t ask omp to commit', description: errorText(e), color: 'error' })
   }
 }
+
+// Review… (plans/W17-review.md §3.2): `/review` with what is typed as its instructions; omp then
+// asks what to review (uncommitted changes, a branch, a commit, a request) in its own questions.
+const reviewOpen = ref(false)
+const focus = ref('')
+async function review(): Promise<void> {
+  reviewOpen.value = false
+  try {
+    await props.session.prompt(`/review ${focus.value.trim()}`.trim())
+    focus.value = ''
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t ask omp to review', description: errorText(e), color: 'error' })
+  }
+}
 const absolute = (f: GitFile) => `${repo.value!.root}/${f.path}`
 const menuOf = (f: GitFile, staged: boolean): MenuItems => [
   staged
@@ -374,44 +389,81 @@ const worktreeMenu = (w: Worktree): MenuItems => [
           {{ commitNote.text }}
         </p>
       </form>
-      <UPopover
-        v-if="ompWork"
-        v-model:open="askOpen"
-        :content="{ align: 'start' }"
-      >
-        <UButton
-          label="Have omp commit its work…"
-          icon="i-lucide-git-commit-horizontal"
-          size="xs"
-          variant="ghost"
-          color="neutral"
-          class="-mt-3 -ms-2 self-start"
-          :disabled="session.streaming.value"
-        />
-        <template #content>
-          <form
-            class="flex w-72 flex-col gap-2 p-3"
-            @submit.prevent="askOmp"
-          >
-            <p class="text-xs text-muted">
-              omp commits only the lines it and its subagents wrote in this conversation, and leaves everything else as it is.
-            </p>
-            <UInput
-              v-model="instructions"
-              placeholder="Instructions, if any"
-              aria-label="Instructions"
-              size="sm"
-              autofocus
-            />
-            <UButton
-              type="submit"
-              label="Commit"
-              size="xs"
-              class="self-end"
-            />
-          </form>
-        </template>
-      </UPopover>
+      <div class="-mt-3 -ms-2 flex items-center gap-1 self-start">
+        <UPopover
+          v-if="ompWork"
+          v-model:open="askOpen"
+          :content="{ align: 'start' }"
+        >
+          <UButton
+            label="Have omp commit its work…"
+            icon="i-lucide-git-commit-horizontal"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            :disabled="session.streaming.value"
+          />
+          <template #content>
+            <form
+              class="flex w-72 flex-col gap-2 p-3"
+              @submit.prevent="askOmp"
+            >
+              <p class="text-xs text-muted">
+                omp commits only the lines it and its subagents wrote in this conversation, and leaves everything else as it is.
+              </p>
+              <UInput
+                v-model="instructions"
+                placeholder="Instructions, if any"
+                aria-label="Instructions"
+                size="sm"
+                autofocus
+              />
+              <UButton
+                type="submit"
+                label="Commit"
+                size="xs"
+                class="self-end"
+              />
+            </form>
+          </template>
+        </UPopover>
+        <UPopover
+          v-model:open="reviewOpen"
+          :content="{ align: 'start' }"
+        >
+          <UButton
+            label="Review…"
+            icon="i-lucide-scan-search"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            :disabled="session.streaming.value"
+          />
+          <template #content>
+            <form
+              class="flex w-72 flex-col gap-2 p-3"
+              @submit.prevent="review"
+            >
+              <p class="text-xs text-muted">
+                omp's reviewers read the changes and report what is wrong, how serious and where; they change nothing. omp asks next what to review: these changes, a branch, a commit or a pull request.
+              </p>
+              <UInput
+                v-model="focus"
+                placeholder="What to look at, if anything"
+                aria-label="What to look at"
+                size="sm"
+                autofocus
+              />
+              <UButton
+                type="submit"
+                label="Review"
+                size="xs"
+                class="self-end"
+              />
+            </form>
+          </template>
+        </UPopover>
+      </div>
 
       <section
         v-for="s in sections"
