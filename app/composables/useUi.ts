@@ -22,8 +22,9 @@ export interface UiState {
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
-   *  the tree entry to pick out, or the artifact to open. */
-  viewRequest: Ref<{ view: SideView, arg?: string, seq: number } | undefined>
+   *  the tree entry to pick out, or the artifact to open; `lines`, the lines of the file Git
+   *  shows to pick out (a review's finding). */
+  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
@@ -56,10 +57,10 @@ export const viewHandled = { seq: 0 }
 
 /** Open the right sidebar on a view: `tree` with an entry picks out that turn, `artifact` takes
  *  an artifact's name in `local/artifacts/` and opens it on the stage. */
-export function openView(view: SideView, arg?: string): void {
+export function openView(view: SideView, arg?: string, lines?: [number, number]): void {
   const u = useUi()
   u.sidePanelOpen.value = true
-  u.viewRequest.value = { view, arg, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
+  u.viewRequest.value = { view, arg, lines, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
 }
 
 /** Scroll the active session's transcript to an entry. The transcript mounts only its newest

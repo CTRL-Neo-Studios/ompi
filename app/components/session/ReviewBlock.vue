@@ -1,12 +1,20 @@
 <script setup lang="ts">
-// omp's review where its reviewers ran (plans/W17-review.md §3.1): the verdict and how sure, the
-// explanation, then the findings, most serious first, three shown and the rest on request. A
-// finding opens to what the reviewer wrote. A reviewer that failed or was stopped says so; one
-// that answered in text shows that text, folded.
+// omp's review where its reviewers ran (plans/W17-review.md §3.1, §3.3): the verdict and how
+// sure, the explanation, then the findings, most serious first, three shown and the rest on
+// request. A finding opens to what the reviewer wrote, with Fix this, Show in Git (its lines
+// picked out, when the working tree has a change there) and Copy; Reveal is in its menu. Fix
+// these… sends several at once, P0 and P1 ticked. A reviewer that failed or was stopped says so;
+// one that answered in text shows that text, folded.
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import type { Finding, Review } from '~/utils/omp/review'
-import { findingPlace, reviewHead } from '~/utils/omp/review'
+import { findingPlace, fixPrompt, reviewHead } from '~/utils/omp/review'
+import { errorText } from '~/utils/background'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 
 const props = defineProps<{ review: Review }>()
+const session = useSessionHere()
+const toast = useToast()
 const SHOWN = 3
 const head = computed(() => reviewHead(props.review))
 const all = ref(false)
@@ -21,6 +29,53 @@ const explanations = computed(() => props.review.reviewers.map(r => r.explanatio
 const STOPPED: Record<string, string> = { failed: 'failed', aborted: 'was stopped' }
 const textOpen = ref(new Set<string>())
 const TONE: Record<number, string> = { 0: 'text-error', 1: 'text-warning' }
+
+// Findings name files relative to the repository reviewed: the session's, as Git last read it.
+const git = computed(() => (session?.lastGit.value?.repo ? session.lastGit.value : undefined))
+const absolute = (f: Finding) => (f.file!.startsWith('/') ? f.file! : `${git.value?.root ?? session?.target.cwd}/${f.file}`)
+/** Show in Git only for a file the working tree has changed; offered when Git hasn't been read. */
+const changed = (f: Finding) => !!f.file && !!session?.caps.value.git && (!git.value || [...git.value.staged, ...git.value.unstaged].some(c => absolute(f) === `${git.value!.root}/${c.path}`))
+const showInGit = (f: Finding) => openView('git', absolute(f), f.lineStart === undefined ? undefined : [f.lineStart, f.lineEnd ?? f.lineStart])
+
+async function fix(list: readonly Finding[]): Promise<void> {
+  const s = session
+  if (!s || !list.length) return
+  try {
+    const text = fixPrompt(list)
+    if (s.streaming.value) await s.followUp(text)
+    else await s.prompt(text)
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t ask omp to fix it', description: errorText(e), color: 'error' })
+  }
+}
+const menuOf = (f: Finding): MenuItems => [
+  [{ label: 'Fix this', icon: 'i-lucide-wrench', onSelect: () => void fix([f]) }],
+  ...(f.file
+    ? [[
+        ...(changed(f) ? [{ label: 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => showInGit(f) }] : []),
+        revealItem(absolute(f)),
+        copyItem(`Copy ${findingPlace(f)}`, findingPlace(f)!),
+      ]]
+    : []),
+]
+
+// Fix these…: the serious ones ticked.
+const fixOpen = ref(false)
+const ticked = ref(new Set<Finding>())
+watch(fixOpen, (on) => {
+  if (on) ticked.value = new Set(props.review.findings.filter(f => f.priority <= 1))
+})
+function tick(f: Finding, on: boolean): void {
+  const next = new Set(ticked.value)
+  if (on) next.add(f)
+  else next.delete(f)
+  ticked.value = next
+}
+function fixTicked(): void {
+  fixOpen.value = false
+  void fix(props.review.findings.filter(f => ticked.value.has(f)))
+}
 </script>
 
 <template>
@@ -55,6 +110,7 @@ const TONE: Record<number, string> = { 0: 'text-error', 1: 'text-warning' }
       <li
         v-for="(f, i) in shown"
         :key="i"
+        v-menu="() => menuOf(f)"
       >
         <button
           type="button"
@@ -85,17 +141,87 @@ const TONE: Record<number, string> = { 0: 'text-error', 1: 'text-warning' }
           >
             {{ Math.round(f.confidence * 100) }}% sure it is a real bug
           </p>
+          <div class="-ms-2 flex items-center gap-1">
+            <UButton
+              label="Fix this"
+              icon="i-lucide-wrench"
+              size="xs"
+              variant="ghost"
+              color="neutral"
+              @click="fix([f])"
+            />
+            <UButton
+              v-if="changed(f)"
+              label="Show in Git"
+              icon="i-lucide-git-compare"
+              size="xs"
+              variant="ghost"
+              color="neutral"
+              @click="showInGit(f)"
+            />
+            <UButton
+              v-if="findingPlace(f)"
+              :label="`Copy ${findingPlace(f)}`"
+              icon="i-lucide-copy"
+              size="xs"
+              variant="ghost"
+              color="neutral"
+              @click="writeText(findingPlace(f)!)"
+            />
+          </div>
         </div>
       </li>
     </ul>
-    <button
-      v-if="review.findings.length > SHOWN"
-      type="button"
-      class="more"
-      @click="all = !all"
+    <div
+      v-if="review.findings.length > SHOWN || review.findings.length > 1"
+      class="flex items-center gap-3"
     >
-      {{ all ? 'Fewer' : `${review.findings.length - SHOWN} more` }}
-    </button>
+      <button
+        v-if="review.findings.length > SHOWN"
+        type="button"
+        class="more"
+        @click="all = !all"
+      >
+        {{ all ? 'Fewer' : `${review.findings.length - SHOWN} more` }}
+      </button>
+      <UPopover
+        v-if="review.findings.length > 1"
+        v-model:open="fixOpen"
+        :content="{ align: 'start' }"
+      >
+        <button
+          type="button"
+          class="more"
+        >
+          Fix these…
+        </button>
+        <template #content>
+          <form
+            class="flex w-80 flex-col gap-2 p-3"
+            @submit.prevent="fixTicked"
+          >
+            <p class="text-xs text-muted">
+              omp is asked to fix the ticked findings in this conversation.
+            </p>
+            <UCheckbox
+              v-for="(f, i) in review.findings"
+              :key="i"
+              :model-value="ticked.has(f)"
+              :label="`P${f.priority} ${f.title}`"
+              :description="findingPlace(f)"
+              @update:model-value="tick(f, $event === true)"
+            />
+            <UButton
+              type="submit"
+              :label="`Fix ${ticked.size}`"
+              size="xs"
+              class="self-end"
+              :disabled="!ticked.size"
+            />
+          </form>
+        </template>
+      </UPopover>
+    </div>
 
     <template
       v-for="r in review.reviewers"

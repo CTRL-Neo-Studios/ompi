@@ -5,7 +5,8 @@
 import type { GitDiff, HunkAction } from '~/utils/omp/git'
 import { parseUnifiedDiff } from '~/utils/omp/git'
 
-const props = defineProps<{ diff: GitDiff, actions?: readonly HunkAction[], busy?: boolean }>()
+/** `mark`: lines of the new file to pick out and scroll to (a review's finding, plans/W17 §3.3). */
+const props = defineProps<{ diff: GitDiff, actions?: readonly HunkAction[], busy?: boolean, mark?: [number, number] }>()
 const emit = defineEmits<{ hunk: [action: HunkAction, index: number, changed: number] }>()
 const ACTION: Record<HunkAction, { label: string, icon: string }> = {
   stage: { label: 'Stage this hunk', icon: 'i-lucide-plus' },
@@ -29,10 +30,16 @@ const hunks = computed(() => {
 })
 const total = computed(() => (props.diff.kind === 'text' ? parseUnifiedDiff(props.diff.diff).reduce((n, h) => n + h.lines.length, 0) : 0))
 const MARKER = /^(<{7}|={7}|>{7}|\|{7})( |$)/
+const marks = (n: number | undefined) => n !== undefined && !!props.mark && n >= props.mark[0] && n <= props.mark[1]
+const root = useTemplateRef<HTMLElement>('root')
+watch([() => props.diff, () => props.mark], () => nextTick(() => root.value?.querySelector('.line.mark')?.scrollIntoView({ block: 'center' })), { immediate: true })
 </script>
 
 <template>
-  <div class="gd">
+  <div
+    ref="root"
+    class="gd"
+  >
     <template v-if="diff.kind === 'text'">
       <p
         v-if="!hunks.length"
@@ -64,7 +71,7 @@ const MARKER = /^(<{7}|={7}|>{7}|\|{7})( |$)/
           v-for="(l, j) in h.lines"
           :key="j"
           class="line"
-          :class="l.kind"
+          :class="[l.kind, { mark: marks(l.new) }]"
         >
           <span class="n">{{ l.old }}</span><span class="n">{{ l.new }}</span><span class="t">{{ l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' ' }}{{ l.text }}</span>
         </div>
@@ -148,4 +155,5 @@ const MARKER = /^(<{7}|={7}|>{7}|\|{7})( |$)/
 .line.marker .t { color: var(--ui-warning); }
 .pics { display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 12px; font-family: var(--font-sans); }
 .pics img { max-width: 100%; max-height: 14rem; border-radius: 6px; border: 1px solid var(--ui-border); background: repeating-conic-gradient(var(--ui-bg-accented) 0 25%, transparent 0 50%) 0 0 / 12px 12px; }
+.line.mark { box-shadow: inset 3px 0 0 var(--ui-warning); }
 </style>

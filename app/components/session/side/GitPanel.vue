@@ -13,7 +13,7 @@ import { discardQuestion, fileNote, hunkPatch, removeWorktreeQuestion, standing 
 import type { GitDiff, GitFile, GitStatus, HunkAction, Worktree } from '~/utils/omp/git'
 import { tildePath } from '~/utils/sessions'
 
-const props = defineProps<{ session: Session, pick?: { path: string, seq: number } }>()
+const props = defineProps<{ session: Session, pick?: { path: string, lines?: [number, number], seq: number } }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
 const overlay = useOverlay()
 const toast = useToast()
@@ -184,6 +184,8 @@ const ompWork = computed(() => !!repo.value && [...repo.value.staged, ...repo.va
 let picked = 0
 /** Said when the file asked for has nothing git sees as changed. */
 const pickNote = ref('')
+/** Lines a review's finding names, picked out in that file's diff. */
+const marked = ref<{ path: string, lines: [number, number] }>()
 watch([() => props.pick?.seq, repo], () => {
   const p = props.pick
   const r = repo.value
@@ -193,6 +195,7 @@ watch([() => props.pick?.seq, repo], () => {
   const un = r.unstaged.find(f => f.path === rel)
   const f = un ?? r.staged.find(f => f.path === rel)
   pickNote.value = f ? '' : `${name(rel)} has no change git sees: it is committed, or as it was.`
+  marked.value = p.lines ? { path: rel, lines: p.lines } : undefined
   if (f) void show(f, !un)
 }, { immediate: true })
 
@@ -564,6 +567,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
           :diff="diff"
           :actions="hunkActions"
           :busy="busy"
+          :mark="marked?.path === chosen.path ? marked.lines : undefined"
           @hunk="onHunk"
         />
         <USkeleton

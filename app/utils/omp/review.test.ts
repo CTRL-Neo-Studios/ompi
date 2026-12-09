@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseEntries } from './schema'
 import { buildItems, buildTree } from './transcript'
-import { findingPlace, reviewHead, reviewOf, taskOutputs } from './review'
+import { findingPlace, fixPrompt, reviewHead, reviewOf, taskOutputs } from './review'
 
 const yields = (...items: [unknown, unknown][]) => ({ yield: items.map(([type, data]) => ({ type, status: 'success', data })) })
 const row = (id: string, status: string, extracted?: unknown, agent = 'reviewer') => ({ id, agent, status, extractedToolData: extracted })
@@ -60,5 +60,12 @@ describe('review', () => {
 
   test('a task without a reviewer is no review', () => {
     expect(reviewOf([row('a', 'completed', undefined, 'task')])).toBeUndefined()
+  })
+
+  test('Fix this and Fix these… send the findings as the reviewer wrote them, with their places', () => {
+    const a = { title: 'Wrong divisor', body: 'Divides by n - 1.', priority: 1, file: 'stats.js', lineStart: 4, lineEnd: 4 }
+    const b = { title: 'Skips the first', body: 'Starts at 1.\nSo [5] gives -Infinity.', priority: 0, file: 'stats.js', lineStart: 8, lineEnd: 9 }
+    expect(fixPrompt([a])).toBe('Fix this finding from the review:\n\n[P1] Wrong divisor (stats.js:4)\nDivides by n - 1.')
+    expect(fixPrompt([b, a])).toBe('Fix these findings from the review:\n\n1. [P0] Skips the first (stats.js:8-9)\n   Starts at 1.\n   So [5] gives -Infinity.\n\n2. [P1] Wrong divisor (stats.js:4)\n   Divides by n - 1.')
   })
 })

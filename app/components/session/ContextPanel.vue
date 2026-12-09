@@ -28,22 +28,22 @@ const VIEWS: { value: Exclude<SideView, 'artifact'>, label: string, icon: string
 const view = ref<SideView>('overview')
 const staged = ref<StagedArtifact>()
 const pick = ref<{ entryId: string, seq: number }>()
-/** The file `Show in Git` asked for, by its absolute path. */
-const gitPick = ref<{ path: string, seq: number }>()
+/** The file `Show in Git` asked for, by its absolute path, and lines to pick out in its diff. */
+const gitPick = ref<{ path: string, lines?: [number, number], seq: number }>()
 const visited = reactive(new Set<SideView>())
 watch(view, (v) => {
   visited.add(v)
   emit('view', v)
 }, { immediate: true })
 
-function open(v: SideView, arg?: string, seq = 0): void {
+function open(v: SideView, arg?: string, seq = 0, lines?: [number, number]): void {
   if (v === 'artifact') {
     const file = props.session.sessionFile.value
     if (!arg || !file) return
     staged.value = { name: arg, path: artifactPath(file, arg) }
   }
   if (v === 'tree' && arg) pick.value = { entryId: arg, seq }
-  if (v === 'git' && arg) gitPick.value = { path: arg, seq }
+  if (v === 'git' && arg) gitPick.value = { path: arg, lines, seq }
   view.value = v
 }
 
@@ -54,7 +54,7 @@ watch(() => ui.viewRequest.value?.seq, () => {
   const r = ui.viewRequest.value
   if (!r || r.seq <= viewHandled.seq || tabs.activeSession.value !== props.session) return
   viewHandled.seq = r.seq
-  open(r.view, r.arg, r.seq)
+  open(r.view, r.arg, r.seq, r.lines)
 }, { immediate: true })
 
 const current = computed(() => VIEWS.find(v => v.value === view.value) ?? VIEWS[0]!)

@@ -1,7 +1,7 @@
 # W17 — Review — plan
 
 Written 8 December 2026. Status: decisions taken (§4, the defaults; W17.D8 added by the probe);
-W17.0–W17.2 done (§6); W17.3 next.
+W17.0–W17.3 done (§6); W17.4 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Backlog:
 `sidenotes/missing-features.md` §7.7 "Review", "Annotate".
 
@@ -124,7 +124,7 @@ By the rule, each thing on its level:
 | W17.0 | Probe, in a repository with a bug planted: (a) `/review` with nothing after it: the dialogs as frames, and how ompi draws each now; (b) where the reported pieces land with tasks in the background, with one reviewer and with several, and their exact shapes; a recording kept as a test fixture; (c) whether a local model keeps to the reporting protocol, and which model the `slow` role gets with one model set up; (d) `/review #1` with no `gh` signed in; outside a repository; with nothing changed; (e) how long it takes | Done, §6 |
 | W17.1 | The review block: putting the pieces together, the verdict, the findings, several reviewers, a failed one; `/review`'s bubble | Done, §6 |
 | W17.2 | Review… in the Git view and the palette; the request cards' wording | Done, §6 |
-| W17.3 | Fix this, Fix these…, Show in Git at the lines, Copy | e2e: a finding fixed, and the Git view shows the change |
+| W17.3 | Fix this, Fix these…, Show in Git at the lines, Copy | Done, §6 |
 | W17.4 | Backlog and docs | — |
 
 ## 6. Findings
@@ -235,6 +235,24 @@ then "Review a specific commit": 11 commits with a filter; "note 7" left one, wh
 commit `2f139e7`". `/review` typed, then "Review a specific PR/MR": omp's notice "Failed to
 resolve repository for PR picker: GitHub repository context is unavailable…" (no `gh`). Each
 review was stopped once omp sent its request. Not checked: Custom review instructions' text box.
+
+**W17.3, done 9 December 2026.** An opened finding has **Fix this**, **Show in Git** and **Copy
+`file:line`**; its menu adds Reveal. Fix this sends omp the finding (`review.ts` `fixPrompt`:
+"Fix this finding from the review:", then `[P1] title (stats.js:3)` and the body), as a
+follow-up while a turn runs. Show in Git shows only for a file the working tree has changed
+(from the last status read; offered when none was) and opens its diff with the finding's lines
+marked by an amber bar and scrolled to (`openView` takes the lines, `GitDiff` `mark`). A review
+with two or more findings has **Fix these…**: a list to tick, P0 and P1 ticked, then "Fix N", one
+prompt numbering them.
+
+Checks: unit test (`fixPrompt` for one and for several). e2e with gemma, the planted bug, the Git
+view open first: Review… then uncommitted changes gave "Found problems · 2 findings · 98% sure",
+"P1 Incorrect divisor in average function stats.js:3", "P3 Non-idiomatic and overly complex max
+implementation stats.js:6" (gemma's numbers, one off; it called the skipped first element a
+style point). Show in Git opened `stats.js`'s diff with line 3 marked. Fix these… had the P1 alone
+ticked; Fix 1 sent "Fix this finding from the review: [P1] Incorrect divisor…", omp changed the
+divisor back, and the Git view then showed `stats.js` with only the `max` change left, marked as
+this session's. Not checked: Copy (the clipboard) and Reveal (Finder).
 
 **Not in W17:** notes on lines; a security scan (omp's `security-reviewer` agent); `/green`;
 GitHub and GitLab switches; reviewing in a checkout made for the request (omp's PR checkouts,

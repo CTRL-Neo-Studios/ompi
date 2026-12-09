@@ -126,6 +126,7 @@ export function taskOutputs(text: string, into = new Map<string, string>()): Map
   for (const m of text.matchAll(/<task-result id="([^"]+)"[^>]*>\s*<output>\n?([\s\S]*?)\n?<\/output>/g)) into.set(m[1]!, m[2]!.trim())
   return into
 }
+
 /** Where a finding is: `file`, `file:4` or `file:4-9`. */
 export function findingPlace(f: Finding): string | undefined {
   if (!f.file) return undefined
@@ -139,4 +140,12 @@ export function reviewHead(r: Review): { verdict: string, rest: string } {
   const n = r.findings.length
   const parts = [n ? `${n} ${n === 1 ? 'finding' : 'findings'}` : '', r.confidence !== undefined ? `${Math.round(r.confidence * 100)}% sure` : '']
   return { verdict, rest: parts.filter(Boolean).join(' · ') }
+}
+
+/** What Fix this and Fix these… send omp (plans/W17-review.md §3.3): each finding as the
+ *  reviewer wrote it, with its place, so omp can find and change the lines. */
+export function fixPrompt(findings: readonly Finding[]): string {
+  const one = (f: Finding) => `[P${f.priority}] ${f.title}${findingPlace(f) ? ` (${findingPlace(f)})` : ''}${f.body ? `\n${f.body}` : ''}`
+  if (findings.length === 1) return `Fix this finding from the review:\n\n${one(findings[0]!)}`
+  return `Fix these findings from the review:\n\n${findings.map((f, i) => `${i + 1}. ${one(f).replace(/\n/g, '\n   ')}`).join('\n\n')}`
 }
