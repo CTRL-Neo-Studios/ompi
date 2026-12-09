@@ -1,7 +1,7 @@
 # W14 — Artifacts as tools — plan
 
 Written 9 December 2026. Status: decisions taken (§4: D1, D2, D3 and D7 by the user, the rest
-the defaults); W14.0 probe next.
+the defaults); W14.0 done (§6), W14.1 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Builds
 on `plans/ARTIFACTS.md` (A0–A5) and W13 (artifacts only on request). Backlog:
 `sidenotes/missing-features.md` §1.
@@ -36,15 +36,16 @@ composer. A page runs in a sandboxed frame with no network (§4 there); that sta
 | Image | The picture |
 | Code | Highlighted source |
 
-**omp's side (source read; to be probed, §6).**
+**omp's side (probed, §6).**
 
-- omp changes a file with its hashline `edit`, which names the file's state as omp last read it.
-  A file changed since then makes the edit fail, and omp reads again. Whether the model then
-  carries on well is to be probed.
+- omp's hashline `edit` refuses a file changed since omp read it, and says so with the file as it
+  is now; the model retries on that and keeps the user's text. Adding at the very end or start
+  is let through with a warning. omp's `write` has no such check: it replaces the file.
 - The bridge already adds a hidden message when a turn starts (the artifacts instruction), so it
   can tell omp that the user changed a file.
-- An extension can give omp a tool of its own (`registerTool`). The bridge has none yet.
-- A fork copies the session's folder (ARTIFACTS §2); deleting a session removes it.
+- An extension can give omp a tool of its own (`registerTool`); subagents get it too. The bridge
+  has none yet.
+- A fork copies the whole session folder, dot folders included; deleting a session removes it.
 
 **Already installed.**
 
@@ -56,7 +57,8 @@ composer. A page runs in a sandboxed frame with no network (§4 there); that sta
 | `prosemirror-tables`, `prosemirror-changeset` | `@tiptap/pm` | Tables in a document; what changed between two versions |
 | shiki, comark, temml, beautiful-mermaid | W13 | Code colours; maths and diagrams drawn in a document as in a reply |
 
-**Not installed:** TipTap's table extension (`@tiptap/extension-table`), and any code editor.
+**Not installed:** TipTap's table extension (`@tiptap/extension-table`), and any code editor. Both
+approved (W14.D2, W14.D3); sizes in §6.
 
 ## 3. Design
 
@@ -75,7 +77,8 @@ By the rule, each thing on its level:
 
 - **ompi writes artifacts.** The host saves the file: only inside `local/artifacts/`, whole and at
   once, and never over a change it hasn't seen (the file on disk must be the one the tool
-  loaded).
+  loaded). ompi's own files (versions, comments) sit in `.ompi/` in the session folder: forks copy
+  it, the artifact list skips dot folders, and it is outside `local://`, so omp doesn't see it.
 - **No Save button.** Changes save after a short pause; the header says "Saved".
 - **While omp writes that file** the tool is read-only and shows its text coming in. When omp is
   done the tool loads the new file and marks what changed. Text the user typed in between is not
@@ -86,6 +89,11 @@ By the rule, each thing on its level:
   can be brought back; that is one more version.
 - **omp is told.** After the user changes an artifact, the next message to omp carries a hidden
   note naming it ("the user edited `local://artifacts/…`; read it again before you change it").
+  Without it a whole-file `write` drops the user's text (§6 (a)).
+- **When omp drops the user's text anyway.** A small model can read the file and still write it
+  back from memory. When omp's new version lacks lines the user added, the tool says "omp's change
+  left out your edits" with **Bring them back** (needs the user); the user's version is kept
+  regardless.
 - **Source for every kind** stays: the file as text, editable.
 
 ### 3.2 Documents: the Markdown editor (W14.2)
@@ -96,8 +104,12 @@ By the rule, each thing on its level:
 - **Ways to do it.** A toolbar on the selection; `/` for blocks; a handle to drag a block; the
   usual keys; Markdown typed as Markdown (`## `, `- `, `**`).
 - **Around it.** An outline of the headings; find and replace; a word count.
-- **The file stays Markdown.** What the editor has no shape for (raw HTML, footnotes) stays as a
-  block of source, never dropped. Opening a document never rewrites it; only a change saves.
+- **The file stays Markdown.** What the editor has no shape for (raw HTML, HTML comments,
+  footnotes, reference links, definition lists) stays as a block of source, never dropped.
+  Opening a document never rewrites it, and a change rewrites only the blocks it touched: the
+  others keep their text as it was (§6 (b)).
+- **Long documents.** Past a size the editor is slow to open (11,000 lines: 392 ms); such a
+  document opens as source with Preview beside it. W14.2 sets the size; about 3,000 lines.
 - **What omp changed.** After omp edits the document, the changed parts are marked until seen.
   "Show changes" compares any two versions.
 - **Out.** Copy as Markdown or as formatted text; save as `.md` or `.html`; print (which is how a
@@ -111,14 +123,16 @@ By the rule, each thing on its level:
 - **Both ways.** The user and omp both write in threads. **Send to omp** sends the open threads.
   omp answers each one: it changes the document, or replies, or both. **Have omp comment** asks
   omp to read the document and leave comments instead of changing it.
-- **Where a thread points.** At the words it was made on, kept with a few words before and after,
-  so it survives edits by either side. When those words are gone the thread says "the text this
+- **Where a thread points.** At the words it was made on, kept with 32 characters before and
+  after, so it survives edits by either side: the exact words first, the surroundings to choose
+  among several, a near match (typos fixed) next. When those fail the thread says "the text this
   was on has changed" and stays at the nearest place.
-- **Where they are kept.** Beside the artifact in the session's folder, not inside the Markdown:
-  the file stays clean for export.
-- **How omp reads and answers.** Through a tool the bridge gives it (list, reply, resolve), so an
-  answer has a checked shape and shows in the conversation as a row ("Replied to 2 comments on
-  Theme notes"). The probe compares this with omp editing the comments file itself.
+- **Where they are kept.** In `.ompi/` in the session folder, not inside the Markdown: the file
+  stays clean for export.
+- **How omp reads and answers.** Through a tool the bridge gives it (list, reply), so an answer
+  has a checked shape and shows in the conversation as a row ("Replied to 2 comments on Theme
+  notes"). The tool is always loaded (not left for omp to search for), needs no approval, and
+  works from subagents; it finds the session from the calling agent's transcript.
 
 ### 3.4 Tables: the grid (W14.4)
 
@@ -127,16 +141,16 @@ By the rule, each thing on its level:
 - Numbers and dates are told from text: a number column gets a sum and an average under it, and
   a selection can be charted with ompi's own charts.
 - Copy and paste a range, to and from a spreadsheet.
-- Every row, not the first 5,000: only the rows in view are drawn.
+- Every row, not the first 5,000: only the rows in view are drawn (`UTable`'s `virtualize`).
 - Saving keeps the file's own form (comma or tab, quotes, line ends).
 
 ### 3.5 Pages, images, code (W14.5)
 
 | Kind | Its tool |
 |---|---|
-| Page | Sizes (phone, tablet, full); reload; a console with the page's errors and what it logs; **Point at…**: click an element and the composer gets what it is, to ask for a change there; the network rule as today |
+| Page | Sizes (phone, tablet, full); reload; a console with the page's errors and what it logs; **Point at…**: click an element and the composer gets what it is (its path, text and HTML), to ask for a change there; the click is not passed to the page; the network rule as today |
 | Image | Zoom, pan and fit; a light, dark or chequered ground; its size; an SVG saves as PNG at 1×, 2× or 4× and copies as a picture; an SVG's source edits with the picture beside it |
-| Code | An editor: colours, line numbers, find and replace, wrap; the same editor is Source for every other kind |
+| Code | An editor: colours, line numbers, find and replace, wrap; the same editor is Source for every other kind. Loaded the first time one opens |
 
 Not built: drawing on an image, editing a page by clicking on it, running code.
 
@@ -154,24 +168,24 @@ The user chose D1, D2, D3 and D7 (comments both ways) as below; the others are t
 | # | Question | Taken |
 |---|---|---|
 | W14.D1 | How much is in W14 | All five kinds, documents and comments first. Not chosen: documents and comments only, the other kinds a later item |
-| W14.D2 | The document editor | TipTap through Nuxt UI's Editor, already installed, plus `@tiptap/extension-table` (**a new dependency**, same family, approved). Not chosen: no tables in documents, shown as source |
-| W14.D3 | The code editor | CodeMirror 6 (**a new dependency**, approved), for Code and for every kind's Source. Not chosen: a plain text box with the coloured view beside it |
-| W14.D4 | Where the user's versions are kept | By ompi, in the session's folder, so a fork copies them and deleting the session removes them. The other way: none; only the newest file |
-| W14.D5 | Where comments are kept | A file beside the artifact. The other way: inside the Markdown, as marks omp reads with the text, which then show in any export |
-| W14.D6 | How omp answers comments | A tool from the bridge. The other way: omp edits the comments file with `edit`, nothing new to keep working across omp versions; the probe decides if the tool has a cost |
+| W14.D2 | The document editor | TipTap through Nuxt UI's Editor, already installed, plus `@tiptap/extension-table` (**a new dependency**, same family, approved; 5 KB compressed). Without it a document's tables are dropped (§6 (b)). Not chosen: no tables in documents, shown as source |
+| W14.D3 | The code editor | CodeMirror 6 (**a new dependency**, approved), for Code and for every kind's Source, loaded on first use (126 KB compressed, about 80 KB more for Markdown with the languages of its code blocks). Not chosen: a plain text box with the coloured view beside it |
+| W14.D4 | Where the user's versions are kept | By ompi, in `.ompi/` in the session folder, so a fork copies them and deleting the session removes them (§6 (e)). The other way: none; only the newest file |
+| W14.D5 | Where comments are kept | In `.ompi/` beside the versions. The other way: inside the Markdown, as marks omp reads with the text, which then show in any export |
+| W14.D6 | How omp answers comments | A tool from the bridge: it loads over RPC, needs no approval, reaches subagents, and its calls arrive as ordinary tool rows (§6 (d)). Not chosen: omp edits the comments file with `edit` |
 | W14.D7 | Who resolves a thread | The user; omp replies and says what it changed. The other way: omp resolves what it fixed |
 | W14.D8 | Comments on the other kinds | Documents only. Later: on a cell, an element of a page, a place on an image |
 | W14.D9 | Where an artifact opens | The stage, with a whole-width switch. The other way: its own tab |
 | W14.D10 | Artifacts beyond a session | Not in W14: an artifact belongs to its session; Save as… takes it out. Later: a library, or keeping one in the project |
-| W14.D11 | Opening a document that the editor would write differently | Never rewritten on opening; the first change may restyle the whole file (list marks, spacing). The probe measures how much; if it is too much, such a file opens as source |
+| W14.D11 | Opening a document that the editor would write differently | Never rewritten on opening; a change rewrites only the blocks it touched, so the rest keeps its list marks, spacing and table layout (§6 (b)). Not chosen: let the first change restyle the whole file (up to 65% of its lines) |
 
 ## 5. Phases
 
 | Phase | Work | Check |
 |---|---|---|
-| W14.0 | Probe: (a) omp when the file changed under it: what `edit` says over RPC, whether the model reads again, whether the hidden note helps, with gemma and a larger model; (b) Markdown through `@tiptap/markdown` and back, on documents omp wrote and on a file of hard cases: what is lost, what is restyled, and keeping the rest as source blocks; (c) the editor on a 5,000-line document: time to open, time per keystroke, against the frame budget in `PERFORMANCE.md`; (d) a bridge tool: whether it loads over RPC, asks for approval, reaches subagents, and how its result arrives; against editing a comments file with `edit`; (e) what a fork copies of the session's folder, and where ompi's own files can sit without showing to omp as artifacts; (f) how often a thread's words are still found after omp edits a document; (g) inside the page's sandbox: what it logs, and picking an element, both by message only; (h) CodeMirror and the table extension: size added, and that they run under the app's content rules; a grid of 50,000 rows | Findings in §6; the design corrected; the size each new dependency adds reported before it goes in |
-| W14.1 | Editing by hand: the host's save, saving after a pause, read-only while omp writes, the user's versions and bringing one back, the note to omp and the row; Source editable for every kind | Rust tests (containment, a file changed since loading); unit tests (version runs, the note); e2e: edit a document by hand, ask omp for a change, and omp's edit lands on the user's text |
-| W14.2 | The document editor | Unit tests on the round trip from W14.0's files; e2e: write, restyle, a table, a task list, reload, and the file on disk is the Markdown expected |
+| W14.0 | Probe: (a) omp when the file changed under it: what `edit` says over RPC, whether the model reads again, whether the hidden note helps, with gemma and a larger model; (b) Markdown through `@tiptap/markdown` and back, on documents omp wrote and on a file of hard cases: what is lost, what is restyled, and keeping the rest as source blocks; (c) the editor on a long document: time to open, time per keystroke, against the 50 ms long frame of `plans/PERFORMANCE-2.md`; (d) a bridge tool: whether it loads over RPC, asks for approval, reaches subagents, and how its result arrives; (e) what a fork copies of the session's folder, and where ompi's own files can sit without showing to omp as artifacts; (f) how often a thread's words are still found after a document changes; (g) inside the page's sandbox: what it logs, and picking an element, both by message only; (h) CodeMirror and the table extension: size added, and that they run under the app's content rules; a table of 50,000 rows | Done 9 December 2026: §6 |
+| W14.1 | Editing by hand: the host's save, saving after a pause, read-only while omp writes, the user's versions in `.ompi/` and bringing one back, the note to omp and the row, "omp's change left out your edits"; Source editable for every kind | Rust tests (containment, a file changed since loading); unit tests (version runs, the note, lines the user added gone); e2e: edit a document by hand, ask omp for a change, and omp's edit lands on the user's text |
+| W14.2 | The document editor, with the table extension, source blocks for what it can't shape, rewriting only touched blocks, and long documents as source | Unit tests on the round trip of W14.0's files (an untouched document saves byte for byte; one changed word changes one block); e2e: write, restyle, a table, a task list, reload, and the file on disk is the Markdown expected |
 | W14.3 | Comments: threads, where they point, the tool, Send to omp, Have omp comment | Unit tests (finding a thread's words after edits); contract test for the tool; e2e: comment, send, omp replies and edits, resolve |
 | W14.4 | The grid | Unit tests (the file's form kept, kinds of column); e2e: edit, sort, add a column, paste a range; the file on disk |
 | W14.5 | Page, image and code tools | e2e: each, on an artifact omp made |
@@ -179,7 +193,69 @@ The user chose D1, D2, D3 and D7 (comments both ways) as below; the others are t
 
 ## 6. Findings
 
-None yet: W14.0 fills this.
+Probed 9 December 2026 against omp 19.4.9, with `ollama/gemma4:latest` and
+`anthropic/claude-sonnet-5-5`. Scripts were throwaway, not kept.
+
+**(a) omp when the user changed the file.** omp wrote a list, the user then changed a line and
+added one on disk, then asked for a change.
+
+| Change asked for | Sonnet, no note | Sonnet, note | gemma, no note | gemma, note |
+|---|---|---|---|---|
+| Add an item at the end | `edit` let through with a warning ("stale snapshot tag … head/tail position is content-independent"); user's text kept | — | — | — |
+| Change two lines | `edit` refused ("file changed between read and edit", with the file as it is now); retried with the new tag; user's text kept | — | Five malformed `edit`s, a `read`, then a `write` from memory: **user's text lost** | `read` first, then a garbled `edit`; user's text kept |
+| Rewrite with `write` | Wrote from memory: **user's text lost** | `read` first; user's text kept | — | — |
+
+So: `edit` protects the user's text on its own; `write` doesn't, and the note fixes that for a
+capable model; a small model can lose it after reading. Hence the note, the kept user version and
+"omp's change left out your edits" (§3.1).
+
+**(b) Markdown through the editor and back.** Nuxt UI's Editor set-up (StarterKit, Markdown,
+Image, task lists) on 13 documents omp wrote and on a file of hard cases:
+
+- **Lost:** tables, whole, without the table extension (with it they survive, alignment kept);
+  raw HTML blocks and inline HTML (`<details>`, `<kbd>`); HTML comments; footnotes (escaped to
+  text); reference links (made inline).
+- **Restyled:** setext headings to `#`; `_em_`/`__strong__` to `*`/`**`; `*` and `1)` list marks
+  to `-` and `1.`; `~~~` and indented code to backtick fences; `***` to `---`; autolinks and bare
+  URLs to `[url](url)`; tables padded to aligned columns; wrapped lines inside list items lose
+  their indent; blank lines added between items.
+- **How much:** changed lines per document 1–9% for prose plans, 20–37% for plans with lists of
+  wrapped items, 52–65% for table-heavy ones (`ROADMAP.md`, this plan). A second pass is stable for
+  11 of 13. Hence source blocks and rewriting only touched blocks (W14.D11).
+
+**(c) Speed.** Headless, documents of 57–206 lines open in 2–16 ms. In WebKit (Safari 27, as
+the app): 11,000 lines with 1,000 tables open in 392 ms, 1.1 ms per keystroke, Markdown out in
+21 ms. CodeMirror: 61,000 lines open in 18 ms, 0.4 ms per change.
+
+**(d) A tool from an extension.** Registered with `loadMode: 'essential'` (extension tools
+otherwise default to `discoverable`, behind a search) and `approval: 'write'`: listed in
+`get_state`; gemma and Sonnet called `list` then `reply` correctly; no approval was asked under
+the default settings; its calls and results arrive as `tool_execution_start`/`end` like any tool.
+A subagent started with `task` called it too; `ctx.sessionManager.getSessionFile()` gave the
+subagent's transcript, inside the session folder. Schemas come from `pi.typebox`.
+
+**(e) Forks and ompi's files.** omp's fork copies the session folder recursively without
+overwriting (`session-manager.ts`, `fs.promises.cp`), dot folders included. ompi's artifact list
+skips names starting with `.`; `local://` is `<session folder>/local/`. So `<session
+folder>/.ompi/` is copied by forks and seen by neither.
+
+**(f) Where a thread points.** 3,600 random quotes of 15–75 characters, taken from each version
+of the repo's 24 Markdown plans and looked for in the next (commits, so several edits apart):
+97.2% found exactly, 99.1% of those once; of the 30 found more than once, the 32 characters each
+side chose one for 28. 2.8% gone; a third of those had a near match (0.8 similar). omp's edits
+between two turns are smaller than a commit, so this is a floor.
+
+**(g) The page's sandbox.** In WebKit, a frame with `sandbox="allow-scripts"` and an opaque
+origin: wrapped `console.log/warn/error` posted to the parent; the parent posted "pick", and a
+capturing click handler answered with the element's path (`main > button#b.buy.big`), text and
+HTML, and kept the click from the page. Messages only; the page's network rule is untouched.
+
+**(h) Sizes and rules.** Minified, compressed: `@tiptap/extension-table` 13.6 KB, 5 KB;
+CodeMirror's `basicSetup` 395 KB, 126 KB; with Markdown (which brings HTML, CSS and JavaScript
+for code blocks) 624 KB, 209 KB; JavaScript alone 169 KB, JSON 136 KB. The app's content rules
+already allow both (`script-src 'self'`, `style-src 'unsafe-inline'`). A CSV of 50,000 rows
+(2.5 MB) parses with `parseTable` in 13 ms and writes back, byte for byte, in 13 ms. `UTable`
+draws only the rows in view with `virtualize`; drawing 50,000 rows is W14.4's check.
 
 **Not in W14:** publishing and share links; a library across sessions; artifacts of several
 files; pages that need a build step, call the model or store data; several people in one
