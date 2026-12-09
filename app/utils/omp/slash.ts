@@ -20,9 +20,9 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
 const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'extensions', 'status', 'hub', 'subagents', 'queue', 'resume', 'settings', 'hotkeys', 'login', 'logout', 'memory', 'git', 'quit', 'exit', 'q', 'ompi'])
 
 /** omp's `/wt` and `/move` (and their aliases) typed bare: ompi asks for the branch or the folder
- *  first (plans/W16-worktrees.md §3.2). `/plugins` bare opens Settings › Plugins (plans/W21).
- *  With arguments they go to omp as typed. */
-const BARE_LOCAL = new Set(['wt', 'worktree', 'move', 'cd', 'plugins', 'plugin'])
+ *  first (plans/W16-worktrees.md §3.2). `/plugins` bare opens Settings › Plugins (plans/W21),
+ *  `/marketplace` its Find part (plans/W22). With arguments they go to omp as typed. */
+const BARE_LOCAL = new Set(['wt', 'worktree', 'move', 'cd', 'plugins', 'plugin', 'marketplace'])
 
 /** omp builtins that have run only in its terminal UI. Consulted only for a command omp's live
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a

@@ -11,6 +11,8 @@ const restartWanted = ref(false)
 const restarting = ref(false)
 /** Counts the changes brought to open sessions, so views of what a session loads read again. */
 const generation = ref(0)
+/** The part of Settings › Plugins shown: what is installed, or finding more (`/marketplace`). */
+const part = ref<'installed' | 'find'>('installed')
 
 /** Resolves when the session's turn has ended (at once when there is none). */
 function whenIdle(s: Session): Promise<void> {
@@ -53,5 +55,5 @@ export function usePluginChanges() {
     }
   }
 
-  return { restartWanted, restarting, generation, changed, restartSessions }
+  return { restartWanted, restarting, generation, part, changed, restartSessions }
 }

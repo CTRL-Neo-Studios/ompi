@@ -91,3 +91,63 @@ export function splitName(name: string): { scope: string, rest: string } {
 
 /** A setting's value as omp's `config set` takes it: one argument. */
 export const settingArg = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v))
+
+// ── Finding and installing (plans/W22-marketplace.md) ──────────────────────────────────────────
+
+/** A package of pi's catalog, as npm's search gives it. */
+export interface CatalogPackage {
+  name: string
+  version?: string
+  description?: string
+  date?: string
+  publisher?: string
+  /** A month's downloads. */
+  downloads?: number
+  npm?: string
+  repository?: string
+  homepage?: string
+}
+/** An npm package as the install dialog shows it. */
+export interface PackageInfo {
+  name: string
+  version: string
+  description?: string
+  publisher?: string
+  repository?: string
+  /** Its manifest's parts: "skills", "extensions"… */
+  parts: string[]
+  /** Built on pi's terminal interface, which omp no longer provides: it won't install (W22 §6). */
+  usesPiTui: boolean
+  size?: number
+}
+export interface MarketplaceEntry {
+  name: string
+  displayName?: string
+  description?: string
+  version?: string
+  category?: string
+  author?: string
+  homepage?: string
+  /** `here`: inside the marketplace; else the repository it is fetched from. */
+  from: string | null
+  /** What it adds, known only for one kept inside the marketplace. */
+  parts: string[] | null
+  /** It has Claude Code's `hooks/hooks.json`, which omp doesn't run. */
+  claudeHooks: boolean | null
+}
+export interface Marketplace {
+  name: string
+  sourceType: string
+  sourceUri: string
+  updatedAt?: string
+  description?: string
+  owner?: string
+  plugins: MarketplaceEntry[]
+}
+export interface PluginUpdate { id: string, from: string, to: string }
+
+/** Anthropic's marketplace, the one omp's docs name. */
+export const OFFICIAL_MARKETPLACE = 'anthropics/claude-plugins-official'
+
+/** A count as a row says it: 2.4M, 880K, 12. */
+export const compact = (n: number): string => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n)

@@ -7,6 +7,7 @@ mod history;
 mod host;
 #[cfg(test)]
 mod host_tests;
+mod market;
 mod memory;
 mod omp;
 mod ompcfg;
@@ -154,6 +155,15 @@ pub fn run() {
             commands::plugin_doctor,
             commands::plugin_upgrade,
             commands::plugin_uninstall,
+            commands::plugin_search,
+            commands::plugin_package,
+            commands::plugin_install,
+            commands::marketplace_list,
+            commands::marketplace_add,
+            commands::marketplace_refresh,
+            commands::marketplace_remove,
+            commands::marketplace_upgrade,
+            commands::plugin_updates,
             perf::perf_config,
             perf::perf_report,
             perf::perf_exit,

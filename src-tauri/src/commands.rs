@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, omp, ompcfg, plugins, sessions, watch};
+use crate::{artifacts, market, omp, ompcfg, plugins, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -212,6 +212,60 @@ pub async fn plugin_upgrade(name: String) -> Res<serde_json::Value> {
 #[tauri::command]
 pub async fn plugin_uninstall(name: String) -> Res<serde_json::Value> {
     plugins::uninstall(&name).await
+}
+
+// ── Finding and installing plugins (plans/W22-marketplace.md), see market.rs ─────────────────
+
+/// A page of pi's catalog (npm packages tagged `pi-package`) matching `text`.
+#[tauri::command]
+pub async fn plugin_search(text: String, from: usize) -> Res<serde_json::Value> {
+    market::search(&text, from).await
+}
+
+/// An npm package as the install dialog shows it.
+#[tauri::command]
+pub async fn plugin_package(name: String) -> Res<serde_json::Value> {
+    market::package(&name).await
+}
+
+/// Install a package, a Git source or `name@marketplace`. Returns the installed list afterwards.
+#[tauri::command]
+pub async fn plugin_install(spec: String) -> Res<serde_json::Value> {
+    market::install(&spec).await
+}
+
+/// The marketplaces added, each with its catalog.
+#[tauri::command]
+pub async fn marketplace_list() -> Res<serde_json::Value> {
+    market::marketplaces().await
+}
+
+#[tauri::command]
+pub async fn marketplace_add(source: String) -> Res<serde_json::Value> {
+    market::add(&source).await
+}
+
+/// Fetch one marketplace's catalog again, or every one's with `name: None`.
+#[tauri::command]
+pub async fn marketplace_refresh(name: Option<String>) -> Res<serde_json::Value> {
+    market::refresh(name.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn marketplace_remove(name: String) -> Res<serde_json::Value> {
+    market::remove(&name).await
+}
+
+/// Upgrade a marketplace plugin. Returns the installed list afterwards.
+#[tauri::command]
+pub async fn marketplace_upgrade(id: String) -> Res<serde_json::Value> {
+    market::upgrade(&id).await
+}
+
+/// Installed plugins with a newer version: `[{ id, from, to }]`.
+#[tauri::command]
+pub async fn plugin_updates() -> Res<serde_json::Value> {
+    market::updates().await
 }
 
 /// Provider quota windows and resets for every signed-in account (`omp usage --json`).

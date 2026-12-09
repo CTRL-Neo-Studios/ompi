@@ -20,6 +20,7 @@ describe('slash commands', () => {
     // Bare, /plugins opens Settings › Plugins; with a subcommand omp runs it (W21).
     expect(routeSlash('/plugins', false, [{ name: 'plugins', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'plugins' })
     expect(routeSlash('/plugins disable x', false, [{ name: 'plugins', source: 'builtin' }])).toEqual({ kind: 'send' })
+    expect(routeSlash('/marketplace', false, [{ name: 'marketplace', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'marketplace' })
     // omp 19.4 offers these only in its terminal; without this they went to the model as text (W6).
     expect(routeSlash('/schedule in 1h ping', false)).toEqual({ kind: 'local', name: 'schedule', args: 'in 1h ping' })
     expect(routeSlash('/local notes.md', false)).toMatchObject({ kind: 'local', name: 'local' })

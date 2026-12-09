@@ -7,14 +7,15 @@ use crate::{omp, ompcfg};
 use serde_json::Value;
 use std::path::Path;
 
-/// What omp said went wrong: its first line, without the `✘ ` mark and the `Error: ` it repeats
-/// ("✘ Failed to enable x: Error: Plugin x not found" reads "Failed to enable x: Plugin x not found").
+/// What omp said went wrong, up to the usage hint after a blank line, without the `✘ ` mark and
+/// the `Error: ` it repeats ("✘ Failed to enable x: Error: Plugin x not found" reads "Failed to
+/// enable x: Plugin x not found"). A failed install gives its reason on the lines after the first.
 fn failure(ran: &omp::Ran) -> String {
     let text = if ran.stderr.trim().is_empty() { ran.stdout.trim() } else { ran.stderr.trim() };
-    let first = text.lines().next().unwrap_or("").trim();
-    let first = first.strip_prefix("✘ ").unwrap_or(first);
-    let first = first.strip_prefix("Error: ").unwrap_or(first).replace(": Error: ", ": ");
-    if first.is_empty() { "omp plugin failed".into() } else { first }
+    let text = text.split("\n\n").next().unwrap_or("").trim();
+    let text = text.strip_prefix("✘ ").unwrap_or(text);
+    let text = text.strip_prefix("Error: ").unwrap_or(text).replace(": Error: ", ": ");
+    if text.is_empty() { "omp plugin failed".into() } else { text }
 }
 
 /// A plugin's name or a setting's key goes to omp as an argument of its own; one that starts with
@@ -23,7 +24,7 @@ fn checked(what: &str, s: &str) -> Result<(), String> {
     if s.is_empty() || s.starts_with('-') { Err(format!("not a {what}: {s:?}")) } else { Ok(()) }
 }
 
-async fn run(args: &[&str]) -> Result<String, String> {
+pub(crate) async fn run(args: &[&str]) -> Result<String, String> {
     let ran = ompcfg::cli(args).await?;
     if ran.ok { Ok(ran.stdout) } else { Err(failure(&ran)) }
 }

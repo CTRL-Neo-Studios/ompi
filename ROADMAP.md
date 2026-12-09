@@ -26,7 +26,6 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item |
 |---|---|
-| W22 | A plugin marketplace: browse, and install with a trust warning, on omp's own `/marketplace` (upgrading and removing an installed plugin are W21's). omp ships no marketplace of its own; the user adds sources, and its quick start names `anthropics/claude-plugins-official`. To settle in planning: whether pi has an official marketplace to offer first, else a known list (awesome-pi or the like). After W21 |
 | W23 | Conversations without a project: ask-and-ditch sessions tied to no folder, with a warning about them. Needs planning: where omp runs them, what they can't do, and what the warning says |
 | W24 | Creator Mode, after DeepSeek Harness's: the user has omp make plugins for their own harness, as pi means them to; and since they are made from ompi, with the matching interface in ompi. Needs research (DeepSeek Harness's mode, pi's plugin model, how a plugin could bring interface into ompi) and planning. After W21 |
 | W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't been measured in the built app |
@@ -56,6 +55,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W14 | Artifacts as tools: an artifact is a file the user and omp both work on. A document opens in a Markdown editor with comments both ways, a table in a grid that keeps the file's form, a page with its sizes, console and Point at…, an image with zoom and PNG export, code in an editor; the user's edits are saved, versioned and told to omp; the stage takes the whole width, a document prints. Left to check in the built app: printing and the clipboard | [plans/W14-artifacts.md](plans/W14-artifacts.md) |
 | W20 | Sidebar tabs: the right sidebar holds what is open as tabs, one shown at a time: the view, each artifact opened (up to six, each kept as left), and each of omp's browser tabs with omp's latest screenshot of it. Tabs are marked when something waits on the user; ⌘⌥→ and ⌘⌥← step through them, ⌘⌥W closes one | [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md) |
 | W21 | Plugins: Settings › Plugins lists the plugins omp has installed, each with its switch, features, settings (secrets never shown again), check, upgrade and removal; a change reaches open sessions at once, and a plugin with extensions or tools offers to restart them. `/plugins` opens it | [plans/W21-plugins.md](plans/W21-plugins.md) |
+| W22 | Finding and installing plugins: Settings › Plugins › Find searches pi's own catalog (npm's `pi-package`s) and the marketplaces the user adds, Anthropic's offered in one click; every install comes after a warning that says where the plugin comes from, what it adds and what it can do, and says beforehand when omp will refuse it. Check for updates marks what is behind. `/marketplace` opens Find | [plans/W22-marketplace.md](plans/W22-marketplace.md) |
 
 ## Before the roadmap
 

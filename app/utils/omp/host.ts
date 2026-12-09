@@ -5,7 +5,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
 import type { CommentEvent } from './comments'
-import type { DoctorCheck, PluginFeatures, PluginList, PluginSettings } from './plugins'
+import type { CatalogPackage, DoctorCheck, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate } from './plugins'
 
 export interface OpenArgs {
   cwd: string
@@ -104,6 +104,19 @@ export const host = {
   pluginDoctor: (fix: boolean) => invoke<DoctorCheck[]>('plugin_doctor', { fix }),
   pluginUpgrade: (name: string) => invoke<{ upgraded: string, from?: string, to: string, changed: boolean }>('plugin_upgrade', { name }),
   pluginUninstall: (name: string) => invoke<PluginList>('plugin_uninstall', { name }),
+  // Finding and installing (plans/W22-marketplace.md).
+  /** A page of pi's catalog; `more` when there is another. */
+  pluginSearch: (text: string, from: number) => invoke<{ results: CatalogPackage[], more: boolean }>('plugin_search', { text, from }),
+  pluginPackage: (name: string) => invoke<PackageInfo>('plugin_package', { name }),
+  /** An npm name, a Git source or `name@marketplace`. Resolves with the installed list. */
+  pluginInstall: (spec: string) => invoke<PluginList>('plugin_install', { spec }),
+  marketplaces: () => invoke<Marketplace[]>('marketplace_list'),
+  marketplaceAdd: (source: string) => invoke<Marketplace[]>('marketplace_add', { source }),
+  /** One marketplace's catalog again, or all with `null`. */
+  marketplaceRefresh: (name: string | null) => invoke<Marketplace[]>('marketplace_refresh', { name }),
+  marketplaceRemove: (name: string) => invoke<Marketplace[]>('marketplace_remove', { name }),
+  marketplaceUpgrade: (id: string) => invoke<PluginList>('marketplace_upgrade', { id }),
+  pluginUpdates: () => invoke<PluginUpdate[]>('plugin_updates'),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
   /** `omp usage --json`: quota windows for every signed-in account. */
