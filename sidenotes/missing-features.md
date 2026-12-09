@@ -278,7 +278,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 |---|---|---|---|
 | Pins | `/pin`, `/unpin` (RPC) keep a session at the top of the list. | Nothing. | Pin on a session row; pinned first. |
 | Unfinished sessions | The picker marks interrupted, aborted and error. | Running and waiting marks only (`SessionMeta` has no such field). | The marks. |
-| Unsaved session | `--no-session`. | Nothing. | "Temporary session" when starting one. |
+| Unsaved session | `--no-session`. | Conversations without a project (W23): an empty folder each, saved, deleted by hand or with Delete all…. `--no-session` not used: an idle process ompi stops would lose it. | A conversation that leaves no file at all. |
 | A session whose folder is gone | omp offers to re-root it. | ompi starts omp in the recorded folder. | Noticing, and offering a folder. |
 | Generate a title | `/rename` with no title (RPC). | Rename by typing. | "Generate name". |
 | `/delete` typed | Deletes the session and starts a new one. | "TUI only", though the sidebar can delete. | Route it to ompi's delete. |

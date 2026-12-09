@@ -63,6 +63,7 @@ defineShortcuts({
       if (w) return newSessionIn(w)
       tabs.open({ kind: 'empty' })
     }),
+    newConversation: always(newConversation),
     recentView: recentView(0),
   }),
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`meta_${i + 2}`, recentView(i + 1)])),

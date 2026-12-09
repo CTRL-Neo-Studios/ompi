@@ -65,6 +65,12 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             },
           },
           {
+            label: 'New conversation without a project',
+            icon: 'i-lucide-message-square-dashed',
+            kbds: kbds('newConversation'),
+            onSelect: () => newConversation(),
+          },
+          {
             label: 'Home',
             icon: 'i-lucide-house',
             kbds: kbds('home'),

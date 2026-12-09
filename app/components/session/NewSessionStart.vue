@@ -47,7 +47,15 @@ onMounted(() => useField().pulse())
       </h1>
     </div>
 
-    <p class="facts step num text-xs text-muted">
+    <NoProjectNote
+      v-if="ws.isNoProject(cwd)"
+      :session="session"
+      class="step max-w-xl"
+    />
+    <p
+      v-else
+      class="facts step num text-xs text-muted"
+    >
       <span>{{ tildePath(cwd, ws.omp.value?.agentDir) }}</span>
       <template v-if="count">
         <span>{{ count }} {{ count === 1 ? 'session' : 'sessions' }}</span>
@@ -57,7 +65,7 @@ onMounted(() => useField().pulse())
     </p>
 
     <ActivityStrip
-      v-if="count"
+      v-if="count && !ws.isNoProject(cwd)"
       class="micro step"
       :days="days"
       :rows="7"

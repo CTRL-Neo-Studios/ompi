@@ -6,7 +6,9 @@
 // session shows a spinner while it runs and a dot while it waits for the user.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { NO_PROJECT } from '~/composables/useWorkspaces'
 import type { Workspace } from '~/composables/useWorkspaces'
+import { host } from '~/utils/omp/host'
 import type { SessionMeta } from '~/utils/omp/types'
 import { UDropdownMenu, UTooltip } from '#components'
 import LabelModal from '~/components/LabelModal.vue'
@@ -68,12 +70,13 @@ interface Row {
 }
 
 /** The projects listed: the most recent ones, then any older one with a session open in a view,
- *  so the session in front never loses its row. */
+ *  so the session in front never loses its row. Conversations without a project last, while any. */
 const listed = computed(() => {
   const all = ws.workspaces.value
   const n = settings.value.sidebar.projects
   const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [ws.homeOf(tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd)] : [])))
-  return all.filter((w, i) => i < n || open.has(w.path))
+  const none = ws.noProject.value
+  return [...all.filter((w, i) => i < n || open.has(w.path)), ...(none?.sessions.length ? [none] : [])]
 })
 const projects = computed(() =>
   listed.value.map((w) => {
@@ -109,6 +112,17 @@ async function rename(s: SessionMeta) {
 }
 
 const confirmDelete = ref<SessionMeta>()
+/** Files omp left in the folder of a conversation without a project, said before it goes. */
+const deleteFiles = ref(0)
+watch(confirmDelete, async (s) => {
+  deleteFiles.value = 0
+  if (s && ws.isNoProject(s.cwd)) deleteFiles.value = await host.noProjectFiles(s.cwd).catch(() => 0)
+})
+const deleteText = computed(() => {
+  const n = deleteFiles.value
+  if (!confirmDelete.value || !ws.isNoProject(confirmDelete.value.cwd)) return 'The session file and its artifacts are removed from omp\'s session store. This can\'t be undone.'
+  return `The conversation, its artifacts and its folder are deleted${n ? `, with ${n === 1 ? 'the file' : `the ${n} files`} omp wrote there` : ''}. This can't be undone.`
+})
 async function doDelete() {
   const s = confirmDelete.value
   confirmDelete.value = undefined
@@ -168,6 +182,7 @@ async function arm(file: string, e?: FocusEvent) {
 
 const projectMenu = useProjectMenu()
 function workspaceActions(w: Workspace): DropdownMenuItem[][] {
+  if (w.id === NO_PROJECT) return [[{ label: 'New conversation', icon: 'i-lucide-plus', kbds: kbds('newConversation'), onSelect: () => background(newConversation, report) }], projectMenu(w)]
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
@@ -308,14 +323,14 @@ onBeforeUnmount(() => unregister?.())
             <button
               type="button"
               class="item text-default"
-              :title="p.w.path"
+              :title="p.w.id === NO_PROJECT ? 'Conversations without a project, each in an empty folder of its own' : p.w.path"
               :aria-expanded="!folded[p.w.id]"
               @click="folded[p.w.id] = !folded[p.w.id]"
             >
               <!-- The folder opens and closes with the project, so nothing on the right competes
                    with the shortcuts, counts and times the other rows end in. -->
               <UIcon
-                :name="folded[p.w.id] ? 'i-lucide-folder' : 'i-lucide-folder-open'"
+                :name="p.w.id === NO_PROJECT ? 'i-lucide-message-square-dashed' : folded[p.w.id] ? 'i-lucide-folder' : 'i-lucide-folder-open'"
                 class="size-4"
               />
               <span class="label">{{ p.w.name }}</span>
@@ -492,7 +507,7 @@ onBeforeUnmount(() => unregister?.())
     <UModal
       :open="!!confirmDelete"
       title="Delete session"
-      description="The session file and its artifacts are removed from omp's session store. This can't be undone."
+      :description="deleteText"
       :ui="{ footer: 'flex-row-reverse justify-start' }"
       :close="false"
       @update:open="v => !v && (confirmDelete = undefined)"

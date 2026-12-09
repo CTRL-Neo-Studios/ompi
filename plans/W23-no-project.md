@@ -1,6 +1,7 @@
 # W23 — Conversations without a project — plan
 
-Written 9 December 2026. Status: plan written, decisions proposed (§4), nothing built.
+Written 9 December 2026. Status: done 9 December 2026; the decisions as proposed (§4), the
+user's word given.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". The
 user put it on the roadmap on 9 December 2026: "conversations without a project: ask-and-ditch
 sessions tied to no folder, with a warning about them", with three things to plan: where omp
@@ -78,7 +79,7 @@ Two ways out, both from the header's "No project":
 
 - **Move to a project…**: omp's `/move` to a project's folder. From then on it is that project's
   session; its own folder goes if omp left nothing in it.
-- **Give it a folder…**: adds a folder omp may work in (omp's `--add-dir`), without moving the
+- **Give it a folder…**: adds a folder omp may work in (omp's `/add-dir`), without moving the
   conversation.
 
 ### 3.3 The warning
@@ -86,7 +87,7 @@ Two ways out, both from the header's "No project":
 Said once, in the conversation's empty state, and again whenever "No project" in the header is
 opened. Proposed words:
 
-> **No project.** omp starts in an empty folder of its own. It doesn't know your projects'
+> omp starts in an empty folder of its own. It doesn't know your projects'
 > files or instructions unless you attach a file or give it a folder. It can still read, write
 > and run commands on this computer, so it asks first. Nothing from here is remembered in other
 > conversations. Delete it when you are done, or move it to a project to keep working on it.
@@ -101,7 +102,7 @@ line that stays by the composer (a warning that never goes stops being read).
 - The sidebar's "No project" group has **Delete all…**.
 - A conversation moved to a project is no longer in the group.
 
-## 4. Decisions (proposed; the user's word wanted on D2, D3, D4 and D5)
+## 4. Decisions (taken as proposed, 9 December 2026)
 
 | # | Question | Proposed |
 |---|---|---|
@@ -127,8 +128,27 @@ line that stays by the composer (a warning that never goes stops being read).
 
 ## 6. Findings
 
-None yet.
+Probed and checked in the test harness on 9 December 2026, omp 19.4.9.
+
+- **An empty folder works as is.** omp starts there over RPC with the bridge, outside any
+  repository; the Git view says the folder isn't in one.
+- **omp records the folder without macOS's `/private`.** ompi gave omp `/private/var/…` and the
+  session says `/var/…`. So ompi keeps the folders' root as the app data path names it, not
+  resolved, and rebuilt from its parts (a `$TMPDIR` ending in `/` gave `T//…`, which never
+  matched). The real app data folder has no link in it.
+- **A deleted folder is made again.** A session whose folder went resumes: the host makes the
+  folder before omp starts in it.
+- **Memory goes off through an overlay.** `{"memory":{"backend":"off"}}` in a `--config` file
+  of its own, given only to these sessions. [Not observed: omp's memory staying empty
+  afterwards; the harness has memory off anyway.]
+- **`/add-dir` is kept with the session.** omp writes `additionalDirectories` into the
+  session's header line, so the added folder is there again on resume. `/dirs` lists both.
+- **`/move` works from one.** The session moves into the project's store folder and lists
+  there; the access stays as it was ("Ask first") until changed. The empty folder left behind
+  is removed at the next start, with any other empty one (a conversation never sent a
+  message).
+- **Not probed:** `--tools` with the bridge (D4's other way, not taken).
 
 **Not in W23:** a sandbox (omp without access to the rest of the computer); conversations that
 leave no trace at all (D2); deleting by themselves (D3); defaults of their own in Settings
-(D10); sharing a conversation.
+(D10); sharing a conversation; Home's recent list showing them (it lists projects' only).

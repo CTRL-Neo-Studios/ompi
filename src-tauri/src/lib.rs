@@ -9,6 +9,7 @@ mod host;
 mod host_tests;
 mod market;
 mod memory;
+mod noproject;
 mod omp;
 mod ompcfg;
 mod overlays;
@@ -164,6 +165,10 @@ pub fn run() {
             commands::marketplace_remove,
             commands::marketplace_upgrade,
             commands::plugin_updates,
+            commands::no_project_root,
+            commands::no_project_new,
+            commands::no_project_files,
+            commands::no_project_remove,
             perf::perf_config,
             perf::perf_report,
             perf::perf_exit,
@@ -189,6 +194,7 @@ pub fn run() {
             }
             if let Ok(data) = app.path().app_data_dir() {
                 overlays::sweep_stale_runs(&data);
+                noproject::sweep_empty(&data);
                 omp::use_choice_file(data.join("omp.json"));
             }
             // Resolve omp and the login-shell environment off the UI thread, then watch its

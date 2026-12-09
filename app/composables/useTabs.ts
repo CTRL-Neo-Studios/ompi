@@ -13,7 +13,7 @@ import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
 import { useSettings } from './useSettings'
-import { useWorkspaces, workspaceId } from './useWorkspaces'
+import { NO_PROJECT, useWorkspaces, workspaceId } from './useWorkspaces'
 import type { Workspace } from './useWorkspaces'
 import { useUi } from './useUi'
 import type { SettingsSection } from './useUi'
@@ -364,7 +364,15 @@ export function useTabs(): Tabs {
 }
 
 export async function newSessionIn(ws: Workspace): Promise<void> {
+  if (ws.id === NO_PROJECT) return void (await newConversation())
   useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model, extraDirs: ws.prefs.extraDirs })
+}
+
+/** A conversation without a project (plans/W23-no-project.md): an empty folder of its own, made
+ *  now; it starts on "Ask first" with memory off (the host's overlay). Resolves with its view. */
+export async function newConversation(): Promise<string> {
+  const cwd = await host.noProjectNew()
+  return useTabs().openSession({ cwd, workspaceId: NO_PROJECT })
 }
 
 export function useTabTitle(tabId: string): string {

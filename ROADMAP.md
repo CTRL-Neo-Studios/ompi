@@ -20,7 +20,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W23 | Conversations without a project: a question asked with no folder of the user's behind it. omp runs in an empty folder ompi makes for it, asks before it writes or runs anything, and says once what "no project" means; the conversation is thrown away by deleting it, or moved to a project to keep | [plans/W23-no-project.md](plans/W23-no-project.md); decisions proposed, waiting on the user's word; then W23.0, the probe |
+| — | Nothing queued | |
 
 ## Later
 
@@ -55,6 +55,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W20 | Sidebar tabs: the right sidebar holds what is open as tabs, one shown at a time: the view, each artifact opened (up to six, each kept as left), and each of omp's browser tabs with omp's latest screenshot of it. Tabs are marked when something waits on the user; ⌘⌥→ and ⌘⌥← step through them, ⌘⌥W closes one | [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md) |
 | W21 | Plugins: Settings › Plugins lists the plugins omp has installed, each with its switch, features, settings (secrets never shown again), check, upgrade and removal; a change reaches open sessions at once, and a plugin with extensions or tools offers to restart them. `/plugins` opens it | [plans/W21-plugins.md](plans/W21-plugins.md) |
 | W22 | Finding and installing plugins: Settings › Plugins › Find searches pi's own catalog (npm's `pi-package`s) and the marketplaces the user adds, Anthropic's offered in one click; every install comes after a warning that says where the plugin comes from, what it adds and what it can do, and says beforehand when omp will refuse it. Check for updates marks what is behind. `/marketplace` opens Find | [plans/W22-marketplace.md](plans/W22-marketplace.md) |
+| W23 | Conversations without a project: "No project" on Home, the palette, ⌘⇧N. omp runs in an empty folder ompi makes for each, on "Ask first", memory off; the empty state and the header's "No project" say what that means, with Move to a project… and Give it a folder…. They group under "No project" in the sidebar; Delete removes the folder too (counting what omp wrote there), Delete all… clears them | [plans/W23-no-project.md](plans/W23-no-project.md) |
 
 ## Before the roadmap
 

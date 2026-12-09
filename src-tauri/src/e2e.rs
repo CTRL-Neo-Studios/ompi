@@ -134,11 +134,11 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     // The launcher waits for this line.
     println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
 
-    // Report only the e2e workspace's sessions (its worktrees' too), as the app reports only
-    // projects it knows.
-    let (sessions_tx, root) = (server.events.0.clone(), server.workspace.clone());
+    // Report only the e2e workspace's sessions (its worktrees' too), and conversations without a
+    // project, as the app reports only projects it knows.
+    let (sessions_tx, root, data) = (server.events.0.clone(), server.workspace.clone(), server.data.clone());
     let sink: crate::watch::Sink = Arc::new(move |mut c: crate::watch::SessionsChanged| {
-        c.upserted.retain(|m| in_workspace(m, &root));
+        c.upserted.retain(|m| in_workspace(m, &root) || crate::noproject::contains(&data, &m.cwd));
         if c.upserted.is_empty() && c.removed.is_empty() {
             return;
         }
@@ -308,6 +308,10 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "marketplace_remove" => to_value(commands::marketplace_remove(arg(&args, "name")?).await?),
         "marketplace_upgrade" => to_value(commands::marketplace_upgrade(arg(&args, "id")?).await?),
         "plugin_updates" => to_value(commands::plugin_updates().await?),
+        "no_project_root" => to_value(crate::noproject::root(&s.data)?.to_string_lossy()),
+        "no_project_new" => to_value(crate::noproject::create(&s.data)?.to_string_lossy()),
+        "no_project_files" => to_value(crate::noproject::files(&s.data, &arg::<String>(&args, "path")?)?),
+        "no_project_remove" => to_value(crate::noproject::remove(&s.data, &arg::<String>(&args, "path")?)?),
         "omp_usage" => to_value(commands::omp_usage().await?),
         "omp_stats" => to_value(commands::omp_stats().await?),
         "omp_history" => to_value(commands::omp_history(arg(&args, "daysFrom")?, arg(&args, "modelsFrom")?).await?),
@@ -329,7 +333,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
             let all = commands::session_list().await?;
-            to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace)).collect::<Vec<_>>())
+            to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace) || crate::noproject::contains(&s.data, &m.cwd)).collect::<Vec<_>>())
         }
         "session_open" => {
             let open: OpenArgs = arg(&args, "args")?;

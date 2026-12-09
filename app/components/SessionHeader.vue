@@ -24,6 +24,9 @@ const file = computed(() => session.value?.sessionFile.value ?? (view.value?.kin
 const meta = computed(() => (file.value ? ws.sessionByFile(file.value) : undefined))
 
 const projectsOpen = ref(false)
+/** A conversation without a project: its crumb says so and opens what that means (W23 §3.3). */
+const noProject = computed(() => !!session.value && ws.isNoProject(session.value.target.cwd))
+const noteOpen = ref(false)
 const projectGroups = computed(() => [
   {
     id: 'projects',
@@ -142,6 +145,28 @@ const readout = computed(() => {
 
     <template v-if="session">
       <UPopover
+        v-if="noProject"
+        v-model:open="noteOpen"
+        :content="{ align: 'start', sideOffset: 6 }"
+      >
+        <button
+          type="button"
+          class="-ms-1 rounded-md px-1.5 py-0.5 text-muted hover:bg-elevated hover:text-highlighted"
+          :class="{ 'bg-elevated text-highlighted': noteOpen }"
+          :title="session.target.cwd"
+        >
+          No project
+        </button>
+        <template #content>
+          <NoProjectNote
+            :session="session"
+            class="w-96 p-3"
+            @done="noteOpen = false"
+          />
+        </template>
+      </UPopover>
+      <UPopover
+        v-else
         v-model:open="projectsOpen"
         :content="{ align: 'start', sideOffset: 6 }"
       >

@@ -117,6 +117,11 @@ export const host = {
   marketplaceRemove: (name: string) => invoke<Marketplace[]>('marketplace_remove', { name }),
   marketplaceUpgrade: (id: string) => invoke<PluginList>('marketplace_upgrade', { id }),
   pluginUpdates: () => invoke<PluginUpdate[]>('plugin_updates'),
+  // Conversations without a project (plans/W23-no-project.md): a folder each, under this root.
+  noProjectRoot: () => invoke<string>('no_project_root'),
+  noProjectNew: () => invoke<string>('no_project_new'),
+  noProjectFiles: (path: string) => invoke<number>('no_project_files', { path }),
+  noProjectRemove: (path: string) => invoke('no_project_remove', { path }),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
   /** `omp usage --json`: quota windows for every signed-in account. */

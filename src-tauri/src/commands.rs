@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, market, omp, ompcfg, plugins, sessions, watch};
+use crate::{artifacts, market, noproject, omp, ompcfg, plugins, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -268,6 +268,32 @@ pub async fn plugin_updates() -> Res<serde_json::Value> {
     market::updates().await
 }
 
+// ── Conversations without a project (plans/W23-no-project.md), see noproject.rs ──────────────
+
+/// Where conversations without a project keep their folders.
+#[tauri::command]
+pub fn no_project_root(app: AppHandle) -> Res<String> {
+    Ok(noproject::root(&app_data(&app)?)?.to_string_lossy().into_owned())
+}
+
+/// A new empty folder for a conversation without a project.
+#[tauri::command]
+pub fn no_project_new(app: AppHandle) -> Res<String> {
+    Ok(noproject::create(&app_data(&app)?)?.to_string_lossy().into_owned())
+}
+
+/// Files omp left in a conversation's folder.
+#[tauri::command]
+pub fn no_project_files(app: AppHandle, path: String) -> Res<usize> {
+    noproject::files(&app_data(&app)?, &path)
+}
+
+/// Remove a conversation's folder, after its session is deleted.
+#[tauri::command]
+pub fn no_project_remove(app: AppHandle, path: String) -> Res<()> {
+    noproject::remove(&app_data(&app)?, &path)
+}
+
 /// Provider quota windows and resets for every signed-in account (`omp usage --json`).
 /// omp asks each provider live, so this takes a second or so.
 #[tauri::command]
@@ -438,6 +464,14 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning });
         return Ok(Opened { handle, reattached: true, run });
     }
+    // A conversation without a project: its folder again if it went, and memory off for it (W23.D5).
+    let mut configs = ctx.configs;
+    if noproject::contains(&ctx.data, &args.cwd) {
+        noproject::ensure(&ctx.data, &args.cwd)?;
+        let off = overlays::dir(&ctx.data).join("no-project.yml");
+        overlays::write_atomic(&off, r#"{"memory":{"backend":"off"}}"#)?;
+        configs.push(off.to_string_lossy().into_owned());
+    }
     let ws = overlays::workspace_path(&ctx.data, &args.workspace_id)?;
     overlays::write_atomic(&ws, &overlays::workspace_body(&args.rules))?;
     let run = overlays::run_path(&ctx.data, &args.run_key)?;
@@ -457,7 +491,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         model: args.model,
         api_key: args.api_key,
         extra_dirs: args.extra_dirs,
-        configs: [vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()], ctx.configs].concat(),
+        configs: [vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()], configs].concat(),
         extensions: vec![ctx.bridge],
         owned_files: vec![run],
     };

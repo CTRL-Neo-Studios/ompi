@@ -38,9 +38,10 @@ const projectId = computed({
     }, report)
   },
 })
-const project = computed(() => ws.workspaces.value.find(w => w.id === projectId.value))
+const project = computed(() => (projectId.value === NO_PROJECT ? ws.noProject.value : ws.workspaces.value.find(w => w.id === projectId.value)))
 const projectItems = computed(() => [
   ...ws.workspaces.value.map(w => ({ label: w.name, value: w.id, description: w.path, icon: 'i-lucide-folder' })),
+  ...(ws.noProject.value ? [{ label: 'No project', value: NO_PROJECT, description: 'An empty folder of its own', icon: 'i-lucide-message-square-dashed' }] : []),
   { label: 'Open a folder…', value: ADD, icon: 'i-lucide-folder-plus' },
 ])
 
@@ -52,7 +53,7 @@ async function send() {
   if (!w || !message || sending.value) return
   sending.value = true
   try {
-    const id = tabs.openSession({ cwd: w.path, workspaceId: w.id, model: w.prefs.model, extraDirs: w.prefs.extraDirs })
+    const id = w.id === NO_PROJECT ? await newConversation() : tabs.openSession({ cwd: w.path, workspaceId: w.id, model: w.prefs.model, extraDirs: w.prefs.extraDirs })
     const s = tabs.sessionOf(id)
     if (!s) return
     await s.ensureRunning()
@@ -142,7 +143,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
               autoresize
               autofocus
               variant="none"
-              :placeholder="project ? `Ask omp to do something in ${project.name}…` : 'Ask omp to do something…'"
+              :placeholder="project && project.id !== NO_PROJECT ? `Ask omp to do something in ${project.name}…` : 'Ask omp to do something…'"
               :ui="{ base: 'px-0 text-base' }"
               class="w-full"
               @keydown="onKeydown"
