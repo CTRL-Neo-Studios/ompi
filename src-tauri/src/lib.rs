@@ -109,6 +109,7 @@ pub fn run() {
             commands::omp_history,
             commands::session_artifacts,
             commands::artifact_read,
+            commands::artifact_preview,
             commands::artifact_history,
             commands::artifact_version,
             commands::artifact_save,

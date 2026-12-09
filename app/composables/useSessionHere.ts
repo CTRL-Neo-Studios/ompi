@@ -12,6 +12,7 @@ import { pendingCalls } from '~/utils/omp/transcript'
 const KEY: InjectionKey<Session> = Symbol('session')
 const APPROVAL: InjectionKey<(callId: string) => ApprovalDialog | undefined> = Symbol('approval')
 const CREATED: InjectionKey<(name: string, callId: string) => boolean> = Symbol('created')
+const KNOWN: InjectionKey<(name: string) => boolean> = Symbol('known artifact')
 /** A user message's mention chips by path (plans/W15 §3.2): `MessageItem` provides it, each
  *  `MentionChip` in its bubble reads it. */
 export const MENTION_CHIPS: InjectionKey<(path: string) => Chip | undefined> = Symbol('mention chips')
@@ -29,6 +30,7 @@ export function provideSession(s: Session) {
   const firsts = computed(() => firstCalls(s.items.value))
   const created = (name: string, callId: string) => (firsts.value.get(name) ?? callId) === callId
   provide(CREATED, created)
+  provide(KNOWN, name => firsts.value.has(name))
 
   // D5 (plans/ARTIFACTS.md): the first artifact a turn creates opens on the stage, if this
   // session is in front, as soon as the model starts writing it, so the stage shows it coming;
@@ -57,3 +59,8 @@ export function useApproval(callId: () => string): ComputedRef<ApprovalDialog | 
 }
 /** Whether a call made an artifact (rather than changed one). */
 export const useArtifactCreated = () => inject(CREATED, () => true)
+/** Whether a file name is an artifact omp made in this session: its name in a reply's text
+ *  opens it (plans/W19-artifact-fold.md §3.3). */
+export const useArtifactKnown = () => inject(KNOWN, () => false)
+/** Below this component, no file name reads as an artifact's link. */
+export const keepArtifactNames = () => provide(KNOWN, () => false)

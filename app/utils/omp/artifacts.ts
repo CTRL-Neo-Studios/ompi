@@ -19,6 +19,7 @@ export function kindOf(name: string): ArtifactKind {
 }
 
 export const KIND_LABEL: Record<ArtifactKind, string> = { page: 'Page', document: 'Document', image: 'Image', table: 'Table', code: 'Code' }
+export const KIND_ICON: Record<ArtifactKind, string> = { page: 'i-lucide-app-window', document: 'i-lucide-file-text', image: 'i-lucide-image', table: 'i-lucide-table', code: 'i-lucide-file-code' }
 
 /** Where an artifact is on disk: the session's folder is its file without `.jsonl` (omp's
  *  layout), its artifacts in `local/artifacts`. */
@@ -135,4 +136,30 @@ export function firstCalls(items: readonly Item[]): Map<string, string> {
     }
   }
   return first
+}
+
+export interface ReplyArtifact {
+  name: string
+  /** How many of the reply's calls changed it. */
+  changes: number
+  /** The first of them: the artifact is new if no earlier call made it (`firstCalls`). */
+  first: string
+}
+
+/** The artifacts a reply made or changed, in the order it first touched them: one tile each at
+ *  its end (plans/W19-artifact-fold.md §3.2). */
+export function replyArtifacts(steps: readonly Item[]): ReplyArtifact[] {
+  const out = new Map<string, ReplyArtifact>()
+  for (const s of steps) {
+    if (s.kind !== 'assistant') continue
+    for (const p of s.parts) {
+      if (p.kind !== 'tool') continue
+      for (const name of changedArtifacts(p.call)) {
+        const t = out.get(name)
+        if (t) t.changes++
+        else out.set(name, { name, changes: 1, first: p.call.id })
+      }
+    }
+  }
+  return [...out.values()]
 }

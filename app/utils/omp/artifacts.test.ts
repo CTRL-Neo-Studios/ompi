@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, droppedLines, firstCalls, kindOf, pageMessage, sourceBlock, titleOf } from './artifacts'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, droppedLines, firstCalls, kindOf, pageMessage, replyArtifacts, sourceBlock, titleOf } from './artifacts'
 import type { Item, ToolView } from './transcript'
 
 const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
@@ -56,6 +56,9 @@ describe('tool calls', () => {
     const write = (id: string, status: ToolView['status'] = 'done') => ({ ...view('write', { path: 'local://artifacts/a.html', content: 'x' }, status, status === 'error'), id })
     const items = [reply([write('failed', 'error')]), reply([write('w1'), view('edit', { input: '[local://artifacts/b.md#1]\nCUT 1' })]), reply([write('w2')])]
     expect([...firstCalls(items)]).toEqual([['a.html', 'w1'], ['b.md', 'c']])
+    // A reply's tiles: one per artifact it changed, however often, in the order it came to them.
+    expect(replyArtifacts(items)).toEqual([{ name: 'a.html', changes: 2, first: 'w1' }, { name: 'b.md', changes: 1, first: 'c' }])
+    expect(replyArtifacts([reply([write('failed', 'error'), write('going', 'running')])])).toEqual([])
   })
 })
 

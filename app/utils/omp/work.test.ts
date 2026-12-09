@@ -19,7 +19,7 @@ describe('runs of work', () => {
   test('a single call stays a step', () => {
     expect(workRuns([step([call('read')]), step([say()])])).toEqual([{ kind: 'step', index: 0 }, { kind: 'step', index: 1 }])
   })
-  test('what the model asks, makes or fails at is never folded, and splits the run', () => {
+  test('what the model asks or fails at is never folded, and splits the run; a change to an artifact is work', () => {
     const steps = [
       step([call('read')]),
       step([call('bash')]),
@@ -28,15 +28,15 @@ describe('runs of work', () => {
       step([call('read')]),
       step([call('bash')], { error: 'overloaded' }),
       step([call('read')]),
-      step([call('grep')]),
+      step([call('write', { path: 'local://artifacts/notes.md', content: '#' }, { status: 'running' })]),
     ]
     expect(workRuns(steps)).toEqual([
       { kind: 'run', from: 0, to: 2 },
       { kind: 'step', index: 2 },
-      { kind: 'step', index: 3 },
-      { kind: 'step', index: 4 },
+      { kind: 'run', from: 3, to: 5 },
       { kind: 'step', index: 5 },
-      { kind: 'run', from: 6, to: 8 },
+      { kind: 'step', index: 6 },
+      { kind: 'step', index: 7 },
     ])
   })
   test('a run still going on at the end of the reply is one run', () => {

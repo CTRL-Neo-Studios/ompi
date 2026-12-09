@@ -77,6 +77,15 @@ describe('tool call views', () => {
     expect(toolCallView(call('edit', { input: 'no header' }, { result: { content: [], details: { path: '/w/x.ts' } } })).subject).toBe('/w/x.ts')
   })
 
+  test('a change to an artifact names it by its title and opens it; a failed one keeps its path (W19 §3.1)', () => {
+    const row = (v: ReturnType<typeof toolCallView>) => [v.verb, v.subject, v.artifact, v.icon].join(' | ')
+    expect(row(toolCallView(call('write', { path: 'local://artifacts/sales-2026.csv', content: 'a,b' })))).toBe('Wrote | Sales 2026 | sales-2026.csv | i-lucide-table')
+    expect(row(toolCallView(call('edit', { input: '[local://artifacts/trip-plan.md#B07E]\nPUT 2.:\n+x' }, { status: 'running' })))).toBe('Editing | Trip plan | trip-plan.md | i-lucide-file-text')
+    const failed = toolCallView(call('write', { path: 'local://artifacts/sales.csv', content: '' }, { status: 'error' }))
+    expect([failed.subject, failed.artifact]).toEqual(['local://artifacts/sales.csv', undefined])
+    expect(toolCallView(call('write', { path: 'src/sales.csv', content: '' })).artifact).toBeUndefined()
+  })
+
   test('the comments tool reads as what omp did on which document (W14 §3.3)', () => {
     const row = (args: Record<string, unknown>, status: ToolView['status'] = 'done') => {
       const v = toolCallView(call('artifact_comments', args, { status }))

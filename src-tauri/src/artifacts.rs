@@ -28,6 +28,10 @@ fn text_cap(name: &str) -> u64 {
     if lower.ends_with(".csv") || lower.ends_with(".tsv") { TABLE_CAP } else { TEXT_CAP }
 }
 const IMAGE_CAP: u64 = 8 * 1024 * 1024;
+/// What a tile in the Artifacts view shows of a file (plans/W19 §3.4): the start of a text, a
+/// picture whole if it is this small.
+const PREVIEW_TEXT: u64 = 2 * 1024;
+const PREVIEW_IMAGE: u64 = 1024 * 1024;
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +133,17 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Artifact>) {
 
 /// Read one artifact by its name from `list`. The name must stay inside the folder.
 pub fn read(agent_dir: &str, file: &str, name: &str) -> Result<Content, String> {
+    read_capped(agent_dir, file, name, text_cap(name), IMAGE_CAP)
+}
+
+/// The start of an artifact, for its tile. An SVG is a picture written as text: its tile needs
+/// all of it.
+pub fn preview(agent_dir: &str, file: &str, name: &str) -> Result<Content, String> {
+    let svg = name.to_ascii_lowercase().ends_with(".svg");
+    read_capped(agent_dir, file, name, if svg { PREVIEW_IMAGE } else { PREVIEW_TEXT }, PREVIEW_IMAGE)
+}
+
+fn read_capped(agent_dir: &str, file: &str, name: &str, cap: u64, image_cap: u64) -> Result<Content, String> {
     let rel = Path::new(name);
     if name.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(format!("invalid artifact name {name:?}"));
@@ -148,14 +163,13 @@ pub fn read(agent_dir: &str, file: &str, name: &str) -> Result<Content, String> 
         _ => None,
     };
     if let Some(mime) = mime {
-        if size > IMAGE_CAP {
+        if size > image_cap {
             return Ok(Content::Binary { size });
         }
         let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
         return Ok(Content::Image { mime: mime.into(), base64: base64::engine::general_purpose::STANDARD.encode(bytes) });
     }
     use std::io::Read;
-    let cap = text_cap(name);
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
         .and_then(|f| f.take(cap).read_to_end(&mut bytes))
@@ -521,6 +535,11 @@ mod tests {
         assert!(read(&agent, &file, "../secret.txt").is_err());
         assert!(read(&agent, &file, "/etc/hosts").is_err());
         assert!(read(&agent, &file, "local").is_err());
+        // A tile's preview: the start of a text, an SVG whole.
+        std::fs::write(art.join("local/long.md"), "x".repeat(5000)).unwrap();
+        std::fs::write(art.join("local/pic.svg"), format!("<svg>{}</svg>", " ".repeat(5000))).unwrap();
+        assert_eq!(preview(&agent, &file, "local/long.md").unwrap(), Content::Text { text: "x".repeat(2048), truncated: true });
+        assert!(matches!(preview(&agent, &file, "local/pic.svg").unwrap(), Content::Text { truncated: false, .. }));
         // Only files in the session store qualify.
         assert!(list(&agent, &project.join("secret.txt").to_string_lossy()).is_err());
         std::fs::remove_dir_all(&base).unwrap();

@@ -2,12 +2,17 @@
 // Inline code in a reply (`OmpMarkdown`), or maths the visuals plugin marked (`$…$`, `$$…$$`,
 // `\(…\)`, `\[…\]`, utils/markdown-visuals.ts): drawn by temml as MathML, which the webview lays
 // out itself, loaded on first use. temml leaves out links and HTML unless trusted, and isn't.
-// Maths it can't read shows as the LaTeX, in code. A mention in a user's bubble is its chip.
+// Maths it can't read shows as the LaTeX, in code. A mention in a user's bubble is its chip. An
+// artifact's file name or `local://artifacts/` path reads as its title and opens it
+// (plans/W19-artifact-fold.md §3.3); the plugin marks any plain file name, the session says
+// whether it made one by that name.
 import { ProseCode } from '#components'
 import MentionChip from '~/components/session/MentionChip.vue'
+import { titleOf } from '~/utils/omp/artifacts'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ math?: string, display?: boolean, mention?: string }>()
+const props = defineProps<{ math?: string, display?: boolean, mention?: string, artifact?: string }>()
+const known = useArtifactKnown()
 const html = ref<string>()
 watch(() => [props.math, props.display] as const, async ([latex, display]) => {
   html.value = undefined
@@ -37,6 +42,15 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
     v-html="html"
   />
   <!-- eslint-enable vue/no-v-html -->
+  <button
+    v-else-if="artifact !== undefined && known(artifact)"
+    type="button"
+    class="art-link"
+    :title="`Open ${artifact}`"
+    @click="openView('artifact', artifact)"
+  >
+    {{ titleOf(artifact) }}
+  </button>
   <ProseCode
     v-else
     v-bind="$attrs"
@@ -51,4 +65,7 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
 <style scoped>
 .math.display { display: block; margin: .75em 0; overflow-x: auto; }
 .math :deep(math) { font-size: 1.05em; }
+.art-link { font-weight: 500; color: var(--ui-text-highlighted); text-decoration: underline; text-decoration-color: var(--ui-border-accented); text-underline-offset: 3px; }
+.art-link:hover { text-decoration-color: currentColor; }
+.art-link:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 3px; }
 </style>

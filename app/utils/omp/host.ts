@@ -99,6 +99,8 @@ export const host = {
   ompHistory: (daysFrom: number, modelsFrom: number) => invoke<unknown>('omp_history', { daysFrom, modelsFrom }),
   artifacts: (file: string) => invoke<Artifact[]>('session_artifacts', { file }),
   readArtifact: (file: string, name: string) => invoke<ArtifactContent>('artifact_read', { file, name }),
+  /** The start of an artifact, for its tile in the Artifacts view (plans/W19 §3.4). */
+  artifactPreview: (file: string, name: string) => invoke<ArtifactContent>('artifact_preview', { file, name }),
   /** Every artifact with its versions, most recently changed first. */
   artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
   /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */

@@ -1,7 +1,9 @@
 // What a reply draws besides its text (plans/W13 §2, W13.1 and W13.5), as omp's terminal shows it:
 // ```svg drawings and ```mermaid diagrams as pictures (`OmpPre`), maths in `$…$`, `$$…$$`,
-// `\(…\)` and `\[…\]` (`OmpCode`), and a chart under a table of numbers (`OmpTable`).
+// `\(…\)` and `\[…\]` (`OmpCode`), and a chart under a table of numbers (`OmpTable`). Also the
+// artifacts a reply names in code, which open them (plans/W19-artifact-fold.md §3.3).
 import type { ComarkPlugin, Node } from 'comark'
+import { artifactOfUrl } from '~/utils/omp/artifacts'
 
 /** Starts the text of an inline code span that holds maths, then `i` (inline) or `d` (display). */
 const MATH = '\u2063'
@@ -61,9 +63,14 @@ const elements = (nodes: Node[]): Node[][] => nodes.filter((n): n is Node[] & No
 const rowsOf = (section: Node[] | undefined): string[][] =>
   elements((section?.slice(2) ?? []) as Node[]).filter(r => r[0] === 'tr').map(r => elements(r.slice(2) as Node[]).map(c => textOf(c as unknown as Node)))
 
+/** A plain file name with an extension: an artifact's, if the session made one by that name. */
+const FILE = /^[^\s/\\]+\.[A-Za-z0-9]{1,5}$/
+
 /** Marks what `OmpPre`, `OmpCode` and `OmpTable` draw: a fence's source as `drawing`
  *  (```svg) or `diagram` (```mermaid), maths as `math` with `display`, a table's numbers as
- *  `chart`. Runs after highlighting and the security pass, so "Show code" stays highlighted. */
+ *  `chart`, inline code that may name an artifact as `artifact` (`OmpCode` links it if the
+ *  session has one by that name). Runs after highlighting and the security pass, so "Show code"
+ *  stays highlighted. */
 export function visualsPlugin(): ComarkPlugin {
   const mark = (nodes: Node[], inPre = false): void => {
     for (const n of nodes) {
@@ -78,6 +85,10 @@ export function visualsPlugin(): ComarkPlugin {
           props.display = text[1] === 'd'
         }
         else if (text.startsWith(MENTION)) props.mention = text.slice(1)
+        else {
+          const name = artifactOfUrl(text) ?? (FILE.test(text) ? text : undefined)
+          if (name) props.artifact = name
+        }
       }
       else if (n[0] === 'table') {
         const parts = elements(n.slice(2) as Node[])

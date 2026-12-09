@@ -1,6 +1,6 @@
 // What a tool call shows: omp's tool names and argument shapes, so cards don't need to know them.
 import type { ImageBlock } from './schema'
-import { titleOf } from './artifacts'
+import { KIND_ICON, artifactTargets, kindOf, titleOf } from './artifacts'
 import type { Part, ToolView } from './transcript'
 
 const ICONS: Record<string, string> = {
@@ -46,6 +46,9 @@ export interface ToolCallView {
   /** The row's sentence: `verb subject after`, e.g. "Edited app.vue" or "Opened x in the browser". */
   verb: string
   after?: string
+  /** The artifact a `write` or `edit` made or changed: the row names it by its title and opens
+   *  it (plans/W19-artifact-fold.md §3.1). A failed call keeps its path. */
+  artifact?: string
   /** Lines an edit added and removed. */
   added?: number
   removed?: number
@@ -255,13 +258,15 @@ export function toolCallView(call: ToolView): ToolCallView {
   if (peer) {
     return { verb: running ? 'Sending a message to' : 'Sent a message to', icon: 'i-lucide-send', subject: peer, content: str(a.content), output: '', images: [] }
   }
+  const artifacts = call.status === 'error' ? [] : artifactTargets(call)
   return {
     verb: own?.verb ?? started?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
     after: own ? own.after : started?.after ?? verbs?.[2],
     added: lines?.filter(l => l.kind === 'add').length,
     removed: lines?.filter(l => l.kind === 'del').length,
-    icon: commit ? 'i-lucide-git-commit-horizontal' : ICONS[call.name] ?? 'i-lucide-wrench',
-    subject: own?.subject ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
+    icon: commit ? 'i-lucide-git-commit-horizontal' : artifacts[0] ? KIND_ICON[kindOf(artifacts[0])] : ICONS[call.name] ?? 'i-lucide-wrench',
+    artifact: artifacts[0],
+    subject: own?.subject ?? (artifacts.length ? artifacts.map(titleOf).join(', ') : undefined) ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
     content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content ?? comment?.content,
     diff: lines,

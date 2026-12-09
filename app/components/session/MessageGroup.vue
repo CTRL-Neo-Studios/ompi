@@ -6,6 +6,7 @@
 import type { Session } from '~/composables/useSession'
 import type { Item, ItemGroup } from '~/utils/omp/transcript'
 import { stepPlace } from '~/utils/omp/transcript'
+import { KIND_LABEL, kindOf, replyArtifacts } from '~/utils/omp/artifacts'
 import { runSummary, workRuns } from '~/utils/omp/work'
 import type { Chunk } from '~/utils/omp/work'
 
@@ -55,6 +56,17 @@ const toggle = (c: Run) => (opened.value = { ...opened.value, [runKey(c)]: !isOp
 /** The steps that show, in order: a step's place (first, last…) counts only these. */
 const visible = computed(() => chunks.value.flatMap(indices))
 const placeOf = (k: number) => stepPlace(visible.value.indexOf(k), visible.value.length, props.live)
+
+// The artifacts the reply made or changed, one tile each at its end, once it is done
+// (plans/W19-artifact-fold.md §3.2): under its last step that shows, above the reply's actions.
+const created = useArtifactCreated()
+const tiles = computed(() => (props.live
+  ? []
+  : replyArtifacts(props.group.steps).map(t => ({
+      name: t.name,
+      note: `${KIND_LABEL[kindOf(t.name)]} · ${created(t.name, t.first) ? 'Created' : 'Updated'}${t.changes > 1 ? ` · ${t.changes} changes` : ''}`,
+    }))))
+const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!.kind === 'assistant') ?? -1)
 </script>
 
 <template>
@@ -89,9 +101,31 @@ const placeOf = (k: number) => stepPlace(visible.value.indexOf(k), visible.value
           :can-rewind="rewindable.has(group.start + k)"
           :dropped="group.start + k >= cutFrom"
           @rewind="emit('rewind', group.start + k)"
-        />
+        >
+          <div
+            v-if="k === tilesAt && tiles.length"
+            class="tiles"
+          >
+            <ArtifactCard
+              v-for="t in tiles"
+              :key="t.name"
+              v-bind="t"
+            />
+          </div>
+        </MessageItem>
       </template>
     </template>
+    <!-- A reply whose every step is folded has no step to put them under. -->
+    <div
+      v-if="tilesAt < 0 && tiles.length"
+      class="tiles"
+    >
+      <ArtifactCard
+        v-for="t in tiles"
+        :key="t.name"
+        v-bind="t"
+      />
+    </div>
     <LiveTurn
       v-if="live"
       :session="session"
@@ -100,6 +134,7 @@ const placeOf = (k: number) => stepPlace(visible.value.indexOf(k), visible.value
 </template>
 
 <style scoped>
+.tiles { display: flex; flex-wrap: wrap; gap: 8px; align-self: stretch; min-width: 0; }
 .rewind-point {
   display: flex;
   align-items: center;

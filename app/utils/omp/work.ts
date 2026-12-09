@@ -1,5 +1,6 @@
 // Runs of work in a reply (plans/W18-fold.md): steps that hold only thinking and tool calls fold
-// under one head, as Tern's "Fold work" does. What the model says, asks or makes is never folded.
+// under one head, as Tern's "Fold work" does. What the model says or asks is never folded; a
+// change to an artifact is work, its tile is at the reply's end (plans/W19-artifact-fold.md).
 import { artifactTargets } from './artifacts'
 import { toolCallView } from './tools'
 import type { Item, ToolView } from './transcript'
@@ -7,10 +8,11 @@ import type { Item, ToolView } from './transcript'
 /** A reply's steps, one by one or in a folded run (`from` to before `to`). */
 export type Chunk = { kind: 'step', index: number } | { kind: 'run', from: number, to: number }
 
-/** A call the conversation shows as a card of its own: what the model asks or makes. */
-const shown = (c: ToolView) => c.name === 'ask' || !!c.review || (c.status !== 'error' && artifactTargets(c).length > 0)
+/** A call the conversation shows as a card of its own: a question, a review, an artifact omp is
+ *  writing now. */
+const shown = (c: ToolView) => c.name === 'ask' || !!c.review || (c.status === 'running' && artifactTargets(c).length > 0)
 
-/** A step that is only work: thinking and plain tool calls, nothing said, asked or made. */
+/** A step that is only work: thinking and plain tool calls, nothing said or asked. */
 function isWork(s: Item): boolean {
   return s.kind === 'assistant' && !s.error && !s.aborted && s.parts.every(p => p.kind === 'thinking' || (p.kind === 'tool' && !shown(p.call)))
 }

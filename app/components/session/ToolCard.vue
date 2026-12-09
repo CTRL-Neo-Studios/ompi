@@ -2,10 +2,12 @@
 // One tool call as a single row (UI-OVERHAUL §7): "Read path", "Edited path +2 −1", "Ran
 // command". An edit's diff and other output open under the row, folded or previewed by default
 // (Settings › Appearance › Tool calls). A browser
-// row switches the right sidebar to Browser. A call waiting for approval says so; the approval
-// itself is a card in the composer's request slot.
-import { copyItem, vMenu } from '~/utils/menus'
+// row switches the right sidebar to Browser, and a change to an artifact opens it on the stage,
+// where its content and versions are (plans/W19-artifact-fold.md §3.1). A call waiting for
+// approval says so; the approval itself is a card in the composer's request slot.
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
+import { artifactPath } from '~/utils/omp/artifacts'
 import { MEMORY_TOOLS, toolCallView } from '~/utils/omp/tools'
 import { changesOf } from '~/utils/omp/insights'
 import { clockText } from '~/utils/omp/agents'
@@ -21,6 +23,7 @@ const view = computed(() => toolCallView(props.call))
 const failed = computed(() => props.call.status === 'error')
 const running = computed(() => props.call.status === 'running')
 const isBrowser = computed(() => props.call.name === 'browser')
+const artifact = computed(() => view.value.artifact)
 
 /** What opens under the row: an edit's diff, or output, content, arguments, a long command. */
 const blocks = computed(() => {
@@ -34,7 +37,9 @@ const blocks = computed(() => {
   if (v.rawArgs) out.push({ text: JSON.stringify(v.rawArgs, null, 2) })
   return out
 })
-const hasBody = computed(() => !isBrowser.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length || view.value.images.length > 0))
+const hasBody = computed(() => !isBrowser.value && !artifact.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length || view.value.images.length > 0))
+/** The row does something on a click: opens its view, or what is under it. */
+const link = computed(() => isBrowser.value || !!artifact.value || hasBody.value)
 const lineCount = computed(() => view.value.diff?.length ?? blocks.value.reduce((n, b) => n + b.text.split('\n').length, 0))
 
 // Folding (UI-POLISH, from Settings › Appearance › Tool calls): Folded shows only the row;
@@ -72,6 +77,7 @@ const shownBlocks = computed(() => {
 
 function onRow() {
   if (isBrowser.value) openView('browser')
+  else if (artifact.value) openView('artifact', artifact.value)
   else if (hasBody.value) shown.value = shown.value === 'folded' ? (settings.value.transcript.tools === 'expanded' || lineCount.value <= PREVIEW_LINES ? 'all' : 'preview') : 'folded'
 }
 
@@ -79,7 +85,10 @@ function onRow() {
 function contextMenu(): MenuItems {
   const v = view.value
   const { path, url } = props.call.args
+  const file = session?.sessionFile.value
+  const onDisk = file && artifact.value ? artifactPath(file, artifact.value) : undefined
   return [
+    ...(artifact.value ? [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', artifact.value!) }, ...(onDisk ? [revealItem(onDisk)] : [])] : []),
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
@@ -96,11 +105,11 @@ function contextMenu(): MenuItems {
     class="flex min-w-0 flex-col"
   >
     <component
-      :is="isBrowser || hasBody ? 'button' : 'div'"
-      :type="isBrowser || hasBody ? 'button' : undefined"
+      :is="link ? 'button' : 'div'"
+      :type="link ? 'button' : undefined"
       class="tool-row group"
-      :class="{ link: isBrowser || hasBody }"
-      :title="isBrowser ? 'Show the browser' : undefined"
+      :class="{ link }"
+      :title="isBrowser ? 'Show the browser' : artifact ? 'Open it' : undefined"
       :aria-expanded="hasBody ? shown !== 'folded' : undefined"
       @click="onRow"
     >
@@ -113,6 +122,7 @@ function contextMenu(): MenuItems {
       <span
         v-if="view.subject"
         class="subject"
+        :class="{ art: artifact }"
       >{{ view.subject.split('\n')[0] }}</span>
       <span
         v-if="view.after"
@@ -236,6 +246,9 @@ function contextMenu(): MenuItems {
   color: var(--ui-text);
 }
 .tool-row.link:hover .subject { text-decoration: underline; text-underline-offset: 2px; }
+/* An artifact is named by its title, in the text's own face, and reads as the link it is. */
+.tool-row .subject.art { font-family: inherit; font-size: inherit; text-decoration: underline; text-decoration-color: var(--ui-border-accented); text-underline-offset: 3px; }
+.tool-row.link:hover .subject.art { text-decoration-color: currentColor; }
 .tool-row:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 4px; }
 .diff, .detail {
   max-height: 20rem;

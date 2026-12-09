@@ -8,7 +8,7 @@ import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 import { typedCommand } from '~/utils/omp/slash'
 import { mentionChip } from '~/utils/omp/mentions'
-import { MENTION_CHIPS } from '~/composables/useSessionHere'
+import { MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
 import { tildePath } from '~/utils/sessions'
@@ -52,6 +52,8 @@ const sentOpen = ref(false)
 // §3.2): in the Markdown bubble and on the paperclip's files here, in the plain one `UserText`.
 const chipFor = (path: string) => (props.item.kind === 'user' ? mentionChip(props.item.read, path) : undefined)
 provide(MENTION_CHIPS, chipFor)
+// What the user wrote stays as written: only omp's words name artifacts by their titles.
+if (props.item.kind === 'user') keepArtifactNames()
 const hasChip = (path: string) => !!chipFor(path)
 async function forgetMemory(id: string): Promise<void> {
   try {
@@ -367,6 +369,8 @@ async function arm(e: Event) {
       >
         Stopped.
       </p>
+      <!-- What the reply made, under its last step and above its actions (`MessageGroup`). -->
+      <slot />
     </template>
 
     <div

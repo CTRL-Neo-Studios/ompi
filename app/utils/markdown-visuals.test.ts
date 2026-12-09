@@ -40,6 +40,14 @@ describe('markdown visuals', () => {
     ])
   })
 
+  test('inline code that may name an artifact is marked with the name; paths, words and fences are not', async () => {
+    const md = 'See `local://artifacts/sales.csv`, `trip-plan.md`, `src/app.vue`, `local://artifacts/a/b.md` and `npm`.\n\n```\nnotes.md\n```\n'
+    expect(await marked(md, ['artifact'])).toEqual([
+      ['code', { artifact: 'sales.csv' }],
+      ['code', { artifact: 'trip-plan.md' }],
+    ])
+  })
+
   test('a table of numbers gets a chart of its number columns; labels, text, mixed units and negatives do not', async () => {
     const md = '| Build | Cold | Warm | Note |\n|---|---|---|---|\n| Vite | 1,200 ms | 300 ms | fast |\n| Webpack | 4.5 s | 900 ms | slow |\n'
     expect(await marked(md, ['chart'])).toEqual([['table', { chart: { labels: ['Vite', 'Webpack'], series: [{ name: 'Warm', values: [300, 900] }] } }]])
