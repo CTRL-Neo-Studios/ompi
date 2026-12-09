@@ -1,7 +1,7 @@
 # W20 — Sidebar tabs — plan
 
-Written 9 December 2026. Status: plan written, decisions proposed (§4), nothing built. W20.0, the
-probe, is next once the decisions are agreed.
+Written 9 December 2026. Status: decisions taken (§4: the user agreed the proposed defaults on
+9 December 2026), nothing built. W20.0, the probe, is next, on the user's word.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Asked
 for by the user in two steps: "a better browser window thing" (omp opens two tabs, ompi's one
 preview can't show them; "an ideal solution would be something like tabs"), then, after the three
@@ -83,9 +83,9 @@ Artifacts need nothing new from omp: their files, versions and previews come fro
 - Keys, listed in Settings › Shortcuts: next and previous sidebar tab, close the tab shown.
   The stage's own keys (W14.6) act on the artifact whose tab is shown.
 
-## 4. Decisions (proposed; the user's word wanted on D3, D4, D6 and D7)
+## 4. Decisions (taken 9 December 2026: the defaults, as proposed)
 
-| # | Question | Proposed |
+| # | Question | Taken |
 |---|---|---|
 | W20.D1 | What the first tab is | The view, with its menu: one tab for Session, Artifacts, Tree and the rest. The other way: each view a tab of its own, which fills the strip with things nobody opened |
 | W20.D2 | When the strip shows | Only while an artifact or a browser tab is open. The other way: always, a row for one tab |

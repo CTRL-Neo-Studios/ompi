@@ -20,7 +20,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W20 | Sidebar tabs: the right sidebar holds what is open as tabs, one shown at a time: the view it shows today, each artifact opened, and each of omp's browser tabs with its own picture. The shell stays | [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md); decisions proposed, waiting on the user's word; then W20.0, the probe |
+| W20 | Sidebar tabs: the right sidebar holds what is open as tabs, one shown at a time: the view it shows today, each artifact opened, and each of omp's browser tabs with its own picture. The shell stays | [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md); decisions taken; W20.0, the probe, next |
 
 ## Later
 

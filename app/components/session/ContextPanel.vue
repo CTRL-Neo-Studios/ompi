@@ -119,10 +119,7 @@ function closeStage(): void {
         v-fade-edges
         class="body"
       >
-        <OverviewPanel
-          :session="session"
-          @reveal="emit('reveal', $event)"
-        />
+        <OverviewPanel :session="session" />
       </div>
       <div
         v-if="visited.has('artifacts')"

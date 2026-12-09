@@ -13,7 +13,6 @@ import { todoSummary } from '~/utils/omp/todos'
 
 const props = defineProps<{ session: Session }>()
 const todo = computed(() => todoSummary(props.session.todos.value))
-const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
 
 const breakdown = ref<ContextBreakdown>()
@@ -209,19 +208,6 @@ async function compact() {
       :open="agentsRunning > 0"
     >
       <AgentsList :session="session" />
-    </SideSection>
-
-    <SideSection
-      v-if="session.changes.value.length"
-      id="side-changes"
-      title="Changes"
-      :summary="session.changes.value.length === 1 ? '1 file' : `${session.changes.value.length} files`"
-      open
-    >
-      <ChangedFiles
-        :session="session"
-        @reveal="emit('reveal', $event)"
-      />
     </SideSection>
 
     <SideSection title="Compact">

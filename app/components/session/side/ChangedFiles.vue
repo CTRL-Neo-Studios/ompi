@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Files the agent changed on the current branch, newest first. Clicking one reveals the
-// message that made its latest change; its menu also opens it in the Git view, or throws its
-// changes away (plans/W10-git.md §3.3).
+// Files the agent changed on the current branch, newest first, in the Git view, folded until
+// asked for. Clicking one reveals the message that made its latest change; its menu also picks it
+// in the Git view, or throws its changes away (plans/W10-git.md §3.3).
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'

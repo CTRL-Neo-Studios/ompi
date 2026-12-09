@@ -202,10 +202,15 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
 }
 function openPart(kind: LiveKind) {
   if (kind === 'agents') return showCrew()
-  openView('overview')
+  // The changed files are in the Git view, folded until asked for; this part asks for them.
+  openView(kind === 'changes' ? 'git' : 'overview')
   // The panel may mount now; each session has one, so the section is the one that is shown.
-  // ponytail: scrolls Overview to the section until W12.1 opens views by name.
-  void nextTick(() => requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(`#side-${kind}`)].find(el => el.offsetParent)?.scrollIntoView({ block: 'start', behavior: 'smooth' })))
+  // ponytail: finds the section in the page until W12.1 opens views by name.
+  void nextTick(() => requestAnimationFrame(() => {
+    const el = [...document.querySelectorAll<HTMLElement>(`#side-${kind}`)].find(el => el.offsetParent)
+    el?.querySelector<HTMLElement>('.fold[aria-expanded="false"]')?.click()
+    el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }))
 }
 
 /** Something of this turn has streamed in: the one live-dependent input outside the live turn,

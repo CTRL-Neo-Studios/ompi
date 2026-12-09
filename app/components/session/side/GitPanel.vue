@@ -640,6 +640,20 @@ const worktreeMenu = (w: Worktree): MenuItems => [
       v-else
       class="h-24 w-full"
     />
+    <!-- Folded by default: a long list made every render of the panel slow. Folded, it isn't
+         rendered at all (SideSection). It shows outside a repository too, as omp's edits count
+         there. -->
+    <SideSection
+      v-if="session.changes.value.length"
+      id="side-changes"
+      title="Changed by omp"
+      :summary="session.changes.value.length === 1 ? '1 file' : `${session.changes.value.length} files`"
+    >
+      <ChangedFiles
+        :session="session"
+        @reveal="emit('reveal', $event)"
+      />
+    </SideSection>
   </div>
 </template>
 
