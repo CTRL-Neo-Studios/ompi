@@ -23,9 +23,6 @@ const LANGUAGES: Record<string, () => Promise<Extension>> = {
   json: () => import('@codemirror/lang-json').then(m => m.json()),
 }
 
-/** Code reads best unwrapped; prose and data wrap. */
-const UNWRAPPED: Record<string, true> = { js: true, mjs: true, jsx: true, ts: true, tsx: true, css: true, json: true }
-
 const extOf = (name: string) => name.split('.').pop()?.toLowerCase() ?? ''
 
 const theme = EditorView.theme({
@@ -73,14 +70,17 @@ export interface SourceEditor {
   /** Show `text`, unless the editor already does; its undo history starts again. */
   setDoc(text: string): void
   setReadOnly(on: boolean): void
+  /** Wrap long lines, or scroll sideways. */
+  setWrap(on: boolean): void
   destroy(): void
 }
 
 /** An editor in `parent` for a file called `name`; `onChange` gets the user's text after each change. */
-export async function createEditor(parent: HTMLElement, opts: { doc: string, name: string, readOnly: boolean, onChange: (text: string) => void }): Promise<SourceEditor> {
-  const ext = extOf(opts.name)
-  const language = await LANGUAGES[ext]?.()
+export async function createEditor(parent: HTMLElement, opts: { doc: string, name: string, readOnly: boolean, wrap: boolean, onChange: (text: string) => void }): Promise<SourceEditor> {
+  const language = await LANGUAGES[extOf(opts.name)]?.()
   const readOnly = new Compartment()
+  const wrapping = new Compartment()
+  let wrap = opts.wrap
   const state = (doc: string, ro: boolean) => EditorState.create({
     doc,
     extensions: [
@@ -88,7 +88,7 @@ export async function createEditor(parent: HTMLElement, opts: { doc: string, nam
       theme,
       panels,
       syntaxHighlighting(colours),
-      ...(UNWRAPPED[ext] ? [] : [EditorView.lineWrapping]),
+      wrapping.of(wrap ? EditorView.lineWrapping : []),
       ...(language ? [language] : []),
       readOnly.of([EditorState.readOnly.of(ro), EditorView.editable.of(!ro)]),
       // Only the user's changes: `setDoc` replaces the state, which tells no listener.
@@ -106,6 +106,10 @@ export async function createEditor(parent: HTMLElement, opts: { doc: string, nam
     setReadOnly(on) {
       ro = on
       view.dispatch({ effects: readOnly.reconfigure([EditorState.readOnly.of(on), EditorView.editable.of(!on)]) })
+    },
+    setWrap(on) {
+      wrap = on
+      view.dispatch({ effects: wrapping.reconfigure(on ? EditorView.lineWrapping : []) })
     },
     destroy: () => view.destroy(),
   }

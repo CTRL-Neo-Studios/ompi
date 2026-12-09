@@ -34,6 +34,9 @@ export interface UiState {
   composerInsert: Ref<{ text: string, append?: boolean, seq: number } | undefined>
   /** Set to scroll the active session's transcript to an entry (`revealEntry`). */
   revealRequest: Ref<{ entryId: string, seq: number } | undefined>
+  /** The artifact on the stage takes the whole width, the conversation hidden behind it
+   *  (plans/W14-artifacts.md §3.6). */
+  stageWide: Ref<boolean>
 }
 
 let ui: UiState | undefined
@@ -47,6 +50,7 @@ export function useUi(): UiState {
     modelPickerRequest: ref(0),
     composerInsert: ref(),
     revealRequest: ref(),
+    stageWide: ref(false),
     settingsSection: ref('appearance'),
   }
   return ui

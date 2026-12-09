@@ -3,22 +3,23 @@
 // Its versions step from the first write to the file on disk; each kind shows rendered or as
 // source, and while omp writes it, its text as it comes. A page runs in a sandboxed frame (§4):
 // no access to the app, no network unless the user allows a host for that artifact, and it
-// reports its errors and blocked loads here. Asking for a change and sending the errors only
-// fill in the composer (§3.6). The newest version's source is the user's to edit
-// (plans/W14-artifacts.md §3.1).
+// reports its errors, what it logs and blocked loads here. Asking for a change, pointing at an
+// element and sending the errors only fill in the composer (§3.6). The newest version's source
+// is the user's to edit (plans/W14-artifacts.md §3.1); each kind has its own tools (§3.5).
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { writeHtml, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { ask, save } from '@tauri-apps/plugin-dialog'
 import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
-import { KIND_LABEL, artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, sourceBlock, titleOf } from '~/utils/omp/artifacts'
+import { KIND_LABEL, artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, pointPrompt, sourceBlock, titleOf, wrapsByDefault } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
 import type { ArtifactContent, ArtifactVersion } from '~/utils/omp/host'
 import { draftTail } from '~/utils/omp/live'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import { vMenu } from '~/utils/menus'
 import { documentHtml, htmlPage } from '~/utils/document-html'
+import { copyPicture, pngBase64, rasterize } from '~/utils/picture'
 import type { DocumentStats } from './DocumentEditor.vue'
 import { locate, reviewPrompt, sendPrompt, waitingForOmp } from '~/utils/omp/comments'
 import type { Thread } from '~/utils/omp/comments'
@@ -129,6 +130,8 @@ const newest = computed(() => index.value >= 0 && index.value === versions.value
 const editable = computed(() => newest.value && !busy.value && content.value?.kind === 'text' && !content.value.truncated)
 /** What the editor shows. */
 const editorText = ref('')
+/** What the user has typed since, saved or not: an SVG's picture follows it. */
+const typed = ref<string>()
 /** The user's text not saved yet. */
 let draft: string | undefined
 /** The file as the editor last loaded or saved it: all a save may write over. */
@@ -147,6 +150,7 @@ watch(content, (c) => {
   // The user's newer text stays until it is saved.
   if (draft !== undefined && newest.value && !reloadEditor) return
   editorText.value = c.text
+  typed.value = undefined
   if (newest.value) {
     base = c.text
     reloadEditor = false
@@ -157,6 +161,7 @@ function onEdit(text: string): void {
   // Editors also report text they were given; only a change from the file is the user's.
   if (!editable.value || (draft === undefined && text === base)) return
   draft = text
+  typed.value = text
   showChanges.value = false
   clearTimeout(timer)
   timer = setTimeout(() => void flush(), SAVE_AFTER)
@@ -281,7 +286,12 @@ function onStreamScroll(): void {
 /** Code is only ever source. */
 const hasPreview = computed(() => kind.value !== 'code')
 const mode = ref<'preview' | 'source'>('preview')
-const showSource = computed(() => !hasPreview.value || mode.value === 'source')
+// A photo has no source to show.
+const showSource = computed(() => !hasPreview.value || (mode.value === 'source' && content.value?.kind !== 'image'))
+/** Long lines wrap or scroll sideways: as the file's kind reads best, until the user says. */
+const wrap = ref<boolean>()
+const wraps = computed(() => wrap.value ?? wrapsByDefault(props.name))
+watch(() => props.name, () => (wrap.value = undefined))
 
 // Pages are served on the `artifact:` scheme under a token good for one load (Rust `pages.rs`),
 // so every new version, allowed host or reload asks for a new one. The frame exists only while
@@ -296,14 +306,39 @@ const hosts = computed(() => allowedHosts.value[hostsKey.value] ?? [])
 const reloads = ref(0)
 const pageUrl = ref<string>()
 const frame = useTemplateRef<HTMLIFrameElement>('frame')
-/** What the page reported: its errors, and the hosts it tried to load from. */
-const pageErrors = ref<string[]>([])
+/** What the page reported: its errors and what it wrote to its console, and the hosts it tried
+ *  to load from. */
+const consoleLines = ref<{ level: 'error' | 'warn' | 'log', text: string }[]>([])
+const pageErrors = computed(() => consoleLines.value.filter(l => l.level === 'error').map(l => l.text))
 const blocked = ref<string[]>([])
-const showErrors = ref(false)
+const showConsole = ref(false)
+/** Point at…: the next click in the page names an element instead of reaching the page. */
+const picking = ref(false)
+function pick(on: boolean): void {
+  picking.value = on
+  frame.value?.contentWindow?.postMessage({ ompi: 'artifact', kind: 'pick', on }, '*')
+}
+/** A page at a phone's or a tablet's width, or as wide as the stage. */
+const PAGE_SIZES = [
+  { value: 'phone', label: 'Phone', width: 390 },
+  { value: 'tablet', label: 'Tablet', width: 820 },
+  { value: 'full', label: 'Full', width: 0 },
+] as const
+const pageSize = ref<(typeof PAGE_SIZES)[number]['value']>('full')
+const pageBox = useTemplateRef<HTMLElement>('pageBox')
+const { width: boxW, height: boxH } = useElementSize(pageBox)
+/** The frame at its size's width; a stage narrower than that shows it whole, scaled down. */
+const frameStyle = computed(() => {
+  const w = PAGE_SIZES.find(s => s.value === pageSize.value)!.width
+  if (!w || !boxW.value) return undefined
+  const scale = Math.min(1, boxW.value / w)
+  return { width: `${w}px`, height: `${boxH.value / scale}px`, transform: `scale(${scale})`, transformOrigin: 'top left', marginLeft: `${(boxW.value - w * scale) / 2}px` }
+})
 watch([livePage, index, hosts, reloads], async () => {
   pageUrl.value = undefined
-  pageErrors.value = []
+  consoleLines.value = []
   blocked.value = []
+  picking.value = false
   const file = props.session.sessionFile.value
   const i = index.value
   if (!livePage.value || !file) return
@@ -316,12 +351,20 @@ watch([livePage, index, hosts, reloads], async () => {
   }
 }, { immediate: true })
 
-const noteError = (text: string) => (pageErrors.value = [...pageErrors.value, text].slice(-50))
+const note = (level: 'error' | 'warn' | 'log', text: string) => (consoleLines.value = [...consoleLines.value, { level, text }].slice(-200))
+const noteError = (text: string) => note('error', text)
 // The frame's origin is "null", so its messages are known by their window, nothing else.
 useEventListener(window, 'message', (e: MessageEvent) => {
   if (!frame.value || e.source !== frame.value.contentWindow) return
   const m = pageMessage(e.data)
   if (m?.kind === 'error') noteError(m.text)
+  else if (m?.kind === 'log') note(m.level, m.text)
+  else if (m?.kind === 'picked') {
+    // Only as the answer to Point at…: a page can't put text in the composer by itself.
+    if (!picking.value) return
+    picking.value = false
+    if (m.element) compose(pointPrompt(url.value, m.element), true)
+  }
   else if (m?.kind === 'link') background(() => openLink(m.url), report)
   else if (m?.kind === 'blocked') {
     const h = blockedHost(m.url)
@@ -340,10 +383,12 @@ function allow(): void {
   allowedHosts.value = { ...allowedHosts.value, [hostsKey.value]: [...hosts.value, ...blocked.value] }
 }
 
-/** Put text in the composer for the user to finish and send. */
-function compose(text: string): void {
-  const ui = useUi()
-  ui.composerInsert.value = { text, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
+/** Put text in the composer for the user to finish and send: in place of what is there, or
+ *  after it. */
+function compose(text: string, append = false): void {
+  // The composer is in the conversation, which a stage over the whole width hides.
+  ui.stageWide.value = false
+  ui.composerInsert.value = { text, append, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
 }
 const url = computed(() => `local://artifacts/${props.name}`)
 // ── Comments (plans/W14-artifacts.md §3.3) ─────────────────────────────────────────────────
@@ -392,27 +437,57 @@ const askForChange = () => compose(`Change ${url.value}: `)
 const bringBack = () => compose(`Your last change to ${url.value} left out lines I had added. Put them back where they belong:\n\n\`\`\`text\n${dropped.value.join('\n')}\n\`\`\``)
 const sendErrors = () => compose(`The page ${url.value} reports these errors. Fix them.\n\n\`\`\`text\n${pageErrors.value.join('\n\n')}\n\`\`\``)
 
-// Keys for the stage in front (Settings › Shortcuts); they work while typing in the composer.
+// Keys for the stage the user sees (Settings › Shortcuts); they work while typing in the composer.
 function step(by: number): void {
   if (versions.value.length) index.value = Math.max(0, Math.min(versions.value.length - 1, index.value + by))
 }
+const ui = useUi()
+const root = useTemplateRef<HTMLElement>('root')
+/** Its session is in front, its view is the one shown, and the sidebar is open. */
+const shown = () => front.value && !!root.value?.offsetParent && !root.value.closest('[inert]')
+const whileShown = (fn: () => void) => ({ usingInput: true, handler: () => shown() && fn() })
 // Not while the source editor has the keys: there ⌘[ and ⌘] indent.
-const onFront = (fn: () => void) => ({ usingInput: true, handler: () => front.value && !document.activeElement?.closest('.cm-editor') && fn() })
+const outsideEditor = (fn: () => void) => whileShown(() => !document.activeElement?.closest('.cm-editor') && fn())
+onBeforeUnmount(() => (ui.stageWide.value = false))
+
+// Printing a document (§3.2): a copy of it, drawn as a reply draws Markdown, goes in the body,
+// where the print stylesheet shows it and hides the app (main.css, `.print-root`). The copy
+// stays once made: on macOS the print dialog opens after `print()` returns, and draws then.
+const printable = ref(false)
+async function print(): Promise<void> {
+  printable.value = true
+  await nextTick()
+  // ponytail: a fixed wait for the copy's code colours, diagrams and maths, which arrive after
+  // its text; a document whose diagrams take longer prints without them. Wait on the renderers
+  // themselves if that shows.
+  await new Promise(resolve => setTimeout(resolve, 600))
+  // In the app `print` is Tauri's, and answers with a promise that carries a refusal.
+  await (window.print() as void | Promise<void>)
+}
+
 defineShortcuts(chordMap('Artifact', {
-  stagePrev: onFront(() => step(-1)),
-  stageNext: onFront(() => step(1)),
-  stageSource: onFront(() => {
+  stagePrev: outsideEditor(() => step(-1)),
+  stageNext: outsideEditor(() => step(1)),
+  stageSource: outsideEditor(() => {
     if (hasPreview.value) mode.value = mode.value === 'source' ? 'preview' : 'source'
   }),
-  stageChange: onFront(askForChange),
+  stageChange: outsideEditor(askForChange),
+  stageWide: whileShown(() => (ui.stageWide.value = !ui.stageWide.value)),
+  stageComments: whileShown(() => {
+    if (kind.value === 'document' && !showSource.value) showComments.value = !showComments.value
+  }),
+  stagePrint: whileShown(() => {
+    if (kind.value === 'document') background(print, report)
+  }),
 }))
 
 const text = computed(() => (content.value?.kind === 'text' ? content.value.text : ''))
+const isSvg = computed(() => /\.svg$/i.test(props.name))
 const image = computed(() => {
   const c = content.value
   if (c?.kind === 'image') return `data:${c.mime};base64,${c.base64}`
-  // An SVG as an image: its scripts never run.
-  return c?.kind === 'text' && /\.svg$/i.test(props.name) ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.text)}` : undefined
+  // An SVG as an image: its scripts never run. It follows what the user types, before it is saved.
+  return c?.kind === 'text' && isSvg.value ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(typed.value ?? c.text)}` : undefined
 })
 
 const version = computed(() => versions.value[index.value])
@@ -435,12 +510,25 @@ async function saveAs(): Promise<void> {
   await host.artifactSave(file, props.name, index.value, dest, page)
   toast.add({ title: 'Saved', description: dest, icon: 'i-lucide-check' })
 }
+/** An SVG as a PNG, at one, two or four times its own size. */
+async function savePng(scale: number): Promise<void> {
+  const file = props.session.sessionFile.value
+  const src = image.value
+  if (!file || !src) return
+  const dest = await save({ defaultPath: props.name.replace(/\.svg$/i, scale === 1 ? '.png' : `@${scale}x.png`), title: 'Save as PNG', filters: [{ name: 'PNG', extensions: ['png'] }] })
+  if (!dest) return
+  await host.artifactSave(file, props.name, index.value, dest, undefined, pngBase64(await rasterize(src, scale)))
+  toast.add({ title: 'Saved', description: dest, icon: 'i-lucide-check' })
+}
 
 const menu = computed<DropdownMenuItem[][]>(() => [
   [
     { label: 'Copy', icon: 'i-lucide-copy', disabled: content.value?.kind !== 'text', onSelect: () => background(() => writeText(text.value), report) },
     ...(kind.value === 'document' ? [{ label: 'Copy as formatted text', icon: 'i-lucide-clipboard-type', disabled: content.value?.kind !== 'text', onSelect: () => background(async () => writeHtml(await documentHtml(text.value), text.value), report) }] : []),
+    ...(kind.value === 'image' && image.value ? [{ label: 'Copy as a picture', icon: 'i-lucide-image', onSelect: () => background(() => copyPicture(image.value!), report) }] : []),
     { label: 'Save as…', icon: 'i-lucide-download', disabled: index.value < 0, onSelect: () => background(saveAs, report) },
+    ...(kind.value === 'document' ? [{ label: 'Print…', icon: 'i-lucide-printer', kbds: kbds('stagePrint'), disabled: content.value?.kind !== 'text', onSelect: () => background(print, report) }] : []),
+    ...(isSvg.value && image.value ? [{ label: 'Save as PNG', icon: 'i-lucide-image-down', children: [1, 2, 4].map(scale => ({ label: `${scale}×`, onSelect: () => background(() => savePng(scale), report) })) }] : []),
   ],
   [
     { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(props.path), report) },
@@ -452,6 +540,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
 
 <template>
   <section
+    ref="root"
     v-menu="() => menu"
     class="stage"
     :aria-label="titleOf(name)"
@@ -502,15 +591,14 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         />
       </div>
       <UButton
-        v-if="pageErrors.length"
-        icon="i-lucide-triangle-alert"
+        v-if="showSource && content?.kind === 'text'"
+        icon="i-lucide-wrap-text"
         size="xs"
-        color="warning"
-        variant="soft"
-        :label="String(pageErrors.length)"
-        :aria-label="`${pageErrors.length} ${pageErrors.length === 1 ? 'error' : 'errors'} in the page`"
-        :aria-expanded="showErrors"
-        @click="showErrors = !showErrors"
+        :variant="wraps ? 'soft' : 'ghost'"
+        :aria-pressed="wraps"
+        aria-label="Wrap long lines"
+        title="Wrap long lines"
+        @click="wrap = !wraps"
       />
       <UButton
         v-if="kind === 'document' && !showSource && index > 0"
@@ -556,7 +644,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         @click="background(restore, report)"
       />
       <UFieldGroup
-        v-if="hasPreview"
+        v-if="hasPreview && content?.kind !== 'image'"
         size="xs"
       >
         <UButton
@@ -582,6 +670,19 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           @click="askForChange"
         />
       </UTooltip>
+      <UTooltip
+        :text="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
+        :kbds="kbds('stageWide')"
+      >
+        <UButton
+          :icon="ui.stageWide.value ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
+          size="xs"
+          variant="ghost"
+          :aria-label="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
+          :aria-pressed="ui.stageWide.value"
+          @click="ui.stageWide.value = !ui.stageWide.value"
+        />
+      </UTooltip>
       <UDropdownMenu
         :items="menu"
         :content="{ align: 'end' }"
@@ -594,6 +695,58 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         />
       </UDropdownMenu>
     </header>
+
+    <!-- A page's own tools (W14 §3.5): its width, reload, Point at…, and its console. -->
+    <div
+      v-if="kind === 'page' && !showSource && !writing"
+      class="flex flex-wrap items-center gap-1.5 px-2 pb-2"
+    >
+      <UFieldGroup size="xs">
+        <UButton
+          v-for="s in PAGE_SIZES"
+          :key="s.value"
+          :label="s.label"
+          :variant="pageSize === s.value ? 'soft' : 'ghost'"
+          :aria-pressed="pageSize === s.value"
+          :title="s.width ? `${s.width} px wide` : 'As wide as the stage'"
+          @click="pageSize = s.value"
+        />
+      </UFieldGroup>
+      <UButton
+        icon="i-lucide-rotate-cw"
+        size="xs"
+        variant="ghost"
+        aria-label="Reload the page"
+        title="Reload the page"
+        @click="reload"
+      />
+      <UButton
+        icon="i-lucide-mouse-pointer-click"
+        label="Point at…"
+        size="xs"
+        :variant="picking ? 'soft' : 'ghost'"
+        :aria-pressed="picking"
+        :disabled="!pageUrl"
+        title="Click an element of the page to ask omp about it"
+        @click="pick(!picking)"
+      />
+      <span
+        v-if="picking"
+        class="text-xs text-muted"
+      >Click an element. Esc in the page cancels.</span>
+      <UButton
+        class="ml-auto"
+        icon="i-lucide-square-terminal"
+        size="xs"
+        :color="pageErrors.length ? 'warning' : 'primary'"
+        :variant="showConsole || pageErrors.length ? 'soft' : 'ghost'"
+        :label="pageErrors.length ? String(pageErrors.length) : undefined"
+        :aria-label="`Console: ${pageErrors.length} ${pageErrors.length === 1 ? 'error' : 'errors'}, ${consoleLines.length} ${consoleLines.length === 1 ? 'line' : 'lines'}`"
+        title="The page's errors and what it logs"
+        :aria-expanded="showConsole"
+        @click="showConsole = !showConsole"
+      />
+    </div>
 
     <div
       v-if="blocked.length && livePage"
@@ -670,25 +823,41 @@ const menu = computed<DropdownMenuItem[][]>(() => [
       />
     </div>
     <div
-      v-if="showErrors && pageErrors.length"
+      v-if="showConsole && kind === 'page' && !showSource"
       class="mx-2 mb-2 rounded-md bg-elevated px-3 py-2 text-xs text-muted"
     >
-      <ul class="max-h-40 overflow-y-auto font-mono">
+      <ul
+        v-if="consoleLines.length"
+        class="max-h-40 overflow-y-auto font-mono"
+      >
         <li
-          v-for="(e, i) in pageErrors"
+          v-for="(l, i) in consoleLines"
           :key="i"
           class="py-0.5 break-words whitespace-pre-wrap"
+          :class="l.level === 'error' ? 'text-error' : l.level === 'warn' ? 'text-warning' : ''"
         >
-          {{ e }}
+          {{ l.text }}
         </li>
       </ul>
-      <div class="mt-2 flex justify-end">
+      <p v-else>
+        Nothing yet. The page's errors and what it logs show here.
+      </p>
+      <div class="mt-2 flex justify-end gap-1.5">
         <UButton
-          label="Send to omp"
+          label="Clear"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          :disabled="!consoleLines.length"
+          @click="consoleLines = []"
+        />
+        <UButton
+          label="Send errors to omp"
           title="Puts the errors in the message box, for you to send"
           size="xs"
           color="neutral"
           variant="outline"
+          :disabled="!pageErrors.length"
           @click="sendErrors"
         />
       </div>
@@ -707,20 +876,26 @@ const menu = computed<DropdownMenuItem[][]>(() => [
       v-else-if="kind === 'page' && !showSource && !error"
       class="min-h-0 flex-1 px-2 pb-2"
     >
-      <iframe
-        v-if="pageUrl"
-        ref="frame"
-        :key="pageUrl"
-        :src="pageUrl"
-        sandbox="allow-scripts"
-        referrerpolicy="no-referrer"
-        :title="titleOf(name)"
-        class="page"
-      />
-      <USkeleton
-        v-else
-        class="h-32 w-full"
-      />
+      <div
+        ref="pageBox"
+        class="h-full overflow-hidden"
+      >
+        <iframe
+          v-if="pageUrl"
+          ref="frame"
+          :key="pageUrl"
+          :src="pageUrl"
+          sandbox="allow-scripts"
+          referrerpolicy="no-referrer"
+          :title="titleOf(name)"
+          class="page"
+          :style="frameStyle"
+        />
+        <USkeleton
+          v-else
+          class="h-32 w-full"
+        />
+      </div>
     </div>
     <div
       v-else-if="(showSource || kind === 'document' || kind === 'table') && content?.kind === 'text' && !error"
@@ -755,6 +930,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           :value="editorText"
           :name="name"
           :readonly="!editable"
+          :wrap="wraps"
           @change="onEdit"
         />
         <p
@@ -764,6 +940,14 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           Showing the first {{ kind === 'table' ? '16 MB' : '512 kB' }}, so it can't be edited here. Save it or open it in its app for the rest.
         </p>
       </div>
+      <!-- An SVG's source, with the picture it draws beside it. -->
+      <ImageView
+        v-if="kind === 'image' && image"
+        class="min-w-0 flex-1 pl-2"
+        :src="image"
+        :alt="titleOf(name)"
+        vector
+      />
       <CommentsPanel
         v-if="showComments && kind === 'document' && !showSource"
         v-model:active="activeThread"
@@ -777,6 +961,13 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         @comment-selection="docEditor?.commentOnSelection() || report('Select the words to comment on first.')"
       />
     </div>
+    <ImageView
+      v-else-if="kind === 'image' && image && !error"
+      class="min-h-0 flex-1 px-2 pb-2"
+      :src="image"
+      :alt="titleOf(name)"
+      :vector="isSvg"
+    />
     <div
       v-else
       v-fade-edges
@@ -799,14 +990,8 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         A binary file. Reveal it in Finder or open it in its app.
       </p>
       <template v-else>
-        <img
-          v-if="kind === 'image' && !showSource && image"
-          :src="image"
-          :alt="titleOf(name)"
-          class="mx-auto max-w-full"
-        >
         <OmpMarkdown
-          v-else-if="kind === 'document' && !showSource"
+          v-if="kind === 'document' && !showSource"
           :value="text"
         />
         <OmpMarkdown
@@ -821,6 +1006,15 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         </p>
       </template>
     </div>
+    <!-- The document as it prints: hidden on screen, the only thing on paper. -->
+    <Teleport to="body">
+      <article
+        v-if="printable && kind === 'document'"
+        class="print-root light"
+      >
+        <OmpMarkdown :value="typed ?? text" />
+      </article>
+    </Teleport>
   </section>
 </template>
 

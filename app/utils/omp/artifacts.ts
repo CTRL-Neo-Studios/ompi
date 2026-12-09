@@ -61,8 +61,20 @@ export function droppedLines(before: string, mine: string, theirs: string): stri
 /** What a page's script in front reports (Rust `pages.rs`, `PRELUDE`). */
 export type PageMessage
   = | { kind: 'error', text: string }
+    /** What the page wrote to its console. */
+    | { kind: 'log', level: 'error' | 'warn' | 'log', text: string }
     | { kind: 'blocked', url: string, directive: string }
     | { kind: 'link', url: string }
+    /** The element the user pointed at (Point at…); none when they pressed Escape in the page. */
+    | { kind: 'picked', element?: PickedElement }
+
+export interface PickedElement {
+  /** Where it is, as a selector: `main > button#buy`. */
+  path: string
+  text: string
+  /** Its HTML, ending in `…` when cut short. */
+  html: string
+}
 
 const short = (v: unknown): string | undefined => (typeof v === 'string' ? v.slice(0, 2000) : undefined)
 
@@ -77,6 +89,13 @@ export function pageMessage(data: unknown): PageMessage | undefined {
   if (d.kind === 'error' && text !== undefined) return { kind: 'error', text }
   if (d.kind === 'blocked' && url !== undefined) return { kind: 'blocked', url, directive: short(d.directive) ?? '' }
   if (d.kind === 'link' && url !== undefined && /^https?:\/\//i.test(url)) return { kind: 'link', url }
+  if (d.kind === 'log' && text !== undefined) return { kind: 'log', level: d.level === 'error' || d.level === 'warn' ? d.level : 'log', text }
+  if (d.kind === 'picked') {
+    // The path goes in the message in backticks, on one line: nothing in it may end them.
+    const path = short(d.path)?.replace(/[`\s]+/g, ' ').trim().slice(0, 300)
+    const html = short(d.html)
+    return { kind: 'picked', element: path && html ? { path, text: text?.trim().slice(0, 300) ?? '', html } : undefined }
+  }
 }
 
 /** The host a load the page's CSP blocked was for, if the user could allow it: https only. */
@@ -86,6 +105,18 @@ export function blockedHost(url: string): string | undefined {
   const u = new URL(url)
   return u.protocol === 'https:' ? u.host.toLowerCase() : undefined
 }
+
+/** What pointing at an element puts in the composer, for the user to finish (plans/W14-artifacts.md
+ *  §3.5): where it is and its HTML, in a fence no run of backticks in it can close, then room to
+ *  say what to change. Its text is added when the HTML was cut short. */
+export function pointPrompt(url: string, el: PickedElement): string {
+  const text = el.html.endsWith('…') && el.text ? `Its text: ${JSON.stringify(el.text)}\n\n` : ''
+  return `In ${url}, this element, \`${el.path}\`:\n\n${sourceBlock('element.html', el.html)}\n\n${text}`
+}
+
+/** Code reads best unwrapped; prose and data wrap. The source editor starts so, by the file's name. */
+const UNWRAPPED: Record<string, true> = { js: true, mjs: true, jsx: true, ts: true, tsx: true, css: true, json: true }
+export const wrapsByDefault = (name: string): boolean => !UNWRAPPED[name.split('.').pop()?.toLowerCase() ?? '']
 
 const plainName = (name: string): string | undefined => (name && !/[/\\]/.test(name) && !name.startsWith('.') ? name : undefined)
 

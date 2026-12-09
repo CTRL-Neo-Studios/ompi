@@ -1,7 +1,7 @@
 # W14 — Artifacts as tools — plan
 
 Written 9 December 2026. Status: decisions taken (§4: D1, D2, D3 and D7 by the user, the rest
-the defaults; D2 changed by the user after W14.1); W14.0 (§6) to W14.4 done, W14.5 next.
+the defaults; D2 changed by the user after W14.1); W14.0 (§6) to W14.5 done, W14.6 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Builds
 on `plans/ARTIFACTS.md` (A0–A5) and W13 (artifacts only on request). Backlog:
 `sidenotes/missing-features.md` §1.
@@ -160,11 +160,14 @@ Not built: alignment (a CSV has none to keep; numbers and dates align right).
 
 | Kind | Its tool |
 |---|---|
-| Page | Sizes (phone, tablet, full); reload; a console with the page's errors and what it logs; **Point at…**: click an element and the composer gets what it is (its path, text and HTML), to ask for a change there; the click is not passed to the page; the network rule as today |
-| Image | Zoom, pan and fit; a light, dark or chequered ground; its size; an SVG saves as PNG at 1×, 2× or 4× and copies as a picture; an SVG's source edits with the picture beside it |
-| Code | An editor: colours, line numbers, find and replace, wrap; the same editor is Source for every other kind. Loaded the first time one opens |
+| Page | Sizes (phone 390 px, tablet 820 px, full; a stage narrower than the size shows the page whole, scaled down); reload; a console with the page's errors and what it logs (`console.log`, `warn`, `error`); **Point at…**: click an element and the composer gets what it is (its path and HTML, its text too when the HTML is cut short), to ask for a change there; the click is not passed to the page; the network rule as today |
+| Image | Zoom (buttons, a pinch, ⌘-scroll), pan (drag or scroll) and fit; a chequered, light or dark ground; its size; any image copies as a picture; an SVG saves as PNG at 1×, 2× or 4×; an SVG's source edits with the picture beside it, which follows the typing and keeps the last picture that could be drawn |
+| Code | An editor: colours (Markdown, HTML, SVG, CSS, JavaScript, TypeScript, JSON; other languages plain, each would be a new dependency), line numbers, find and replace (⌘F), wrap as a switch; the same editor is Source for every other kind. Loaded the first time one opens |
 
 Not built: drawing on an image, editing a page by clicking on it, running code.
+
+The app's permissions gained `clipboard-manager:allow-write-image` (Copy as a picture) and
+`allow-write-html`, which W14.2's Copy as formatted text needed and didn't have.
 
 ### 3.6 Room, and what omp is told
 
@@ -201,7 +204,7 @@ was changed by the user on 9 December, after W14.1, and D11 fell with it.
 | W14.2 | The document editor on `codemirror-rich-obsidian-editor`: Obsidian's syntax off, the app's faces, mermaid and svg blocks through ompi's renderers, find and replace, the outline and word count, what omp changed, the way out | Done 9 December 2026 (§6 (j)). Unit tests (changed lines, words); e2e with gemma: typing changed only the typed text on disk; mermaid and svg drew; the outline jumped; ⌘F found; omp's `write` marked the one line it changed, and typing cleared the marks; the switch marked an older version's changes |
 | W14.3 | Comments: threads, where they point, the tool, Send to omp, Have omp comment | Done 9 December 2026 (§6 (k)). Unit tests (the log folded, finding a thread's words after edits, the tool's rows); Rust test (the log, names, whole lines); contract test (the tool is loaded); e2e with gemma: commented on selected words, sent it, omp replied through the tool and the reply showed in the column; resolve and delete; Have omp comment added three marked threads |
 | W14.4 | The grid | Done 9 December 2026 (§6 (l)). Unit tests (reading, the file's form kept byte for byte, a changed row in the file's form, a range as a spreadsheet pastes it, kinds of column); e2e: edit, undo and redo, paste a 3 × 2 range, insert a column, delete and move a row, sort, filter, find, header row off, sums, a chart of the selection; the file on disk changed only where edited; 50,000 rows |
-| W14.5 | Page, image and code tools | e2e: each, on an artifact omp made |
+| W14.5 | Page, image and code tools | Done 9 December 2026 (§6 (m)). Unit tests (console lines, the element pointed at and its message, wrap by kind); Rust test (a picture saved as bytes); e2e: a page gemma wrote logged to the console and Point at… put its button in the composer; on files in the folder: sizes, reload, errors, a click not passed while pointing, Escape; an SVG zoomed, panned, on each ground, its source with the picture beside it, saved as a 200 × 120 PNG at 2×; a photo; code wrapped and unwrapped, with find and replace |
 | W14.6 | Keys, printing a document (in the built app), the instruction's text, the backlog and docs | e2e: each way in; print in the built app |
 
 ## 6. Findings
@@ -349,6 +352,23 @@ of 50,000 rows, 1.5 MB):
 - **Not reached by the test driver:** keys typed into the grid. The window isn't focused, so an
   edit box lost the focus after each key (§6 (j)); edits, Enter, arrows, undo and paste were sent
   to the page as events instead.
+
+**(m) W14.5 in the e2e harness** (WebKit; a page gemma wrote, and a page, an SVG, a 3 × 2 PNG
+and a TypeScript file put in the folder):
+
+- **Console.** `console.log('hello', {a: 1}, [1, 2])` read `hello {"a":1} [1,2]`; a warning, a
+  `console.error` and an error thrown in a timer each showed in its colour, the two errors counted
+  on the button. Reload cleared and refilled it.
+- **Point at….** With it on, a click on the page's button left the page's own handler unrun
+  ("idle" stayed) and filled the composer with `button#buy` and its HTML, after what was there;
+  a link pointed at didn't ask to open; the outline it drew was gone from the element afterwards;
+  Escape in the page ended it. A `picked` message the page posted by itself, unasked, did nothing.
+- **Sizes.** In a stage 598 px wide: phone 390 px, centred; tablet 820 px, scaled to 0.73.
+- **An SVG as a PNG.** WebKit let the canvas be read (an SVG without `foreignObject`); the file
+  was a 200 × 120 RGBA PNG at 2×. Copy as a picture raised no error; what reaches the clipboard
+  needs the built app, as does the new permission.
+- **Not reached by the test driver:** a real pinch and drag (sent as events), and keys typed into
+  the source editor (changes were dispatched to it).
 
 **Not in W14:** publishing and share links; a library across sessions; artifacts of several
 files; pages that need a build step, call the model or store data; several people in one

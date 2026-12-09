@@ -489,9 +489,9 @@ pub fn version_text(agent_dir: &str, file: &str, name: &str, index: usize) -> Re
 }
 
 /// Write version `index` of artifact `name`, in full, to `dest`: a path the user chose (Save as…).
-/// `converted` is the version in another form the app made of it (a document as a web page), and
-/// is written instead.
-pub fn save(agent_dir: &str, file: &str, name: &str, index: usize, dest: &str, converted: Option<&str>) -> Result<(), String> {
+/// `converted` is the version in another form the app made of it (a document as a web page, an
+/// SVG as a PNG), and is written instead.
+pub fn save(agent_dir: &str, file: &str, name: &str, index: usize, dest: &str, converted: Option<&[u8]>) -> Result<(), String> {
     let dest = Path::new(dest);
     if !dest.is_absolute() {
         return Err(format!("{} is not an absolute path", dest.display()));
@@ -637,6 +637,8 @@ mod tests {
         save(&agent, &file, "notes.md", 2, &out.to_string_lossy(), None).unwrap();
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "n3");
         assert!(save(&agent, &file, "notes.md", 0, "relative.md", None).is_err());
+        save(&agent, &file, "notes.md", 0, &out.to_string_lossy(), Some(&[0x89, b'P', b'N', b'G'])).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), [0x89, b'P', b'N', b'G']);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

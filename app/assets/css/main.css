@@ -189,6 +189,9 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 }
 .shell.no-left { --left: 8px; }
 .shell.no-right { --right: 8px; }
+/* An artifact over the whole width: the panel's column is down to a margin, and the panel hidden
+   in place (out of the grid, the sidebar would take its column). */
+.shell.stage-wide > .panel { visibility: hidden; }
 /* Dragging the stage's edge follows the pointer, without the columns' easing. */
 .shell.resizing { transition: none; cursor: col-resize; }
 .shell > .side {
@@ -210,6 +213,16 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .stage-grip:hover::after, .shell.resizing .stage-grip::after { opacity: 1; }
 .shell.no-left > .side:first-child,
 .shell.no-right > .side.right { opacity: 0; pointer-events: none; }
+
+/* Printing a document (plans/W14-artifacts.md §3.2): paper gets the copy the stage puts in the
+   body, in the light theme's colours, and nothing of the app. */
+.print-root { display: none; }
+@media print {
+  @page { margin: 18mm; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  body > :not(.print-root) { display: none !important; }
+  .print-root { display: block; color: var(--ui-text); font-size: 11pt; }
+}
 .shell > .panel {
   --ui-header-height: 2.625rem;
   position: relative;

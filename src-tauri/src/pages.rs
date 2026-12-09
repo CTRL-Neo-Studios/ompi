@@ -126,10 +126,15 @@ fn csp(hosts: &[String]) -> String {
     )
 }
 
-/// The script in front of every page. It reports uncaught errors, unhandled rejections and
-/// loads the CSP blocked, turns clicks on web links into a request the app confirms, and gives
-/// pages an in-memory `localStorage`/`sessionStorage`, since the sandbox makes the real ones
-/// throw. It runs before the page, so the page can't remove its listeners first.
+/// The script in front of every page. It reports uncaught errors, unhandled rejections, what
+/// the page writes to its console and loads the CSP blocked, turns clicks on web links into a
+/// request the app confirms, and gives pages an in-memory `localStorage`/`sessionStorage`,
+/// since the sandbox makes the real ones throw. It runs before the page, so the page can't
+/// remove its listeners first.
+///
+/// Point at… (plans/W14-artifacts.md §3.5): the app posts `pick`, and until the next click or
+/// Escape the pointer's events stop at the window, before any listener of the page's; the
+/// element under the click is reported as its path, text and HTML, and the page never sees it.
 ///
 /// WebKit hides an uncaught error's text from a sandboxed page's own `error` event ("Script
 /// error."), so callbacks handed to timers, frames and event listeners are wrapped to report
@@ -138,6 +143,15 @@ fn csp(hosts: &[String]) -> String {
 const PRELUDE: &str = r#"<script>(() => {
 const post = m => { try { parent.postMessage(Object.assign({ ompi: 'artifact' }, m), '*') } catch {} }
 const cut = s => String(s).slice(0, 2000)
+const show = v => {
+  if (typeof v === 'string') return v
+  if (v instanceof Error) return v.stack || v.name + ': ' + v.message
+  try { const s = JSON.stringify(v); return s === undefined ? String(v) : s } catch { return String(v) }
+}
+for (const level of ['log', 'info', 'debug', 'warn', 'error']) {
+  const o = console[level]
+  console[level] = function (...a) { post({ kind: 'log', level, text: cut(a.map(show).join(' ')) }); return o.apply(console, a) }
+}
 let caught = 0
 const guard = f => typeof f !== 'function' ? f : function (...a) {
   try { return f.apply(this, a) } catch (err) { caught++; post({ kind: 'error', text: cut(err && err.stack ? err.name + ': ' + err.message + '\n' + err.stack : err) }); throw err }
@@ -165,6 +179,47 @@ add.call(document, 'click', e => {
   if (!a || !/^https?:/i.test(a.href)) return
   e.preventDefault()
   post({ kind: 'link', url: cut(a.href) })
+}, true)
+let picking = false
+let lit = null
+let litOutline = ''
+const light = el => {
+  if (lit) { lit.style.outline = litOutline; if (!lit.getAttribute('style')) lit.removeAttribute('style') }
+  lit = el
+  if (el) { litOutline = el.style.outline; el.style.outline = '2px solid #f97316' }
+}
+const plain = s => /^[\w-]+$/.test(s)
+const nameOf = el => {
+  if (el.id && plain(el.id)) return el.localName + '#' + el.id
+  const cls = [...el.classList].filter(plain).slice(0, 3)
+  const same = el.parentElement ? [...el.parentElement.children].filter(c => c.localName === el.localName) : []
+  return el.localName + (cls.length ? '.' + cls.join('.') : '') + (same.length > 1 ? ':nth-of-type(' + (same.indexOf(el) + 1) + ')' : '')
+}
+const pathOf = el => {
+  const parts = []
+  for (let e = el; e && e !== document.documentElement && parts.length < 6; e = e.parentElement) {
+    parts.unshift(nameOf(e))
+    if (e.id && plain(e.id)) break
+  }
+  return parts.join(' > ')
+}
+const endPick = () => { picking = false; light(null); document.documentElement.style.cursor = '' }
+add.call(window, 'message', e => {
+  if (e.source !== parent || !e.data || e.data.ompi !== 'artifact' || e.data.kind !== 'pick') return
+  if (e.data.on) { picking = true; document.documentElement.style.cursor = 'crosshair' } else endPick()
+})
+for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'mouseover', 'keydown']) add.call(window, t, e => {
+  if (!picking) return
+  if (t === 'keydown') { if (e.key === 'Escape') { endPick(); post({ kind: 'picked' }) } return }
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  const el = e.target && e.target.nodeType === 1 ? e.target : null
+  if (t === 'mouseover') light(el)
+  else if (t === 'click' && el) {
+    endPick()
+    const html = el.outerHTML
+    post({ kind: 'picked', path: pathOf(el), text: cut((el.innerText || '').trim()), html: html.length > 1500 ? html.slice(0, 1500) + '…' : html })
+  }
 }, true)
 const memory = () => {
   const d = new Map()

@@ -4,7 +4,7 @@
 // user's own changes coming back don't reset the cursor.
 import type { SourceEditor } from '~/utils/codemirror'
 
-const props = defineProps<{ value: string, name: string, readonly: boolean }>()
+const props = defineProps<{ value: string, name: string, readonly: boolean, wrap: boolean }>()
 const emit = defineEmits<{ change: [text: string] }>()
 
 const el = useTemplateRef<HTMLElement>('el')
@@ -14,11 +14,12 @@ let gone = false
 onMounted(async () => {
   const { createEditor } = await import('~/utils/codemirror')
   if (gone || !el.value) return
-  editor = await createEditor(el.value, { doc: props.value, name: props.name, readOnly: props.readonly, onChange: text => emit('change', text) })
+  editor = await createEditor(el.value, { doc: props.value, name: props.name, readOnly: props.readonly, wrap: props.wrap, onChange: text => emit('change', text) })
   if (gone) return editor.destroy()
   // What changed while CodeMirror loaded.
   editor.setDoc(props.value)
   editor.setReadOnly(props.readonly)
+  editor.setWrap(props.wrap)
 })
 onBeforeUnmount(() => {
   gone = true
@@ -26,6 +27,7 @@ onBeforeUnmount(() => {
 })
 watch(() => props.value, v => editor?.setDoc(v))
 watch(() => props.readonly, r => editor?.setReadOnly(r))
+watch(() => props.wrap, w => editor?.setWrap(w))
 </script>
 
 <template>

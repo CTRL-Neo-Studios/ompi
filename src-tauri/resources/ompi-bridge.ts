@@ -14,7 +14,7 @@ import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep a
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 
-const VERSION = 17
+const VERSION = 18
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -35,15 +35,15 @@ When asked, write one file with the \`write\` tool to \`local://artifacts/<name>
 Pick the kind by extension:
 - \`.html\` page: one self-contained file with its CSS and JS inline. It has no network: no CDN scripts or styles, no web fonts, no remote images; write what you need yourself. It has no storage either (localStorage, cookies): keep state in variables.
 - \`.md\` document.
-- \`.svg\` or \`.png\` image.
-- \`.csv\` or \`.tsv\` table.
+- \`.svg\` or \`.png\` image. Give an SVG a width, a height and a viewBox.
+- \`.csv\` or \`.tsv\` table: the first row names the columns.
 - any other text extension: code.
 
 To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file. The user edits artifacts too: read one again before you change it, and keep their changes.
 
 The user can comment on a document artifact. Read and answer comments with the \`artifact_comments\` tool, not by editing files: for each, change the document, reply, or both, and say in the reply what you changed.
 
-Reply with one line saying what you made or changed. Don't repeat its content in the reply.`
+Reply with one line saying what you made or changed, naming the artifact by its file name in code (\`pomodoro-timer.html\`): the user sees it as a link that opens it. Don't repeat its content in the reply.`
 
 /** How to show things in a reply. omp's own prompt has this only for its terminal (`tui.renderSvg`,
  *  `renderMermaid`, `autoGraph`), so in RPC mode the model isn't told; ompi draws ```svg and

@@ -105,9 +105,10 @@ export const host = {
   artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
   /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
-  /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path); or
-   *  `converted`, that version in another form (a document as a web page). */
-  artifactSave: (file: string, name: string, index: number, dest: string, converted?: string) => invoke('artifact_save', { file, name, index, dest, converted }),
+  /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path); or that
+   *  version in another form the app made: `converted` as text (a document as a web page),
+   *  `picture` as a PNG in base64 (an SVG drawn). */
+  artifactSave: (file: string, name: string, index: number, dest: string, converted?: string, picture?: string) => invoke('artifact_save', { file, name, index, dest, converted, picture }),
   /** The comments log of artifact `name` (`utils/omp/comments.ts`); empty when it has none. */
   artifactComments: (file: string, name: string) => invoke<string>('artifact_comments', { file, name }),
   /** Add one event to the comments log of artifact `name`. */

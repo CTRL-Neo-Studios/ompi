@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, droppedLines, firstCalls, kindOf, pageMessage, replyArtifacts, sourceBlock, titleOf } from './artifacts'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, droppedLines, firstCalls, kindOf, pageMessage, pointPrompt, replyArtifacts, sourceBlock, titleOf, wrapsByDefault } from './artifacts'
 import type { Item, ToolView } from './transcript'
 
 const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
@@ -93,5 +93,24 @@ describe('showing artifacts', () => {
     expect(blockedHost('https://CDN.example.com:8443/a.js')).toBe('cdn.example.com:8443')
     expect(blockedHost('http://example.com/a.js')).toBeUndefined()
     expect(blockedHost('inline')).toBeUndefined()
+  })
+
+  test('a page\'s console lines, and the element it was pointed at (W14 §3.5)', () => {
+    expect(pageMessage({ ompi: 'artifact', kind: 'log', level: 'warn', text: 'slow' })).toEqual({ kind: 'log', level: 'warn', text: 'slow' })
+    expect(pageMessage({ ompi: 'artifact', kind: 'log', level: 'table', text: 'x' })).toEqual({ kind: 'log', level: 'log', text: 'x' })
+    expect(pageMessage({ ompi: 'artifact', kind: 'log', level: 'error' })).toBeUndefined()
+    // Escape in the page: nothing picked.
+    expect(pageMessage({ ompi: 'artifact', kind: 'picked' })).toEqual({ kind: 'picked', element: undefined })
+    const el = pageMessage({ ompi: 'artifact', kind: 'picked', path: 'main > button#buy`\n```', text: ' Buy now ', html: '<button id="buy">Buy now</button>' })
+    expect(el).toEqual({ kind: 'picked', element: { path: 'main > button#buy', text: 'Buy now', html: '<button id="buy">Buy now</button>' } })
+    expect(pointPrompt('local://artifacts/shop.html', { path: 'main > button#buy', text: 'Buy now', html: '<button id="buy">Buy now</button>' }))
+      .toBe('In local://artifacts/shop.html, this element, `main > button#buy`:\n\n```html\n<button id="buy">Buy now</button>\n```\n\n')
+    // HTML that was cut short brings its text; backticks in it can't close the fence.
+    expect(pointPrompt('local://artifacts/a.html', { path: 'p', text: 'Use ``` here', html: '<p>Use ``` here and…' }))
+      .toBe('In local://artifacts/a.html, this element, `p`:\n\n````html\n<p>Use ``` here and…\n````\n\nIts text: "Use ``` here"\n\n')
+  })
+
+  test('code starts unwrapped, prose and data wrapped', () => {
+    expect(['app.ts', 'style.CSS', 'data.json', 'notes.md', 'page.html', 'sales.csv', 'Makefile'].map(wrapsByDefault)).toEqual([false, false, false, true, true, true, true])
   })
 })

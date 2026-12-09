@@ -109,9 +109,13 @@ const { width: windowWidth } = useWindowSize()
 const viewNow = computed(() => (showRight.value && tabs.activeId.value ? sideView.get(tabs.activeId.value) ?? 'overview' : undefined))
 const panelMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - CHAT_MIN)
 const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
+/** An artifact's stage over the whole width (plans/W14-artifacts.md §3.6): the panel between the
+ *  sidebars shrinks to their margin and hides. */
+const stageWide = computed(() => ui.stageWide.value && viewNow.value === 'artifact')
 const panelPx = computed(() => {
   const v = viewNow.value
   if (!v) return undefined
+  if (stageWide.value) return Math.round(windowWidth.value - (showLeft.value ? 248 : 8) - 8)
   const preferred = viewWidths.value[v] ?? (v === 'artifact' ? windowWidth.value * 0.45 : VIEW_START[v] ?? LIST_WIDTH)
   return Math.round(Math.max(viewMin(v), Math.min(panelMax.value, preferred)))
 })
@@ -196,7 +200,7 @@ function onContextMenu(e: MouseEvent): void {
       >
         <div
           class="shell"
-          :class="{ 'no-left': !showLeft, 'no-right': !showRight, resizing }"
+          :class="{ 'no-left': !showLeft, 'no-right': !showRight, 'stage-wide': stageWide, resizing }"
           :style="panelPx ? { '--right': `${panelPx}px`, '--right-inner': `${panelPx}px` } : undefined"
           @pointerdown.capture="onPointerDown"
           @contextmenu.capture="onContextMenu"
@@ -210,6 +214,7 @@ function onContextMenu(e: MouseEvent): void {
             ref="panel"
             class="panel"
             :class="{ bare: !showLeft && !showRight }"
+            :inert="stageWide"
           >
             <!-- The field (UI-OVERHAUL §5): under the panel's content, Default preset only. -->
             <canvas
@@ -252,7 +257,7 @@ function onContextMenu(e: MouseEvent): void {
           >
             <!-- Dragging the sidebar's inner edge sets the width of the view it shows. -->
             <div
-              v-if="panelPx"
+              v-if="panelPx && !stageWide"
               class="stage-grip"
               role="separator"
               aria-orientation="vertical"

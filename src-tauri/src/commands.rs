@@ -268,9 +268,15 @@ pub async fn artifact_comment(file: String, name: String, event: String) -> Res<
 }
 
 #[tauri::command]
-pub async fn artifact_save(file: String, name: String, index: usize, dest: String, converted: Option<String>) -> Res<()> {
+pub async fn artifact_save(file: String, name: String, index: usize, dest: String, converted: Option<String>, picture: Option<String>) -> Res<()> {
+    use base64::Engine as _;
     let agent = omp::get().await?.info.agent_dir.clone();
-    tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest, converted.as_deref())).await.map_err(|e| e.to_string())?
+    // A picture the app drew (an SVG as a PNG) comes as base64; other forms are text.
+    let bytes = match picture {
+        Some(p) => Some(base64::engine::general_purpose::STANDARD.decode(p).map_err(|e| format!("picture: {e}"))?),
+        None => converted.map(String::into_bytes),
+    };
+    tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest, bytes.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 /// Register version `index` of page artifact `name` for a sandboxed frame, allowed to load from
