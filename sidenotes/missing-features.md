@@ -20,7 +20,7 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 
 | # | Feature | Status | Plan |
 |---|---|---|---|
-| 1 | Ompi Artifacts | A0–A5 done; the one 53–88 ms frame on opening the stage was accepted (6 December). Next: W14, artifacts as tools the user edits, with comments | `plans/ARTIFACTS.md`, `plans/W14-artifacts.md` |
+| 1 | Ompi Artifacts | Built: A0–A5; W14, artifacts as tools the user edits (editing by hand, the document editor, comments, the grid, page, image and code tools); W19, rows, tiles and the catalog. Left: printing and the clipboard checked in the built app (`plans/W14-artifacts.md` §6 (n)) | `plans/ARTIFACTS.md`, `plans/W14-artifacts.md`, `plans/W19-artifact-fold.md` |
 | 2 | Computer use | Not started | none yet |
 | 3 | Hub | Not started | none yet |
 | 4 | Collab | Not started | none yet |
@@ -36,11 +36,16 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 - **In omp:** no such concept. The nearest thing is the session's `local://` folder
   (`<session>/local/`), where omp can write files that belong to the session and are copied
   on fork.
-- **In ompi today:** the right sidebar's Artifacts tab lists every file in the session's
-  folder (tool output, subagent transcripts, pasted images, plans) and opens text and images
-  in a dialog (`ArtifactsPanel.vue`, `src-tauri/src/artifacts.rs`). Read-only. Nothing is
-  rendered as a page, nothing is versioned, and nothing tells omp to make one.
-- **Missing:** all of the feature itself. See the plan.
+- **In ompi today:** on request omp writes a page, document, image, table or program as one
+  file in `local://artifacts/`. A reply ends with a tile for each; they open on a stage beside
+  the chat with every version, and each kind has its tool: a Markdown editor with comments both
+  ways, a grid, a page's sizes, console and Point at…, an image's zoom and PNG export, a code
+  editor. The user's edits are saved, versioned and told to omp. The Artifacts tab is a grid of
+  them with previews, then every other file in the session's folder.
+- **Missing:** publishing and share links; a library across sessions; artifacts of several
+  files; pages that need a build step, call the model or store data; comments on tables, pages
+  and images; artifacts a subagent made as tiles (`plans/W14-artifacts.md`, "Not in W14";
+  `plans/W19-artifact-fold.md`, "Not in W19").
 
 ## 2. Computer use
 

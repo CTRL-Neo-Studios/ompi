@@ -3,6 +3,7 @@
 The order of work, and the only place it is kept. "Continue" means the top of **Next**.
 
 - **Backlog:** everything not built, unordered, without IDs: `sidenotes/missing-features.md`.
+- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`.
 - **Item:** a piece of work agreed on. It gets the next `W` number when it is agreed, including
   requests that arrive mid-stream; the number is never reused or changed.
 - **Parts of an item** carry its ID: `W5.1` is its first phase, `W5.D2` its second decision.
@@ -19,13 +20,18 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W14 | Artifacts as tools: an artifact is a file the user and omp both work on; a document opens in a full Markdown editor with comments both ways, a table in a grid, a page, an image and code each in a tool of its own; the user's edits are saved, versioned and told to omp | [plans/W14-artifacts.md](plans/W14-artifacts.md); decisions taken (D2 now `codemirror-rich-obsidian-editor`); W14.0 to W14.4 (editing by hand, the document editor, comments, the grid) done; W14.5 (page, image and code tools) next |
+| — | Nothing queued | |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| — | Nothing queued |
+| W20 | Browser tabs: the Browser view shows one page, the newest screenshot, though omp can have several tabs open (the view lists them, W13). Each of omp's tabs as a tab of the view, with its own picture |
+| W21 | Plugins: an interface for omp's plugins, which it has from pi (`/plugins`, `omp plugin`: what is installed, on and off, features, config, doctor, reload). Not in ompi today: the commands go to omp as typed (backlog §7.10) |
+| W22 | A plugin marketplace: browse, install with a trust warning, upgrade and remove, on omp's own `/marketplace`. omp ships no marketplace of its own; the user adds sources, and its quick start names `anthropics/claude-plugins-official`. To settle in planning: whether pi has an official marketplace to offer first, else a known list (awesome-pi or the like). After W21 |
+| W23 | Conversations without a project: ask-and-ditch sessions tied to no folder, with a warning about them. Needs planning: where omp runs them, what they can't do, and what the warning says |
+| W24 | Creator Mode, after DeepSeek Harness's: the user has omp make plugins for their own harness, as pi means them to; and since they are made from ompi, with the matching interface in ompi. Needs research (DeepSeek Harness's mode, pi's plugin model, how a plugin could bring interface into ompi) and planning. After W21 |
+| W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't been measured in the built app |
 
 ## Done
 
@@ -49,6 +55,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W17 | Review: Review… in the Git view, Review changes… in the palette and `/review`; omp's questions as request cards in plain words; the verdict and findings drawn where the reviewers ran, with Fix this, Fix these…, Show in Git at the lines, Copy and Reveal; ompi turns on omp's structured task results so reviewers report as data | [plans/W17-review.md](plans/W17-review.md) |
 | W18 | Fold work: a run of thinking and tool calls in a reply folds under one head, "Working" with the last steps open while it goes on, "Worked for …" with its lines added and removed and a strip of its kinds of step once done; a click opens it; Settings › Appearance › Fold work | [plans/W18-fold.md](plans/W18-fold.md) |
 | W19 | Artifacts in the conversation, and their catalog: a change to an artifact is a row that opens it and folds with the work; each reply ends with one tile per artifact it made or changed; an artifact's name in what omp says opens it; the Artifacts view is a grid of tiles with previews | [plans/W19-artifact-fold.md](plans/W19-artifact-fold.md) |
+| W14 | Artifacts as tools: an artifact is a file the user and omp both work on. A document opens in a Markdown editor with comments both ways, a table in a grid that keeps the file's form, a page with its sizes, console and Point at…, an image with zoom and PNG export, code in an editor; the user's edits are saved, versioned and told to omp; the stage takes the whole width, a document prints. Left to check in the built app: printing and the clipboard | [plans/W14-artifacts.md](plans/W14-artifacts.md) |
 
 ## Before the roadmap
 
