@@ -20,13 +20,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Scrolling back through a long conversation, which lagged in the test harness's dev build and was never measured in the built app; what everything built since 6 December costs; then the fixes the numbers rank first | [plans/W25-performance.md](plans/W25-performance.md) |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't been measured in the built app |
+| W26 | An error-handling pass. List the ways ompi's work can fail partway: omp's process ends during a request, frames from a process that has stopped, a restart racing a request, IPC and bridge timeouts, and the 39 places a `.catch` drops an error. For each one, decide what the user sees, at the level "What earns space" gives it, and test it by making a fake host fail at that point. The W24 freeze came from one of these, a request sent while no process was running (`plans/W24-creator-mode.md` §6) |
 
 ## Done
 

@@ -234,10 +234,19 @@ Probed and checked in the test harness on 9 December 2026, omp 19.4.9, model gem
 - **A plugin that fails to load:** "Turned on bad-demo; it didn't load: …: bad-demo breaks on
   load", and omp set about fixing it. Remove and delete its files took it out of omp and its
   folder away; Change it… opened Creator Mode with the folder in the composer.
-- **Not checked:** the turn-end restart in the Tern browser's page, which stopped answering at
-  that moment in two runs (no CPU load; the same steps in Chromium worked every time); a theme
-  change reaching an open view; a view in the built app's `artifact://` scheme (the harness serves
-  it over HTTP).
+- **The page froze when a plugin loaded** (checked afterwards). In the app, the turn-end restart
+  locked the page at full CPU in every run. The web process was running promise callbacks back
+  to back. The cause was a merge of `get_state` refreshes (`refreshState` in `useSession.ts`),
+  older than W24. A refresh that failed at once, because no process was running, cleared its
+  in-flight mark before the mark was set. The failed promise then stayed marked for good, and
+  every later refresh queued another one on it with no end. The restart reached it through a
+  frame left over from the stopped process. Now the mark clears after the refresh settles, and
+  frames from a stopped process don't ask for a refresh. A unit test hangs on the old code and
+  passes now. In the app, the plugin loaded, omp got "ompi started this session again and it
+  loaded", and the page stayed responsive.
+- **A theme change reaches an open view:** switching to Dark changed the view's `--fg` from
+  `#2b2b29` to `#dededb` (harness and app). **A view in the built app's `artifact://` scheme**
+  opened from the palette's "Show Demo" and drew in the theme's colours.
 
 **Not in W24:** a place of its own in the window for a plugin (D7); plugin code inside ompi's
 page, and a new look for ompi (D6); omp installing by itself (D3); sharing and publishing

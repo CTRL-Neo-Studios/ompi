@@ -333,7 +333,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   /** `get_state` carries the system prompt and every tool schema (tens of kB), so refreshes
-   *  are merged: while one is in flight, further calls share a single follow-up. */
+   *  are merged: while one is in flight, further calls share a single follow-up. The in-flight
+   *  mark clears in `.finally`, which runs after the assignment even when the request fails at
+   *  once (no session running): a `finally` inside the body would run first, leave the failed
+   *  promise marked in flight for good, and every follow-up would chain another follow-up on it
+   *  forever, a microtask loop that froze the page (plans/W24-creator-mode.md §6). */
   let stateInFlight: Promise<void> | undefined
   let stateAgain: Promise<void> | undefined
   function refreshState(): Promise<void> {
@@ -345,16 +349,13 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       return stateAgain
     }
     stateInFlight = (async () => {
-      try {
-        const info = await api.request(need(), { type: 'get_state' }, SessionState)
-        dispatch({ type: 'state', info })
-        if (info.sessionFile) sessionFile.value = info.sessionFile
-        maybeTitle(info)
-      }
-      finally {
-        stateInFlight = undefined
-      }
-    })()
+      const info = await api.request(need(), { type: 'get_state' }, SessionState)
+      dispatch({ type: 'state', info })
+      if (info.sessionFile) sessionFile.value = info.sessionFile
+      maybeTitle(info)
+    })().finally(() => {
+      stateInFlight = undefined
+    })
     return stateInFlight
   }
 
@@ -370,8 +371,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     api.request(h, { type: 'prompt', message: '/rename' }).catch(() => undefined)
   }
 
-  /** From the frame queue: refresh without holding up the frames behind this one. */
+  /** From the frame queue: refresh without holding up the frames behind this one. Not while no
+   *  process runs (a frame left over from one that stopped): the next start fetches the state. */
   function refreshSoon(): void {
+    if (handle.value === undefined) return
     refreshState().catch((e: unknown) => notify('error', errorText(e)))
   }
 

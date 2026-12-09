@@ -463,6 +463,20 @@ describe('session lifecycle', () => {
     expect(s.phase.value).toBe('idle')
   })
 
+  test('a state refresh that fails because the process stopped doesn\'t block the next ones (plans/W24 §6)', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'k8b', h.api)
+    await s.ensureRunning()
+    // The process stops while the rename is out, so its refresh finds none running.
+    const renaming = s.rename('first').catch(() => undefined)
+    await s.stop()
+    await renaming
+    await s.ensureRunning()
+    const before = h.count('get_state')
+    await s.rename('again')
+    expect(h.count('get_state')).toBe(before + 1)
+  })
+
   test('editing a message mid-turn waits for the turn to end before moving in the tree', async () => {
     const u1 = { type: 'message', id: 'u1', parentId: null, timestamp: 't', message: { role: 'user', content: 'first question' } }
     const h = fakeHost({ entries: async () => ({ entries: [u1], leafId: 'u1' }) })
