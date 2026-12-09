@@ -43,6 +43,8 @@ const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('model_changed') }),
   z.object({ type: z.literal('thinking_level_changed') }),
   z.object({ type: z.literal('notice'), level: z.enum(['info', 'warning', 'error']), message: z.string(), source: z.string().optional() }),
+  // An extension that threw in a handler, or (from the host, off omp's stderr) failed to load.
+  z.object({ type: z.literal('extension_error'), extensionPath: z.string().catch(''), event: z.string().catch(''), error: z.string().catch('') }),
   z.object({ type: z.literal('auto_compaction_start'), reason: z.string().catch('') }),
   z.object({ type: z.literal('auto_compaction_end'), aborted: z.boolean().catch(false), errorMessage: z.string().optional() }),
   z.object({ type: z.literal('auto_retry_start'), attempt: z.number(), maxAttempts: z.number(), delayMs: z.number(), errorMessage: z.string().catch('') }),

@@ -14,6 +14,7 @@ const HOST_COMMANDS = new Set([
   'plugin_list', 'plugin_set_enabled', 'plugin_features', 'plugin_set_features', 'plugin_settings', 'plugin_set_setting', 'plugin_doctor', 'plugin_upgrade', 'plugin_uninstall',
   'plugin_search', 'plugin_package', 'plugin_install', 'marketplace_list', 'marketplace_add', 'marketplace_refresh', 'marketplace_remove', 'marketplace_upgrade', 'plugin_updates',
   'no_project_root', 'no_project_new', 'no_project_files', 'no_project_remove',
+  'made_root', 'made_read', 'made_link', 'made_remove', 'plugin_view_page',
 ])
 
 type Args = Record<string, unknown>

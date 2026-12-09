@@ -444,6 +444,15 @@ impl Host {
         while let Ok(Some(line)) = lines.next_line().await {
             let mut procs = self.procs.lock();
             let Some(p) = procs.get_mut(&handle) else { break };
+            // omp writes an extension that fails to load only here (W24.0), mostly before the page
+            // attaches: kept with the status frames, which an attach replays, and sent as the
+            // frame omp sends for one that fails later.
+            if let Some((path, frame)) = load_error_frame(&line) {
+                if let Some(ch) = &p.channel {
+                    let _ = ch.send(InvokeResponseBody::Json(frame.clone()));
+                }
+                p.status_frames.insert(format!("e:{path}"), frame);
+            }
             if p.stderr.len() == STDERR_TAIL {
                 p.stderr.pop_front();
             }
@@ -729,6 +738,16 @@ fn tag_approval(tags: &mut VecDeque<(String, serde_json::Value)>, raw: &RawValue
     RawValue::from_string(serde_json::Value::Object(frame).to_string()).ok()
 }
 
+/// omp's "Failed to load extension <path>: Failed to load extension: <error>" as the path and an
+/// `extension_error` frame with `event: "load"`.
+fn load_error_frame(line: &str) -> Option<(String, String)> {
+    const HEAD: &str = "Failed to load extension ";
+    let rest = &line[line.find(HEAD)? + HEAD.len()..];
+    let (path, error) = rest.split_once(": ")?;
+    let error = error.strip_prefix("Failed to load extension: ").unwrap_or(error);
+    Some((path.into(), serde_json::json!({ "type": "extension_error", "extensionPath": path, "event": "load", "error": error }).to_string()))
+}
+
 fn dialog_response_id(frame: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct R {
@@ -759,6 +778,15 @@ mod tests {
         assert_eq!(tagged["id"], "d1");
         assert!(tags.is_empty());
         assert!(tag_approval(&mut tags, &select).is_none());
+    }
+
+    #[test]
+    fn load_failures_on_stderr_become_extension_errors() {
+        let (path, frame) = load_error_frame("Failed to load extension ~/.omp/plugins/node_modules/bad/index.ts: Failed to load extension: boom: at import").unwrap();
+        assert_eq!(path, "~/.omp/plugins/node_modules/bad/index.ts");
+        let v: serde_json::Value = serde_json::from_str(&frame).unwrap();
+        assert_eq!(v, serde_json::json!({ "type": "extension_error", "extensionPath": path, "event": "load", "error": "boom: at import" }));
+        assert!(load_error_frame("Loaded 3 extensions").is_none());
     }
 
     #[test]

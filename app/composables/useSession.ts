@@ -30,6 +30,7 @@ import { SessionStats } from '~/utils/omp/usage'
 import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
 import { BUILD, PLAN } from '~/utils/modes'
+import { openView } from '~/composables/useUi'
 
 export interface SessionTarget {
   cwd: string
@@ -58,7 +59,7 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false) }),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
@@ -135,7 +136,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const leafId = ref<string | null>(null)
   /** Set when only the newest part of the history is loaded, because all of it is too large. */
   const partial = ref<{ shown: number }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false })
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
@@ -441,6 +442,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         case 'bridge-reply':
           bridge.onNotify(eff.message)
           break
+        case 'view':
+          if (eff.open) openView('plugin-view', `${eff.plugin}/${eff.open}`)
+          if (eff.data !== undefined) for (const f of viewListeners) f(eff.plugin, eff.data)
+          break
         case 'full-access':
           scope.value = 'yolo'
           void api.setScope(runKey, 'yolo', planning.value).catch((e: unknown) => notify('error', errorText(e)))
@@ -641,7 +646,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  the reported error names the step that failed. */
   async function setMode(next: Mode): Promise<void> {
     if (next.plan !== planning.value) await setPlanning(next.plan)
-    if (caps.value.modes) await bridge.call('mode.set', { name: next.name, instructions: next.instructions ?? '' }, ModeReply)
+    if (caps.value.modes) await bridge.call('mode.set', await modeArgs(next), ModeReply)
     else if (next.instructions) throw new Error('Custom modes need a newer omp: its extension API has no system-prompt hook.')
     mode.value = next
     if (next.model) {
@@ -650,6 +655,60 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     }
     if (next.thinking) await api.request(need(), { type: 'set_thinking_level', level: next.thinking })
     if (next.model || next.thinking) await refreshState()
+  }
+
+  /** What the bridge is given for a mode: a custom one's instructions, or Creator Mode's folder. */
+  async function modeArgs(m: Mode): Promise<Record<string, unknown>> {
+    if (!m.creator) return { name: m.name, instructions: m.instructions ?? '' }
+    if (!caps.value.creator) throw new Error('Creator Mode needs a newer omp: its extension API lacks what the mode uses.')
+    return { name: m.name, creator: await host.madeRoot() }
+  }
+
+  // ── Creator Mode (plans/W24-creator-mode.md §3.3–3.4) ─────────────────────────────────────
+
+  /** A plugin the user turned on here, to load once the turn ends. */
+  let pluginToLoad: string | undefined
+  /** The plugin loading now: the session starts again (a live line by the composer). */
+  const loadingPlugin = ref<string>()
+  /** Load the plugin `name` the user just turned on into this session: when the turn ends the
+   *  process starts again, and omp is told whether it loaded, with a turn to try it (W24.D4–D5). */
+  function loadPlugin(name: string): void {
+    pluginToLoad = name
+    if (!streaming.value) void loadNow()
+  }
+  watch(streaming, (on) => {
+    if (!on && pluginToLoad) void loadNow()
+  })
+  async function loadNow(): Promise<void> {
+    const name = pluginToLoad
+    pluginToLoad = undefined
+    if (!name || loadingPlugin.value) return
+    loadingPlugin.value = name
+    try {
+      if (handle.value !== undefined) await api.close(handle.value)
+      handle.value = undefined
+      dispatch({ type: 'exited' })
+      await start()
+      // ponytail: omp reports a load failure on stderr, which the host reads apart from the
+      // frames; a moment lets it arrive.
+      await new Promise(r => setTimeout(r, 300))
+      const errors = core.value.pluginErrors.filter(e => e.includes(`/${name}/`))
+      await bridge.call('creator.loaded', { name, errors }, z.object({}))
+    }
+    catch (e) {
+      notify('error', `Couldn't load ${name}: ${errorText(e)}`)
+    }
+    finally {
+      loadingPlugin.value = undefined
+    }
+  }
+
+  /** Who hears what plugins' extensions send their views: `(plugin, data)`. */
+  const viewListeners = new Set<(plugin: string, data: unknown) => void>()
+  /** A view's `ompi.call(name, data)`, answered by its plugin's extension. */
+  async function viewCall(plugin: string, name: string, data: unknown): Promise<unknown> {
+    await ready()
+    return (await bridge.call('view.call', { plugin, name, data }, z.object({ data: z.unknown() }))).data
   }
 
   // ── Branches ───────────────────────────────────────────────────────────────────────────
@@ -744,7 +803,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         // The overlay must match plan mode: planning clamps Full access and gates executable tools.
         if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
         // The bridge forgets the mode with its process: give it the instructions again.
-        if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
+        if (caps.value.modes && (mode.value.instructions || mode.value.creator)) await bridge.call('mode.set', { ...(await modeArgs(mode.value)), restore: true }, ModeReply)
         // The bridge tells omp about artifacts unless told not to; it forgets that with its process.
         if (caps.value.modes && target.artifacts?.() === false) await bridge.call('artifacts.set', { on: false }, ArtifactsReply)
         // A name given before the first message lives only in omp's memory until the session's
@@ -844,6 +903,15 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       nameBeforeFirst = items.value.length ? undefined : name
       titleAsked = true
       await refreshState()
+    },
+    loadPlugin,
+    loadingPlugin,
+    pluginErrors: view('pluginErrors'),
+    viewCall,
+    /** Hear what plugins' extensions send their views; returns the function that stops it. */
+    onViewMessage(f: (plugin: string, data: unknown) => void): () => void {
+      viewListeners.add(f)
+      return () => viewListeners.delete(f)
     },
     /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
     ensureRunning(): Promise<void> {

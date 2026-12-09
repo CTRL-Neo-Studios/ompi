@@ -35,25 +35,28 @@ async fn run_json(args: &[&str]) -> Result<Value, String> {
 }
 
 /// Installed plugins: `{ npm: [...], marketplace: [...] }` as `omp plugin list --json` gives them,
-/// each npm one with its package's `description`, which omp's manifest leaves out.
+/// each npm one with its package's `description`, which omp's manifest leaves out, and the views
+/// it declares for ompi (`ompi.views`, plans/W24-creator-mode.md §3.4).
 pub async fn list() -> Result<Value, String> {
     let mut v = run_json(&["plugin", "list", "--json"]).await?;
-    describe(&mut v, package_description);
+    describe(&mut v, |dir| crate::made::package(Path::new(dir)));
     Ok(v)
 }
 
-fn describe(v: &mut Value, read: impl Fn(&str) -> Option<String>) {
+fn describe(v: &mut Value, read: impl Fn(&str) -> Option<Value>) {
     for p in v.get_mut("npm").and_then(Value::as_array_mut).into_iter().flatten() {
-        if let Some(d) = p.get("path").and_then(Value::as_str).and_then(&read) {
-            p["description"] = Value::String(d);
+        let Some(pkg) = p.get("path").and_then(Value::as_str).and_then(&read) else { continue };
+        if let Some(d) = pkg.get("description").and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty()) {
+            p["description"] = Value::String(d.into());
+        }
+        if let Some(folder) = p.get("path").and_then(Value::as_str).and_then(crate::made::made_folder) {
+            p["madeIn"] = Value::String(folder);
+        }
+        let views = crate::made::views(&pkg);
+        if !views.is_empty() {
+            p["views"] = serde_json::to_value(views).unwrap_or_default();
         }
     }
-}
-
-fn package_description(dir: &str) -> Option<String> {
-    let text = std::fs::read_to_string(Path::new(dir).join("package.json")).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    v.get("description").and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty()).map(String::from)
 }
 
 /// Switch a plugin on or off; a marketplace one also takes its scope. Returns the list afterwards.
@@ -172,10 +175,11 @@ mod tests {
     }
 
     #[test]
-    fn descriptions_join_npm_plugins_only() {
+    fn descriptions_and_views_join_npm_plugins_only() {
         let mut v = json!({ "npm": [{ "name": "a", "path": "/p/a" }, { "name": "b", "path": "/p/b" }], "marketplace": [{ "id": "c@m" }] });
-        describe(&mut v, |p| (p == "/p/a").then(|| "Does a".to_string()));
+        describe(&mut v, |p| (p == "/p/a").then(|| json!({ "description": " Does a ", "ompi": { "views": [{ "id": "v", "file": "v.html" }] } })));
         assert_eq!(v["npm"][0]["description"], "Does a");
+        assert_eq!(v["npm"][0]["views"][0]["id"], "v");
         assert!(v["npm"][1].get("description").is_none());
         assert!(v["marketplace"][0].get("description").is_none());
     }

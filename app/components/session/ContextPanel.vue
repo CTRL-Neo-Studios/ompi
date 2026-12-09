@@ -22,7 +22,7 @@ const emit = defineEmits<{ reveal: [entryId: string], view: [view: SideView] }>(
 const ui = useUi()
 const tabs = useTabs()
 
-type View = Exclude<SideView, 'artifact'>
+type View = Exclude<SideView, 'artifact' | 'plugin-view'>
 const VIEWS: { value: View, label: string, icon: string }[] = [
   { value: 'overview', label: 'Session', icon: 'i-lucide-activity' },
   { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-shapes' },
@@ -42,6 +42,12 @@ let showings = 0
 /** A browser tab's key: a `/` can't be in an artifact's name, so the two never meet. */
 const BROWSER = '/browser/'
 const browserKey = (name: string) => BROWSER + name
+/** A plugin view's tab key (plans/W24-creator-mode.md §3.4): `/view/<plugin>/<id>`. */
+const VIEW_TAB = '/view/'
+const pluginViews = usePluginViews()
+/** The plugin views open in tabs, by their `<plugin>/<id>`, in the order opened. */
+const openViews = ref<string[]>([])
+const viewTabs = computed(() => openViews.value.flatMap(k => pluginViews.byKey(k) ?? []))
 
 /** omp's browser tabs now (§3.3): read when a turn settles and after each browser result, which
  *  may have opened or closed one. */
@@ -62,7 +68,7 @@ function browserLabel(t: BrowserTab): string {
   return browserTabs.value.some(o => o !== t && o.title === t.title) ? `${t.name} · ${t.title}` : t.title
 }
 
-const strip = computed(() => staged.value.length > 0 || browserTabs.value.length > 0)
+const strip = computed(() => staged.value.length > 0 || browserTabs.value.length > 0 || viewTabs.value.length > 0)
 const pick = ref<{ entryId: string, seq: number }>()
 /** The file `Show in Git` asked for, by its absolute path, and lines to pick out in its diff. */
 const gitPick = ref<{ path: string, lines?: [number, number], seq: number }>()
@@ -82,6 +88,12 @@ function show(key: string, quiet = false): void {
     shown.value = key
     return
   }
+  if (key.startsWith(VIEW_TAB)) {
+    const k = key.slice(VIEW_TAB.length)
+    if (!openViews.value.includes(k)) openViews.value = [...openViews.value, k]
+    if (!quiet) shown.value = key
+    return
+  }
   const file = props.session.sessionFile.value
   if (!file) return
   staged.value = openArtifact(staged.value, { name: key, path: artifactPath(file, key) }, ++showings, quiet ? shown.value : undefined)
@@ -92,6 +104,11 @@ function show(key: string, quiet = false): void {
 const needs = reactive(new Set<string>())
 /** Close an artifact's tab. omp's browser tabs are omp's to close (W20.D6). */
 function close(name: string): void {
+  if (name.startsWith(VIEW_TAB)) {
+    if (shown.value === name) shown.value = undefined
+    openViews.value = openViews.value.filter(k => VIEW_TAB + k !== name)
+    return
+  }
   needs.delete(name)
   if (shown.value === name) {
     const next = shownAfterClose(staged.value, name)
@@ -101,7 +118,7 @@ function close(name: string): void {
   staged.value = staged.value.filter(t => t.name !== name)
 }
 function step(by: number): void {
-  const next = stepTab([...staged.value.map(t => t.name), ...browserTabs.value.map(t => browserKey(t.name))], shown.value, by)
+  const next = stepTab([...staged.value.map(t => t.name), ...browserTabs.value.map(t => browserKey(t.name)), ...viewTabs.value.map(v => VIEW_TAB + v.key)], shown.value, by)
   if (next) show(next)
   else shown.value = undefined
 }
@@ -109,6 +126,10 @@ function step(by: number): void {
 function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quiet = false): void {
   if (v === 'artifact') {
     if (arg) show(arg, quiet)
+    return
+  }
+  if (v === 'plugin-view') {
+    if (arg && pluginViews.byKey(arg)) show(VIEW_TAB + arg, quiet)
     return
   }
   // A browser row names its tab: show that tab while omp has it.
@@ -134,6 +155,7 @@ watch(() => ui.viewRequest.value?.seq, () => {
 const current = computed(() => VIEWS.find(v => v.value === view.value) ?? VIEWS[0]!)
 const menu = computed((): DropdownMenuItem[][] => [
   VIEWS.map(v => ({ label: v.label, icon: v.icon, type: 'checkbox' as const, checked: view.value === v.value, onSelect: () => open(v.value) })),
+  pluginViews.views.value.map(v => ({ label: v.title, icon: v.icon, description: v.plugin, onSelect: () => open('plugin-view', v.key) })),
 ])
 // The view's tab opens its menu while it is shown; while an artifact's is, it shows the view.
 const menuOpen = ref(false)
@@ -244,6 +266,36 @@ defineShortcuts(chordMap('Sidebar', {
             <span class="min-w-0 truncate">{{ browserLabel(t) }}</span>
           </button>
         </div>
+        <div
+          v-for="v in viewTabs"
+          :key="v.key"
+          class="side-tab"
+          :class="{ on: shown === VIEW_TAB + v.key }"
+          :title="`${v.title} · ${v.plugin}`"
+        >
+          <button
+            type="button"
+            role="tab"
+            class="pick"
+            :aria-selected="shown === VIEW_TAB + v.key"
+            @click="show(VIEW_TAB + v.key)"
+          >
+            <UIcon
+              :name="v.icon"
+              class="size-3.5 shrink-0"
+            />
+            <span class="min-w-0 truncate">{{ v.title }}</span>
+          </button>
+          <UButton
+            icon="i-lucide-x"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            class="tab-close"
+            :aria-label="`Close ${v.title}`"
+            @click="close(VIEW_TAB + v.key)"
+          />
+        </div>
       </div>
       <span
         v-else
@@ -299,6 +351,14 @@ defineShortcuts(chordMap('Sidebar', {
         @reveal="emit('reveal', $event)"
       />
     </div>
+    <PluginViewStage
+      v-for="v in viewTabs"
+      v-show="shown === VIEW_TAB + v.key"
+      :key="v.key"
+      class="min-h-0 flex-1"
+      :session="session"
+      :view="v"
+    />
     <div
       v-show="!shown"
       class="flex min-h-0 flex-1 flex-col"

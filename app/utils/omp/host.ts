@@ -5,7 +5,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
 import type { CommentEvent } from './comments'
-import type { CatalogPackage, DoctorCheck, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate } from './plugins'
+import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
 export interface OpenArgs {
   cwd: string
@@ -122,6 +122,13 @@ export const host = {
   noProjectNew: () => invoke<string>('no_project_new'),
   noProjectFiles: (path: string) => invoke<number>('no_project_files', { path }),
   noProjectRemove: (path: string) => invoke('no_project_remove', { path }),
+  // Creator Mode (plans/W24-creator-mode.md): made plugins' folder, offers, views.
+  madeRoot: () => invoke<string>('made_root'),
+  madeRead: (path: string) => invoke<MadePlugin>('made_read', { path }),
+  madeLink: (path: string) => invoke<PluginList>('made_link', { path }),
+  madeRemove: (path: string) => invoke('made_remove', { path }),
+  /** A frame's URL for view `view` of the plugin in `dir`; `state` and `theme` start its `window.ompi`. */
+  pluginViewPage: (dir: string, view: string, state: unknown, theme: ViewTheme) => invoke<string>('plugin_view_page', { dir, view, state, theme }),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
   /** `omp usage --json`: quota windows for every signed-in account. */

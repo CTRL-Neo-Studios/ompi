@@ -15,6 +15,7 @@ import type { Dialog } from '~/utils/omp/schema'
 import { toolCallView } from '~/utils/omp/tools'
 import { pendingCalls } from '~/utils/omp/transcript'
 import { host } from '~/utils/omp/host'
+import { OFFER_NOT_NOW, OFFER_PREFIX } from '~/utils/omp/plugins'
 import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session, rewind?: { text: string } }>()
@@ -27,13 +28,15 @@ type Request
     | { key: string, kind: 'approval', dialog: ApprovalDialog }
     | { key: string, kind: 'questions', dialog: Dialog }
     | { key: string, kind: 'dialog', dialog: Dialog }
+    | { key: string, kind: 'offer', dialog: Extract<Dialog, { method: 'select' }> }
     | { key: string, kind: 'plan' }
 
 const queue = computed<Request[]>(() => {
   const out: Request[] = []
   if (props.rewind) out.push({ key: 'rewind', kind: 'rewind', text: props.rewind.text })
   for (const d of props.session.dialogs.value) {
-    if (isApproval(d)) out.push({ key: d.id, kind: 'approval', dialog: d })
+    if (d.method === 'select' && d.title.startsWith(OFFER_PREFIX)) out.push({ key: d.id, kind: 'offer', dialog: d })
+    else if (isApproval(d)) out.push({ key: d.id, kind: 'approval', dialog: d })
     else if (d.method === 'ask' || d.method === 'form') out.push({ key: d.id, kind: 'questions', dialog: d })
     else out.push({ key: d.id, kind: 'dialog', dialog: d })
   }
@@ -170,6 +173,7 @@ function dismiss(): boolean {
     act(r.dialog, a)
   }
   else if (r.kind === 'dialog') void reply(r.dialog, cancelled())
+  else if (r.kind === 'offer') void reply(r.dialog, choose(OFFER_NOT_NOW))
   else return false
   return true
 }
@@ -218,7 +222,7 @@ watch(() => current.value?.key, async (k) => {
         class="ask"
         :class="{ calm: shown.kind !== 'approval', ping }"
         role="dialog"
-        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : 'Question from omp'"
+        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : shown.kind === 'offer' ? 'omp made a plugin' : 'Question from omp'"
         @keydown="onKey"
       >
         <p
@@ -228,7 +232,13 @@ watch(() => current.value?.key, async (k) => {
           1 of {{ queue.length }} waiting
         </p>
 
-        <template v-if="shown.kind === 'rewind'">
+        <PluginOffer
+          v-if="shown.kind === 'offer'"
+          :key="shown.key"
+          :session="session"
+          :dialog="shown.dialog"
+        />
+        <template v-else-if="shown.kind === 'rewind'">
           <div class="what">
             Rewind to here?
           </div>

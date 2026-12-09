@@ -7,6 +7,7 @@ mod history;
 mod host;
 #[cfg(test)]
 mod host_tests;
+mod made;
 mod market;
 mod memory;
 mod noproject;
@@ -169,6 +170,11 @@ pub fn run() {
             commands::no_project_new,
             commands::no_project_files,
             commands::no_project_remove,
+            commands::made_root,
+            commands::made_read,
+            commands::made_link,
+            commands::made_remove,
+            commands::plugin_view_page,
             perf::perf_config,
             perf::perf_report,
             perf::perf_exit,
@@ -195,6 +201,7 @@ pub fn run() {
             if let Ok(data) = app.path().app_data_dir() {
                 overlays::sweep_stale_runs(&data);
                 noproject::sweep_empty(&data);
+                let _ = made::root(&data);
                 omp::use_choice_file(data.join("omp.json"));
             }
             // Resolve omp and the login-shell environment off the UI thread, then watch its

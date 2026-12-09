@@ -71,6 +71,12 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             onSelect: () => newConversation(),
           },
           {
+            label: 'Make a plugin',
+            icon: 'i-lucide-wand-sparkles',
+            suffix: 'Creator Mode',
+            onSelect: () => newCreatorConversation(),
+          },
+          {
             label: 'Home',
             icon: 'i-lucide-house',
             kbds: kbds('home'),

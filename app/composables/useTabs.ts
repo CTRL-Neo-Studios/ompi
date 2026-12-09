@@ -16,6 +16,7 @@ import { useSettings } from './useSettings'
 import { NO_PROJECT, useWorkspaces, workspaceId } from './useWorkspaces'
 import type { Workspace } from './useWorkspaces'
 import { useUi } from './useUi'
+import { CREATOR } from '~/utils/modes'
 import type { SettingsSection } from './useUi'
 
 export type TabParams
@@ -373,6 +374,20 @@ export async function newSessionIn(ws: Workspace): Promise<void> {
 export async function newConversation(): Promise<string> {
   const cwd = await host.noProjectNew()
   return useTabs().openSession({ cwd, workspaceId: NO_PROJECT })
+}
+
+/** A conversation without a project in Creator Mode (plans/W24-creator-mode.md §3.1), with
+ *  `text` waiting in its composer for the user to finish. */
+export async function newCreatorConversation(text?: string): Promise<void> {
+  const id = await newConversation()
+  const s = useTabs().sessionOf(id)
+  if (!s) return
+  await s.ensureRunning()
+  await s.setMode(CREATOR)
+  if (text) {
+    const ui = useUi()
+    ui.composerInsert.value = { text, append: false, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
+  }
 }
 
 export function useTabTitle(tabId: string): string {

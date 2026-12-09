@@ -40,6 +40,10 @@ export interface NpmPlugin {
   enabled: boolean
   /** From its `package.json`; the host adds it. */
   description?: string
+  /** The views it declares for ompi (`ompi.views`, plans/W24-creator-mode.md §3.4); the host adds them. */
+  views?: PluginView[]
+  /** Made in Creator Mode: its folder in ompi's made-plugins folder; the host adds it. */
+  madeIn?: string
 }
 
 export interface MarketplacePlugin {
@@ -55,6 +59,39 @@ export interface PluginFeatures { plugin: string, enabledFeatures: string[] | nu
 /** Settings as stored, without secrets: `secretsSet` names the secrets that are stored. */
 export interface PluginSettings { settings: Record<string, unknown>, schema: Record<string, PluginSetting>, secretsSet: string[] }
 export interface DoctorCheck { name: string, status: 'ok' | 'warning' | 'error', message: string }
+
+/** A page a plugin brings into a session's sidebar (plans/W24-creator-mode.md §3.4). */
+export interface PluginView {
+  id: string
+  title: string
+  icon: string | null
+  file: string
+}
+
+/** What a view's `window.ompi` is given of ompi's theme: CSS variables, and light or dark. */
+export interface ViewTheme {
+  vars: Record<string, string>
+  scheme: 'light' | 'dark'
+}
+
+/** A plugin omp made in Creator Mode, as its offer card shows it (§3.3). */
+export interface MadePlugin {
+  name: string
+  version: string
+  description: string | null
+  path: string
+  extensions: string[]
+  skills: string[]
+  views: PluginView[]
+  files: string[]
+  moreFiles: number
+}
+
+/** The bridge's offer question (`offer_plugin` in src-tauri/resources/ompi-bridge.ts): its title
+ *  carries the plugin's folder; ompi draws its own card for it. */
+export const OFFER_PREFIX = 'ompi-offer:'
+export const OFFER_ON = 'Turn it on'
+export const OFFER_NOT_NOW = 'Not now'
 
 const PARTS: [keyof PluginManifest, string][] = [
   ['skills', 'skills'],

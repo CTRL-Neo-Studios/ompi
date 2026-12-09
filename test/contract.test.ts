@@ -18,6 +18,9 @@ import { GitDiff, GitStatus, Worktrees, hunkPatch } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
+/** A plugin's extension that answers its view (Creator Mode). */
+const VIEW_ECHO = join(import.meta.dir, 'fixtures/view-echo.ts')
+
 const enabled = !!process.env.OMPI_CONTRACT
 const MIN = [19, 4, 0]
 
@@ -35,7 +38,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     const parts = version.split(/[.-]/).slice(0, 3).map(Number)
     const supported = parts[0]! > MIN[0]! || (parts[0] === MIN[0] && (parts[1]! > MIN[1]! || (parts[1] === MIN[1] && parts[2]! >= MIN[2]!)))
     if (!supported) throw new Error(`omp ${version} is older than ompi's minimum ${MIN.join('.')}`)
-    omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE] })
+    omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE, VIEW_ECHO] })
   }, 90_000)
 
   afterAll(async () => {
@@ -75,7 +78,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 19, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 20, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -97,6 +100,26 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   test('the bridge gives omp its comments tool, always loaded (plans/W14-artifacts.md §3.3)', async () => {
     const state = await data({ type: 'get_state' })
     expect(JSON.stringify(state)).toContain('artifact_comments')
+  })
+
+  test('Creator Mode turns its offer tool on and off, and plugin views reach their extension (plans/W24)', async () => {
+    const tools = async () => JSON.stringify(await data({ type: 'get_state' }))
+    expect(await tools()).not.toContain('offer_plugin')
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-made-')))
+    try {
+      expect(await omp.bridge('mode.set', { name: 'Creator', creator: root })).toMatchObject({ ok: true, mode: 'Creator' })
+      expect(await tools()).toContain('offer_plugin')
+      expect(await omp.bridge('mode.set', { name: 'Build', instructions: '' })).toMatchObject({ ok: true, mode: null })
+      expect(await tools()).not.toContain('offer_plugin')
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    expect(await omp.bridge('view.call', { plugin: 'echo', name: 'hi', data: [1] })).toMatchObject({ ok: true, data: { name: 'hi', data: [1] } })
+    expect(await omp.bridge('view.call', { plugin: 'echo', name: 'fail' })).toMatchObject({ ok: false, error: 'nope' })
+    const sent = omp.waitFor(f => typeof f.message === 'string' && f.message.startsWith('ompi-view:'))
+    await data({ type: 'prompt', message: '/echo-send' })
+    expect(JSON.parse(String((await sent).message).slice('ompi-view:'.length))).toEqual({ plugin: 'echo', data: { n: 1 }, open: 'main' })
   })
 
   test('the bridge reports omp\'s memory and applies its settings by id', async () => {

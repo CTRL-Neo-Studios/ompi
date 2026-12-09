@@ -134,6 +134,27 @@ describe('session lifecycle', () => {
     expect(h.prompts.at(-1)).toMatchObject({ message: 'also check the tests', streamingBehavior: 'steer' })
   })
 
+  test('a plugin turned on mid-turn loads when the turn ends, and omp is told what failed of it (plans/W24 §3.3)', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'k-plugin', h.api)
+    await s.ensureRunning()
+    h.frame({ type: 'agent_start' })
+    await settle()
+    s.loadPlugin('coin')
+    await settle()
+    expect(h.calls).toEqual(['open'])
+    h.frame({ type: 'agent_end' })
+    while (h.calls.length < 3) await settle()
+    expect(h.calls).toEqual(['open', 'close', 'open'])
+    // Another plugin's failure isn't this one's.
+    h.frame({ type: 'extension_error', extensionPath: '~/p/node_modules/coin/index.ts', event: 'load', error: 'boom' })
+    h.frame({ type: 'extension_error', extensionPath: '~/p/node_modules/other/index.ts', event: 'load', error: 'nope' })
+    while (!h.ops.includes('creator.loaded')) await settle()
+    const sent = h.requests.map(r => String(r.message ?? '')).filter(m => m.startsWith('/ompi ')).map(m => JSON.parse(Buffer.from(m.slice(6), 'base64url').toString('utf8')) as { op: string, errors?: string[] })
+    expect(sent.find(r => r.op === 'creator.loaded')).toMatchObject({ name: 'coin', errors: ['~/p/node_modules/coin/index.ts: boom'] })
+    expect(s.notices.value.map(n => n.text)).toContain('A plugin didn\'t load: ~/p/node_modules/coin/index.ts: boom')
+  })
+
   test('a fresh session starts idle with the workspace scope', async () => {
     const h = fakeHost()
     const s = createSession(target, 'always-ask', 'k3', h.api)
@@ -372,7 +393,7 @@ describe('session lifecycle', () => {
     const h = fakeHost()
     const s = createSession(target, 'write', 'k6', h.api)
     await s.ensureRunning()
-    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, modes: true, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, goto: true, label: true })
+    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, modes: true, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, goto: true, label: true })
   })
 
   test('moving in the tree and labelling use native RPC, not the bridge', async () => {

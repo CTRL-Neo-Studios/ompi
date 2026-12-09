@@ -84,6 +84,7 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&opts.data);
     std::fs::create_dir_all(&opts.data).map_err(|e| format!("{}: {e}", opts.data.display()))?;
     std::fs::create_dir_all(&opts.workspace).map_err(|e| format!("{}: {e}", opts.workspace.display()))?;
+    crate::made::root(&opts.data)?;
     let notes = opts.workspace.join("notes.txt");
     if !notes.exists() {
         std::fs::write(&notes, "hello\n").map_err(|e| e.to_string())?;
@@ -312,6 +313,15 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "no_project_new" => to_value(crate::noproject::create(&s.data)?.to_string_lossy()),
         "no_project_files" => to_value(crate::noproject::files(&s.data, &arg::<String>(&args, "path")?)?),
         "no_project_remove" => to_value(crate::noproject::remove(&s.data, &arg::<String>(&args, "path")?)?),
+        "made_root" => to_value(crate::made::root(&s.data)?.to_string_lossy()),
+        "made_read" => to_value(crate::made::read(&s.data, &arg::<String>(&args, "path")?)?),
+        "made_link" => to_value(crate::made::link(&s.data, &arg::<String>(&args, "path")?).await?),
+        "made_remove" => to_value(crate::made::remove(&s.data, &arg::<String>(&args, "path")?)?),
+        "plugin_view_page" => {
+            let file = crate::made::view_file(&arg::<String>(&args, "dir")?, &arg::<String>(&args, "view")?)?;
+            let token = s.pages.register_view(file, &json!({ "state": arg::<Value>(&args, "state")?, "theme": arg::<Value>(&args, "theme")? }));
+            to_value(format!("http://127.0.0.1:{}/{token}", s.pages_port))
+        }
         "omp_usage" => to_value(commands::omp_usage().await?),
         "omp_stats" => to_value(commands::omp_stats().await?),
         "omp_history" => to_value(commands::omp_history(arg(&args, "daysFrom")?, arg(&args, "modelsFrom")?).await?),

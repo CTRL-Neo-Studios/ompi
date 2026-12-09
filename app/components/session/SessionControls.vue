@@ -74,10 +74,10 @@ const modeItems = computed(() => [
   modes.all.value.map(m => ({
     label: m.name,
     icon: m.icon,
-    description: m.plan ? 'Plans first; edits wait for your approval' : m.instructions ? m.instructions.split('\n')[0]!.slice(0, 60) : m.id === 'build' ? 'Works directly' : undefined,
+    description: m.plan ? 'Plans first; edits wait for your approval' : m.creator ? 'Makes plugins for your harness; you turn them on' : m.instructions ? m.instructions.split('\n')[0]!.slice(0, 60) : m.id === 'build' ? 'Works directly' : undefined,
     type: 'checkbox' as const,
     checked: m.id === mode.value.id,
-    disabled: (m.plan && !props.session.caps.value.plan) || (!!m.instructions && !props.session.caps.value.modes),
+    disabled: (m.plan && !props.session.caps.value.plan) || (!!m.instructions && !props.session.caps.value.modes) || (!!m.creator && !props.session.caps.value.creator),
     onSelect: () => void run('switch mode', () => props.session.setMode(m)),
   })),
   [{ label: 'New mode…', icon: 'i-lucide-plus', onSelect: () => tabs.open({ kind: 'settings' }) }],

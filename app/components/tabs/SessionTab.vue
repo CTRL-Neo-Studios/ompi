@@ -386,6 +386,13 @@ watch(
           icon="i-lucide-shrink"
           description="Compacting context…"
         />
+        <UAlert
+          v-if="session.loadingPlugin.value"
+          color="info"
+          variant="subtle"
+          icon="i-lucide-plug-zap"
+          :description="`Loading ${session.loadingPlugin.value}: this session starts again…`"
+        />
         <div
           v-for="(lines, k) in session.widgets.value"
           :key="k"

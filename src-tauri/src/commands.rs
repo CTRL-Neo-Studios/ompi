@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, market, noproject, omp, ompcfg, plugins, sessions, watch};
+use crate::{artifacts, made, market, noproject, omp, ompcfg, plugins, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -292,6 +292,40 @@ pub fn no_project_files(app: AppHandle, path: String) -> Res<usize> {
 #[tauri::command]
 pub fn no_project_remove(app: AppHandle, path: String) -> Res<()> {
     noproject::remove(&app_data(&app)?, &path)
+}
+
+// ── Creator Mode (plans/W24-creator-mode.md), see made.rs ────────────────────────────────────
+
+/// Where made plugins live, with ompi's guide in it.
+#[tauri::command]
+pub fn made_root(app: AppHandle) -> Res<String> {
+    Ok(made::root(&app_data(&app)?)?.to_string_lossy().into_owned())
+}
+
+/// What the offer card says about the made plugin in `path`.
+#[tauri::command]
+pub fn made_read(app: AppHandle, path: String) -> Res<made::Made> {
+    made::read(&app_data(&app)?, &path)
+}
+
+/// Turn a made plugin on: link it into omp. Returns the plugin list.
+#[tauri::command]
+pub async fn made_link(app: AppHandle, path: String) -> Res<serde_json::Value> {
+    made::link(&app_data(&app)?, &path).await
+}
+
+/// Delete a made plugin's folder, once omp has let go of it.
+#[tauri::command]
+pub fn made_remove(app: AppHandle, path: String) -> Res<()> {
+    made::remove(&app_data(&app)?, &path)
+}
+
+/// Register view `view` of the plugin in `dir` for a sandboxed frame, with what its
+/// `window.ompi` starts with, and return the frame's URL.
+#[tauri::command]
+pub fn plugin_view_page(pages: State<'_, Arc<crate::pages::Pages>>, dir: String, view: String, state: serde_json::Value, theme: serde_json::Value) -> Res<String> {
+    let file = made::view_file(&dir, &view)?;
+    Ok(crate::page_url(&pages.register_view(file, &serde_json::json!({ "state": state, "theme": theme }))))
 }
 
 /// Provider quota windows and resets for every signed-in account (`omp usage --json`).

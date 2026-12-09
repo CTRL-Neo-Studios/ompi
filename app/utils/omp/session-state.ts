@@ -76,6 +76,9 @@ export interface SessionCore {
   bridgeResults: number
   /** ompi asked omp for a title (`/rename`); its one-line report is not shown as command output. */
   titling: boolean
+  /** Plugin failures since the process started (`extension_error`), as `path: error`
+   *  (plans/W24-creator-mode.md §3.3). */
+  pluginErrors: string[]
   seq: number
 }
 
@@ -115,6 +118,8 @@ export type Effect
     | { type: 'bridge-reply', message: string }
     /** The user chose "Switch to full access" in the bridge's file guard. */
     | { type: 'full-access' }
+    /** A plugin's extension sent its view something, or asked to open it (plans/W24 §3.4). */
+    | { type: 'view', plugin: string, data?: unknown, open?: string }
     /** Look for a plan proposed on the active path (needs the synced entries). */
     | { type: 'find-plan' }
     /** Dispatch this event once the effects before it are done. */
@@ -131,6 +136,8 @@ const BRIDGE_PREFIX = 'ompi:'
 const TITLE_REPORT = /^(Session renamed to |Could not generate a session title|Rename failed: |Session name not changed)/
 /** The file guard's request to switch the session to full access; ompi owns the access overlay. */
 const ACCESS_PREFIX = 'ompi-access:'
+/** What a plugin's extension sends its view, through the bridge. */
+const VIEW_PREFIX = 'ompi-view:'
 /** omp's answer to `/forget-approvals`, which ompi sends from its menus: a notice, not text above
  *  the composer. */
 const FORGOTTEN = /^Remembered approvals forgotten/
@@ -153,6 +160,7 @@ export function initialCore(): SessionCore {
     notices: [],
     commandOutput: [],
     titling: false,
+    pluginErrors: [],
     commands: [],
     compacting: false,
     planning: false,
@@ -178,7 +186,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'frame':
       return onFrame(s, e.frame, e.at ?? Date.now())
     case 'starting':
-      return step({ ...s, activity: 'starting', exit: undefined })
+      return step({ ...s, activity: 'starting', exit: undefined, pluginErrors: [] })
     case 'started':
       // Frames during start (a turn that began, or ended) already set the activity.
       return step(s.activity === 'starting' ? { ...s, activity: e.activity } : s)
@@ -277,6 +285,11 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
     case 'model_changed':
     case 'thinking_level_changed':
       return step(s, { type: 'refresh-state' })
+    // A plugin that failed to load (the host reads it off omp's stderr) or threw in a handler.
+    case 'extension_error': {
+      const what = f.event === 'load' ? `A plugin didn't load: ${f.extensionPath}` : `A plugin failed in ${f.extensionPath || f.event}`
+      return step({ ...notice(s, 'error', `${what}: ${f.error}`), pluginErrors: [...s.pluginErrors, `${f.extensionPath}: ${f.error}`] })
+    }
     case 'notice':
       // omp's info notices are mostly MCP mount chatter; surface our own and real problems.
       return step(f.source === 'ompi' || f.level !== 'info' ? notice(s, f.level, f.message) : s)
@@ -304,6 +317,10 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
     case 'notify':
       if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
+      if (f.message.startsWith(VIEW_PREFIX)) {
+        const m = parseJson(f.message.slice(VIEW_PREFIX.length)) as { plugin?: unknown, data?: unknown, open?: unknown } | undefined
+        return typeof m?.plugin === 'string' ? step(s, { type: 'view', plugin: m.plugin, data: m.data, open: typeof m.open === 'string' ? m.open : undefined }) : step(s)
+      }
       if (f.message.startsWith(JOBS_PREFIX)) {
         const jobs = jobsOf(parseJson(f.message.slice(JOBS_PREFIX.length)))
         return step(jobs ? { ...s, jobs } : s)

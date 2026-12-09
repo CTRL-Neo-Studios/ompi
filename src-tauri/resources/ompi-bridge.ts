@@ -14,7 +14,7 @@ import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep a
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 
-const VERSION = 19
+const VERSION = 20
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -60,6 +60,23 @@ The reader sees your reply rendered. Pick the first form that fits, one form per
   - Static and self-contained: no scripts, animation, foreignObject or links to other files.
 - Maths: LaTeX in $…$ inline or $$…$$ on its own line.
 Don't describe a drawing again in words; add only what it doesn't say.`
+
+/** Creator Mode's instructions (plans/W24-creator-mode.md §3.1), for the folder made plugins
+ *  live in. They join the system prompt while the mode is on, as a custom mode's do. */
+const creatorInstructions = (root: string) => `The user wants to change their own harness: omp, and ompi, the app they use it in. You make what they ask for as an omp plugin, and offer it; the user turns it on.
+
+1. Before writing, read ${root}/GUIDE.md (ompi's guide: a plugin's layout, the smallest one that works, views in ompi), then omp's own docs on what you need: omp://skills/authoring-extensions.md, omp://extensions.md. They match the omp that is running.
+2. Write each plugin in a folder of its own: ${root}/<name>/, the name in lowercase letters, digits and dashes. Make the smallest thing that works first.
+3. Call \`offer_plugin\` with the folder. Never run \`omp plugin\` yourself (link, install, enable), and don't write in omp's own folders.
+4. If the user turns it on, end your turn: ompi starts this session again so the plugin loads, then tells you whether it did. Then try what you made, and say in a line or two how to use it. To change a plugin, edit its files and offer it again.`
+const OFFER_ON = 'Turn it on'
+const OFFER_NOT_NOW = 'Not now'
+/** The title of the offer's question: ompi draws its own card for it (`app/utils/omp/requests.ts`). */
+const OFFER_PREFIX = 'ompi-offer:'
+/** What a plugin's extension sends its view, or asks to open (plans/W24 §3.4), to ompi. */
+const VIEW_PREFIX = 'ompi-view:'
+/** What omp drops past 1 MiB a frame; a view message is cut off well before. */
+const VIEW_MAX = 512_000
 
 interface ContentBlock {
   type: string
@@ -235,10 +252,16 @@ interface ExtensionApi {
   typebox?: { Type: TypeBuilder }
   registerCommand(name: string, options: { description: string, handler(args: string, ctx: CommandContext): Promise<void> }): void
   registerTool?(tool: ToolDefinition): void
+  getActiveTools?(): string[]
+  setActiveTools?(names: string[]): Promise<void>
+  sendMessage?(message: { customType: string, content: string, display: boolean, details?: unknown }, options?: { triggerTurn?: boolean }): void
+  /** The bus every extension of the process shares (W24.0). */
+  events?: { on(channel: string, listener: (data: unknown) => void): () => void, emit(channel: string, data: unknown): void }
   on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
   on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => BeforeAgentStart | undefined): void
   on?(event: 'tool_execution_end' | 'agent_end', handler: (event: unknown, ctx: CommandContext) => void): void
+  on?(event: 'session_start', handler: (event: unknown, ctx: CommandContext) => Promise<void>): void
 }
 
 /** The parts of TypeBox the bridge's tool uses. */
@@ -257,7 +280,7 @@ interface ToolDefinition {
   parameters: unknown
   loadMode?: 'essential' | 'discoverable'
   approval?: 'read' | 'write' | 'exec'
-  execute(toolCallId: string, params: Record<string, unknown>): Promise<{ content: { type: 'text', text: string }[], details?: unknown }>
+  execute(toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: unknown, ctx?: CommandContext): Promise<{ content: { type: 'text', text: string }[], details?: unknown }>
 }
 
 /** A thread of comments, as `app/utils/omp/comments.ts` folds them (keep the two in step). */
@@ -482,6 +505,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     keyProviders: await loadEnvKeys().then(m => typeof m.listProvidersWithEnvKey === 'function', () => false),
     files: await loadNatives().then(m => typeof m.fuzzyFind === 'function', () => false),
     plugins: !!s?.refreshSkillsAndCommands && await loadDiscovery().then(m => typeof m.clearPluginRootsAndCaches === 'function', () => false),
+    creator: !!(pi.getActiveTools && pi.setActiveTools && pi.sendMessage && pi.events),
   })
 
   const planState = (s: AgentSession) => {
@@ -609,6 +633,63 @@ export default function ompiBridge(pi: ExtensionApi): void {
       },
     })
   }
+
+  // Creator Mode (plans/W24-creator-mode.md §3.3): omp offers a plugin it wrote in the
+  // made-plugins folder; the answer comes from ompi's card. The tool is active only in the mode.
+  /** The folder made plugins live in, while Creator Mode is on. */
+  let creatorRoot: string | undefined
+  const OFFER_TOOL = 'offer_plugin'
+  const setOfferTool = async (on: boolean) => {
+    if (!pi.getActiveTools || !pi.setActiveTools) return
+    const active = pi.getActiveTools()
+    if (on === active.includes(OFFER_TOOL)) return
+    await pi.setActiveTools(on ? [...active, OFFER_TOOL] : active.filter(t => t !== OFFER_TOOL))
+  }
+  if (Type) {
+    pi.registerTool?.({
+      name: OFFER_TOOL,
+      label: 'Offer plugin',
+      description: 'Offer the plugin you wrote to the user, who turns it on or not; answers with their choice. `folder`: the plugin\'s folder, directly in the made-plugins folder.',
+      parameters: Type.Object({ folder: Type.String({ description: '<made-plugins folder>/<name>' }) }),
+      // The offer card is the user's question; omp's own approval would ask twice.
+      approval: 'read',
+      async execute(_id, p, _signal, _update, ctx) {
+        const root = creatorRoot
+        if (!root) throw new Error('Plugins are offered in Creator Mode only.')
+        const folder = pathResolve(root, str(p.folder, 'folder'))
+        if (pathDirname(folder) !== pathResolve(root)) throw new Error(`Write the plugin in a folder of its own directly in ${root}, then offer that folder.`)
+        const pkg = await readFile(pathJoin(folder, 'package.json'), 'utf8').catch(() => undefined)
+        if (pkg === undefined) throw new Error(`${folder} has no package.json yet: write the plugin first.`)
+        try {
+          JSON.parse(pkg)
+        }
+        catch (e) {
+          throw new Error(`${folder}/package.json isn't valid JSON (${e instanceof Error ? e.message : String(e)}). Write it as plain JSON, with no Markdown fences, then offer it again.`)
+        }
+        if (!ctx?.ui.select) throw new Error('ompi can\'t show the offer.')
+        const choice = await ctx.ui.select(OFFER_PREFIX + JSON.stringify({ folder }), [OFFER_ON, OFFER_NOT_NOW])
+        const text = choice === OFFER_ON
+          ? 'The user turned it on. End your turn now: ompi starts this session again so the plugin loads, then tells you whether it did.'
+          : `The user didn't turn it on. Its files stay in ${folder}; ask what to change, or leave it.`
+        return { content: [{ type: 'text', text }], details: { folder, on: choice === OFFER_ON } }
+      },
+    })
+  }
+
+  // Plugin views (plans/W24 §3.4): what a plugin's extension sends its view, or asks to open, goes
+  // to ompi; a view's calls go to the extension (`view.call`). Both over the bus extensions share.
+  let viewCtx: CommandContext | undefined
+  pi.on?.('session_start', async (_e, ctx) => {
+    viewCtx = ctx
+    await setOfferTool(false)
+  })
+  pi.events?.on('ompi:view', (m) => {
+    const o = (m ?? {}) as { plugin?: unknown, data?: unknown, open?: unknown }
+    if (typeof o.plugin !== 'string' || !viewCtx) return
+    const body = JSON.stringify({ plugin: o.plugin, data: o.data, open: typeof o.open === 'string' ? o.open : undefined })
+    if (body.length > VIEW_MAX) viewCtx.ui.notify(`${o.plugin} sent its view a message over 500 KB; ompi dropped it.`, 'warning')
+    else viewCtx.ui.notify(VIEW_PREFIX + body, 'info')
+  })
 
   // Background jobs (plans/JOBS-TODOS.md §3.2). omp has no job event for extensions, so the
   // snapshot is read once a second and sent as `ompi-jobs:` when it changed, until nothing runs
@@ -985,10 +1066,21 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return {}
     },
 
+    /** A custom mode's `instructions`, or Creator Mode with `creator`: the made-plugins folder,
+     *  which the session may then write in, and the offer tool on (plans/W24 §3.1). */
     async 'mode.set'(a) {
-      const instructions = typeof a.instructions === 'string' ? a.instructions.trim() : ''
+      const root = typeof a.creator === 'string' && a.creator ? pathResolve(a.creator) : undefined
+      const instructions = root ? creatorInstructions(root) : typeof a.instructions === 'string' ? a.instructions.trim() : ''
       const previous = mode
       mode = instructions ? { name: typeof a.name === 'string' && a.name ? a.name : 'Custom', instructions } : undefined
+      creatorRoot = root
+      await setOfferTool(!!root)
+      const s = main()
+      const sm = s?.sessionManager
+      if (root && sm?.addWorkspaceDirectory && !(sm.getAdditionalDirectories?.() ?? []).some(d => pathResolve(d) === root)) {
+        await sm.addWorkspaceDirectory(root)
+        await s?.refreshBaseSystemPrompt?.()
+      }
       if (mode && (mode.name !== previous?.name || mode.instructions !== previous.instructions)) {
         // `restore`: ompi giving a restarted process the mode the session already had.
         announce = a.restore === true
@@ -999,6 +1091,36 @@ export default function ompiBridge(pi: ExtensionApi): void {
         announce = `The user left the ${previous.name} mode. Its instructions no longer apply.`
       }
       return { mode: mode?.name ?? null }
+    },
+
+    /** A view's `ompi.call(name, data)`, to its plugin's extension (plans/W24 §3.4). */
+    async 'view.call'(a) {
+      const plugin = str(a.plugin, 'plugin')
+      const name = str(a.name, 'name')
+      const bus = pi.events
+      if (!bus) throw new Error('this omp version has no event bus for extensions')
+      const data = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${plugin} didn't answer ${name}`)), 30_000)
+        const settle = (f: (v: unknown) => void) => (v: unknown) => {
+          clearTimeout(timer)
+          f(v)
+        }
+        bus.emit(`ompi:call:${plugin}`, { name, data: a.data ?? null, reply: settle(resolve), fail: settle(e => reject(new Error(e instanceof Error ? e.message : String(e)))) })
+      })
+      return { data: data ?? null }
+    },
+
+    /** The session started again with a plugin the user turned on: omp is told whether it loaded,
+     *  and gets a turn to try it (W24.D5). */
+    async 'creator.loaded'(a) {
+      const name = str(a.name, 'name')
+      const errors = Array.isArray(a.errors) ? a.errors.map(String) : []
+      if (!pi.sendMessage) throw new Error('this omp version can\'t send a message from an extension')
+      const content = errors.length
+        ? `The user turned on the plugin ${name} and ompi started this session again, but it didn't load:\n${errors.map(e => `- ${e}`).join('\n')}\nFix it, then offer it again.`
+        : `The user turned on the plugin ${name}; ompi started this session again and it loaded. Try what you made, then say in a line or two how to use it.`
+      pi.sendMessage({ customType: 'ompi-plugin', content, display: true, details: { name, errors } }, { triggerTurn: true })
+      return {}
     },
 
     async 'artifacts.set'(a) {

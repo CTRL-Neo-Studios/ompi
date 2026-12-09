@@ -3,7 +3,8 @@
 // each with its switch, a row opening its features, its settings and what can be done with it;
 // and Find (`PluginsFind`). Everything goes through omp's `omp plugin` CLI, which checks and
 // stores it, and what shows is what omp has afterwards. A change reaches open sessions through
-// `usePluginChanges`.
+// `usePluginChanges`. Plugins made in Creator Mode (plans/W24-creator-mode.md) say so, and are
+// changed by asking omp again (Make a plugin…, Change it…).
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
@@ -34,6 +35,9 @@ async function loadMarkets(): Promise<void> {
   markets.value = await host.marketplaces().catch(() => markets.value ?? [])
 }
 onMounted(() => Promise.all([load(), loadMarkets()]))
+/** Made in Creator Mode: the host names its folder, found by its real path. */
+const isMade = (p: NpmPlugin) => !!p.madeIn
+const report = (title: string) => (e: unknown) => toast.add({ title, description: errorText(e), color: 'error' })
 const empty = computed(() => !!list.value && !list.value.npm.length && !list.value.marketplace.length)
 /** A marketplace plugin's catalog entry, for its description. */
 function entryOf(id: string) {
@@ -210,12 +214,13 @@ async function upgrade(p: NpmPlugin): Promise<void> {
   await load()
   await changed(runsCode(p.manifest))
 }
-async function remove(p: NpmPlugin): Promise<void> {
+async function remove(p: NpmPlugin, files = false): Promise<void> {
   confirming.value = false
   const next = await act(p.name, 'remove', () => host.pluginUninstall(p.name))
   if (!next) return
   list.value = next
   open.value = undefined
+  if (files && p.madeIn) await host.madeRemove(p.madeIn).catch(report(`Couldn't delete ${p.name}'s files`))
   await changed(runsCode(p.manifest))
 }
 
@@ -259,6 +264,15 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
         :loading="checkingUpdates"
         :disabled="!list || empty"
         @click="checkUpdates"
+      />
+      <UButton
+        label="Make a plugin…"
+        icon="i-lucide-wand-sparkles"
+        size="sm"
+        color="neutral"
+        variant="ghost"
+        title="Ask omp for a plugin, in Creator Mode"
+        @click="newCreatorConversation().catch(report('Couldn\'t start Creator Mode'))"
       />
       <UButton
         label="Check"
@@ -372,6 +386,13 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
                     v-if="updateOf(p.name)"
                     class="text-primary"
                   > → {{ updateOf(p.name)!.to }}</span></span>
+                  <UBadge
+                    v-if="isMade(p)"
+                    label="Made here"
+                    size="sm"
+                    variant="subtle"
+                    color="neutral"
+                  />
                   <UIcon
                     v-if="checkOf(p.name)"
                     name="i-lucide-circle-alert"
@@ -532,7 +553,7 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
               </template>
               <div class="flex flex-wrap items-center gap-2 py-3">
                 <template v-if="confirming">
-                  <span class="text-sm text-muted">Remove {{ p.name }}? What it adds goes from omp; a folder it was linked from stays where it is.</span>
+                  <span class="text-sm text-muted">Remove {{ p.name }}? What it adds goes from omp; {{ isMade(p) ? 'its files stay, unless you delete them too.' : 'a folder it was linked from stays where it is.' }}</span>
                   <UButton
                     label="Yes, remove"
                     size="sm"
@@ -540,6 +561,15 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
                     variant="soft"
                     :loading="busy[p.name] === 'remove'"
                     @click="remove(p)"
+                  />
+                  <UButton
+                    v-if="isMade(p)"
+                    label="Remove and delete its files"
+                    size="sm"
+                    color="error"
+                    variant="ghost"
+                    :disabled="!!busy[p.name]"
+                    @click="remove(p, true)"
                   />
                   <UButton
                     label="Cancel"
@@ -569,6 +599,15 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
                   />
                   <span class="flex-1" />
                   <UButton
+                    v-if="isMade(p)"
+                    label="Change it…"
+                    icon="i-lucide-wand-sparkles"
+                    size="sm"
+                    variant="soft"
+                    @click="newCreatorConversation(`Change the plugin in ${p.madeIn}: `).catch(report('Couldn\'t start Creator Mode'))"
+                  />
+                  <UButton
+                    v-else
                     label="Upgrade"
                     icon="i-lucide-arrow-up-circle"
                     size="sm"

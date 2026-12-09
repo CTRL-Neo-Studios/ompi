@@ -281,6 +281,11 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     if (e.type === 'custom_message') {
       if (e.customType === 'async-result') continue
+      if (e.customType === 'ompi-plugin') {
+        const failed = e.details.errors.length > 0
+        items.push({ kind: 'event', entryId: e.id, icon: failed ? 'i-lucide-puzzle' : 'i-lucide-plug-zap', text: failed ? `Turned on ${e.details.name}; it didn't load: ${e.details.errors.join('; ')}` : `Turned on ${e.details.name}; it loaded` })
+        continue
+      }
       items.push(e.customType === 'session-move'
         ? { kind: 'event', entryId: e.id, icon: 'i-lucide-folder-input', text: `Moved to ${e.details.cwd}`, folder: e.details.cwd }
         : { kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })

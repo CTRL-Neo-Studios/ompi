@@ -84,6 +84,9 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
+  // A plugin the user turned on in Creator Mode, and whether it loaded (plans/W24-creator-mode.md
+  // §3.3); the bridge sends it when the session has started again.
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-plugin'), details: z.object({ name: z.string(), errors: z.array(z.string()).catch([]) }) }),
   // The note ompi's bridge gave omp that the user edited these artifacts (plans/W14-artifacts.md
   // §3.1); it may ride on another of the bridge's messages, so it gets a type of its own.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.string().startsWith('ompi-'), details: z.object({ edited: z.array(z.string()).min(1) }) })
