@@ -1,6 +1,7 @@
 # W25 — Another optimization pass — plan
 
-Written 9 December 2026. Status: planned; decisions proposed (§4), nothing measured yet.
+Written 9 December 2026. Status: W25.0 done (§6), W25.1 next. The decisions as proposed (§4),
+the user's word given 9 December 2026.
 The roadmap's words: "Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first.
 Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't
 been measured in the built app."
@@ -132,22 +133,46 @@ is built for a view the sweep finds fast.
 
 ### 3.5 The fixes
 
-Not designed here. After W25.0 this section gets the design of each fix its numbers pick, the
-way `PERFORMANCE-2.md` §3 was written after its trace. The candidates for scrolling, and what
-would pick each:
+Written after W25.0 (§6), as `PERFORMANCE-2.md` §3 was written after its trace. The candidates
+for scrolling, what would pick each, and what the numbers said:
 
-| Candidate | Picked if |
-|---|---|
-| Mount fewer blocks at a time, over several frames | A mount of 30 is a long frame |
-| Mount farther ahead of the view, and while the app is idle | The view waits at the top of the mounted blocks |
-| Unmount blocks far from the view, their measured height kept as a spacer | Frame times fall as more is mounted, or memory at the top is large |
-| Cheaper blocks: the settled thought (§2.5), then prose | The time is in the number of components, as it was on opening |
-| Less measuring per scroll event | The scroll handler or the size observer shows in the trace |
+| Candidate | Picked if | Picked? |
+|---|---|---|
+| Unmount blocks far from the view, their measured height kept as a spacer | Frame times fall as more is mounted, or memory at the top is large | **Yes.** Frame p95 goes from 19 ms to 33 and 75 ms as 90, 400 and 790 blocks are mounted. WebKit's memory goes from 0.6 to 1.8 and 3.2 GB. The 1–3 s frames run no script at all |
+| Mount fewer blocks at a time, over several frames | A mount of 30 is a long frame | **Yes.** A mount is a frame of 89–440 ms |
+| Mount farther ahead of the view, and while the app is idle | The view waits at the top of the mounted blocks | **Partly.** Scrolling by hand in the dev build waited 10 times, 208 ms at most. Synthetic scrolling never waited. Done as part of the smaller mounts, with no lead of its own |
+| Cheaper blocks: the settled thought (§2.5), then prose | The time is in the number of components, as it was on opening | **Later.** It comes after the two above, and only if a mount is still over 33 ms. A real block holds about 200 components, a generated one about 120 |
+| Less measuring per scroll event | The scroll handler or the size observer shows in the trace | **No.** Neither shows in the traces |
 
-If a fix shows something new, such as a placeholder while older turns mount, it says which level
-of "What earns space" it is on.
+**W25.1 — the window both ways.**
+- Today the transcript keeps every block from the oldest it has mounted down to the end. It
+  will keep a band of blocks around the view mounted instead.
+- Blocks that leave the band are replaced by one spacer above the band and one below it. Each
+  spacer is as tall as the blocks it stands for, using heights measured while those blocks were
+  mounted. A height is only measured, never guessed: blocks never mounted stay out of the
+  document, as they are now.
+- Scrolling into a spacer mounts its blocks back. Leaving the end still puts the window back on
+  the newest blocks.
+- Mounting goes by time, not by count: blocks mount one after another until about 8 ms of the
+  frame is spent, and the rest follow in the next frames. They start farther ahead of the view
+  than the 1,500 px now, so a fast flick finds them there.
+- A spacer has no look of its own and shows nothing. It is not on any level of "What earns
+  space": the scrollbar stays where the blocks were.
+- The same anchoring keeps the step being read where it is. The view is held at the end in the
+  same way, and Show in the chat, rewind and tab switching mount what they need first, as they
+  do now.
 
-## 4. Decisions (proposed)
+**W25.2 — the three other findings** (§6, ranked):
+1. An artifact being written with its stage open re-renders the stage, the reply's live
+   artifact card and its tooltip on every delta. The fix: they update when what they show
+   changes, not on every delta.
+2. Opening the palette and the model picker. Their own trace says where the 114–121 ms mount
+   goes. The model picker's list is already virtualized.
+3. WebKit's memory across a launch. The soak (W25.3) says whether ompi holds what closed
+   sessions used. If it does, that is fixed; if it doesn't, the finding is recorded and nothing
+   changes.
+
+## 4. Decisions (taken as proposed, 9 December 2026; D5 and D6 confirmed by W25.0)
 
 | # | Question | Proposed |
 |---|---|---|
@@ -177,4 +202,125 @@ other work.
 
 ## 6. Findings
 
-None yet.
+W25.0, 9 December 2026. Built app (`tauri build --debug`, WKWebView) unless a row says dev.
+Results are in `test/perf/results/`:
+- `w25-full`: the old suite again;
+- `w25-scroll`, `w25-scroll2` and `w25-drift`: scrolling;
+- `w25-trace`: traced runs;
+- `w25-dev` and `w25-hand-dev`: the dev build;
+- `w25-hand`: scrolling by hand;
+- `w25-real`: the user's conversation.
+
+**What changed in the harness.**
+- New workloads:
+  - `scroll-read`: 60 px a frame, up for 40 s, then back.
+  - `scroll-fast`: 400 px a frame, to the first turn, then back.
+  - `scroll-jump`, `scroll-hand` and `sweep`.
+- New suites: `scroll` and `since`.
+- A mixed history (`@mN`), a repository with 300 changed files for `sweep`, a copied real
+  conversation (`@r1`), and peak WebKit memory per run.
+- `artifact-open` waited for an `h1` that the CodeMirror document editor (W14) doesn't draw. It
+  now waits for the editor's lines.
+- `scroll-read` and `scroll-fast` are the plan's `scroll-all` at its two speeds.
+- How far the step being read moves isn't read by the probe. Blocks fill in over later tasks,
+  and the transcript corrects in its resize observer. Every reading the probe took between the
+  two saw a state that never reaches the screen: one block's full height (48,000 px), undone in
+  the same frame. Whether the view jumps is checked by eye (W25.1).
+
+### 6.1 Then against now
+
+The newest earlier result of each run against `w25-full`:
+
+| Run | Then | Now |
+|---|---|---|
+| Open 40 / 200 / 1,000 turns: first content / settled | 90 / 400, 40 / 410, 30 / 1,300 ms | 62 / 393, 49 / 391, 69 / 1,507 ms |
+| The opening frame, 40 turns, traced | 104–114 ms | 75 ms |
+| Streaming into 0 / 40 / 200 / 1,000 turns | 57–60 fps, p95 18–19 ms | 60 fps, p95 19 ms; longest 33 / 34 / 30 / **165** ms |
+| `prose-1000` | 51 fps, longest 712 ms | 53.5 fps, longest 425 ms |
+| `long-reply` | longest 36 ms | longest 94 ms |
+| `code-5000` | 40 fps, p95 48 ms | 41 fps, p95 47 ms |
+| Typing at 200 turns / while streaming, key p95 | 17 / 21 ms | 17 / 12 ms |
+| Switching among 8 sessions, p95 | 115 ms | **153 ms** |
+| `agents-32` | longest 32 ms | **136 ms** |
+| Palette open, p95 | 36 ms warm, 80 first | **145 ms** |
+| Model picker open, p95 (its own mount) | 103 ms (55) | **223 ms (121)** |
+| Resize, a jump across breakpoints, p95 | ~85 ms frame | 130–221 ms |
+| **`artifact-stream`** | **59.5 fps, p95 19 ms** | **42.6 fps, p95 25 ms, WebKit at 100 % of a core** |
+| Idle in front, Default / Technical / Minimal, all processes | 6.4 / 5.4 / 4.9 % | 6.2 / 5.7 / 4.9 % |
+| WebKit memory over the launch: peak / at its end | 2.7 / 1.5 GB | **3.9 / 3.9 GB** |
+
+- Opening, streaming, typing, `code-5000` and idle held or improved.
+- `artifact-stream` regressed most. Every delta re-renders `ArtifactStage`, `ArtifactCard`,
+  `UTooltip`, `TurnParts` and `LiveTurn` (about 840 times each in 20 s). The long frames are
+  WebKit drawing (183 ms before the frame's script).
+- The palette and the model picker open slower; their mounts are 33 and 114 ms in the trace.
+- WebKit's memory now grows across the launch and is not given back. Then, it fell back to
+  1.5 GB by the end; the run lists differ, so the soak decides.
+
+### 6.2 Scrolling
+
+| Run | fps | p95 | Longest | Mounts, frame p95 | Mounted at the turn: blocks, DOM nodes, components | WebKit peak |
+|---|---|---|---|---|---|---|
+| `scroll-read@t200` | 59.9 | 19 | 89 | 2, 89 | 90, 26k, 11k | 0.6 GB |
+| `scroll-fast@t200` | 47–50 | 32–37 | 1,147–1,714 | 13, 172–186 | 400 (all), 128k, 47k | 1.8 GB |
+| `scroll-jump@t200` | 42 | 40 | 291 | 13, 291 | 400; the top in 2.0–2.2 s | 2.2 GB |
+| `scroll-read@t1000` | 59.6 | 19 | 312 | 3, 88 | 100, 27k, — | — |
+| `scroll-fast@t1000` | 24 | 75–79 | 3,232–3,319 | 25–26, 381–397 | 760–790 (the top not reached in 120 s), 238–248k, 88k | 3.0–3.2 GB |
+| `scroll-jump@t1000` | 15.5 | 492 | 1,208 | 44, 713 | 1,307 (all); **the top in 14 s** | 3.7 GB |
+| `scroll-fast@m200` (mixed) | 38.6 | 35 | 1,360 | 13, 297 | 400, 144k | — |
+| The user's conversation, read / fast / jump | 59 / 40 / 45 | 18 / 38 / 25 | 377 / 440 / 388 | 3–8, 377–440 | 262 (all), 39k, 53k; the top in 1.6 s | 2.0 GB |
+| By hand, built app, 200 turns | 58.9 | 19 | 99 | 3, 99 | 150; no waits | 0.8 GB |
+| By hand, dev build, 200 turns | 49.3 | 28 | 209 | 13, 209 | 400; **10 waits at the top, 1.4 s in all, 208 ms the longest** | 1.4 GB |
+| `scroll-read` / `scroll-fast@t200`, dev build | 59.9 / 38.9 | 18 / 36 | 114 / 1,764 | 2, 114 / 13, 198 | as built | 2.0 GB |
+
+- **At reading speed it holds the display rate, except at each mount.** Every 30 blocks cost one
+  frame of 89 ms (generated), 151 ms (mixed) or 377 ms (the user's conversation). That is the
+  lag that can be felt.
+- **The farther back, the worse every frame.** Nothing unmounts while the view is away from the
+  end. At the top of 200 turns, 128k DOM nodes and 47k components are mounted, and frame p95 is
+  33–40 ms on the way back down. At 1,000 turns it is 238k nodes, p95 75–79 ms, and 3 GB.
+- **The longest frames run no script.** The 1.1–1.7 s frames of `scroll-fast@t200` show no Vue
+  hooks and no spans in the trace. The time is WebKit's own, drawing or collecting a document of
+  that size, and it comes after the frame's script.
+- **Dragging the scrollbar to the top** takes 2 s at 200 turns and 14 s at 1,000, in frames of
+  up to 1.2 s: each mount of 30 holds the view, and the next drag mounts the next 30.
+- **Waits** were seen only by hand, in the dev build: 10 of them, 208 ms the longest.
+  Synthetic scrolling moves once a frame and never outran the mounting.
+- **The dev build** scrolls as the built app does, its mounts about a third longer (114 against
+  89 ms). The lag seen there is the app's, not the dev build's.
+- A real block costs more than a generated one: about 200 components against 120, so a mount of
+  30 is 377–440 ms against 89–186.
+
+### 6.3 What was built since 6 December
+
+- **The mixed history** (`@m200`): opening 89 ms longest frame, typing unchanged, streaming one
+  179 ms frame (30 ms without the extras). Scrolling as in §6.2.
+- **`sweep`**, each view's longest frame:
+  - the views: Overview 24 ms, Artifacts 60, Tree 26, Loaded 37, Memory 31, and Git with 300
+    changed files 65;
+  - Settings: every section under 45 ms except **Models, 183 ms**.
+- Every view is open in under 45 ms to its first frame.
+
+### 6.4 Ranked by cost, and what W25 does with it
+
+| # | Finding | Cost | W25 |
+|---|---|---|---|
+| 1 | Older blocks stay mounted while scrolling back | frames to 3.3 s, p95 75 ms, 3 GB at 1,000 turns; the top in 14 s | W25.1 |
+| 2 | A mount of 30 blocks is one frame | 89–440 ms each time | W25.1 |
+| 3 | `artifact-stream` re-renders the stage and the live card per delta | 59.5 → 42.6 fps, WebKit at 100 % | W25.2 |
+| 4 | The palette and the model picker open slower | p95 145 and 223 ms | W25.2 |
+| 5 | WebKit's memory grows over a launch and isn't given back | 3.9 GB at the end | W25.2, after the soak (W25.3) shows whether it is ompi's |
+| 6 | Settings › Models | one 183 ms frame | backlog |
+| 7 | Switching among 8 sessions | p95 153 ms (115) | backlog |
+| 8 | `agents-32`, and one frame in a stream at 1,000 turns or in the mixed history | 136–179 ms, once each | backlog |
+| 9 | `prose-1000` | 425 ms frames, as before | backlog |
+
+D5 is confirmed: scrolling, then the next three (3, 4, 5). D6 is confirmed as written, and every
+scrolling target is missed now:
+- mount frames of 89–440 ms against 33 ms at reading speed;
+- frames of 1–3 s against 50 ms fast;
+- a wait of 208 ms against 100 ms;
+- 26k–248k DOM nodes against 15k.
+
+Whether the view jumps while older turns mount was not visible to the probe (above); W25.1 checks
+it by eye.
