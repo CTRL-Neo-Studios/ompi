@@ -1,7 +1,9 @@
 # W14 — Artifacts as tools — plan
 
-Written 9 December 2026. Status: decisions taken (§4: D1, D2, D3 and D7 by the user, the rest
-the defaults; D2 changed by the user after W14.1); W14.0 (§6) to W14.5 done, W14.6 next.
+Written 9 December 2026. Status: built (W14.0 to W14.6, 9 December 2026); decisions taken (§4: D1,
+D2, D3 and D7 by the user, the rest the defaults; D2 changed by the user after W14.1). Left for
+the built app, which the test harness can't stand in for: printing, and what Copy as a picture
+and Copy as formatted text put on the clipboard (§6 (n)).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". Builds
 on `plans/ARTIFACTS.md` (A0–A5) and W13 (artifacts only on request). Backlog:
 `sidenotes/missing-features.md` §1.
@@ -111,8 +113,9 @@ By the rule, each thing on its level:
   marked until the user types. The header's switch marks what any version changed from the one
   before it; comparing two versions further apart is not built.
 - **Out.** Copy as Markdown or as formatted text; Save as… `.md` or a web page (`.html`, the
-  Markdown drawn as a reply draws it). Print, which is how a PDF is made, moves to W14.6: it needs
-  the built app to check. Meanwhile a saved web page prints from the browser.
+  Markdown drawn as a reply draws it); Print… (⌘P), which is how a PDF is made: a copy of the
+  document drawn as a reply draws Markdown, with its diagrams, charts and code colours, in the
+  light theme's colours whatever the app's, and nothing of the app around it.
 
 ### 3.3 Comments (W14.3, documents)
 
@@ -171,10 +174,17 @@ The app's permissions gained `clipboard-manager:allow-write-image` (Copy as a pi
 
 ### 3.6 Room, and what omp is told
 
-- The stage stays beside the conversation, and can take the whole width. Comments are sent from
-  the stage, so the composer isn't needed there.
-- The artifacts instruction gains two lines: the user edits artifacts too, and comments are
-  answered with the tool. Settings › Appearance keeps its one switch.
+- The stage stays beside the conversation, and can take the whole width (the header's button,
+  ⌘⇧F): the conversation hides behind it until the button is pressed again, the stage closes, or
+  something needs the composer (Ask omp to change it, Point at…, Send errors). Comments are sent
+  from the stage, so the composer isn't needed there.
+- Keys (Settings › Shortcuts lists them): ⌘[ and ⌘] versions, ⌘⇧U source, ⌘⇧E ask for a change,
+  ⌘⇧F whole width, ⌘⇧C comments, ⌘P print. They act on the stage the user sees, not one hidden
+  behind another view.
+- The artifacts instruction says the user edits artifacts too and comments are answered with the
+  tool (W14.3); a table's first row names its columns, an SVG has a width, a height and a viewBox,
+  and the reply names the artifact by its file name in code, which ompi shows as a link (W19).
+  Settings › Appearance keeps its one switch.
 
 ## 4. Decisions (taken 9 December 2026)
 
@@ -205,7 +215,7 @@ was changed by the user on 9 December, after W14.1, and D11 fell with it.
 | W14.3 | Comments: threads, where they point, the tool, Send to omp, Have omp comment | Done 9 December 2026 (§6 (k)). Unit tests (the log folded, finding a thread's words after edits, the tool's rows); Rust test (the log, names, whole lines); contract test (the tool is loaded); e2e with gemma: commented on selected words, sent it, omp replied through the tool and the reply showed in the column; resolve and delete; Have omp comment added three marked threads |
 | W14.4 | The grid | Done 9 December 2026 (§6 (l)). Unit tests (reading, the file's form kept byte for byte, a changed row in the file's form, a range as a spreadsheet pastes it, kinds of column); e2e: edit, undo and redo, paste a 3 × 2 range, insert a column, delete and move a row, sort, filter, find, header row off, sums, a chart of the selection; the file on disk changed only where edited; 50,000 rows |
 | W14.5 | Page, image and code tools | Done 9 December 2026 (§6 (m)). Unit tests (console lines, the element pointed at and its message, wrap by kind); Rust test (a picture saved as bytes); e2e: a page gemma wrote logged to the console and Point at… put its button in the composer; on files in the folder: sizes, reload, errors, a click not passed while pointing, Escape; an SVG zoomed, panned, on each ground, its source with the picture beside it, saved as a 200 × 120 PNG at 2×; a photo; code wrapped and unwrapped, with find and replace |
-| W14.6 | Keys, printing a document (in the built app), the instruction's text, the backlog and docs | e2e: each way in; print in the built app |
+| W14.6 | Keys, the whole width, printing a document, the instruction's text, the backlog and docs | Done 9 December 2026, but for the built app's part (§6 (n)). Contract test (the bridge's version); e2e with gemma: asked for a document as an artifact, the reply named it as a link; the whole width by its button and its key, and back when a change was asked for; comments by their key; Print… from the menu and by ⌘P handed the browser's `print` a copy of the document in the body, in the light theme's colours under the dark theme, with its diagram, chart and code colours |
 
 ## 6. Findings
 
@@ -369,6 +379,22 @@ and a TypeScript file put in the folder):
   needs the built app, as does the new permission.
 - **Not reached by the test driver:** a real pinch and drag (sent as events), and keys typed into
   the source editor (changes were dispatched to it).
+
+**(n) W14.6 in the e2e harness, and what it can't show.**
+
+- **Print.** Tauri replaces `window.print` on macOS with its own command, which needs
+  `core:webview:allow-print` (added) and answers before the dialog opens; so the printed copy
+  stays in the body once made, shown only by the print stylesheet. Code in it is highlighted at
+  once (`OmpMarkdown`'s `eager`): highlighting otherwise waits for a block to come near the view,
+  which a hidden copy never does. In the harness `print` was replaced by a recorder: the copy was
+  there, with its diagram, chart and code colours, in the light theme's colours under `.dark`.
+  **Not checked: the dialog, the pages and the PDF, in the built app.**
+- **Clipboard.** Copy as a picture and Copy as formatted text raise no error in the harness, where
+  the clipboard plugin does nothing; their permissions are new (`allow-write-image`,
+  `allow-write-html`). **Not checked in the built app.**
+- **The whole width** was missing from every phase, though §3.6 and W14.D9 name it; built here.
+- **The instruction.** Asked for "a markdown document named trip-plan.md" as an artifact, gemma
+  wrote it and replied "The artifact `trip-plan.md`", which showed as the link Trip plan.
 
 **Not in W14:** publishing and share links; a library across sessions; artifacts of several
 files; pages that need a build step, call the model or store data; several people in one
