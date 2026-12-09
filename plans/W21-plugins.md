@@ -1,6 +1,7 @@
 # W21 — Plugins — plan
 
-Written 9 December 2026. Status: plan written, decisions proposed (§4), nothing built.
+Written 9 December 2026. Status: done, 9 December 2026 (§6); the decisions (§4) are the
+proposed defaults, which the user agreed to.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space". The
 user put it on the roadmap on 9 December 2026: an interface for omp's plugins, which omp has
 from pi. Backlog: `sidenotes/missing-features.md` §7.10, the "Plugins" row. W22 (a plugin
@@ -89,9 +90,9 @@ same session file) and the others as their turns end.
 (W5). `/reload-plugins` stays a command sent to omp. In the Loaded view, a plugin's name on a
 row opens its row in Settings › Plugins.
 
-## 4. Decisions (proposed; the user's word wanted on D1, D3, D5 and D6)
+## 4. Decisions (taken 9 December 2026: the defaults, as proposed)
 
-| # | Question | Proposed |
+| # | Question | Taken |
 |---|---|---|
 | W21.D1 | Where plugins live | Settings › Plugins: they are the user's, for every project, and need no session. The other way: a view in the session's sidebar, beside Loaded, which ties them to one session that doesn't own them |
 | W21.D2 | How ompi talks to omp | omp's CLI with `--json` from Rust, as for models, usage and stats; after a change, the list read again rather than trusting what the change printed (some answers are text, `features --set` mixes both). The other way: the bridge importing omp's `PluginManager`, which needs a session and couples ompi to omp's internals |
@@ -114,11 +115,44 @@ row opens its row in Settings › Plugins.
 ## 6. Findings
 
 - **The CLI, probed (9 December 2026, omp 19.4.9).** See §2. Everything answered in under 70
-  ms. `list`, `link`, `features`, `config list`, `disable` and `doctor` print JSON with `--json`;
-  `config set`, `upgrade` and `marketplace list` print text; `features --set` prints a line of
-  text and then JSON. The plugins folder follows `PI_CONFIG_DIR`, not `PI_CODING_AGENT_DIR`, so
-  the test harness's omp loads the user's own plugins unless `PI_CONFIG_DIR` is set, as the
-  harness's start line does.
+  ms but `install` (431 ms) and `upgrade` (151 ms). `list`, `link`, `features`, `config list`,
+  `config get`, `enable`, `disable`, `uninstall`, `upgrade` (of an npm plugin) and `doctor` print
+  JSON with `--json`; `config set` and `marketplace list` print text; `features --set` prints a
+  line of text and then JSON. Failures go to stderr ("✘ Failed to enable nope: Error: …") with
+  exit 1. `--` before a value works (`config set p count -- -1`). The plugins folder follows
+  `PI_CONFIG_DIR`, not `PI_CODING_AGENT_DIR`, so the test harness's omp loads the user's own
+  plugins unless `PI_CONFIG_DIR` is set, as the harness's start line does.
+- **W21.0 (b)–(d).** `uninstall` of an npm plugin answers `{"uninstalled": name}`; of a linked
+  one it removes the link and leaves the folder. `upgrade` answers `{ upgraded, from, to,
+  changed }`; a linked plugin fails with "linked from a local path; there is nothing to
+  upgrade". `doctor --fix` takes no `--dry-run`; in the harness it created the missing
+  `package.json` its check had warned about. omp keeps a secret setting in the clear in
+  `omp-plugins.lock.json` and `config get` prints it, so the host leaves secret values out of
+  what it hands the page (D8).
+- **W21.0 (a), reaching open sessions.** omp's `/reload-plugins` over RPC prints a line in the
+  conversation, so the bridge does what it does without one: `plugins.reload` clears omp's
+  plugin caches (`discovery/helpers`) and calls the session's `refreshSkillsAndCommands`
+  (bridge version 19, capability `plugins`; the contract test calls it). In the harness, a
+  linked plugin's skill left an open session's Loaded view when the plugin was switched off and
+  came back when it was switched on.
+- **W21.1–W21.2, built.** Rust `plugins.rs` runs `omp plugin` in the agent folder (as
+  `ompcfg.rs` runs `omp config`), reads each package's description, and reads the list or the
+  settings again after a change; unit tests cover its error text, the names it refuses (a leading
+  `-`), the descriptions and the secrets left out. Settings › Plugins (`PluginsSection.vue`, the
+  helpers in `utils/omp/plugins.ts`, unit-tested) and `usePluginChanges` (reload every running
+  session; the restart line; Restart them). `/plugins` bare opens the section; the Loaded view
+  has "Plugin settings" on a plugin's items and reads again after a change. e2e in the harness
+  with two linked plugins (skills with features and five kinds of setting; an extension):
+  switches both ways; a feature turned on; "count" 99 refused with omp's "Must be <= 9" under
+  the field, then 5 stored as a number; a secret stored and shown only as "Stored; type to
+  replace"; a boolean stored; Upgrade of a linked plugin showed omp's refusal on its row; Check
+  found the folder's missing `package.json` and "Let omp fix these" fixed it; Remove asked, then
+  took the extension plugin out and left its folder. Switching the extension plugin raised the
+  restart line, and Restart them restarted all three open session processes once (new process
+  IDs, steady after). A first try earlier showed the same process IDs afterwards, with no error
+  then shown (the button now reports a failure); it didn't happen again and is unexplained. Not
+  run: the enum menu (it saves through the same call as the others), marketplace plugins (none
+  to install before W22), Show in Finder (not in a browser).
 
 **Not in W21:** finding and installing plugins, and marketplaces (W22); writing a plugin and
 linking a local folder (W24); project plugins (D7); a plugin's own interface inside ompi (W24).

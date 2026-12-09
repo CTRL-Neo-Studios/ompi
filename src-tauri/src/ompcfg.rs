@@ -19,7 +19,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PAGES: usize = 20;
 
 /// `omp <args>` in the agent folder, so no project's `.omp` layer colours the answer.
-async fn cli(args: &[&str]) -> Result<omp::Ran, String> {
+pub(crate) async fn cli(args: &[&str]) -> Result<omp::Ran, String> {
     cli_with(args, None).await
 }
 

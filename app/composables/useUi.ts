@@ -7,7 +7,7 @@ import type { Ref } from 'vue'
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md). */
 export type SideView = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact'
 /** Settings' sections (`SettingsTab`). */
-export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'memory' | 'mcp' | 'omp' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 
 export interface UiState {
   paletteOpen: Ref<boolean>

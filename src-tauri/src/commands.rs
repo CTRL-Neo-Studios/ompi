@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, omp, ompcfg, sessions, watch};
+use crate::{artifacts, omp, ompcfg, plugins, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -159,6 +159,59 @@ pub async fn mcp_save(name: String, server: Option<serde_json::Value>, rename_fr
 #[tauri::command]
 pub async fn mcp_test(server: serde_json::Value) -> Res<ompcfg::McpProbe> {
     Ok(ompcfg::mcp_test(server).await)
+}
+
+// ── Plugins (plans/W21-plugins.md): omp's `omp plugin` CLI, see plugins.rs ───────────────────
+
+/// Installed plugins: `{ npm, marketplace }`, npm ones with their package's description.
+#[tauri::command]
+pub async fn plugin_list() -> Res<serde_json::Value> {
+    plugins::list().await
+}
+
+/// Switch a plugin on or off (`scope` for a marketplace one). Returns the list afterwards.
+#[tauri::command]
+pub async fn plugin_set_enabled(name: String, enabled: bool, scope: Option<String>) -> Res<serde_json::Value> {
+    plugins::set_enabled(&name, enabled, scope.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn plugin_features(name: String) -> Res<serde_json::Value> {
+    plugins::features(&name).await
+}
+
+/// Turn on exactly these features. Returns the features afterwards.
+#[tauri::command]
+pub async fn plugin_set_features(name: String, on: Vec<String>) -> Res<serde_json::Value> {
+    plugins::set_features(&name, &on).await
+}
+
+/// Settings and schema, secrets left out (`secretsSet` names those stored).
+#[tauri::command]
+pub async fn plugin_settings(name: String) -> Res<serde_json::Value> {
+    plugins::settings(&name).await
+}
+
+/// Set a setting, or delete it with `value: None`. Returns the settings afterwards.
+#[tauri::command]
+pub async fn plugin_set_setting(name: String, key: String, value: Option<String>) -> Res<serde_json::Value> {
+    plugins::set_setting(&name, &key, value.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn plugin_doctor(fix: bool) -> Res<serde_json::Value> {
+    plugins::doctor(fix).await
+}
+
+#[tauri::command]
+pub async fn plugin_upgrade(name: String) -> Res<serde_json::Value> {
+    plugins::upgrade(&name).await
+}
+
+/// Remove a plugin. Returns the list afterwards.
+#[tauri::command]
+pub async fn plugin_uninstall(name: String) -> Res<serde_json::Value> {
+    plugins::uninstall(&name).await
 }
 
 /// Provider quota windows and resets for every signed-in account (`omp usage --json`).

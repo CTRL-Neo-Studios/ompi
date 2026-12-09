@@ -17,6 +17,9 @@ describe('slash commands', () => {
     // ompi shows what a session loads itself (W5), whether or not omp offers /extensions over RPC.
     expect(routeSlash('/extensions', false, [{ name: 'extensions', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'extensions' })
     expect(routeSlash('/status', false)).toMatchObject({ kind: 'local', name: 'status' })
+    // Bare, /plugins opens Settings › Plugins; with a subcommand omp runs it (W21).
+    expect(routeSlash('/plugins', false, [{ name: 'plugins', source: 'builtin' }])).toMatchObject({ kind: 'local', name: 'plugins' })
+    expect(routeSlash('/plugins disable x', false, [{ name: 'plugins', source: 'builtin' }])).toEqual({ kind: 'send' })
     // omp 19.4 offers these only in its terminal; without this they went to the model as text (W6).
     expect(routeSlash('/schedule in 1h ping', false)).toEqual({ kind: 'local', name: 'schedule', args: 'in 1h ping' })
     expect(routeSlash('/local notes.md', false)).toMatchObject({ kind: 'local', name: 'local' })

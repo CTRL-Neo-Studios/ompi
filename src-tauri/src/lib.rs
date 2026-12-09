@@ -13,6 +13,7 @@ mod ompcfg;
 mod overlays;
 mod pages;
 mod perf;
+mod plugins;
 mod sessions;
 mod watch;
 
@@ -144,6 +145,15 @@ pub fn run() {
             commands::mcp_servers,
             commands::mcp_save,
             commands::mcp_test,
+            commands::plugin_list,
+            commands::plugin_set_enabled,
+            commands::plugin_features,
+            commands::plugin_set_features,
+            commands::plugin_settings,
+            commands::plugin_set_setting,
+            commands::plugin_doctor,
+            commands::plugin_upgrade,
+            commands::plugin_uninstall,
             perf::perf_config,
             perf::perf_report,
             perf::perf_exit,

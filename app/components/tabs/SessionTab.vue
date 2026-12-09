@@ -97,6 +97,11 @@ async function onTuiCommand(name: string, args: string) {
     case 'logout':
       openSettings('accounts')
       return
+    // omp's `/plugins` lists them as text; ompi has Settings › Plugins (plans/W21).
+    case 'plugins':
+    case 'plugin':
+      openSettings('plugins')
+      return
     case 'quit':
     case 'exit':
     case 'q':

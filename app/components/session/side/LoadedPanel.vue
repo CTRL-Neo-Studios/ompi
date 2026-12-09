@@ -36,7 +36,9 @@ async function load(): Promise<void> {
   }
 }
 // When the tab opens, and when the session (re)starts. Nothing polls.
-watch([() => props.session.handle.value, () => props.session.caps.value.inventory], () => void load(), { immediate: true })
+// A plugin changed in Settings: the list again, once the session has loaded its plugins again.
+const plugins = usePluginChanges()
+watch([() => props.session.handle.value, () => props.session.caps.value.inventory, plugins.generation], () => void load(), { immediate: true })
 
 /** The ID being written, so its switch shows it is busy and can't be flipped again meanwhile. */
 const writing = ref<string>()
@@ -205,16 +207,26 @@ async function reveal(i: InventoryItem) {
               >
                 {{ shortPath(i.path) }}
               </p>
-              <UButton
-                v-if="i.path.startsWith('/')"
-                label="Show in Finder"
-                icon="i-lucide-folder-search"
-                size="xs"
-                color="neutral"
-                variant="outline"
-                class="mt-1.5"
-                @click="reveal(i)"
-              />
+              <div class="mt-1.5 flex flex-wrap gap-1.5">
+                <UButton
+                  v-if="i.path.startsWith('/')"
+                  label="Show in Finder"
+                  icon="i-lucide-folder-search"
+                  size="xs"
+                  color="neutral"
+                  variant="outline"
+                  @click="reveal(i)"
+                />
+                <UButton
+                  v-if="i.source.provider === 'omp-plugins'"
+                  label="Plugin settings"
+                  icon="i-lucide-package"
+                  size="xs"
+                  color="neutral"
+                  variant="outline"
+                  @click="openSettings('plugins')"
+                />
+              </div>
             </div>
           </template>
         </template>

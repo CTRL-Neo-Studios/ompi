@@ -12,6 +12,7 @@ import MemorySection from '~/components/settings/MemorySection.vue'
 import ModelsSection from '~/components/settings/ModelsSection.vue'
 import NotificationsSection from '~/components/settings/NotificationsSection.vue'
 import OmpSection from '~/components/settings/OmpSection.vue'
+import PluginsSection from '~/components/settings/PluginsSection.vue'
 import ProjectsSection from '~/components/settings/ProjectsSection.vue'
 import ShortcutsSection from '~/components/settings/ShortcutsSection.vue'
 import ModesSettings from '~/components/ModesSettings.vue'
@@ -31,6 +32,7 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'models', label: 'Models', icon: 'i-lucide-cpu', component: ModelsSection },
   { id: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit', component: MemorySection },
   { id: 'mcp', label: 'MCP servers', icon: 'i-lucide-plug', component: McpSection },
+  { id: 'plugins', label: 'Plugins', icon: 'i-lucide-package', component: PluginsSection },
   { id: 'omp', label: 'omp settings', icon: 'i-lucide-sliders-horizontal', component: OmpSection },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'i-lucide-keyboard', component: ShortcutsSection },
   { id: 'about', label: 'About', icon: 'i-lucide-info', component: AboutSection },
@@ -58,6 +60,7 @@ const INDEX = computed<Entry[]>(() => [
   ...KNOWN_ROLES.map(r => ({ section: 'models' as const, row: `role-${r.role}`, label: `Model for ${r.role}`, words: `role model ${r.description}` })),
   { section: 'models', row: 'model-presets', label: 'Model presets', words: 'preset modelpreset roles save apply' },
   { section: 'mcp', row: '', label: 'MCP servers', words: 'mcp server tools add remove test stdio http sse command url headers env mcp.json' },
+  { section: 'plugins', row: '', label: 'Plugins', words: 'plugin plugins package npm extension skill enable disable features settings config upgrade remove uninstall doctor check' },
   { section: 'memory', row: 'memory-on', label: 'Remember across sessions', words: 'memory remember recall retain mnemopi learn past sessions' },
   { section: 'memory', row: 'memory-recall', label: 'Recall at the start of a session', words: 'memory recall first turn autorecall' },
   { section: 'memory', row: 'memory-retain', label: 'Keep finished turns', words: 'memory retain transcript autoretain keep' },

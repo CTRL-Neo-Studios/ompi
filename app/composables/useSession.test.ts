@@ -372,7 +372,7 @@ describe('session lifecycle', () => {
     const h = fakeHost()
     const s = createSession(target, 'write', 'k6', h.api)
     await s.ensureRunning()
-    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, modes: true, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, goto: true, label: true })
+    expect(s.caps.value).toEqual({ plan: true, editAssistant: true, context: false, modes: true, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, goto: true, label: true })
   })
 
   test('moving in the tree and labelling use native RPC, not the bridge', async () => {

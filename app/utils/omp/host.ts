@@ -5,6 +5,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
 import type { CommentEvent } from './comments'
+import type { DoctorCheck, PluginFeatures, PluginList, PluginSettings } from './plugins'
 
 export interface OpenArgs {
   cwd: string
@@ -89,6 +90,20 @@ export const host = {
   mcpSave: (name: string, server: McpServer | null, renameFrom: string | null) => invoke<Record<string, McpServer>>('mcp_save', { name, server, renameFrom }),
   /** Connect to a server definition and list its tools. Failures come back as `ok: false`. */
   mcpTest: (server: McpServer) => invoke<McpProbe>('mcp_test', { server }),
+  // omp's plugins through its `omp plugin` CLI (plans/W21-plugins.md). A change resolves with
+  // what it changed as omp has it afterwards.
+  pluginList: () => invoke<PluginList>('plugin_list'),
+  /** `scope` for a marketplace plugin. */
+  pluginSetEnabled: (name: string, enabled: boolean, scope?: string) => invoke<PluginList>('plugin_set_enabled', { name, enabled, scope }),
+  pluginFeatures: (name: string) => invoke<PluginFeatures>('plugin_features', { name }),
+  /** Exactly these features on. */
+  pluginSetFeatures: (name: string, on: string[]) => invoke<PluginFeatures>('plugin_set_features', { name, on }),
+  pluginSettings: (name: string) => invoke<PluginSettings>('plugin_settings', { name }),
+  /** `value: null` deletes the setting, back to its default. */
+  pluginSetSetting: (name: string, key: string, value: string | null) => invoke<PluginSettings>('plugin_set_setting', { name, key, value }),
+  pluginDoctor: (fix: boolean) => invoke<DoctorCheck[]>('plugin_doctor', { fix }),
+  pluginUpgrade: (name: string) => invoke<{ upgraded: string, from?: string, to: string, changed: boolean }>('plugin_upgrade', { name }),
+  pluginUninstall: (name: string) => invoke<PluginList>('plugin_uninstall', { name }),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
   /** `omp usage --json`: quota windows for every signed-in account. */

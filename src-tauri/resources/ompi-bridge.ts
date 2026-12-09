@@ -14,7 +14,7 @@ import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep a
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 
-const VERSION = 18
+const VERSION = 19
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -171,6 +171,8 @@ interface AgentSession {
   effectiveExtensionRoots?: unknown
   /** Where each provider's credential comes from (`auth/cascade.ts`). */
   modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
+  /** Reloads skills and slash commands, as omp's `/reload-plugins` does after clearing its plugin caches. */
+  refreshSkillsAndCommands?(): Promise<void>
 }
 
 /** One thing omp loaded, as its `/extensions` lists it (`extensibility/inventory/types.ts`). */
@@ -403,6 +405,9 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // Where the `local` kind keeps its files for a project; its parent holds every kind's folder.
   let memoriesModule: Promise<{ getMemoryRoot?(agentDir: string, cwd: string): string }> | undefined
   const loadMemories = () => (memoriesModule ??= import('@oh-my-pi/pi-coding-agent/memories'))
+  // omp's plugin roots and their caches, which its `/reload-plugins` clears (`discovery/helpers`).
+  let discoveryModule: Promise<{ clearPluginRootsAndCaches?(extra?: readonly string[]): void, resolveActiveProjectRegistryPath?(cwd: string): Promise<string | null> }> | undefined
+  const loadDiscovery = () => (discoveryModule ??= import('@oh-my-pi/pi-coding-agent/discovery/helpers'))
   /** The session's memory backend with the folder and project its hooks take. */
   const memoryOf = async (s: AgentSession, ctx: CommandContext) => {
     const backend = await (await loadMemory()).resolveMemoryBackend?.(s.settings)
@@ -476,6 +481,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     inventory: await Promise.all([loadInventory(), loadSettings()]).then(([m, c]) => typeof m.loadAllExtensions === 'function' && !!c.cfgDisabledExtensions, () => false),
     keyProviders: await loadEnvKeys().then(m => typeof m.listProvidersWithEnvKey === 'function', () => false),
     files: await loadNatives().then(m => typeof m.fuzzyFind === 'function', () => false),
+    plugins: !!s?.refreshSkillsAndCommands && await loadDiscovery().then(m => typeof m.clearPluginRootsAndCaches === 'function', () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -952,6 +958,19 @@ export default function ompiBridge(pi: ExtensionApi): void {
           state: i.state, disabledReason: i.disabledReason, shadowedBy: i.shadowedBy,
         })),
       }
+    },
+
+    /** What omp's `/reload-plugins` does, without its line in the conversation: plugin caches
+     *  cleared, skills and slash commands loaded again. Extensions and tools keep what the
+     *  process started with (plans/W21-plugins.md §3.3). */
+    async 'plugins.reload'(_a, ctx) {
+      const s = requireSession()
+      const m = await loadDiscovery()
+      if (!m.clearPluginRootsAndCaches || !s.refreshSkillsAndCommands) throw new Error('this omp version can\'t reload its plugins')
+      const project = await m.resolveActiveProjectRegistryPath?.(s.sessionManager?.getCwd?.() ?? ctx.cwd ?? '')
+      m.clearPluginRootsAndCaches(project ? [project] : undefined)
+      await s.refreshSkillsAndCommands()
+      return {}
     },
 
     /** The jobs now, for a page that just attached; pushes follow while any runs. */

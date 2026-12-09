@@ -11,6 +11,7 @@ const HOST_COMMANDS = new Set([
   'session_visible', 'session_request', 'session_refresh_file', 'session_close', 'session_delete', 'plan_read', 'plan_save',
   'scope_set', 'workspace_rules_set', 'omp_candidates', 'omp_choose', 'session_page',
   'omp_config_list', 'omp_config_set', 'omp_config_reset', 'omp_config_options', 'mcp_servers', 'mcp_save', 'mcp_test', 'omp_blob', 'omp_auth_key', 'dir_bytes', 'memory_list',
+  'plugin_list', 'plugin_set_enabled', 'plugin_features', 'plugin_set_features', 'plugin_settings', 'plugin_set_setting', 'plugin_doctor', 'plugin_upgrade', 'plugin_uninstall',
 ])
 
 type Args = Record<string, unknown>
