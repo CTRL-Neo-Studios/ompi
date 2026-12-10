@@ -225,7 +225,10 @@ mod tests {
         assert_eq!(m.files, ["index.ts", "package.json", "skills/flip/SKILL.md", "v.html"]);
         // omp lists a linked plugin by its link; it leads back to the folder as ompi names it.
         let link = data.join("node_modules-coin");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&dir, &link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&dir, &link).unwrap();
         assert_eq!(made_folder(link.to_str().unwrap()).as_deref(), Some(dir.to_str().unwrap()));
         assert!(same(link.to_str().unwrap(), dir.to_str().unwrap()));
         assert_eq!(made_folder(data.to_str().unwrap()), None);

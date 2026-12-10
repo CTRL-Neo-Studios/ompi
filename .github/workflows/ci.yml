@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, main, w27]
   pull_request:
 
 concurrency:
@@ -51,3 +51,79 @@ jobs:
       - name: Check the e2e host
         working-directory: src-tauri
         run: cargo check --locked --features e2e --bin ompi-e2e
+
+  # W27.0's probe (plans/W27-windows.md): the same checks on Windows, plus a real omp and the
+  # built app's window. Every step runs and keeps what it saw in the `windows-probe` artifact;
+  # none fails the run yet.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      - run: New-Item -ItemType Directory probe | Out-Null
+
+      - name: Build front end
+        run: bun run generate
+
+      - name: TypeScript tests
+        continue-on-error: true
+        run: bun test ./app ./test 2>&1 | Tee-Object probe/bun-test.txt
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Rust tests
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo test --locked --no-fail-fast 2>&1 | Tee-Object ../probe/cargo-test.txt
+
+      - name: Check the e2e host
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo check --locked --features e2e --bin ompi-e2e 2>&1 | Tee-Object ../probe/cargo-e2e.txt
+
+      # omp's own installer, as a user runs it; it adds omp to the user's PATH for later sessions.
+      - name: Install omp
+        continue-on-error: true
+        run: |
+          "$env:LOCALAPPDATA\omp" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          irm https://omp.sh/install.ps1 | iex
+
+      - name: What omp sends
+        continue-on-error: true
+        run: |
+          Get-ChildItem "$env:LOCALAPPDATA\omp" | Out-String
+          bun test/windows-probe.ts | Tee-Object probe/omp.json
+
+      - name: Contract tests
+        continue-on-error: true
+        env:
+          OMPI_CONTRACT: '1'
+        run: bun test test/contract.test.ts 2>&1 | Tee-Object probe/contract.txt
+
+      - name: Build the app
+        continue-on-error: true
+        run: bun run tauri build --debug --no-bundle 2>&1 | Tee-Object probe/tauri-build.txt
+
+      - name: The app's window
+        continue-on-error: true
+        run: ./test/windows-probe.ps1 -Out probe 2>&1 | Tee-Object probe/window.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-probe
+          path: probe
