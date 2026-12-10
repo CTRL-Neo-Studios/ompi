@@ -101,6 +101,9 @@ struct Proc {
     settled: bool,
     settled_since: Instant,
     exit: Option<String>,
+    /// Why ompi stopped omp itself, said first: omp's stderr after it can be long (a stack
+    /// trace from the broken pipe) and would push it out of the tail.
+    stopped_by: Option<String>,
     owned_files: Vec<std::path::PathBuf>,
 }
 
@@ -214,6 +217,7 @@ impl Host {
                 settled: true,
                 settled_since: Instant::now(),
                 exit: None,
+                stopped_by: None,
                 owned_files: args.owned_files.clone(),
             },
         );
@@ -230,7 +234,7 @@ impl Host {
             let Err(e) = reader.await else { return };
             log::error!("omp[{handle}] reader failed: {e}");
             if let Some(p) = host.procs.lock().get_mut(&handle) {
-                p.stderr.push_back(format!("ompi stopped reading omp's output: {e}\n"));
+                p.stopped_by = Some(format!("ompi stopped reading omp's output: {e}"));
             }
             let pid = host.children.lock().get(&handle).and_then(Child::id);
             crate::omp::end_tree(pid).await;
@@ -632,6 +636,7 @@ impl Host {
             let n = p.stderr.len();
             let tail: String = p.stderr.iter().skip(n.saturating_sub(20)).map(String::as_str).collect();
             let code = code.unwrap_or_else(|| "unknown status".into());
+            let tail = match p.stopped_by.take() { Some(r) => format!("{r}\n{tail}"), None => tail };
             p.exit = Some(if tail.is_empty() { format!("omp exited ({code})") } else { format!("omp exited ({code})\n\n{tail}") });
             snapshot(handle, p)
         };

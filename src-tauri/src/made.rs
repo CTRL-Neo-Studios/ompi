@@ -151,7 +151,8 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
                 walk(root, &p, depth + 1, out);
             }
         } else if let Ok(rel) = p.strip_prefix(root) {
-            out.push(rel.to_string_lossy().into_owned());
+            // With `/` on every system, as the page shows them.
+            out.push(rel.to_string_lossy().replace('\\', "/"));
         }
     }
 }
@@ -227,8 +228,9 @@ mod tests {
         let link = data.join("node_modules-coin");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&dir, &link).unwrap();
+        // A junction: a symbolic link needs Developer Mode on Windows.
         #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(&dir, &link).unwrap();
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&dir).output().unwrap().status.success());
         assert_eq!(made_folder(link.to_str().unwrap()).as_deref(), Some(dir.to_str().unwrap()));
         assert!(same(link.to_str().unwrap(), dir.to_str().unwrap()));
         assert_eq!(made_folder(data.to_str().unwrap()), None);

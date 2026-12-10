@@ -50,13 +50,16 @@ fn root() -> PathBuf {
 
 fn fake(scenario: &str) -> SpawnArgs {
     static KEY: AtomicU64 = AtomicU64::new(0);
-    let mut env: HashMap<String, String> =
-        std::env::vars().filter(|(k, _)| matches!(k.as_str(), "PATH" | "HOME" | "TMPDIR" | "BUN_INSTALL")).collect();
+    // Windows needs the whole environment (`SystemRoot`, `Path` as it is spelled) for cmd and bun.
+    let mut env: HashMap<String, String> = std::env::vars()
+        .filter(|(k, _)| cfg!(windows) || matches!(k.as_str(), "PATH" | "HOME" | "TMPDIR" | "BUN_INSTALL"))
+        .collect();
     let path = if scenario.contains('/') { root().join("test").join(scenario) } else { root().join("test/scenarios").join(scenario) };
     assert!(path.is_file(), "missing scenario {}", path.display());
     env.insert("FAKE_OMP_SCENARIO".into(), path.to_string_lossy().into_owned());
     SpawnArgs {
-        program: root().join("test/fake-omp.ts"),
+        // Windows can't run a `#!` script: `fake-omp.cmd` hands it to bun.
+        program: root().join(if cfg!(windows) { "test/fake-omp.cmd" } else { "test/fake-omp.ts" }),
         env,
         key: format!("test-{}", KEY.fetch_add(1, Ordering::Relaxed)),
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
@@ -153,7 +156,7 @@ async fn reports_a_crash_mid_turn() {
     assert_eq!(s.phase, Phase::Exited);
     assert!(!s.needs_input);
     let exit = s.exit.expect("exit message");
-    assert!(exit.contains("exit status: 1"), "{exit}");
+    assert!(exit.contains("exit status: 1") || exit.contains("exit code: 1"), "{exit}");
     assert!(exit.contains("boom (simulated crash)"), "stderr tail is part of the exit message: {exit}");
     assert_eq!(seen.frames_of("message_update").len(), 1, "the delta before the crash reached the channel");
     assert_eq!(host.send(h, r#"{"type":"abort"}"#.into()).unwrap_err(), "session process has exited");

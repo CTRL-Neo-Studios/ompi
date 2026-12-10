@@ -165,9 +165,13 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
 fn worktree_of(cwd: &str) -> Option<(String, Option<String>)> {
     let text = std::fs::read_to_string(Path::new(cwd).join(".git")).ok()?;
     let gitdir = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-    let (checkout, _) = gitdir.split_once("/.git/worktrees/")?;
+    // git writes `/` on Windows too (`C:/…/.git/worktrees/x`); the checkout is named as the
+    // system spells it, so it matches the project's own folder.
+    let unix = if cfg!(windows) { gitdir.replace('\\', "/") } else { gitdir.to_string() };
+    let (checkout, _) = unix.split_once("/.git/worktrees/")?;
+    let checkout = if cfg!(windows) { checkout.replace('/', "\\") } else { checkout.to_string() };
     let head = std::fs::read_to_string(Path::new(gitdir).join("HEAD")).ok();
-    Some((checkout.to_string(), head.and_then(|h| h.trim().strip_prefix("ref: refs/heads/").map(str::to_string))))
+    Some((checkout, head.and_then(|h| h.trim().strip_prefix("ref: refs/heads/").map(str::to_string))))
 }
 
 /// Where a session's file is now: `/wt` and `/move` move it to the new folder's place in the
@@ -717,19 +721,22 @@ mod tests {
         std::fs::write(repo.join(".git/worktrees/wt1/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
         let wt = d.path.join("wt1");
         std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", repo.join(".git/worktrees/wt1").display())).unwrap();
+        // As git writes it: with `/`, on Windows too.
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", repo.join(".git/worktrees/wt1").to_string_lossy().replace('\\', "/"))).unwrap();
         std::fs::create_dir_all(d.path.join("sessions/-wt1")).unwrap();
         let f = d.path.join("sessions/-wt1/t_s1.jsonl");
-        write(&f, &[&format!(r#"{{"type":"session","id":"s1","timestamp":"t","cwd":"{}"}}"#, wt.display())]);
+        // A prompt each: a session nothing was asked in isn't listed.
+        let ask = r#"{"type":"message","message":{"role":"user","content":"hi"}}"#;
+        write(&f, &[&format!(r#"{{"type":"session","id":"s1","timestamp":"t","cwd":{}}}"#, serde_json::to_string(&wt).unwrap()), ask]);
         let main = d.path.join("sessions/-proj/t_s2.jsonl");
-        write(&main, &[&format!(r#"{{"type":"session","id":"s2","timestamp":"t","cwd":"{}"}}"#, repo.display())]);
+        write(&main, &[&format!(r#"{{"type":"session","id":"s2","timestamp":"t","cwd":{}}}"#, serde_json::to_string(&repo).unwrap()), ask]);
         let mut all = list(&agent);
         all.sort_by(|x, y| x.id.cmp(&y.id));
         assert_eq!(all[0].checkout.as_deref(), Some(&*repo.to_string_lossy()));
         assert_eq!(all[0].branch.as_deref(), Some("feature/x"));
         assert_eq!((all[1].checkout.as_deref(), all[1].branch.as_deref()), (None, None), "the main checkout's own `.git` is a folder");
         let gone = d.path.join("sessions/-proj/t_s1.jsonl");
-        assert_eq!(moved(&agent, &gone.to_string_lossy()).as_deref(), Some(&*f.to_string_lossy()));
+        assert_eq!(moved(&agent, &gone.to_string_lossy()).map(PathBuf::from), Some(f.clone()));
         assert_eq!(moved(&agent, &d.path.join("sessions/-proj/nope.jsonl").to_string_lossy()), None);
     }
 

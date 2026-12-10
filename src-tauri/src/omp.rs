@@ -138,7 +138,8 @@ pub async fn candidates() -> Vec<Candidate> {
 /// A short name for where an omp came from, by its path and what it links to.
 fn source_of(path: &Path, home: &str) -> String {
     let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let both = format!("{}|{}", path.display(), real.display());
+    // Windows spells the folders with `\`; the markers below are written with `/`.
+    let both = format!("{}|{}", path.display(), real.display()).replace('\\', "/");
     let known = [("/.bun/", "bun"), ("/Cellar/", "Homebrew"), ("/homebrew/", "Homebrew"), ("/node_modules/", "npm"), ("/.npm", "npm"), ("/.cargo/", "Cargo")];
     if let Some((_, name)) = known.iter().find(|(k, _)| both.contains(k)) {
         return (*name).to_string();
@@ -348,19 +349,21 @@ mod tests {
 
     #[tokio::test]
     async fn input_reaches_stdin_and_ends() {
-        let ran = exec(Path::new("/bin/cat"), &[], &HashMap::new(), None, Some("sk-secret")).await.unwrap();
+        // Something that copies stdin to stdout: `findstr` matching every line on Windows.
+        let (bin, args): (&str, &[&str]) = if cfg!(windows) { ("findstr", &["^"]) } else { ("/bin/cat", &[]) };
+        let ran = exec(Path::new(bin), args, &HashMap::new(), None, Some("sk-secret")).await.unwrap();
         assert!(ran.ok);
-        assert_eq!(ran.stdout, "sk-secret");
+        assert_eq!(ran.stdout.trim_end(), "sk-secret");
     }
 
     #[test]
     fn sources_are_named_by_where_omp_lives() {
         let d = std::env::temp_dir().join(format!("ompi-src-{}", std::process::id()));
         for (rel, want) in [(".bun/bin/omp", "bun"), ("opt/homebrew/bin/omp", "Homebrew"), ("tools/bin/omp", "~/tools/bin")] {
-            let p = d.join(rel);
+            let p = rel.split('/').fold(d.clone(), |p, part| p.join(part));
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, "").unwrap();
-            assert_eq!(source_of(&p, &d.to_string_lossy()), want, "{rel}");
+            assert_eq!(source_of(&p, &d.to_string_lossy()), want.replace('/', std::path::MAIN_SEPARATOR_STR), "{rel}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }
