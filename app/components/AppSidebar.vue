@@ -228,7 +228,7 @@ onBeforeUnmount(() => unregister?.())
       <!-- Room for the traffic lights, and a handle to drag the window by. -->
       <div
         data-tauri-drag-region
-        class="h-9 shrink-0"
+        class="traffic-room h-9 shrink-0"
       />
 
       <button

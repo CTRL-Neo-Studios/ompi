@@ -424,6 +424,18 @@ div[data-tauri-decorum-tb] {
   }
 }
 
+/* Room for the window's controls. macOS: the traffic lights, at the sidebar's top and left of the
+   header when the sidebar is closed. Windows (`data-os`, plugins/os.client.ts): decorum's 32 px
+   bar with its three buttons on the right becomes a title strip above everything, dragged by
+   its empty part (plans/W27-windows.md §3.5). */
+html:not([data-os="windows"]) .traffic-pad { padding-left: 68px; }
+html[data-os="windows"] {
+  .traffic-room { display: none; }
+  .shell { padding-top: 32px; }
+  div[data-tauri-decorum-tb] div[data-tauri-drag-region] { pointer-events: auto; }
+  [data-slot="viewport"] { margin-top: 32px; }
+}
+
 /* ── Technical ───────────────────────────────────────────────────────────────────────────────
    The mockup's rules (ui-direction.html), on the app's components. Same skeleton and
    micrographics as Default. One canvas with no seams: the sidebars and the session share it,

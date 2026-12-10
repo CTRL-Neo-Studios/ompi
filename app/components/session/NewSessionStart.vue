@@ -13,7 +13,7 @@ const ws = useWorkspaces()
 
 const cwd = computed(() => props.session.target.cwd)
 const project = computed(() => ws.byPath(cwd.value))
-const name = computed(() => project.value?.name ?? cwd.value.split('/').at(-1) ?? cwd.value)
+const name = computed(() => project.value?.name ?? cwd.value.split(/[\\/]/).at(-1) ?? cwd.value)
 const sessions = computed(() => project.value?.sessions ?? [])
 // Read once: the page is a moment, and a strip redrawn every minute would be motion for nothing.
 const now = Date.now()

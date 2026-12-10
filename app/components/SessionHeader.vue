@@ -120,7 +120,7 @@ const readout = computed(() => {
   <header
     data-tauri-drag-region
     class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm transition-[padding] duration-200 ease-out"
-    :class="{ 'pl-[68px]': !props.showLeft }"
+    :class="{ 'traffic-pad': !props.showLeft }"
   >
     <!-- The transcript scrolls under the header and dissolves into a blur that grows upward. -->
     <ProgressiveBlur
@@ -176,7 +176,7 @@ const readout = computed(() => {
           :class="{ 'bg-elevated text-highlighted': projectsOpen }"
           :title="session.target.cwd"
         >
-          {{ project?.name ?? session.target.cwd.split('/').at(-1) }}
+          {{ project?.name ?? session.target.cwd.split(/[\\/]/).at(-1) }}
         </button>
         <template #content>
           <UCommandPalette

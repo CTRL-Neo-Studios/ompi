@@ -92,7 +92,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             icon: 'i-lucide-history',
             children: distinctSessions(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
               label: label ?? 'Untitled session',
-              suffix: m.cwd.split('/').at(-1),
+              suffix: m.cwd.split(/[\\/]/).at(-1),
               icon: 'i-lucide-message-square',
               onSelect: () => {
                 const w = ws.byPath(m.cwd)

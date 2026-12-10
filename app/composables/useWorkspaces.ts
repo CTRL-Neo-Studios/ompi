@@ -135,7 +135,7 @@ export function useWorkspaces(): Workspaces {
       .map(([path, list]) => ({
         id: workspaceId(path),
         path,
-        name: path.split('/').filter(Boolean).at(-1) ?? path,
+        name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path,
         prefs: { ...DEFAULT_PREFS, ...prefs.value[path] },
         sessions: list,
         added: added.value.includes(path),
