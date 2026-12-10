@@ -123,7 +123,9 @@ useEventListener(scroller, 'scroll', () => {
   const el = scroller.value
   if (el) awayFromEnd.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
 }, { passive: true })
-const scrollToEnd = () => scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
+const transcript = useTemplateRef<{ toNewest: () => Promise<void> }>('transcript')
+// The transcript knows its window; another view (the empty session's) scrolls as a page does.
+const scrollToEnd = () => transcript.value ? void transcript.value.toNewest() : scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
 
 // Agents at work (the task tool's): a line above the composer says so wherever the transcript is scrolled.
 const crew = computed(() => {
@@ -355,6 +357,7 @@ watch(
 
         <Transcript
           v-else
+          ref="transcript"
           :session="session"
           :live="hasLive"
           :cut-from="cutFrom"

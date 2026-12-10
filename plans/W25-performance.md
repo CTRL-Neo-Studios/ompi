@@ -1,7 +1,7 @@
 # W25 — Another optimization pass — plan
 
-Written 9 December 2026. Status: W25.0 done (§6), W25.1 next. The decisions as proposed (§4),
-the user's word given 9 December 2026.
+Written 9 December 2026. Status: W25.0 and W25.1 done (§6), W25.2 next. The decisions as
+proposed (§4), the user's word given 9 December 2026.
 The roadmap's words: "Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first.
 Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't
 been measured in the built app."
@@ -323,4 +323,61 @@ scrolling target is missed now:
 - 26k–248k DOM nodes against 15k.
 
 Whether the view jumps while older turns mount was not visible to the probe (above); W25.1 checks
-it by eye.
+it by eye. The user scrolled the two hand runs and saw no jumps.
+
+### 6.5 W25.1, the window both ways (9 December 2026)
+
+Built as §3.5 says, in `Transcript.vue`:
+- **The band.** Blocks are mounted within 2,500 px of the view and let go past 6,000 px. Mounting
+  and letting go run once a frame, one block at a time, until 8 ms are spent.
+- **Order.** Letting go comes first, so the band keeps its size while the view waits at the top.
+  With mounting first, the band grew to 475 blocks while the scrollbar was held at the top.
+- **Jumps.** A view that lands in a spacer (the scrollbar dragged) seats the band there.
+- **Show in the chat.** It mounts its block alone. A block never mounted comes with every block
+  down to those in the document, since only a measured height may stand in a spacer. The scroll
+  to it is held until it lands (up to four tries), then the band is tended.
+- **Scroll to bottom.** From far up, the band is seated on the newest block and the view goes
+  there at once. A smooth scroll through the spacer stopped where the band first mounted blocks
+  under it.
+- **A prompt sent from far up** puts the window back on the newest blocks.
+
+`w25-1`, against W25.0 (§6.2):
+
+| Run | fps | p95 | Longest | Mount frame p95 | DOM nodes (were) |
+|---|---|---|---|---|---|
+| `scroll-read@t200` | 60 | 19 | **33** (89) | 22 (89) | 1.7k (26k) |
+| `scroll-fast@t200` | **60** (47–50) | **20** (32–37) | **54** (1,147–1,714) | 19 (172–186) | 1.7k (128k) |
+| `scroll-jump@t200` | **59.6** (42) | 19 (40) | **34** (291) | 25 (291) | the top in 1.7 s (2.0–2.2), 0.8k there (45k) |
+| `scroll-read@t1000` | 60 | 19 | **53** (312) | 21 (88) | 1.7k (27k) |
+| `scroll-fast@t1000` | **59.9** (24) | **20** (75–79) | **99** (3,232–3,319) | 20 (381–397) | 1.7k (238–248k) |
+| `scroll-jump@t1000` | **49** (15.5) | **26** (492) | **77** (1,208) | 34 (713) | the top in 8.5 s (14), 1.1k there (145k) |
+| `scroll-fast@m200` | **60** (38.6) | 21 (35) | **53** (1,360) | 20 (297) | 1.8k (144k) |
+| The user's conversation, read / fast / jump | 60 / 60 / 57 | 19 / 19 / 24 | **93 / 58 / 56** (377 / 440 / 388) | 34 / 32 / 42 (377–440) | 1.0–1.2k (39k); the top in 1.6 s |
+
+- **Unchanged:**
+  - opening 40 / 200 / 1,000 turns: 71–75 ms longest frame;
+  - streaming into 200 turns: `awayMax` 0, so the end is held;
+  - typing while streaming: key p95 19 ms.
+- **Switching among 8 sessions:** p95 87 ms, down from 153.
+- **Waits at the top:** 29–52 ms.
+- **WebKit's memory** stayed under 2 GB across the whole launch. A single run of W25.0 reached
+  3.2 GB.
+- **Checked in the harness** (headless WebKit, a 200-turn session):
+  - scrolling up through the mounts, the element in the middle moved 0 px once settled;
+  - Show in the chat to turns 3, 60, 100, 150 and 190 from the end, from the top and in between:
+    each in view;
+  - a tab switched away and back came back to the same step at the same offset;
+  - Rewind to here on a turn far up: the marker, the dimming and the confirmation;
+  - Scroll to bottom from 181,000 px up reached the end;
+  - Technical and Minimal drew the band as Default does.
+
+**Against D6:**
+- **Met:** waits under 100 ms and DOM nodes under 15k everywhere.
+- **Missed, by single frames:** reading speed no frame over 33 ms (33–53 ms generated, 93 ms in
+  the user's conversation), and fast no frame over 50 ms (53–99 ms).
+- **What those frames are**, traced (`w25-1trace`):
+  - Markdown for a single block landing late, after its parse, as with a 40-row table (183
+    cells);
+  - WebKit drawing what the frame before changed.
+- **What is left** is the per-block cost: §3.5's "cheaper blocks" (the settled thought, then
+  prose). A real block mounts in 32–42 ms at p95, just over the 33 ms that would pick it.

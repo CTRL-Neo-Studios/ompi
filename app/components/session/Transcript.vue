@@ -4,9 +4,12 @@
 // every message on each streamed frame. The markup is UChatMessage's, which main.css styles
 // (Technical aligns your turns by `article[data-role]` and its container).
 //
-// Only the newest blocks are mounted (P2): scrolling near the top mounts older ones, and a jump
-// to an entry (`revealEntry`) mounts its block first. No `content-visibility`: its placeholder
-// heights were wrong until a block first rendered, and the view jumped by the difference.
+// Only blocks near the view are mounted (P2, W25.1): the newest when a session opens, then a band
+// that follows the view, mounting blocks ahead of it a few per frame and letting go of the ones
+// far from it. A block let go leaves its measured height in a spacer, so the scrollbar and the
+// view stay put; a block never mounted isn't in the document until the top comes near. No
+// `content-visibility`: its placeholder heights were guesses until a block first rendered, and
+// the view jumped by the difference. A jump to an entry (`revealEntry`) mounts its block first.
 //
 // A hidden tab keeps this mounted (its pane is `display: none`): mounting the window again took
 // ~150 ms per tab switch in WKWebView. While hidden it renders only the live turn, if any.
@@ -28,10 +31,16 @@ const emit = defineEmits<{ rewind: [index: number] }>()
 const ui = useUi()
 const { settings } = useSettings()
 
-/** Blocks mounted at first, and added each time the top comes near. */
+/** Blocks mounted when a session opens. */
 const WINDOW = 30
-/** How far above the view the top of the window starts mounting more, in px. */
-const AHEAD = 1500
+/** How far beyond the view blocks are mounted ahead of it, in px. */
+const AHEAD = 2500
+/** How far beyond the view mounted blocks are let go, in px: past AHEAD, so a block near that
+ *  edge isn't mounted and let go by turns. */
+const FAR = 6000
+/** Time spent mounting or letting go of blocks in one frame, in ms: a mount of 30 at once was a
+ *  frame of 89–440 ms (plans/W25-performance.md §6.2). */
+const BUDGET = 8
 
 // Groups keep their identity across a sync, so the blocks that didn't change don't re-render.
 const groups = computed<ItemGroup[]>(prev => groupItems(props.session.items.value, prev))
@@ -41,18 +50,47 @@ const joins = computed(() => props.live && !props.session.pendingPrompt.value &&
 /** The turn has started and nothing has streamed yet. */
 const thinking = computed(() => props.session.streaming.value && !props.live)
 
-// The window: every block from `startId` on. Held by id, since blocks are appended as turns end.
+// The window, held by id since blocks are appended as turns end. Blocks from `loId` on are in
+// the document; of those, the band from `startId` to before `endId` is mounted, and the rest stand
+// as a spacer above it and one below it.
 const indexOf = (id: string | undefined) => (id === undefined ? -1 : groups.value.findIndex(g => g.id === id))
 const newest = () => groups.value[Math.max(0, groups.value.length - WINDOW)]?.id
-const startId = ref(newest())
+const loId = ref(newest())
+const startId = ref(loId.value)
+/** The first block let go below the band; none: the band runs to the end. */
+const endId = ref<string>()
 const start = computed(() => {
   const i = indexOf(startId.value)
   return i >= 0 ? i : Math.max(0, groups.value.length - WINDOW)
 })
+const lo = computed(() => {
+  const i = indexOf(loId.value)
+  return i >= 0 ? Math.min(i, start.value) : start.value
+})
+const end = computed(() => {
+  const i = indexOf(endId.value)
+  return i > start.value ? i : groups.value.length
+})
+/** The height of each block let go, its top margin included, by group id: taken from the block
+ *  as it left, never guessed. */
+const heights = new Map<string, number>()
+/** The list's gap between blocks, read once mounted. */
+let gap = 0
+/** What blocks `from` to before `to` took up: their heights and the gaps between them (the
+ *  spacer's own gap stands for the one after the last). */
+function spaceOf(from: number, to: number): number {
+  let sum = 0
+  for (let i = from; i < to; i++) sum += heights.get(groups.value[i]!.id) ?? 0
+  return to > from ? sum + (to - from - 1) * gap : 0
+}
+const above = computed(() => spaceOf(lo.value, start.value))
+const below = computed(() => spaceOf(end.value, groups.value.length))
 
 type Block = ItemGroup | { id: 'pending' | 'live' | 'thinking', role: 'user' | 'assistant' }
 const blocks = computed(() => {
-  const out: Block[] = groups.value.slice(start.value)
+  const out: Block[] = groups.value.slice(start.value, end.value)
+  // The prompt and the turn show at the end of the conversation, once the band reaches it.
+  if (end.value < groups.value.length) return out
   if (props.session.pendingPrompt.value) out.push({ id: 'pending', role: 'user' })
   if (props.live && !joins.value) out.push({ id: 'live', role: 'assistant' })
   else if (thinking.value) out.push({ id: 'thinking', role: 'assistant' })
@@ -63,7 +101,6 @@ const blocks = computed(() => {
 // opened session's late layout (markdown parses and highlights asynchronously), until the user
 // scrolls up.
 const root = useTemplateRef<HTMLElement>('root')
-const top = useTemplateRef<HTMLElement>('top')
 const scroller = shallowRef<HTMLElement | null>(null)
 let stuck = true
 let lastTop = 0
@@ -91,9 +128,10 @@ useEventListener(scroller, 'scroll', () => {
   else if (away <= 100) stuck = true
   lastTop = el.scrollTop
   noteAnchor(el)
+  schedule()
 }, { passive: true })
 
-// Blocks change size as they lay out, stream, mount above the view (`extend`), or highlight late.
+// Blocks change size as they lay out, stream, mount above the view (`tend`), or highlight late.
 // At the end, hold the end, whatever is changing and whether or not a step is streaming: between
 // steps and as a turn settles, thoughts fold and the live turn becomes a saved message, and
 // following only while a step streamed let those put the view back where the user last
@@ -131,7 +169,10 @@ function keepAnchor() {
   const moved = anchor.el.getBoundingClientRect().top - anchor.top
   if (Math.abs(moved) >= 0.5) scrolledTo(el, el.scrollTop + moved)
 }
-const sizes = new ResizeObserver(keepAnchor)
+const sizes = new ResizeObserver(() => {
+  keepAnchor()
+  schedule()
+})
 onBeforeUnmount(() => sizes.disconnect())
 const observed = new Set<Element>()
 /** Observe the blocks mounted now, and let go of the ones gone. */
@@ -153,45 +194,155 @@ watch(blocks, track, { flush: 'post' })
 
 onMounted(() => {
   scroller.value = root.value?.closest<HTMLElement>('.overflow-y-auto') ?? null
+  gap = root.value ? Number.parseFloat(getComputedStyle(root.value).rowGap) || 0 : 0
   track()
   // At the end, before the first paint unless the pane isn't laid out yet.
   if (scroller.value?.clientHeight) toEnd()
   else requestAnimationFrame(toEnd)
+  schedule()
 })
 
-/** Mount older blocks from `index` on, keeping what is in view where it is. */
-async function extendTo(index: number) {
-  const el = scroller.value
-  if (!el || index >= start.value) return
+/** The blocks of groups mounted now, in order: `groups[start]` first. */
+const mounted = () => [...(root.value?.querySelectorAll<HTMLElement>(':scope > article[data-group]') ?? [])]
+/** Keep a block's height as it leaves, its top margin included. */
+function record(a: HTMLElement) {
+  heights.set(a.dataset.group!, a.getBoundingClientRect().height + (Number.parseFloat(getComputedStyle(a).marginTop) || 0))
+}
+/** Back to the newest blocks, mounted to the end, as when the session opened. */
+function reset() {
+  loId.value = startId.value = newest()
+  endId.value = undefined
+}
+/** Mount blocks `from` to before `to` alone, the rest in spacers. Every block outside them must be
+ *  measured already: `from` and `to` lie inside what is in the document, or `to` is where it
+ *  began (`extendTo`). */
+function seat(from: number, to: number) {
+  for (const a of mounted()) record(a)
+  const g = groups.value
+  loId.value = g[Math.min(lo.value, from)]?.id
+  startId.value = g[from]?.id
+  endId.value = g[to]?.id
+}
+/** Change the window keeping what is in view where it is. */
+async function change(el: HTMLElement, apply: () => void): Promise<true> {
   noteAnchor(el)
-  startId.value = groups.value[Math.max(0, index)]?.id
+  // The ids may still be unset (the window is the newest by default): pin them first.
+  loId.value = groups.value[lo.value]?.id
+  startId.value = groups.value[start.value]?.id
+  apply()
   await nextTick()
   keepAnchor()
+  return true
 }
-// The top of the window coming within AHEAD px of the view mounts the next WINDOW blocks. Short
-// blocks may leave it in range, so it checks again once those are in.
-let extending = false
-async function extend() {
-  if (extending || start.value === 0 || !props.active) return
-  extending = true
-  await extendTo(start.value - WINDOW)
-  extending = false
-  requestAnimationFrame(() => {
-    const el = scroller.value
-    if (el && top.value && top.value.getBoundingClientRect().bottom > el.getBoundingClientRect().top - AHEAD) void extend()
-  })
+/** The block of a spacer at `y` (px in the viewport). */
+function inSpacer(which: 'above' | 'below', y: number): number | undefined {
+  const s = root.value?.querySelector<HTMLElement>(`:scope > [data-spacer="${which}"]`)
+  if (!s) return undefined
+  const to = which === 'above' ? start.value : groups.value.length
+  let i = which === 'above' ? lo.value : end.value
+  for (let at = s.getBoundingClientRect().top; i < to - 1; i++) {
+    at += (heights.get(groups.value[i]!.id) ?? 0) + gap
+    if (at > y) break
+  }
+  return i
 }
-useIntersectionObserver(top, ([e]) => e?.isIntersecting && void extend(), { root: scroller, rootMargin: `${AHEAD}px 0px 0px 0px` })
+/** The bottom of the band stays mounted while a turn is under way: the prompt and the turn show
+ *  after it. */
+const holdEnd = () => props.live || props.session.streaming.value || !!props.session.pendingPrompt.value
+/** One change to the window, if one is due: the band seated where the view is when a jump
+ *  left it behind; a block far from the view let go; or a block mounted ahead of the view, above
+ *  (from the spacer, or older than any so far) or below. Letting go comes before mounting, so
+ *  the band stays its size while the view waits at the top for older blocks. */
+function step(el: HTMLElement): Promise<boolean> | false {
+  const list = mounted()
+  const first = list[0]
+  const last = list.at(-1)
+  if (!first || !last) return false
+  const view = el.getBoundingClientRect()
+  const top = first.getBoundingClientRect().top
+  const bottom = last.getBoundingClientRect().bottom
+  const g = groups.value
+  if (bottom < view.top - AHEAD || top > view.bottom + AHEAD) {
+    const i = inSpacer(bottom < view.top ? 'below' : 'above', view.top)
+    return i !== undefined && change(el, () => seat(i, i + 1))
+  }
+  if (list.length > 1 && first.getBoundingClientRect().bottom < view.top - FAR) {
+    return change(el, () => {
+      record(first)
+      startId.value = g[start.value + 1]?.id
+    })
+  }
+  if (list.length > 1 && !holdEnd() && last.getBoundingClientRect().top > view.bottom + FAR) {
+    return change(el, () => {
+      record(last)
+      endId.value = g[end.value - 1]?.id
+    })
+  }
+  if (start.value > 0 && top > view.top - AHEAD) {
+    const id = g[start.value - 1]!.id
+    return change(el, () => {
+      if (start.value === lo.value) loId.value = id
+      startId.value = id
+    })
+  }
+  if (end.value < g.length && bottom < view.bottom + AHEAD) return change(el, () => (endId.value = g[end.value + 1]?.id))
+  return false
+}
+// Tending the window: once a frame while something is due, one change after another until
+// BUDGET ms of the frame are spent.
+let tending = false
+function schedule() {
+  if (tending) return
+  tending = true
+  requestAnimationFrame(() => void tend())
+}
+async function tend() {
+  const el = scroller.value
+  let due = false
+  if (el && props.active && !jumping) {
+    const t0 = performance.now()
+    do due = await step(el)
+    while (due && performance.now() - t0 < BUDGET)
+  }
+  tending = false
+  if (due) schedule()
+}
+
+/** "Scroll to bottom": hold the end again. Far up, the band is seated on the newest block and the
+ *  view goes there at once: a smooth scroll through the spacer would stop where the band first
+ *  mounted blocks under it. Near the end, the scroll is smooth as before. */
+async function toNewest() {
+  const el = scroller.value
+  if (!el) return
+  stuck = true
+  const g = groups.value
+  if (end.value < g.length) {
+    await change(el, () => seat(g.length - 1, g.length))
+    return toEnd()
+  }
+  el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+}
+defineExpose({ toNewest })
+
+/** Mount the block at `index`, keeping what is in view where it is. A block never mounted is
+ *  mounted with every block down to those in the document, which go to the spacer below. */
+async function extendTo(index: number) {
+  const el = scroller.value
+  if (!el || (index >= start.value && index < end.value)) return
+  const from = lo.value
+  await change(el, () => (index < from ? seat(index, from) : seat(index, index + 1)))
+}
 
 // Blocks gone (a rewind, another branch) put the window back on the newest. At the end with
 // nothing streaming, it shrinks back to them too, so a long session doesn't keep every turn it
-// streamed mounted.
+// streamed in the document.
 watch(groups, (g) => {
-  if (indexOf(startId.value) < 0) startId.value = newest()
-  else if (stuck && !props.live && start.value < g.length - 2 * WINDOW) {
-    startId.value = newest()
+  if (indexOf(startId.value) < 0 || indexOf(loId.value) < 0 || (endId.value !== undefined && indexOf(endId.value) < 0)) reset()
+  else if (stuck && !props.live && lo.value < g.length - 2 * WINDOW) {
+    reset()
     void nextTick(toEnd)
   }
+  schedule()
 })
 
 // A new prompt moves to the top of the view with room under it for the reply: the last block is
@@ -203,6 +354,11 @@ watch(thinking, async (on) => {
   const el = scroller.value
   const list = root.value
   if (!on || !el || !list || !props.session.pendingPrompt.value) return
+  // Sent from far up: the band goes back to the newest blocks, where the prompt shows.
+  if (end.value < groups.value.length) {
+    reset()
+    await nextTick()
+  }
   // The prompt is the block before "Thinking…".
   const prompt = list.lastElementChild?.previousElementSibling?.getBoundingClientRect().height ?? 0
   room.value = Math.max(el.clientHeight - prompt - Number.parseFloat(getComputedStyle(list).paddingTop) - ISLAND, 0)
@@ -234,8 +390,9 @@ watch(() => props.active, (on) => {
 }, { flush: 'post' })
 
 // Show in transcript (the sidebar's changed files, the browser's screenshot): mount the block,
-// then scroll to it. Blocks it passes may change size on the way (late highlighting), so it
-// checks once the scroll has settled.
+// then scroll to it. Blocks it passes may change size on the way (late highlighting, blocks
+// never mounted before filling in), so it checks once the scroll has settled and goes again until
+// the block is in the middle; the band is tended once it has landed.
 watch(() => ui.revealRequest.value, async (r) => {
   const el = scroller.value
   if (!r || !props.active || !el) return
@@ -246,12 +403,15 @@ watch(() => ui.revealRequest.value, async (r) => {
   const target = document.getElementById(`entry-${r.entryId}`)
   if (!target) return
   jumping = true
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  await new Promise(resolve => setTimeout(resolve, 600))
-  const t = target.getBoundingClientRect()
-  const v = el.getBoundingClientRect()
-  if (Math.abs(t.top + t.height / 2 - (v.top + v.height / 2)) > 48) target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  for (let tries = 0; tries < 4; tries++) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const t = target.getBoundingClientRect()
+    const v = el.getBoundingClientRect()
+    if (Math.abs(t.top + t.height / 2 - (v.top + v.height / 2)) <= 48) break
+  }
   jumping = false
+  schedule()
 })
 </script>
 
@@ -263,12 +423,18 @@ watch(() => ui.revealRequest.value, async (r) => {
     class="flex w-full flex-1 flex-col gap-1 [&>article:last-of-type]:min-h-(--room)"
     :style="{ '--room': `${room}px` }"
   >
-    <!-- Reaching this mounts older blocks. -->
+    <!-- Older blocks were never mounted: reaching the top mounts them. -->
     <div
-      v-if="start > 0"
-      ref="top"
+      v-if="lo > 0"
       class="h-px"
       aria-hidden="true"
+    />
+    <!-- Blocks let go stand as their height. -->
+    <div
+      v-if="start > lo"
+      data-spacer="above"
+      class="shrink-0"
+      :style="{ height: `${above}px` }"
     />
     <!-- The column's side padding is on each block, as UChatMessage had it on its container. -->
     <article
@@ -320,5 +486,11 @@ watch(() => ui.revealRequest.value, async (r) => {
         </div>
       </div>
     </article>
+    <div
+      v-if="end < groups.length"
+      data-spacer="below"
+      class="shrink-0"
+      :style="{ height: `${below}px` }"
+    />
   </div>
 </template>
