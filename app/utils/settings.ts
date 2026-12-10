@@ -70,6 +70,9 @@ export interface Settings {
   sidebar: {
     /** How many of the most recently active projects the sidebar lists (QoL1 §3.2). */
     projects: number
+    /** Delete sessions nothing was asked in once untouched for a day; omp writes one each time
+     *  it starts (plans/W27-windows.md §6.5). */
+    deleteEmpty: boolean
   }
   composer: {
     /** Format bold, italic, strikethrough, code and lists as they are typed, and show sent
@@ -90,7 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
   transcript: { tools: 'preview', thinking: 'folded', work: true },
   notifications: { needsInput: true, finished: false },
   artifacts: { make: true },
-  sidebar: { projects: 12 },
+  sidebar: { projects: 12, deleteEmpty: true },
   composer: { markdown: false },
   updates: { channel: 'auto' },
 }
@@ -117,6 +120,7 @@ const Schema = z.object({
   }).catch(d.artifacts),
   sidebar: z.object({
     projects: field(z.number().int().min(SIDEBAR_PROJECTS.min).max(SIDEBAR_PROJECTS.max), d.sidebar.projects),
+    deleteEmpty: field(z.boolean(), d.sidebar.deleteEmpty),
   }).catch(d.sidebar),
   composer: z.object({
     markdown: field(z.boolean(), d.composer.markdown),

@@ -186,6 +186,17 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
           @update:model-value="v => v !== null && save(update('sidebar', { projects: v }))"
         />
       </SettingRow>
+      <SettingRow
+        id="sidebar-delete-empty"
+        label="Delete empty sessions"
+        description="omp writes a session each time it starts, used or not. Sessions nothing was asked in are never listed; with this on, they are deleted once untouched for a day."
+      >
+        <USwitch
+          :model-value="settings.sidebar.deleteEmpty"
+          aria-label="Delete empty sessions"
+          @update:model-value="v => save(update('sidebar', { deleteEmpty: v }))"
+        />
+      </SettingRow>
     </div>
 
     <h3 class="mt-2 text-sm font-medium text-highlighted">

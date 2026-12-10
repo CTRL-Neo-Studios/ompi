@@ -342,7 +342,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "session_live" => to_value(commands::live_sessions(host)),
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
-            let all = commands::session_list().await?;
+            // Never deletes: the store may be the user's own.
+            let all = commands::session_list(false).await?;
             to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace) || crate::noproject::contains(&s.data, &m.cwd)).collect::<Vec<_>>())
         }
         "session_open" => {

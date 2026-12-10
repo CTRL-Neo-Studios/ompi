@@ -454,10 +454,20 @@ pub async fn artifact_page(pages: State<'_, Arc<crate::pages::Pages>>, file: Str
     Ok(crate::page_url(&pages.register(&agent, &file, &name, index, hosts)?))
 }
 
+/// `delete_empty`: also delete the sessions nothing was asked in, untouched for a day
+/// (Settings › Appearance › Sidebar).
 #[tauri::command]
-pub async fn session_list() -> Res<Vec<sessions::SessionMeta>> {
+pub async fn session_list(delete_empty: bool) -> Res<Vec<sessions::SessionMeta>> {
     let agent = omp::get().await?.info.agent_dir.clone();
-    tokio::task::spawn_blocking(move || sessions::list(&agent)).await.map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        let all = sessions::list(&agent);
+        if delete_empty {
+            sessions::delete_empty(&agent, std::time::Duration::from_secs(24 * 60 * 60));
+        }
+        all
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]

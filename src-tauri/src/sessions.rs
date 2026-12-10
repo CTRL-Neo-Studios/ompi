@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -428,6 +428,33 @@ pub fn delete(agent_dir: &str, file: &str) -> Result<(), String> {
     std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Delete the session files the last `list` found nothing asked in, untouched for `idle`; how
+/// many went. Ones touched sooner may be open in omp or ompi, waiting for a first message.
+// ponytail: by age, not by asking which omp processes hold which file; an empty session left
+// open longer than `idle` is deleted under it, and omp writes a new one when it next writes.
+pub fn delete_empty(agent_dir: &str, idle: Duration) -> usize {
+    let root = root(agent_dir);
+    let empty: Vec<PathBuf> = LISTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(p, (_, mtime, meta))| {
+            p.starts_with(&root) && meta.as_ref().is_some_and(|m| m.title.is_none()) && mtime.elapsed().is_ok_and(|age| age >= idle)
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    empty
+        .iter()
+        .filter(|p| match delete(agent_dir, &p.to_string_lossy()) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("couldn't delete an empty session: {e}");
+                false
+            }
+        })
+        .count()
+}
+
 /// Read a plan artifact: `<stem>/local/<slug>-plan.md`.
 pub fn read_plan(agent_dir: &str, file: &str, slug: &str) -> Result<String, String> {
     if slug.is_empty() || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -654,6 +681,21 @@ mod tests {
         assert!(outside.exists());
         delete(&agent, &f.to_string_lossy()).unwrap();
         assert!(!f.exists() && !d.path.join("sessions/-proj/a").exists());
+    }
+
+    #[test]
+    fn only_empty_sessions_left_long_enough_are_deleted() {
+        let (d, agent) = store();
+        let header = |id: &str| format!(r#"{{"type":"session","id":"{id}","timestamp":"t","cwd":"/p"}}"#);
+        let empty = d.path.join("sessions/-proj/empty.jsonl");
+        write(&empty, &[&header("e")]);
+        let used = d.path.join("sessions/-proj/used.jsonl");
+        write(&used, &[&header("u"), r#"{"type":"message","message":{"role":"user","content":"hi"}}"#]);
+        list(&agent);
+        assert_eq!(delete_empty(&agent, Duration::from_secs(3600)), 0, "too recent");
+        assert!(empty.exists());
+        assert_eq!(delete_empty(&agent, Duration::ZERO), 1);
+        assert!(!empty.exists() && used.exists());
     }
 
     #[test]

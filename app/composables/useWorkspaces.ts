@@ -104,6 +104,7 @@ export function useWorkspaces(): Workspaces {
   const omp = ref<OmpInfo>()
   const ompError = ref<string>()
   const sessions = shallowRef<SessionMeta[]>([])
+  const appSettings = useSettings()
   const added = ref<string[]>([])
   const hidden = ref<string[]>([])
   const prefs = ref<Record<string, WorkspacePrefs>>({})
@@ -167,7 +168,8 @@ export function useWorkspaces(): Workspaces {
       if (again) omp.value = undefined
       if (!omp.value) omp.value = await (again ? host.ompRedetect() : host.ompInfo())
       ompError.value = undefined
-      sessions.value = await host.sessionList()
+      await appSettings.ready
+      sessions.value = await host.sessionList(appSettings.settings.value.sidebar.deleteEmpty)
       learn(sessions.value)
     }
     catch (e) {

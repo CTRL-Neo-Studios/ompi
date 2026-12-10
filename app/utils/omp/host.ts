@@ -77,7 +77,8 @@ export const host = {
   ompCandidates: () => invoke<OmpCandidate[]>('omp_candidates'),
   /** Run this omp from now on; `null` goes back to the first on PATH. */
   ompChoose: (path: string | null) => invoke<OmpInfo>('omp_choose', { path }),
-  sessionList: () => invoke<SessionMeta[]>('session_list'),
+  /** `deleteEmpty`: also delete sessions nothing was asked in, untouched for a day. */
+  sessionList: (deleteEmpty = false) => invoke<SessionMeta[]>('session_list', { deleteEmpty }),
   /** Every key of omp's own config, with value, type and description (`omp config list --json`). */
   ompConfigList: () => invoke<Record<string, OmpConfigEntry>>('omp_config_list'),
   /** `omp config set`: `value` is one argument (JSON for arrays and records). Resolves with the
