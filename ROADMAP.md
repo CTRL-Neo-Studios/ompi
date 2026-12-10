@@ -14,7 +14,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Scrolling back through a long conversation, which lagged in the test harness's dev build and was never measured in the built app; what everything built since 6 December costs; then the fixes the numbers rank first. W25.0 measured; W25.1, the window both ways, built; W25.2, closed sessions let go of, built; W25.3, the full suite and the soak, is next | [plans/W25-performance.md](plans/W25-performance.md) |
+| — | Nothing in progress | |
 
 ## Next
 
@@ -56,6 +56,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W22 | Finding and installing plugins: Settings › Plugins › Find searches pi's own catalog (npm's `pi-package`s) and the marketplaces the user adds, Anthropic's offered in one click; every install comes after a warning that says where the plugin comes from, what it adds and what it can do, and says beforehand when omp will refuse it. Check for updates marks what is behind. `/marketplace` opens Find | [plans/W22-marketplace.md](plans/W22-marketplace.md) |
 | W23 | Conversations without a project: "No project" on Home, the palette, ⌘⇧N. omp runs in an empty folder ompi makes for each, on "Ask first", memory off; the empty state and the header's "No project" say what that means, with Move to a project… and Give it a folder…. They group under "No project" in the sidebar; Delete removes the folder too (counting what omp wrote there), Delete all… clears them | [plans/W23-no-project.md](plans/W23-no-project.md) |
 | W24 | Creator Mode: a third mode beside Build and Plan (and Make a plugin… in Settings › Plugins and the palette). omp reads ompi's guide and its own docs, writes an ordinary omp plugin in ompi's made-plugins folder and offers it; the card says what it adds and what turning it on means. Turn it on links it, the session starts again when the turn ends, and omp is told whether it loaded and tries it. A plugin can bring views: pages in sidebar tabs that can reach only their own extension. Made plugins say so in Settings › Plugins, with Change it… and Remove with their files; any plugin that fails to load says so in the conversation | [plans/W24-creator-mode.md](plans/W24-creator-mode.md) |
+| W25 | Another optimization pass, measured first. A long conversation keeps only the turns near the view in the page, loading them a few per frame and leaving measured space for the rest, so scrolling holds 60 fps at 200 and 1,000 turns (frames of up to 3.3 s before) and the page stays under 3k elements. Closed conversations are let go of: memory no longer grows with every one opened. What is left is in the backlog | [plans/W25-performance.md](plans/W25-performance.md) |
 
 ## Before the roadmap
 

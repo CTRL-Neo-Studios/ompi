@@ -435,3 +435,16 @@ From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`
   something in the terminal (`/mcp add`'s wizard, `/advisor configure`, `/todo edit`,
   `/usage reset`'s picker, `/marketplace`'s browser) arrive as dialogs ompi can show.
   `/review`'s menu does (W17.0).
+
+## 9. Performance, left by W25
+
+From `plans/W25-performance.md` §6.7, 9 December 2026: built app, WKWebView.
+
+| What | Measured | Where to start |
+|---|---|---|
+| WebKit's memory while replies stream | The soak: about 70 MB more with each streamed reply, never given back (388 MB → 1.7 GB in 10 minutes). The same replies leave the JS heap level in Chromium. | WebKit's own memory or JavaScriptCore's uncollected heap: Safari's Web Inspector on the built app, a timeline over a few replies |
+| Single heavy turns while scrolling | Frames of 37–59 ms (generated) and 58–93 ms (a real conversation) when one turn mounts; a real turn holds about 200 components. | Cheaper turns: a settled thought without its collapsible and idle indicator, then prose without Nuxt UI's components (`plans/PERFORMANCE-2.md` D4) |
+| `prose-1000` | Frames of 349 ms at 1,000 deltas a second. | Not traced since `PERFORMANCE.md` |
+| `code-5000` | 41 fps, p95 47 ms: laying out the growing `pre`. | — |
+| Typing at 200 turns | Key p95 19 ms against 16. | — |
+| Idle CPU in front | 5–7 % of a core for all four processes: the caret's blink, and omp's own 0.7 %. | — |

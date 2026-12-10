@@ -1,7 +1,8 @@
 # W25 — Another optimization pass — plan
 
-Written 9 December 2026. Status: W25.0, W25.1 and W25.2 done (§6), W25.3 next. The decisions as
-proposed (§4), the user's word given 9 December 2026.
+Written 9 December 2026. Status: done 9 December 2026 (§6); what is left is in the backlog
+(`sidenotes/missing-features.md` §9). The decisions as proposed (§4), the user's word given
+9 December 2026.
 The roadmap's words: "Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first.
 Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't
 been measured in the built app."
@@ -419,3 +420,41 @@ in one launch (`w25-2a`, `w25-2b`):
     692–721 MB over the next seven cycles, against 1.6 GB before.
 - Likely also why W25.0's late runs were slower than its early ones: `artifact-stream` and the
   overlays ran 28–30 runs into a launch holding 3.8 GB. Not measured apart.
+
+### 6.7 W25.3, the full suite and the soak (9 December 2026)
+
+`w25-3`: the whole suite, the scroll and since-6-December runs, and idle CPU in the three looks,
+in one launch after a throwaway run. `w25-soak`: 10 minutes. Every target of §2.1 and D6:
+
+| Target | W25.0 | Now | Met |
+|---|---|---|---|
+| Streaming into 40 / 200 / 1,000 turns: the display rate, no frame over 33 ms | 60 fps; longest 34 / 30 / 165 ms | 60 fps; longest 61 / 24 / 31 ms | One frame over, at 40 turns |
+| Open 200 turns: first content under 0.5 s, settled under 2 s | 49 / 391 ms | 34 / 443 ms | Yes |
+| Typing at 200 turns, key p95 under 16 ms | 17 ms | 19 ms; 8 ms while streaming | No, by 3 ms |
+| Switching tabs under 100 ms | 153 ms | 82 ms | Yes |
+| DOM nodes at 200 turns under 15k | 4.9k at the end, 128k scrolled back | 1.1–1.7k everywhere | Yes |
+| Idle CPU under 1 %, all four processes | 6.2 / 5.7 / 4.9 % | 7.1 / 6.1 / 5.2 % | No: the caret's blink and omp's own 0.7 %, as on 6 December |
+| D6, reading speed: no frame over 33 ms | 89–377 ms | 27 / 37 / 30 ms (200, 1,000, mixed); 93 ms in the user's conversation (W25.1) | At 200 turns and mixed; not at 1,000 or in a real one |
+| D6, fast: no frame over 50 ms | 1.1–3.3 s | 59 / 59 / 50 ms | Not by 9 ms |
+| D6, waits under 100 ms | 208 ms | 18–33 ms | Yes |
+| D6, DOM nodes under 15k | 26k–248k | 1–3k | Yes |
+
+- **The rest of the suite** held or improved on W25.0:
+  - `artifact-stream`: 60 fps;
+  - palette and model picker: open p95 90 and 87 ms in this long launch, 45–55 ms in
+    `w25-2b`'s shorter one; their mounts are 24 and 46 ms.
+  - `agents-32`: longest frame 24 ms (136);
+  - resize: jump p95 77 ms (221);
+  - `tabs-8`: switching p95 82 ms;
+  - Settings › Models: 74 ms (183). Every other view in `sweep` is under 90 ms.
+- **Unchanged:**
+  - `prose-1000`: 349 ms frames;
+  - `code-5000`: 41 fps, p95 47 ms;
+  - `artifact-pages`: its 3 s stall is `loop.html` holding the thread, as the test means it to.
+- **The soak** streamed prose-200 for 20 s and rested 10 s, 20 times, into a 40-turn session.
+  - Frame p95 19 ms in the first cycle and the last. DOM nodes 1,109 → 919.
+  - **WebKit's memory grew 388 MB → 1.7 GB.** It climbs about 70 MB with each streamed reply,
+    is level while nothing streams, and is never given back.
+  - The same streams in headless Chromium against the harness left the JS heap level (83–84 MB
+    over four replies, after a forced collection). Whatever holds it is on WebKit's side of the
+    page: its own memory, or JavaScriptCore's heap left uncollected. Not found; in the backlog.
