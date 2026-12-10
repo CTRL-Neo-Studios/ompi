@@ -358,6 +358,17 @@ Issue 2's plugin error is the missing file: that build shipped without the bridg
 the host or the bridge is at fault, so step 2 has nothing to fix. A build from "ci: Ship the
 bridge beside the Windows debug build" on, unzipped whole, is what the next walk runs.
 
+**Step 3: the Untitled sessions.** Of the 142 files in `%USERPROFILE%\.omp\agent\sessions\`,
+80 have no user message: a title record with `"title":""`, the session header, `model_change`
+and `thinking_level_change`, nothing more (28 in NeoGameLib, 12 in UT180-MidTermProject, 9 in
+UT180-Assignment4). Those that say which omp wrote them say 18.12.3 or 18.14.1, from October and
+November, before ompi ran on this PC: omp writes one each time it starts, used or not. Every
+file with a user message reaches it within the first 64 lines, so each of those has a name.
+ompi listed the empty ones as "Untitled". Opening one appends `session_activation` entries
+(two at 15:17:02 and 15:17:06 in one of Assignment4's), so it moves to the top as "now" or
+"1h". `sessions::list` and the watcher no longer list a session with neither title nor prompt;
+it shows once something is asked in it.
+
 ### 6.6 Starting (W27.1, 10 December 2026)
 
 - **Finding omp** (`omp.rs`): on Windows the environment is the process' own, its names in

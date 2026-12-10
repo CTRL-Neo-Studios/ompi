@@ -70,10 +70,11 @@ pub fn changes(root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Session
             continue;
         }
         match sessions::read_meta(&p) {
-            Some(meta) => out.upserted.push(meta),
+            Some(meta) if meta.title.is_some() => out.upserted.push(meta),
             // Gone, or not readable yet (omp writes the header with its first entry).
             None if !p.exists() => out.removed.push(p.to_string_lossy().into_owned()),
-            None => {}
+            // Nothing asked in it yet: not listed until something is (`sessions::list`).
+            _ => {}
         }
     }
     out
@@ -88,7 +89,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ompi-watch-{}", std::process::id()));
         let project = dir.join("proj");
         std::fs::create_dir_all(project.join("s1")).unwrap();
-        let header = r#"{"type":"session","id":"s1","timestamp":"t","cwd":"/p"}"#;
+        let header = "{\"type\":\"session\",\"id\":\"s1\",\"timestamp\":\"t\",\"cwd\":\"/p\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}";
         std::fs::write(project.join("s1.jsonl"), format!("{header}\n")).unwrap();
         std::fs::write(project.join("s1/sub.jsonl"), format!("{header}\n")).unwrap();
         std::fs::write(project.join("empty.jsonl"), "").unwrap();
@@ -116,7 +117,8 @@ mod live_tests {
         let _w = start(dir.to_str().unwrap(), sink).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let header = r#"{"type":"session","id":"n1","timestamp":"t","cwd":"/p"}"#;
-        std::fs::write(dir.join("sessions/proj/n1.jsonl"), format!("{header}\n")).unwrap();
+        let ask = r#"{"type":"message","message":{"role":"user","content":"hi"}}"#;
+        std::fs::write(dir.join("sessions/proj/n1.jsonl"), format!("{header}\n{ask}\n")).unwrap();
         let c = rx.recv_timeout(Duration::from_secs(5)).expect("a report");
         assert_eq!(c.upserted[0].id, "n1");
         // Under the store's path as given, not as the OS resolves it (`/private/var/…` on macOS).

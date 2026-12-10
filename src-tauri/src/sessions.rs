@@ -115,6 +115,9 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
         listed.insert(path.clone(), (*len, *mtime, meta));
     }
     drop(listed);
+    // A session nothing was asked in has neither title nor prompt: omp writes one each time it
+    // starts, used or not (plans/W27-windows.md §6.5).
+    out.retain(|m| m.title.is_some());
     out.sort_by(|a, b| b.last_activity_ms.cmp(&a.last_activity_ms));
     out
 }
@@ -632,11 +635,9 @@ mod tests {
         write(&d.path.join("sessions/-proj/junk.jsonl"), &["not json"]);
         let mut all = list(&agent);
         all.sort_by(|x, y| x.id.cmp(&y.id));
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 2, "a session with no title and no prompt isn't listed");
         assert_eq!(all[0].title.as_deref(), Some("Upgrade Nuxt"), "the title record beats a stale header title");
-        assert_eq!(all[1].title, None, "no title and no prompt");
-        assert_eq!(all[2].title.as_deref(), Some("Explore this repo."), "untitled sessions fall back to the first prompt");
-        assert_eq!(all[1].parent_session.as_deref(), Some("/x/a.jsonl"));
+        assert_eq!(all[1].title.as_deref(), Some("Explore this repo."), "untitled sessions fall back to the first prompt");
     }
 
     #[test]
