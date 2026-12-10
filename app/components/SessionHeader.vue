@@ -6,7 +6,8 @@
 import type { CommandPaletteItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
 import { background, errorText } from '~/utils/background'
-import { distinctSessions, shortAgo, tildePath } from '~/utils/sessions'
+import { baseName, tilde } from '~/utils/paths'
+import { distinctSessions, shortAgo } from '~/utils/sessions'
 
 const props = defineProps<{ showLeft: boolean, showRight: boolean, hasDetails: boolean }>()
 const tabs = useTabs()
@@ -32,7 +33,7 @@ const projectGroups = computed(() => [
     id: 'projects',
     items: ws.workspaces.value.map(w => ({
       label: w.name,
-      suffix: tildePath(w.path, ws.omp.value?.agentDir),
+      suffix: tilde(w.path, ws.home.value),
       icon: 'i-lucide-folder',
       active: w.id === project.value?.id,
       // Switching goes to the project's latest session, or starts one if it has none.
@@ -176,7 +177,7 @@ const readout = computed(() => {
           :class="{ 'bg-elevated text-highlighted': projectsOpen }"
           :title="session.target.cwd"
         >
-          {{ project?.name ?? session.target.cwd.split(/[\\/]/).at(-1) }}
+          {{ project?.name ?? baseName(session.target.cwd) }}
         </button>
         <template #content>
           <UCommandPalette

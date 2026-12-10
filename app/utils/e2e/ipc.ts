@@ -180,9 +180,13 @@ async function plugin(cmd: string, args: Args, call: (cmd: string, args?: Args) 
       window.__TAURI_INTERNALS__.runCallback(id, { index: 1, message: { event: 'Progress', data: { chunkLength: 42 } } })
       return new Promise(() => {})
     }
+    // A browser can't know the user's folders: `homeDir()` answers `''`, so paths keep their
+    // whole text, as with no home folder.
+    case 'plugin:path|resolve_directory':
+      return ''
     default:
-      // Window chrome, drag-drop registration, reveal-in-Finder and the like have no browser
-      // counterpart; they succeed and do nothing.
+      // Window chrome, drag-drop registration, revealing a file in the file manager and the like
+      // have no browser counterpart; they succeed and do nothing.
       return null
   }
 }

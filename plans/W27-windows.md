@@ -368,6 +368,34 @@ ompi listed the empty ones as "Untitled". Opening one appends `session_activatio
 (two at 15:17:02 and 15:17:06 in one of Assignment4's), so it moves to the top as "now" or
 "1h". `sessions::list` and the watcher no longer list a session with neither title nor prompt;
 it shows once something is asked in it.
+Empty sessions are deleted once untouched for a day, unless Settings › Appearance › Sidebar ›
+Delete empty sessions is off (on by default). The age keeps one open and not yet used safe.
+
+**A row that went after a failed open.** omp was run by hand on a copy of an empty session,
+with `--resume` and a missing `-e` file: it said `Failed to load extension … Cannot find
+module`, still reached `ready`, and left the file in place with one `session_activation`
+appended. Nothing deletes it. The entry moved the file's time to now, so the row left its place
+in the project's list (under "Show 26 more") for the top, which reads as gone. Empty sessions
+aren't listed now, so it can't happen to them.
+
+**Step 4: how paths arrive.** A real omp 19.4.11 with the bridge, in a temporary git repository
+with a linked worktree, one turn (read, edit, bash) and the bridge's ops, 10 December 2026:
+
+| Where | Example as it arrived |
+|---|---|
+| The session's file (`get_state`) | `C:\Users\wilso\AppData\Local\Temp\ompi-contract-sessions-Mc6s4b\2026-12-10T17-26-34-561Z_….jsonl` |
+| A tool call's arguments (`read`, `edit`) | As the model wrote them: `src/a.txt`, and `[src/a.txt#B686]` in `edit`'s input |
+| A tool result's path (`read`'s `meta.source`, `edit`'s `details.path`) | `C:\Users\wilso\AppData\Local\Temp\ompi-contract-cwd-mx7ztL\src\a.txt` |
+| bash's next folder | `[next call: cwd → C:\Users\wilso\AppData\Local\Temp\ompi-contract-cwd-mx7ztL]` |
+| `@` (`files.find`) | `src/deep`, `src/deep/b.txt`: relative, `/` |
+| The Git view (`git.status`) | `root`: `C:\Users\…\ompi-contract-cwd-mx7ztL`; files `src/deep/b.txt` |
+| A diff (`git.diff`) | `a/src/deep/b.txt`; a CRLF file's lines came without `\r` (git's `core.autocrlf` is on here) |
+| Worktrees (`git.worktrees`) | The main checkout `C:\Users\…\ompi-contract-cwd-mx7ztL`; a linked one `C:/Users/wilso/AppData/Local/Temp/w27-wt-41504`, git's own spelling |
+| Memory (`memory.status`) | Off on this PC; its cache folders came as `C:\Users\wilso\.omp\cache\fastembed` |
+| A dropped file | Not seen: it needs the window. Tauri gives a dropped file's path as Windows spells it (`C:\…`) [INFERENCE] |
+
+So the page meets three spellings of one folder: omp's `C:\…`, git's `C:/…` for linked
+worktrees, and `/`-relative paths below either. §3.1's helpers read all three.
 
 ### 6.6 Starting (W27.1, 10 December 2026)
 
@@ -402,3 +430,33 @@ it shows once something is asked in it.
 
 The buttons sit over the header's right end (the details button, the token count) and the
 toasts; W27.3 keeps room for them.
+
+### 6.7 Paths, the window, keys, words and files (W27.2–W27.4, 10 December 2026)
+
+Done on the user's Windows PC, as the user asked; the macOS agent's W27.2 share was not started.
+
+- **Paths in the page:** `app/utils/paths.ts` (`baseName`, `parentOf`, `isAbsolute`,
+  `sameFolder`, `inside`, `join`, `tilde`), tested with both spellings. The files of §2.3 read
+  paths through it. A project's id and grouping use `sameFolder`, which leaves a path without a
+  drive letter as it was, so ids stored on macOS hold. The home folder is Tauri's `homeDir()`.
+  `%TEMP%` is hidden like `/tmp`.
+- **Rust:** an `edit` result's `\artifacts\<name>` is matched; memory expands `~\` with
+  `USERPROFILE`; a linked plugin is told by whether its own entry leads elsewhere (a junction
+  counts); a `/wt` session's checkout is named with `\`; made-plugin files are listed with `/`;
+  omp's source (bun, npm, …) is read from `\` paths; the e2e host's token no longer reads
+  `/dev/urandom`; a reader failure is said ahead of omp's stderr.
+- **The bridge:** `~` from `os.homedir()`, `~\` too; an `@` query splits at either separator;
+  "this session works there" compares folded spellings.
+- **The window (D4 as changed):** a 32 px strip on Windows only; no traffic-light room there.
+- **Keys:** the sidebar's and the composer's hints go through `kbds()`; the composer's lists
+  and the questions card take Ctrl as ⌘ is taken on macOS.
+- **Words:** "Show in File Explorer" on Windows (`fileManager`); "your system", "this
+  computer", "the installer".
+- **Files:** `.gitattributes` keeps text LF; the memory transcript and diffs read `\r\n`
+  (`hunkPatch` keeps its `\r`, which `git apply` needs). Renames and deletes are unchanged:
+  none was seen to collide (§3.4).
+- **Tests:** all pass on Windows; CI's Windows job now fails the run on them.
+
+Not seen in the window, and left for the next walk: the strip and buttons, a dropped file, the
+chords WebView2 or Windows take (§2.9), Creator Mode's link without Developer Mode, printing,
+notifications' name, drops at 125 % and 150 %, what the installer shows.

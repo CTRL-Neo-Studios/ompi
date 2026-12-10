@@ -144,7 +144,7 @@ function sessionActions(r: Row): DropdownMenuItem[][] {
   return [
     [
       { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => void rename(s) },
-      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(s.file), report) },
+      { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(s.file), report) },
       ...(r.copies
         ? [{
             label: showCopies.value[s.file] ? 'Hide copies' : `Show ${r.copies === 1 ? '1 copy' : `${r.copies} copies`}`,
@@ -186,7 +186,7 @@ function workspaceActions(w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
-      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
+      { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
     projectMenu(w),
   ]
@@ -241,7 +241,12 @@ onBeforeUnmount(() => unregister?.())
           class="size-4"
         />
         <span class="label">New session</span>
-        <small class="num">⌘N</small>
+        <small class="num"><UKbd
+          v-for="k in kbds('newSession')"
+          :key="k"
+          :value="k"
+          size="sm"
+        /></small>
       </button>
       <button
         type="button"
@@ -253,7 +258,12 @@ onBeforeUnmount(() => unregister?.())
           class="size-4"
         />
         <span class="label">Search</span>
-        <small class="num">⌘K</small>
+        <small class="num"><UKbd
+          v-for="k in kbds('palette')"
+          :key="k"
+          :value="k"
+          size="sm"
+        /></small>
       </button>
       <button
         type="button"
@@ -266,7 +276,12 @@ onBeforeUnmount(() => unregister?.())
           class="size-4"
         />
         <span class="label">Home</span>
-        <small class="num">⌘T</small>
+        <small class="num"><UKbd
+          v-for="k in kbds('home')"
+          :key="k"
+          :value="k"
+          size="sm"
+        /></small>
       </button>
       <div class="h-3.5 shrink-0" />
 
@@ -499,7 +514,12 @@ onBeforeUnmount(() => unregister?.())
             class="size-4"
           />
           <span class="label">Settings</span>
-          <small class="num">⌘,</small>
+          <small class="num"><UKbd
+            v-for="k in kbds('settings')"
+            :key="k"
+            :value="k"
+            size="sm"
+          /></small>
         </button>
       </div>
     </div>

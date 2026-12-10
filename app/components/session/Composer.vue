@@ -16,6 +16,7 @@ import { isActive } from '~/utils/omp/agents'
 import { needsArgs, routeSlash, slashSuggestions, typedCommand } from '~/utils/omp/slash'
 import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
+import { baseName, inside, join, parentOf, sameFolder } from '~/utils/paths'
 import { imageBlock } from '~/utils/omp/schema'
 import type { ImageBlock } from '~/utils/omp/schema'
 
@@ -65,16 +66,13 @@ watch(() => at.value?.query, async (query) => {
   if (n === asked) found.value = hits
 })
 /** A path relative to the session's folder, as the list and omp use; undefined outside it. */
-function inFolder(path: string): string | undefined {
-  const cwd = props.session.target.cwd.replace(/\/$/, '')
-  return path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : undefined
-}
+const inFolder = (path: string): string | undefined => inside(props.session.target.cwd, path) || undefined
 // Files with uncommitted changes get a dot; read once each time the list opens.
 const dirty = ref<ReadonlySet<string>>(new Set())
 watch(() => !!at.value, async (open) => {
   if (!open || !props.session.caps.value.git) return
   const s = await props.session.gitStatus().catch(() => undefined)
-  if (s?.repo) dirty.value = new Set([...s.staged, ...s.unstaged].flatMap(f => inFolder(`${s.root}/${f.path}`) ?? []))
+  if (s?.repo) dirty.value = new Set([...s.staged, ...s.unstaged].flatMap(f => inFolder(join(s.root, f.path)) ?? []).map(sameFolder))
 })
 const changedHere = computed(() => props.session.changes.value.filter(c => c.kind !== 'deleted').flatMap(c => inFolder(c.path) ?? []))
 const fileList = computed(() => (at.value ? rankFiles(at.value.query, found.value, dirty.value, changedHere.value) : []))
@@ -100,8 +98,6 @@ function pickFile(hit: FileHit): void {
     readCaret()
   })
 }
-const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1)
-const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')))
 
 const queued = computed(() => {
   const q = props.session.state.value?.queuedMessages
@@ -111,8 +107,7 @@ const queued = computed(() => {
 const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"` : `@${p}`)
 
 function compose(): string {
-  const cwd = props.session.target.cwd.replace(/\/$/, '')
-  const paths = files.value.map(f => (f.startsWith(`${cwd}/`) ? f.slice(cwd.length + 1) : f))
+  const paths = files.value.map(f => inside(props.session.target.cwd, f) || f)
   return [text.value.trim(), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
 }
 
@@ -177,7 +172,7 @@ function onKeydown(e: KeyboardEvent) {
       selected.value = (selected.value + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length
       return
     }
-    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.isComposing)) {
+    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.isComposing)) {
       e.preventDefault()
       pickFile(hits[selected.value]!)
       return
@@ -195,7 +190,7 @@ function onKeydown(e: KeyboardEvent) {
       selected.value = (selected.value + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
       return
     }
-    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey)) {
+    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
       e.preventDefault()
       const c = list[selected.value]!
       const more = needsArgs(c)
@@ -281,10 +276,15 @@ onBeforeUnmount(() => unregister?.())
 defineExpose({ focus: focusInput })
 
 const status = computed(() => (props.session.streaming.value ? 'streaming' : 'ready'))
+const { getKbdKey, macOS } = useKbd()
 const placeholder = computed(() =>
   agent.value
     ? (agentBusy.value ? `Message ${agent.value.id}…` : `${agent.value.id} isn't running. Esc goes back to the session.`)
-    : props.session.planning.value ? 'Describe what to plan…' : props.session.streaming.value ? 'Steer the current turn (⌘↵ queues a follow-up)…' : 'Ask omp to do something…',
+    : props.session.planning.value
+      ? 'Describe what to plan…'
+      : props.session.streaming.value
+        ? `Steer the current turn (${kbds('queue').map(getKbdKey).join(macOS.value ? '' : '+')} queues a follow-up)…`
+        : 'Ask omp to do something…',
 )
 </script>
 
@@ -395,7 +395,7 @@ const placeholder = computed(() =>
       <UBadge
         v-for="f in files"
         :key="f"
-        :label="f.split('/').at(-1)"
+        :label="baseName(f)"
         :title="f"
         icon="i-lucide-paperclip"
         color="neutral"

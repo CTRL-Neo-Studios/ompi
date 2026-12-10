@@ -12,7 +12,7 @@ import { mentionChip } from '~/utils/omp/mentions'
 import { MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
-import { tildePath } from '~/utils/sessions'
+import { tilde } from '~/utils/paths'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
@@ -36,7 +36,7 @@ const moved = computed(() => {
   const folder = props.item.kind === 'event' ? props.item.folder : undefined
   if (!folder) return undefined
   const wt = ws.worktreeOf(folder)
-  return wt ? `Moved to a worktree on ${wt.branch ?? 'no branch'}` : `Moved to ${tildePath(folder, ws.omp.value?.agentDir)}`
+  return wt ? `Moved to a worktree on ${wt.branch ?? 'no branch'}` : `Moved to ${tilde(folder, ws.home.value)}`
 })
 
 const editing = ref(false)

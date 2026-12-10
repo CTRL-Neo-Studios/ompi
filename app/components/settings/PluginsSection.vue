@@ -581,12 +581,12 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
                 </template>
                 <template v-else>
                   <UButton
-                    label="Show in Finder"
+                    :label="`Show in ${fileManager}`"
                     icon="i-lucide-folder-open"
                     size="sm"
                     color="neutral"
                     variant="ghost"
-                    @click="revealItemInDir(p.path).catch(report('show it in Finder'))"
+                    @click="revealItemInDir(p.path).catch(report(`show it in ${fileManager}`))"
                   />
                   <UButton
                     label="Remove…"

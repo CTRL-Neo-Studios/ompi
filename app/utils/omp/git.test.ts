@@ -16,6 +16,8 @@ describe('git', () => {
     expect(hunks[1]!.lines.map(l => [l.kind, l.old, l.new])).toEqual([['ctx', 9, 9], ['del', 10, undefined], ['add', undefined, 10], ['note', undefined, undefined]])
     // A second file's headers aren't read as lines of the first.
     expect(parseUnifiedDiff(`${diff}diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-x\n+y\n`).length).toBe(3)
+    // A CRLF file's lines come without their \r.
+    expect(parseUnifiedDiff(diff.replaceAll('\n', '\r\n'))).toEqual(hunks)
   })
 
   test('one hunk cut out as a patch that applies on its own', () => {

@@ -26,7 +26,7 @@ export interface SessionNode {
  *  `/fork` without an entry left only `parentSession` set to an id. Either way it starts with
  *  the parent's whole history, so it is the same conversation, not a branch. */
 export function isCopy(s: SessionMeta): boolean {
-  return !!s.continuationOf || (!!s.parentSession && !s.parentSession.includes('/') && !s.parentSession.endsWith('.jsonl'))
+  return !!s.continuationOf || (!!s.parentSession && !/[\\/]/.test(s.parentSession) && !s.parentSession.endsWith('.jsonl'))
 }
 
 /** Copies fold into one node; forks nest under the node holding their parent file. A session
@@ -122,13 +122,6 @@ export function shortAgo(ms: number, now = Date.now()): string {
   if (d < 7) return `${d}d`
   if (d < 365) return `${Math.floor(d / 7)}w`
   return `${Math.floor(d / 365)}y`
-}
-
-/** `path` with the home folder as `~`, so it fits. The home folder is read from omp's agent
- *  folder (`/Users/<name>/…` or `/home/<name>/…`), the one path the frontend knows. */
-export function tildePath(path: string, agentDir: string | undefined): string {
-  const home = /^(\/Users\/[^/]+|\/home\/[^/]+)/.exec(agentDir ?? '')?.[1]
-  return home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path
 }
 
 /** Days an activity strip covers: twelve weeks. */

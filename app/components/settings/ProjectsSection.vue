@@ -6,7 +6,7 @@ import type { Workspace } from '~/composables/useWorkspaces'
 import { background, errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import type { Scope } from '~/utils/omp/types'
-import { tildePath } from '~/utils/sessions'
+import { tilde } from '~/utils/paths'
 
 const ws = useWorkspaces()
 const toast = useToast()
@@ -25,7 +25,7 @@ const shown = computed(() => {
 
 const scopeOf = (s: Scope) => SCOPES.find(x => x.value === s)
 const rulesOf = (w: Workspace) => Object.entries(w.prefs.rules ?? {})
-const short = (p: string) => tildePath(p, ws.omp.value?.agentDir)
+const short = (p: string) => tilde(p, ws.home.value)
 
 async function setScope(w: Workspace, scope: Scope) {
   await ws.setPrefs(w.path, { scope })

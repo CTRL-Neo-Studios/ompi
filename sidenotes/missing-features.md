@@ -461,3 +461,17 @@ From `plans/W26-error-handling.md` §6, 9 December 2026.
 | Errors from Rust are strings | Nothing acts on them but one regex for "no model" (W26.D10) | Error codes, once something needs them |
 | The plugin restart waits for a turn to end with no limit | It shows as restarting; Stop ends the turn | A limit, or "restart when this turn ends" as a line by the composer |
 | Not run in the built app | A real sync failing into "This conversation may be out of date" (the alert was shown by hand in W26.4), its Try again, and a click on Copy details (its function was run) | A sync made to fail in the built app |
+
+## 11. Windows, left by W27
+
+From `plans/W27-windows.md` §6.7, 10 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The installer isn't code-signed | SmartScreen warns (W27.D12); README says how to get past it | A code-signing certificate, then `bundle.windows` in `tauri.conf.json` |
+| Revealing a file outside the home folder | The opener's scope is `$HOME/**`: a project on `D:\` can't be shown in File Explorer (nor `/Volumes/…` on macOS) | `src-tauri/capabilities/default.json` |
+| One folder, two names | A Windows short name (`RUNNER~1`) and its long one stay two projects; only the file system can tell them | Rust naming the folder (`canonicalize`) where a project is made |
+| A project's settings by its spelling | Saved settings and hidden projects are keyed by the exact path text, so a project whose shown spelling changes loses them | `useWorkspaces.ts` `prefs` and `hidden`, keyed by `sameFolder` |
+| Worktree links by exact text | `useWorkspaces`' links match a session's folder as spelled | The same, with `sameFolder` |
+| The perf harness and `test:record` | macOS only (W27.D11) | `test/perf/run.ts`, the `test:record` script's `sed` |
+| Linux | Built, never run (W27.D10) | The AppImage, then the window's buttons |

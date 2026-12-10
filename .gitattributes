@@ -1,0 +1,5 @@
+# Text files are LF in every checkout, Windows' too: the test recordings and scenarios are
+# compared byte for byte, and the bridge and scripts are read as written (plans/W27-windows.md §3.4).
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf

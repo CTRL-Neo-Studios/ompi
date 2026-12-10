@@ -32,6 +32,7 @@ import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
+import { join } from '~/utils/paths'
 
 export interface SessionTarget {
   cwd: string
@@ -522,7 +523,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   function agentFile(id: string): string | undefined {
     const known = agents.value.find(a => a.id === id)?.sessionFile
     if (known) return known
-    return sessionFile.value && !/[\\/]/.test(id) ? `${sessionFile.value.replace(/\.jsonl$/, '')}/${id}.jsonl` : undefined
+    return sessionFile.value && !/[\\/]/.test(id) ? join(sessionFile.value.replace(/\.jsonl$/, ''), `${id}.jsonl`) : undefined
   }
 
   const AgentPage = z.object({ entries: z.array(z.unknown()), nextByte: z.number().catch(0), reset: z.boolean().catch(false) })
@@ -735,7 +736,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       // ponytail: omp reports a load failure on stderr, which the host reads apart from the
       // frames; a moment lets it arrive.
       await new Promise(r => setTimeout(r, 300))
-      const errors = core.value.pluginErrors.filter(e => e.includes(`/${name}/`))
+      const errors = core.value.pluginErrors.filter(e => e.replaceAll('\\', '/').includes(`/${name}/`))
       await bridge.call('creator.loaded', { name, errors }, z.object({}))
     }
     catch (e) {

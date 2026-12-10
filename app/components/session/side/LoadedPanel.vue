@@ -10,9 +10,12 @@ import type { InventoryItem } from '~/utils/omp/inventory'
 import { inventoryGroups, itemName, sourceText, stateText, switchable, toggled, withOffList } from '~/utils/omp/inventory'
 import { host } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
+import { isAbsolute, tilde } from '~/utils/paths'
+import { fileManager } from '~/utils/platform'
 
 const props = defineProps<{ session: Session }>()
 const toast = useToast()
+const ws = useWorkspaces()
 
 const items = ref<InventoryItem[]>()
 /** omp's off-list, as last read or written. */
@@ -67,12 +70,7 @@ const toggle = (kind: string) => (folded.has(kind) ? folded.delete(kind) : folde
 const open = ref<string>()
 
 /** `~` for the home folder, the rest as it is. */
-const home = useState('ompi-home', () => '')
-const shortPath = (p: string) => (home.value && p.startsWith(`${home.value}/`) ? `~${p.slice(home.value.length)}` : p)
-onMounted(async () => {
-  if (home.value) return
-  home.value = await import('@tauri-apps/api/path').then(m => m.homeDir()).catch(() => '')
-})
+const shortPath = (p: string) => tilde(p, ws.home.value)
 
 async function reveal(i: InventoryItem) {
   try {
@@ -209,8 +207,8 @@ async function reveal(i: InventoryItem) {
               </p>
               <div class="mt-1.5 flex flex-wrap gap-1.5">
                 <UButton
-                  v-if="i.path.startsWith('/')"
-                  label="Show in Finder"
+                  v-if="isAbsolute(i.path)"
+                  :label="`Show in ${fileManager}`"
                   icon="i-lucide-folder-search"
                   size="xs"
                   color="neutral"

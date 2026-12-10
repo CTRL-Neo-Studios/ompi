@@ -136,7 +136,7 @@ async function run(verb: 'stats' | 'diagnose', title: string): Promise<void> {
     const text = await props.session.memoryRun(verb)
     // omp's report opens with its own `# Mnemopi Memory Stats`, which the box already names; its
     // other headings read as bold lines at the panel's size.
-    const body = text.replace(/^#\s[^\n]*\n+/, '').replace(/^#{1,6}\s+(.+)$/gm, '**$1**')
+    const body = text.replace(/^#\s[^\r\n]*(?:\r?\n)+/, '').replace(/^#{1,6}\s+(.+)$/gm, '**$1**')
     report.value = { title, text: body || 'omp has no report for this kind of memory.' }
   }
   catch (e) {

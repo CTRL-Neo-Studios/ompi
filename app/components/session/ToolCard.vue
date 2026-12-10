@@ -8,6 +8,7 @@
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { artifactPath } from '~/utils/omp/artifacts'
+import { baseName } from '~/utils/paths'
 import { MEMORY_TOOLS, toolCallView } from '~/utils/omp/tools'
 import { changesOf } from '~/utils/omp/insights'
 import { clockText } from '~/utils/omp/agents'
@@ -95,7 +96,7 @@ function contextMenu(): MenuItems {
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
     ...(v.commits ? [{ label: 'Open Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git') }, ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
     // The files an edit or write changed, each opening on its diff in the Git view (plans/W10 §3.4).
-    ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${p.slice(p.lastIndexOf('/') + 1)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', p) })) : []),
+    ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${baseName(p)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', p) })) : []),
   ]
 }
 </script>

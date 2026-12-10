@@ -9,7 +9,8 @@ import type { Workspace } from '~/composables/useWorkspaces'
 import { UDropdownMenu } from '#components'
 import { Bare } from '~/utils/bare'
 import { background } from '~/utils/background'
-import { distinctSessions, projectFacts, shortAgo, tildePath } from '~/utils/sessions'
+import { tilde } from '~/utils/paths'
+import { distinctSessions, projectFacts, shortAgo } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 
 defineProps<{ tab: Tab }>()
@@ -96,7 +97,7 @@ const cards = computed(() => {
   const q = query.value.trim().toLowerCase()
   return ws.workspaces.value
     .filter(w => !q || w.name.toLowerCase().includes(q) || w.path.toLowerCase().includes(q))
-    .map(w => ({ w, path: tildePath(w.path, ws.omp.value?.agentDir), facts: facts.value.get(w.path), live: live.value.get(w.path) }))
+    .map(w => ({ w, path: tilde(w.path, ws.home.value), facts: facts.value.get(w.path), live: live.value.get(w.path) }))
 })
 
 /** The project's newest session, or a new one if it has none (as the header's crumb does). */
@@ -111,7 +112,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
-      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
+      { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
     projectMenu(w),
   ]

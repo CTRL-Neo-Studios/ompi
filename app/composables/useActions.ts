@@ -7,6 +7,7 @@ import { openView, useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
 import { background } from '~/utils/background'
+import { baseName } from '~/utils/paths'
 import { distinctSessions } from '~/utils/sessions'
 import { kbds } from '~/utils/shortcuts'
 
@@ -92,7 +93,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             icon: 'i-lucide-history',
             children: distinctSessions(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
               label: label ?? 'Untitled session',
-              suffix: m.cwd.split(/[\\/]/).at(-1),
+              suffix: baseName(m.cwd),
               icon: 'i-lucide-message-square',
               onSelect: () => {
                 const w = ws.byPath(m.cwd)

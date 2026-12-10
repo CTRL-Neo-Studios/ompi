@@ -43,6 +43,8 @@ describe('@ mentions', () => {
     // Nothing typed: this conversation's files first, each once.
     expect(rankFiles('', found, new Set(), ['app/app.vue', 'notes.md']).map(h => h.path).slice(0, 4)).toEqual(['app/app.vue', 'notes.md', '.agents/skills/tauri/api', 'app'])
     expect(rankFiles('app', found, new Set(), [], 2)).toHaveLength(2)
+    // A file this conversation changed, as Windows spells it, is omp's hit spelled with `/`.
+    expect(rankFiles('', found, new Set(['app/app.vue']), ['app\\app.vue']).filter(h => h.path.endsWith('app.vue'))).toEqual([{ path: 'app\\app.vue', dir: false, dirty: true }])
   })
 
   test('a sent message keeps its mentions in place, as omp reads them', () => {

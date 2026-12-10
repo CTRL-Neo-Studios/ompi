@@ -9,6 +9,7 @@ import { liveParts } from '~/utils/omp/live-line'
 import type { LiveKind } from '~/utils/omp/live-line'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background, errorText } from '~/utils/background'
+import { baseName } from '~/utils/paths'
 
 const props = defineProps<{ tab: Tab }>()
 const tabs = useTabs()
@@ -198,7 +199,7 @@ const lead = computed(() => {
     case 'agents': return crew.value && { text: `${crew.value.lead.id}: ${crew.value.doing}` }
     case 'todo': return { text: todoSummary(session.value.todos.value).current }
     case 'jobs': return work.value && { text: work.value.doing, title: work.value.title, time: work.value.time }
-    case 'changes': return { text: turnChanged.value.map(f => f.path.split('/').pop()).join(', ') }
+    case 'changes': return { text: turnChanged.value.map(f => baseName(f.path)).join(', ') }
     default: return undefined
   }
 })

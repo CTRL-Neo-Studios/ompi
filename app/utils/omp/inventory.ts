@@ -1,6 +1,7 @@
 // What a session loads (plans/W5-project-inventory.md): the list omp's `/extensions` shows, from
 // the bridge's `inventory` op, grouped and worded for the "Loaded" tab.
 import { z } from 'zod'
+import { baseName } from '../paths'
 
 const Item = z.object({
   id: z.string(),
@@ -55,7 +56,7 @@ export function inventoryGroups(items: readonly InventoryItem[], query = ''): In
 }
 
 /** A context file's name is omp's `project:AGENTS.md`; the file name says it. */
-export const itemName = (i: InventoryItem): string => (i.kind === 'context-file' ? i.path.split('/').at(-1) || i.name : i.displayName || i.name)
+export const itemName = (i: InventoryItem): string => (i.kind === 'context-file' ? baseName(i.path) || i.name : i.displayName || i.name)
 
 /** Sources from other tools, by omp's provider id, for items in the user's own folders. */
 const OTHER_TOOLS: Record<string, string> = {

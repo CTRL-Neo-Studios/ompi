@@ -17,7 +17,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -131,7 +130,7 @@ pub async fn serve(opts: Options) -> Result<(), String> {
 
     let listener = TcpListener::bind(("127.0.0.1", opts.port)).await.map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let token = token()?;
+    let token = token();
     // The launcher waits for this line.
     println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
 
@@ -167,10 +166,12 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     }
 }
 
-fn token() -> Result<String, String> {
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).map_err(|e| format!("token: {e}"))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+/// 16 random bytes as hex. tungstenite's WebSocket key draws them from an OS-seeded CSPRNG.
+fn token() -> String {
+    use base64::Engine;
+    let key = tokio_tungstenite::tungstenite::handshake::client::generate_key();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(key).expect("tungstenite's key is base64");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Answer one HTTP request for an artifact page: `GET /<token>`, then close.

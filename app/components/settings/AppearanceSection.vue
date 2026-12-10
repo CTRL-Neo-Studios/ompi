@@ -52,7 +52,7 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
       <SettingRow
         id="theme"
         label="Theme"
-        description="Light, dark, or whichever macOS is using."
+        description="Light, dark, or whichever your system is using."
       >
         <div
           class="seg"

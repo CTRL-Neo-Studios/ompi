@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactTargets, blockedHost, changedArtifacts, droppedLines, firstCalls, kindOf, pageMessage, pointPrompt, replyArtifacts, sourceBlock, titleOf, wrapsByDefault } from './artifacts'
+import { artifactOfListing, artifactOfStep, artifactOfUrl, artifactPath, artifactTargets, blockedHost, changedArtifacts, droppedLines, firstCalls, kindOf, pageMessage, pointPrompt, replyArtifacts, sourceBlock, titleOf, wrapsByDefault } from './artifacts'
 import type { Item, ToolView } from './transcript'
 
 const view = (name: string, args: object, status: ToolView['status'] = 'done', isError = false): ToolView =>
@@ -14,6 +14,11 @@ describe('artifact names', () => {
     expect(artifactOfListing('local/artifacts/chart.html')).toBe('chart.html')
     expect(artifactOfListing('local/PLAN.md')).toBeUndefined()
     expect(artifactOfListing('local/artifacts/sub/x.html')).toBeUndefined()
+  })
+
+  test('an artifact\'s file is spelled as its session\'s file', () => {
+    expect(artifactPath('/a/s/x.jsonl', 'p.html')).toBe('/a/s/x/local/artifacts/p.html')
+    expect(artifactPath('C:\\a\\s\\x.jsonl', 'p.html')).toBe('C:\\a\\s\\x\\local\\artifacts\\p.html')
   })
 
   test('kind by extension, title from the name', () => {

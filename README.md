@@ -8,8 +8,10 @@ A desktop app for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 
 
 ## Requirements
 
-- omp 19.4.0 or later on your login shell's `PATH` (or set `OMPI_OMP_PATH`).
-- Bun, and Rust 1.82 or later via rustup.
+- omp 19.4.0 or later on your login shell's `PATH` (or set `OMPI_OMP_PATH`). On Windows, omp's installer (`irm https://omp.sh/install.ps1 | iex` in PowerShell) puts it on `PATH`; ompi also looks in the installer's folder, bun's and npm's.
+- Bun, and Rust 1.82 or later via rustup. On Windows, Rust's MSVC toolchain with Visual Studio's C++ build tools, and Git.
+
+On Windows 10 and 11 the installer isn't code-signed: SmartScreen warns before it runs ("More info", then "Run anyway").
 
 ## Develop
 
@@ -22,7 +24,7 @@ If `tauri dev` fails with a Cargo `edition2024` error, an old `cargo` (for examp
 
 Nuxt DevTools are off by default; `NUXT_DEVTOOLS=1 bun run tauri:dev` turns them on.
 
-For performance runs in the app's own webview, see "Reproduce" in [plans/PERFORMANCE.md](plans/PERFORMANCE.md).
+For performance runs in the app's own webview, see "Reproduce" in [plans/PERFORMANCE.md](plans/PERFORMANCE.md). The perf harness and `bun run test:record` run on macOS only; on Windows the tests, the e2e host and `tauri dev` do.
 
 ## Test
 
@@ -54,8 +56,8 @@ Update bundles are signed with `~/.tauri/ompi.key`. CI has it and its password a
 - **The bridge** (`src-tauri/resources/ompi-bridge.ts`) is a small omp extension loaded into each process. It adds what omp's RPC protocol lacks: plan mode, branching inside a session file, assistant-message edits, labels and a context breakdown. It uses omp internals, so `hello` reports which features the installed omp supports and the UI hides the rest.
 - **Artifacts** ([plans/ARTIFACTS.md](plans/ARTIFACTS.md), [plans/W14-artifacts.md](plans/W14-artifacts.md), [plans/W19-artifact-fold.md](plans/W19-artifact-fold.md), [plans/W20-sidebar-tabs.md](plans/W20-sidebar-tabs.md)): on request, the bridge asks omp to write pages, documents, images, tables and programs as single files in the session's `local://artifacts/` (Settings › Appearance › Artifacts turns that off). In the chat a change to one is a row that folds with the rest of the work, and a reply ends with one tile per artifact it made or changed. They open on a stage beside the chat, each in a sidebar tab of its own (up to six; omp's browser tabs get sidebar tabs too), with every version omp or the user wrote: omp's read back from the session's transcripts, the user's kept in the session folder's `.ompi/`, both by Rust. Each kind has its own tool there: a document a Markdown editor with comments, which omp answers through the bridge's `artifact_comments` tool; a table a grid that saves the file in its own form; a page its sizes, console and Point at…; an image zoom and PNG export; code an editor. What the user edits is saved as a version and told to omp before its next turn. Pages run in a sandboxed frame on their own `artifact:` scheme with a CSP of their own: no app commands, no storage that lasts, no network unless you allow a host for that artifact. A page runs only while its tab is shown, and shares the app's main thread, so one that loops freezes ompi until it stops.
 - **Rendering**: model output is untrusted. Markdown is rendered without raw HTML, and the webview has a CSP and only the Tauri permissions the app uses (no filesystem access; Rust does all file I/O).
-- **When something fails** ([plans/W26-error-handling.md](plans/W26-error-handling.md)): what leaves a conversation stopped or out of date says so in it, with Restart or Try again; what answers a click is a toast; what nobody needs to see goes to ompi's log. The log is `ompi.log` in the app's log folder (on macOS `~/Library/Logs/dev.ctrlneo.ompi.app/`), at most 2 MB and kept on the computer; Settings › About › Log shows it, and Copy details puts its last lines on the clipboard with ompi's version, for a report. If the window stops responding for 10 s (a page that loops, say), ompi asks whether to reload it; if the web view's process ends, it reloads by itself. Sessions keep running across a reload. A store file in the app's data folder that can't be read (`tabs.json`, `workspaces.json`, …) is left as it is for that run, not saved over.
+- **When something fails** ([plans/W26-error-handling.md](plans/W26-error-handling.md)): what leaves a conversation stopped or out of date says so in it, with Restart or Try again; what answers a click is a toast; what nobody needs to see goes to ompi's log. The log is `ompi.log` in the app's log folder (on macOS `~/Library/Logs/dev.ctrlneo.ompi/`, on Windows `%LOCALAPPDATA%\dev.ctrlneo.ompi\logs\`), at most 2 MB and kept on the computer; Settings › About › Log shows it, and Copy details puts its last lines on the clipboard with ompi's version, for a report. If the window stops responding for 10 s (a page that loops, say), ompi asks whether to reload it; if the web view's process ends, it reloads by itself on macOS, and on Windows asks the same question after 10 s. Sessions keep running across a reload. A store file in the app's data folder that can't be read (`tabs.json`, `workspaces.json`, …) is left as it is for that run, not saved over.
 
 ## Window
 
-The overlay titlebar and inset macOS traffic lights come from [tauri-plugin-decorum](https://github.com/clearlysid/tauri-plugin-decorum). `titleBarStyle` is set in `src-tauri/tauri.conf.json`, the plugin and the traffic-light inset in `src-tauri/src/lib.rs`, and the `decorum:allow-show-snap-overlay` permission in `src-tauri/capabilities/default.json`.
+The overlay titlebar and inset macOS traffic lights come from [tauri-plugin-decorum](https://github.com/clearlysid/tauri-plugin-decorum). `titleBarStyle` is set in `src-tauri/tauri.conf.json`, the plugin and the traffic-light inset in `src-tauri/src/lib.rs`, and the `decorum:allow-show-snap-overlay` permission in `src-tauri/capabilities/default.json`. On Windows decorum draws minimize, maximize and close itself (`withGlobalTauri` is on for its script), in a 32 px strip above the app that drags the window (`app/assets/css/main.css`, `html[data-os="windows"]`); macOS has no strip.

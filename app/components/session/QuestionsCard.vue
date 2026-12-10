@@ -135,7 +135,7 @@ function onKey(e: KeyboardEvent) {
     }
     return
   }
-  if (e.key === 'Enter' && !e.shiftKey && !(e.target instanceof HTMLTextAreaElement && !e.metaKey)) {
+  if (e.key === 'Enter' && !e.shiftKey && !(e.target instanceof HTMLTextAreaElement && !(isWindows ? e.ctrlKey : e.metaKey))) {
     // Enter on a focused button presses that button; anywhere else it moves on.
     if (e.target instanceof HTMLButtonElement) return
     e.preventDefault()

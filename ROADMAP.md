@@ -14,7 +14,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W27 | A Windows compatibility pass: ompi on Windows 10 and 11 does what it does on macOS. Planned, not started; its decisions wait for the user. (W27 first named a larger artifacts system with tabs in an artifact; that is now an exploration, `sidenotes/artifact-tabs.md`) | [plans/W27-windows.md](plans/W27-windows.md) |
+| W27 | A Windows compatibility pass: ompi on Windows 10 and 11 does what it does on macOS. W27.0–W27.4 built on the user's Windows PC: omp found and started, paths read in both spellings, the window's strip and buttons, keys, words, line endings, empty sessions, the tests and CI's Windows job. Left: the walk through the window on a new build (plan §6.7). (W27 first named a larger artifacts system with tabs in an artifact; that is now an exploration, `sidenotes/artifact-tabs.md`) | [plans/W27-windows.md](plans/W27-windows.md) |
 
 ## Next
 
