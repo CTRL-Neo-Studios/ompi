@@ -3,7 +3,7 @@
 The order of work, and the only place it is kept. "Continue" means the top of **Next**.
 
 - **Backlog:** everything not built, unordered, without IDs: `sidenotes/missing-features.md`.
-- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`.
+- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`, `sidenotes/artifact-tabs.md`.
 - **Item:** a piece of work agreed on. It gets the next `W` number when it is agreed, including
   requests that arrive mid-stream; the number is never reused or changed.
 - **Parts of an item** carry its ID: `W5.1` is its first phase, `W5.D2` its second decision.
@@ -26,7 +26,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item |
 |---|---|
-| W27 | A larger artifacts system, starting from tabs in a document: Claude's artifacts (spreadsheets, Markdown documents and the rest) have tabs as Google Docs does, each a separate page of one document. The user explains and expands it when it comes up; not planned before that |
+| W27 | A Windows compatibility pass. (W27 first named a larger artifacts system with tabs in an artifact; that is now an exploration, `sidenotes/artifact-tabs.md`) |
 
 ## Done
 
