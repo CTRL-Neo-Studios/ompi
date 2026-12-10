@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import type { ContextMenuItem } from '@nuxt/ui'
-import type { StagedArtifact } from '~/composables/useUi'
+import type { SideView } from '~/composables/useUi'
 import { background } from '~/utils/background'
 import { copyItem, menuAt } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
@@ -63,6 +63,7 @@ defineShortcuts({
       if (w) return newSessionIn(w)
       tabs.open({ kind: 'empty' })
     }),
+    newConversation: always(newConversation),
     recentView: recentView(0),
   }),
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`meta_${i + 2}`, recentView(i + 1)])),
@@ -82,38 +83,52 @@ const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value 
 
 /** Session views whose side panel has been shown, so it keeps its state across switches. */
 const sideVisited = reactive(new Set<string>())
-/** The artifact open on the stage, per session view. */
-const staged = reactive(new Map<string, StagedArtifact>())
+/** What sets the width of each session's side panel: its view, or `artifact` while it has a
+ *  strip of tabs (plans/W20-sidebar-tabs.md §3.4). */
+const sideView = reactive(new Map<string, SideView>())
 watch(
   () => [tabs.activeId.value, showRight.value, tabs.tabs.value] as const,
   ([active, show, list]) => {
     if (active && show && tabs.sessionOf(active)) sideVisited.add(active)
     const open = new Set(list.map(t => t.id))
     for (const id of sideVisited) if (!open.has(id)) sideVisited.delete(id)
-    for (const id of staged.keys()) if (!open.has(id)) staged.delete(id)
+    for (const id of sideView.keys()) if (!open.has(id)) sideView.delete(id)
   },
   { immediate: true },
 )
-function stage(id: string, artifact: StagedArtifact | undefined): void {
-  if (artifact) staged.set(id, artifact)
-  else staged.delete(id)
-}
 
-// The stage (plans/ARTIFACTS.md §3.4): with an artifact open, the right sidebar widens to about
-// half the window, or what the user dragged it to, leaving the chat at least CHAT_MIN.
-const STAGE_MIN = 360
+// Each view has its own width (plans/W12-focus.md §3.2), dragged at the sidebar's inner edge and
+// remembered across launches: lists start at 272 px, the Git view at 440 (its diffs need room,
+// plans/W10-git.md §3.1), the Artifacts view at 360 (two columns of tiles, plans/W19 §3.4). While
+// artifacts are open in tabs every tab has one width, the stage's, about half the window at first
+// (plans/ARTIFACTS.md §3.4, W20.D3). The chat keeps at least CHAT_MIN.
+const VIEW_MIN: Partial<Record<SideView, number>> = { artifact: 360 }
+const VIEW_START: Partial<Record<SideView, number>> = { git: 440, artifacts: 360 }
+const LIST_WIDTH = 272
 const CHAT_MIN = 400
-const stageWidth = useLocalStorage('ompi:stage-width', 0)
+const viewWidths = useLocalStorage<Partial<Record<SideView, number>>>('ompi:view-widths', {})
 const { width: windowWidth } = useWindowSize()
-const stageNow = computed(() => (showRight.value && tabs.activeId.value ? staged.get(tabs.activeId.value) : undefined))
-const stageMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - CHAT_MIN)
-const stagePx = computed(() => Math.round(Math.max(STAGE_MIN, Math.min(stageMax.value, stageWidth.value || windowWidth.value * 0.45))))
+const viewNow = computed(() => (showRight.value && tabs.activeId.value ? sideView.get(tabs.activeId.value) ?? 'overview' : undefined))
+const panelMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - CHAT_MIN)
+const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
+/** The sidebar with its tabs over the whole width (plans/W14-artifacts.md §3.6, W20 §3.2): the
+ *  panel between the sidebars shrinks to their margin and hides. */
+const stageWide = computed(() => ui.stageWide.value && viewNow.value === 'artifact')
+const panelPx = computed(() => {
+  const v = viewNow.value
+  if (!v) return undefined
+  if (stageWide.value) return Math.round(windowWidth.value - (showLeft.value ? 248 : 8) - 8)
+  const preferred = viewWidths.value[v] ?? (v === 'artifact' ? windowWidth.value * 0.45 : VIEW_START[v] ?? LIST_WIDTH)
+  return Math.round(Math.max(viewMin(v), Math.min(panelMax.value, preferred)))
+})
 const resizing = ref(false)
-function resizeStage(e: PointerEvent): void {
+function resizePanel(e: PointerEvent): void {
+  const v = viewNow.value
+  if (!v) return
   const grip = e.currentTarget as HTMLElement
   grip.setPointerCapture(e.pointerId)
   resizing.value = true
-  const move = (m: PointerEvent) => (stageWidth.value = Math.max(STAGE_MIN, Math.min(stageMax.value, windowWidth.value - m.clientX)))
+  const move = (m: PointerEvent) => (viewWidths.value = { ...viewWidths.value, [v]: Math.max(viewMin(v), Math.min(panelMax.value, windowWidth.value - m.clientX)) })
   grip.addEventListener('pointermove', move)
   grip.addEventListener('lostpointercapture', () => {
     grip.removeEventListener('pointermove', move)
@@ -187,8 +202,8 @@ function onContextMenu(e: MouseEvent): void {
       >
         <div
           class="shell"
-          :class="{ 'no-left': !showLeft, 'no-right': !showRight, resizing }"
-          :style="stageNow ? { '--right': `${stagePx}px`, '--right-inner': `${stagePx}px` } : undefined"
+          :class="{ 'no-left': !showLeft, 'no-right': !showRight, 'stage-wide': stageWide, resizing }"
+          :style="panelPx ? { '--right': `${panelPx}px`, '--right-inner': `${panelPx}px` } : undefined"
           @pointerdown.capture="onPointerDown"
           @contextmenu.capture="onContextMenu"
         >
@@ -201,6 +216,7 @@ function onContextMenu(e: MouseEvent): void {
             ref="panel"
             class="panel"
             :class="{ bare: !showLeft && !showRight }"
+            :inert="stageWide"
           >
             <!-- The field (UI-OVERHAUL §5): under the panel's content, Default preset only. -->
             <canvas
@@ -241,14 +257,14 @@ function onContextMenu(e: MouseEvent): void {
             class="side right"
             :inert="!showRight"
           >
-            <!-- Dragging the stage's inner edge sets its width, remembered across launches. -->
+            <!-- Dragging the sidebar's inner edge sets the width of the view it shows. -->
             <div
-              v-if="stageNow"
+              v-if="panelPx && !stageWide"
               class="stage-grip"
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize the artifact"
-              @pointerdown.prevent="resizeStage"
+              aria-label="Resize the panel"
+              @pointerdown.prevent="resizePanel"
             />
             <template
               v-for="t in tabs.tabs.value"
@@ -258,9 +274,8 @@ function onContextMenu(e: MouseEvent): void {
                 v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
                 v-show="t.id === tabs.activeId.value"
                 :session="tabs.sessionOf(t.id)!"
-                :staged="staged.get(t.id)"
                 @reveal="revealEntry"
-                @stage="stage(t.id, $event)"
+                @view="sideView.set(t.id, $event)"
               />
             </template>
           </aside>

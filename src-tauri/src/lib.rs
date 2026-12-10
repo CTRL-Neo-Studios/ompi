@@ -7,11 +7,16 @@ mod history;
 mod host;
 #[cfg(test)]
 mod host_tests;
+mod made;
+mod market;
+mod memory;
+mod noproject;
 mod omp;
 mod ompcfg;
 mod overlays;
 mod pages;
 mod perf;
+mod plugins;
 mod sessions;
 mod watch;
 
@@ -98,6 +103,7 @@ pub fn run() {
         .manage(commands::Watching::default())
         .invoke_handler(tauri::generate_handler![
             commands::omp_info,
+            commands::omp_blob,
             commands::omp_redetect,
             commands::omp_candidates,
             commands::omp_choose,
@@ -107,9 +113,13 @@ pub fn run() {
             commands::omp_history,
             commands::session_artifacts,
             commands::artifact_read,
+            commands::artifact_preview,
             commands::artifact_history,
             commands::artifact_version,
             commands::artifact_save,
+            commands::artifact_write,
+            commands::artifact_comments,
+            commands::artifact_comment,
             commands::artifact_page,
             commands::session_list,
             commands::session_open,
@@ -130,11 +140,41 @@ pub fn run() {
             commands::workspace_rules_set,
             commands::omp_config_list,
             commands::omp_config_set,
+            commands::dir_bytes,
+            commands::memory_list,
             commands::omp_config_reset,
+            commands::omp_auth_key,
             commands::omp_config_options,
             commands::mcp_servers,
             commands::mcp_save,
             commands::mcp_test,
+            commands::plugin_list,
+            commands::plugin_set_enabled,
+            commands::plugin_features,
+            commands::plugin_set_features,
+            commands::plugin_settings,
+            commands::plugin_set_setting,
+            commands::plugin_doctor,
+            commands::plugin_upgrade,
+            commands::plugin_uninstall,
+            commands::plugin_search,
+            commands::plugin_package,
+            commands::plugin_install,
+            commands::marketplace_list,
+            commands::marketplace_add,
+            commands::marketplace_refresh,
+            commands::marketplace_remove,
+            commands::marketplace_upgrade,
+            commands::plugin_updates,
+            commands::no_project_root,
+            commands::no_project_new,
+            commands::no_project_files,
+            commands::no_project_remove,
+            commands::made_root,
+            commands::made_read,
+            commands::made_link,
+            commands::made_remove,
+            commands::plugin_view_page,
             perf::perf_config,
             perf::perf_report,
             perf::perf_exit,
@@ -160,6 +200,8 @@ pub fn run() {
             }
             if let Ok(data) = app.path().app_data_dir() {
                 overlays::sweep_stale_runs(&data);
+                noproject::sweep_empty(&data);
+                let _ = made::root(&data);
                 omp::use_choice_file(data.join("omp.json"));
             }
             // Resolve omp and the login-shell environment off the UI thread, then watch its

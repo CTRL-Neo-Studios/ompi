@@ -23,7 +23,7 @@ watch(
 
 const model = computed(() => props.session.state.value?.model)
 const thinking = computed(() => props.session.state.value?.thinkingLevel)
-const scope = computed(() => SCOPES.find(s => s.value === props.session.scope.value) ?? SCOPES[1]!)
+const scope = computed(() => SCOPES.find(s => s.value === props.session.scope.value) ?? SCOPES.find(s => s.value === 'write')!)
 const fast = computed(() => !!props.session.state.value?.fastModeEnabled)
 
 async function run(what: string, fn: () => Promise<void>) {
@@ -63,6 +63,10 @@ const scopeItems = computed(() => [
     color: s.value === 'yolo' ? 'warning' as const : undefined,
     onSelect: () => void run('change access', () => props.session.setScope(s.value)),
   })),
+  // omp's /forget-approvals: every grant Ask and remember recorded, in every project (W11.3).
+  ...(props.session.scope.value === 'always-ask-cached'
+    ? [[{ label: 'Forget remembered approvals', description: 'Files and folders allowed with Remember…, in every project', icon: 'i-lucide-eraser', onSelect: () => void run('forget approvals', () => props.session.prompt('/forget-approvals')) }]]
+    : []),
 ])
 
 const mode = computed(() => props.session.currentMode.value)
@@ -70,10 +74,10 @@ const modeItems = computed(() => [
   modes.all.value.map(m => ({
     label: m.name,
     icon: m.icon,
-    description: m.plan ? 'Plans first; edits wait for your approval' : m.instructions ? m.instructions.split('\n')[0]!.slice(0, 60) : m.id === 'build' ? 'Works directly' : undefined,
+    description: m.plan ? 'Plans first; edits wait for your approval' : m.creator ? 'Makes plugins for your harness; you turn them on' : m.instructions ? m.instructions.split('\n')[0]!.slice(0, 60) : m.id === 'build' ? 'Works directly' : undefined,
     type: 'checkbox' as const,
     checked: m.id === mode.value.id,
-    disabled: (m.plan && !props.session.caps.value.plan) || (!!m.instructions && !props.session.caps.value.modes),
+    disabled: (m.plan && !props.session.caps.value.plan) || (!!m.instructions && !props.session.caps.value.modes) || (!!m.creator && !props.session.caps.value.creator),
     onSelect: () => void run('switch mode', () => props.session.setMode(m)),
   })),
   [{ label: 'New mode…', icon: 'i-lucide-plus', onSelect: () => tabs.open({ kind: 'settings' }) }],

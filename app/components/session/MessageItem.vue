@@ -6,8 +6,12 @@ import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
+import { typedCommand } from '~/utils/omp/slash'
+import { mentionChip } from '~/utils/omp/mentions'
+import { MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
+import { tildePath } from '~/utils/sessions'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
@@ -25,17 +29,49 @@ const emit = defineEmits<{ rewind: [] }>()
 const toast = useToast()
 const { settings } = useSettings()
 const overlay = useOverlay()
+const ws = useWorkspaces()
+/** A move's row names the worktree's branch, else the folder (plans/W16 §3.1). */
+const moved = computed(() => {
+  const folder = props.item.kind === 'event' ? props.item.folder : undefined
+  if (!folder) return undefined
+  const wt = ws.worktreeOf(folder)
+  return wt ? `Moved to a worktree on ${wt.branch ?? 'no branch'}` : `Moved to ${tildePath(folder, ws.omp.value?.agentDir)}`
+})
 
 const editing = ref(false)
 const draft = ref<string[]>([])
 const editor = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }[]>('editor')
+/** An event with memories (omp recalled them into the session's first turn) opens to them, each
+ *  with Forget: a kept turn that got something wrong comes back as a memory (plans/W9 §6). */
+const memoriesOpen = ref(false)
+const forgotten = ref(new Set<string>())
+/** A message omp expanded from a command (`/commit`) shows as typed, and opens to the rest. */
+const typed = computed(() => (props.item.kind === 'user' ? typedCommand(props.item.text) : undefined))
+const sentOpen = ref(false)
+// Mentions keep their place in the bubble, each a chip saying what omp did with it (plans/W15
+// §3.2): in the Markdown bubble and on the paperclip's files here, in the plain one `UserText`.
+const chipFor = (path: string) => (props.item.kind === 'user' ? mentionChip(props.item.read, path) : undefined)
+provide(MENTION_CHIPS, chipFor)
+// What the user wrote stays as written: only omp's words name artifacts by their titles.
+if (props.item.kind === 'user') keepArtifactNames()
+const hasChip = (path: string) => !!chipFor(path)
+async function forgetMemory(id: string): Promise<void> {
+  try {
+    const status = await props.session.memoryForget(id)
+    if (status !== 'deleted' && status !== 'invalidated') throw new Error(status === 'not_editable' ? 'omp derived it from another memory.' : 'omp no longer has it.')
+    forgotten.value = new Set([...forgotten.value, id])
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t forget it', description: e instanceof Error ? e.message : String(e), color: 'error' })
+  }
+}
 
 const textParts = computed(() => (props.item.kind === 'assistant' ? props.item.parts.filter((p): p is Extract<Part, { kind: 'text' }> => p.kind === 'text') : []))
 const label = computed(() => (props.item.kind !== 'event' ? props.session.entryLabels.value.get(props.item.entryId) : undefined))
 const canEdit = computed(() => props.item.kind === 'user' || (props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant))
 
 async function startEdit() {
-  if (props.item.kind === 'user') draft.value = [props.item.text]
+  if (props.item.kind === 'user') draft.value = [typed.value ?? props.item.text]
   else if (props.item.kind === 'assistant') draft.value = textParts.value.map(p => p.text)
   editing.value = true
   await nextTick()
@@ -75,7 +111,7 @@ const time = computed(() => {
   return t ? new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''
 })
 
-const copyText = computed(() => (props.item.kind === 'user' ? props.item.text : props.replyText ?? textParts.value.map(p => p.text).join('\n\n')))
+const copyText = computed(() => (props.item.kind === 'user' ? typed.value ?? props.item.text : props.replyText ?? textParts.value.map(p => p.text).join('\n\n')))
 
 const menu = computed<DropdownMenuItem[][]>(() => {
   const item = props.item
@@ -109,7 +145,7 @@ const contextMenu = (): DropdownMenuItem[][] => {
       { label: 'Copy', icon: 'i-lucide-copy', onSelect: copy },
       ...(canEdit.value ? [{ label: item.kind === 'user' ? 'Edit and resend' : 'Edit', icon: 'i-lucide-pencil', onSelect: startEdit }] : []),
       ...(props.canRewind && !props.session.streaming.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
-      { label: 'Show in tree', icon: 'i-lucide-git-branch', onSelect: () => showSideTab('tree', item.entryId) },
+      { label: 'Show in tree', icon: 'i-lucide-git-branch', onSelect: () => openView('tree', item.entryId) },
     ],
     ...menu.value,
   ]
@@ -144,16 +180,70 @@ async function arm(e: Event) {
 <template>
   <div
     v-if="item.kind === 'event'"
-    class="flex items-center gap-2 py-1 text-xs text-dimmed transition-opacity duration-200 ease-out"
+    class="flex flex-col transition-opacity duration-200 ease-out"
     :class="{ 'opacity-30': dropped }"
   >
-    <div class="fade-rule from-left flex-1" />
-    <UIcon
-      :name="item.icon"
-      class="size-3.5"
-    />
-    <span>{{ item.from ? `${item.from}: ${item.text}` : item.text }}</span>
-    <div class="fade-rule to-right flex-1" />
+    <div class="flex items-center gap-2 py-1 text-xs text-dimmed">
+      <div class="fade-rule from-left flex-1" />
+      <UIcon
+        :name="item.icon"
+        class="size-3.5"
+      />
+      <button
+        v-if="item.memories?.length"
+        type="button"
+        class="flex items-center gap-1 hover:text-default"
+        :aria-expanded="memoriesOpen"
+        @click="memoriesOpen = !memoriesOpen"
+      >
+        {{ item.text }}
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-3 transition-transform duration-150 ease-out"
+          :class="{ 'rotate-90': memoriesOpen }"
+        />
+      </button>
+      <span
+        v-else-if="moved"
+        :title="item.kind === 'event' ? item.folder : undefined"
+      >{{ moved }}</span>
+      <span v-else>{{ item.from ? `${item.from}: ${item.text}` : item.text }}</span>
+      <div class="fade-rule to-right flex-1" />
+    </div>
+    <ul
+      v-if="memoriesOpen"
+      class="mx-auto mb-2 flex max-w-prose flex-col gap-1.5 text-sm text-muted"
+    >
+      <li
+        v-for="m in item.memories"
+        :key="m.id"
+        class="flex items-start gap-2"
+        :class="{ 'line-through opacity-60': forgotten.has(m.id) }"
+      >
+        <span
+          class="line-clamp-3 flex-1 whitespace-pre-line"
+          :title="m.text"
+        >{{ m.text }}</span>
+        <UButton
+          v-if="session.caps.value.memory && !forgotten.has(m.id)"
+          label="Forget"
+          size="xs"
+          variant="ghost"
+          color="error"
+          class="-my-0.5 shrink-0"
+          @click="forgetMemory(m.id)"
+        />
+      </li>
+      <li>
+        <UButton
+          label="Open Memory"
+          size="xs"
+          variant="ghost"
+          class="-ms-2"
+          @click="openView('memory')"
+        />
+      </li>
+    </ul>
   </div>
 
   <div
@@ -216,35 +306,51 @@ async function arm(e: Event) {
         v-if="item.files.length"
         class="flex flex-wrap justify-end gap-1"
       >
-        <UBadge
+        <MentionChip
           v-for="f in item.files"
           :key="f"
-          :label="f.split('/').at(-1)"
-          :title="f"
-          icon="i-lucide-paperclip"
-          color="neutral"
-          variant="outline"
-          size="sm"
-          class="font-mono"
+          :path="f"
         />
       </div>
-      <img
+      <OmpImage
         v-for="(img, i) in item.images"
         :key="i"
-        :src="`data:${img.mimeType};base64,${img.data}`"
+        :image="img"
         class="max-h-48 rounded-md border border-default"
         alt="Attached image"
-      >
+      />
+      <template v-if="typed">
+        <p class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted">
+          {{ typed }}
+        </p>
+        <UButton
+          :label="sentOpen ? 'Hide what omp was sent' : 'What omp was sent'"
+          :trailing-icon="sentOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+          size="xs"
+          variant="link"
+          color="neutral"
+          :aria-expanded="sentOpen"
+          @click="sentOpen = !sentOpen"
+        />
+        <OmpMarkdown
+          v-if="sentOpen"
+          :value="item.text"
+          class="max-w-[85%] rounded-[10px] border border-default px-3 py-2 text-sm text-muted *:my-2 *:first:mt-0 *:last:mb-0"
+        />
+      </template>
       <OmpMarkdown
-        v-if="item.text && settings.composer.markdown"
-        :value="bubbleMarkdown(item.text)"
+        v-else-if="item.text && settings.composer.markdown"
+        :value="bubbleMarkdown(item.text, hasChip)"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
       />
       <p
         v-else-if="item.text"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
       >
-        {{ item.text }}
+        <UserText
+          :text="item.text"
+          :read="item.read"
+        />
       </p>
     </template>
 
@@ -263,6 +369,8 @@ async function arm(e: Event) {
       >
         Stopped.
       </p>
+      <!-- What the reply made, under its last step and above its actions (`MessageGroup`). -->
+      <slot />
     </template>
 
     <div
@@ -356,7 +464,7 @@ async function arm(e: Event) {
           type="button"
           class="act"
           aria-label="Show in tree"
-          @click="showSideTab('tree', item.entryId)"
+          @click="openView('tree', item.entryId)"
         >
           <UIcon name="i-lucide-git-branch" />
         </button>

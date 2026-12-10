@@ -4,10 +4,10 @@
 import type { NuxtApp } from '#app'
 import { invoke } from '@tauri-apps/api/core'
 import type { Editor } from '@tiptap/core'
-import type { ComponentPublicInstance } from 'vue'
+import type { ComponentPublicInstance, VNode } from 'vue'
 import { useSettings } from '~/composables/useSettings'
 import { useTabs } from '~/composables/useTabs'
-import { showArtifact, useUi } from '~/composables/useUi'
+import { openView, useUi } from '~/composables/useUi'
 import { useWorkspaces, workspaceId } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import { enablePerf, perfSpan } from '~/utils/perf'
@@ -471,6 +471,156 @@ async function scroll(seconds: number, el = shown('.island')?.closest<HTMLElemen
   }
 }
 
+/** The transcript in front: its scroller and its list of blocks. */
+function transcript(): { el: HTMLElement, log: HTMLElement } {
+  const el = shown('.island')?.closest<HTMLElement>('.overflow-y-auto')
+  const log = el?.querySelector<HTMLElement>('[role="log"]')
+  if (!el || !log || el.scrollHeight <= el.clientHeight) throw new Error('nothing to scroll')
+  return { el, log }
+}
+
+/** Component instances mounted in the app now, from Vue's tree (a walk, not a hook per mount). */
+function components(): number {
+  let n = 0
+  const walk = (v: VNode | null | undefined): void => {
+    if (!v) return
+    if (v.component) {
+      n++
+      return walk(v.component.subTree)
+    }
+    if (v.suspense) return walk(v.suspense.activeBranch)
+    if (Array.isArray(v.children)) for (const c of v.children) walk(c as VNode)
+  }
+  // The app's root vnode: Vue keeps it on the container in every build (`app._instance` is dev only).
+  walk((document.querySelector('#__nuxt') as (Element & { _vnode?: VNode }) | null)?._vnode)
+  return n
+}
+
+/** Scrolling a long transcript, frame by frame (plans/W25-performance.md §3.2): each mount of
+ *  older blocks (the frame it landed in and how many blocks), and each wait at the top of the
+ *  mounted blocks with older ones still to come. Whether the step being read stays put isn't
+ *  read here: blocks fill in over later tasks and the transcript corrects in its resize observer,
+ *  so any reading the probe takes between them sees a state that is never painted. */
+function watchTranscript(el: HTMLElement, log: HTMLElement) {
+  const blocks = () => log.querySelectorAll(':scope > article').length
+  // The sentinel above the window is there while older blocks are still unmounted.
+  const more = () => !!log.querySelector(':scope > div[aria-hidden="true"]')
+  const mounts: { ms: number, added: number }[] = []
+  const pendingMounts: { frame: number, added: number }[] = []
+  const starves: number[] = []
+  let starveFrom: number | undefined
+  let n = blocks()
+  let on = true
+  const tick = () => {
+    if (!on) return
+    const now = performance.now()
+    const m = blocks()
+    if (m > n) pendingMounts.push({ frame: frames.length, added: m - n })
+    n = m
+    const waiting = el.scrollTop <= 0 && more()
+    if (waiting) starveFrom ??= now
+    else if (starveFrom !== undefined) {
+      starves.push(now - starveFrom)
+      starveFrom = undefined
+    }
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  return {
+    more,
+    blocks,
+    /** Stop and put what was seen in the report's `detail`. */
+    finish: () => {
+      on = false
+      if (starveFrom !== undefined) starves.push(performance.now() - starveFrom)
+      // A mount's cost lands in the frame it was seen in or the one after.
+      for (const p of pendingMounts) mounts.push({ ms: Math.max(frames[p.frame - 1] ?? 0, frames[p.frame] ?? 0), added: p.added })
+      Object.assign(detail, {
+        mounts: mounts.length,
+        blocksAdded: mounts.reduce((s, x) => s + x.added, 0),
+        mountFrame: stats(mounts.map(x => x.ms)),
+        waits: starves.length,
+        waitTotalMs: round(starves.reduce((s, x) => s + x, 0)),
+        waitLongestMs: round(Math.max(0, ...starves)),
+      })
+    },
+  }
+}
+
+/** `scroll-read` and `scroll-fast`: from the end toward the first turn at `step` px a frame,
+ *  until the top with nothing more to mount or `seconds`, then back to the end (at most `seconds`).
+ *  Frame times of each half apart (`up`, `down`: down has everything mounted on the way up), and
+ *  at the turn: DOM nodes, components and blocks mounted. */
+async function scrollAll(seconds: number, step: number): Promise<void> {
+  const { el, log } = transcript()
+  const w = watchTranscript(el, log)
+  const t0 = performance.now()
+  const atTop = () => el.scrollTop <= 0 && !w.more()
+  const atEnd = () => el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+  let from = frames.length
+  for (const until = t0 + seconds * 1000; !atTop() && performance.now() < until;) {
+    el.scrollTo({ top: el.scrollTop - step, behavior: 'instant' })
+    await nextFrame()
+  }
+  Object.assign(detail, { up: stats(frames.slice(from)), upMs: round(performance.now() - t0), reachedTop: atTop(), nodesAtTurn: nodes(), componentsAtTurn: components(), blocksAtTurn: w.blocks() })
+  from = frames.length
+  for (const until = performance.now() + seconds * 1000; !atEnd() && performance.now() < until;) {
+    el.scrollTo({ top: el.scrollTop + step, behavior: 'instant' })
+    await nextFrame()
+  }
+  detail.down = stats(frames.slice(from))
+  w.finish()
+}
+
+/** `scroll-jump`: the scrollbar dragged to the top at once, then the middle, then the end. To the
+ *  top: the time until the first turn is mounted and in view (`toTopMs`, at most `seconds`); each
+ *  jump: the longest frame in the 1.5 s after it. */
+async function scrollJump(seconds: number): Promise<void> {
+  const { el, log } = transcript()
+  const w = watchTranscript(el, log)
+  const longestAfter = async (jump: () => void) => {
+    const from = frames.length
+    jump()
+    await sleep(1500)
+    return round(Math.max(0, ...frames.slice(from)))
+  }
+  const start = performance.now()
+  const from = frames.length
+  el.scrollTo({ top: 0, behavior: 'instant' })
+  // Each mount above holds the view where it was: dragging to the top again is what a user does.
+  while (w.more() && performance.now() - start < seconds * 1000) {
+    await nextFrame()
+    if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: 'instant' })
+  }
+  Object.assign(detail, { toTopMs: round(performance.now() - start), reachedTop: !w.more(), topLongest: round(Math.max(0, ...frames.slice(from))), nodesAtTop: nodes(), componentsAtTop: components(), blocksAtTop: w.blocks() })
+  await sleep(1500)
+  detail.middleLongest = await longestAfter(() => el.scrollTo({ top: el.scrollHeight / 2, behavior: 'instant' }))
+  detail.endLongest = await longestAfter(() => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }))
+  w.finish()
+}
+
+/** `scroll-hand`: the user scrolls the transcript with the trackpad for `seconds` while a note
+ *  says so; frame times, mounts and waits as for the other scroll runs (no drift: the user's own
+ *  scrolling can't be told apart from it). */
+async function scrollHand(seconds: number): Promise<void> {
+  const { el, log } = transcript()
+  const note = document.createElement('div')
+  note.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9999;padding:6px 12px;border-radius:8px;background:#000c;color:#fff;font:13px/1.4 system-ui;pointer-events:none'
+  document.body.append(note)
+  const w = watchTranscript(el, log)
+  try {
+    for (let left = seconds; left > 0; left--) {
+      note.textContent = `Scroll the conversation with the trackpad: up to the first turn and back, fast and slow. ${left} s`
+      await sleep(1000)
+    }
+  }
+  finally {
+    note.remove()
+  }
+  Object.assign(detail, { nodesAtEnd: nodes(), componentsAtEnd: components(), blocksAtEnd: w.blocks() })
+  w.finish()
+}
+
 /** Switch between this view and the previous one `times` times, recording switch → next frame
  *  as input latency. With only one view, an empty one is opened to switch to. */
 async function tabSwitch(times = 10): Promise<void> {
@@ -764,8 +914,8 @@ async function artifactPages(): Promise<void> {
   Object.assign(detail, { loads, appTimerStallMs: Math.round(stall), appCsp, messages })
 }
 
-/** Close the stage in front, if one is open. */
-const closeStage = () => shown('.stage button[aria-label="Back to the details"]')?.click()
+/** Close the artifact tab shown in front, if one is. */
+const closeStage = () => shown('.side-tab.on .tab-close')?.click()
 
 /** `artifact-open` (plans/ARTIFACTS.md A5): open a page and a document from the fixture's
  *  artifacts (the runner puts `test/perf/pages/` there) on the stage, each twice, until it shows
@@ -775,7 +925,7 @@ async function artifactOpen(): Promise<void> {
   const open = async (name: string, shows: () => Promise<void>) => {
     const from = frames.length
     const start = performance.now()
-    showArtifact(name)
+    openView('artifact', name)
     await shows()
     const ms = performance.now() - start
     await sleep(1000)
@@ -791,13 +941,16 @@ async function artifactOpen(): Promise<void> {
     shown('.stage iframe.page')?.addEventListener('load', resolve, { once: true })
     await promise
   }
-  const docShows = () => waitFor(() => !!shown('.stage h1'), 'the document did not show', 10_000)
+  // A document opens in its editor (W14): CodeMirror lines, its headings styled, no `h1`.
+  const docShows = () => waitFor(() => !!shown('.stage .cm-content .cm-line'), 'the document did not show', 10_000).catch(() => {
+    throw new Error(`the document did not show; stage shows: ${shown('.stage')?.innerText.replace(/\s+/g, ' ').slice(0, 200) ?? 'no stage'}`)
+  })
   try {
     detail.page = await open('honest.html', pageLoads)
     detail.document = await open('notes.md', docShows)
     detail.documentAgain = await open('notes.md', docShows)
     detail.pageAgain = await open('honest.html', pageLoads)
-    showArtifact('honest.html')
+    openView('artifact', 'honest.html')
     await pageLoads()
     await type()
   }
@@ -809,7 +962,7 @@ async function artifactOpen(): Promise<void> {
 /** `artifact-stream`: the stage open on an artifact while omp writes it, 2,000 lines streamed
  *  as tool-call deltas (`streams.ts`), then the write running and ending. */
 async function artifactStream(seconds: number): Promise<void> {
-  showArtifact(STREAM_PAGE)
+  openView('artifact', STREAM_PAGE)
   await waitFor(() => !!shown('.stage'), 'the stage did not open', 10_000)
   let shownChars = 0
   const look = setInterval(() => (shownChars = Math.max(shownChars, shown('.stage .stream')?.textContent?.length ?? 0)), 500)
@@ -940,6 +1093,36 @@ async function home(path: string): Promise<void> {
   }
 }
 
+/** `sweep` (plans/W25-performance.md §3.4): in a session on a repository with 300 changed files,
+ *  open each sidebar view, then each Settings section, in turn. Per view: open → the next frame
+ *  (`<view>First`) and the longest frame in the 1.5 s after (`<view>Longest`); DOM nodes after
+ *  all the views (`nodesViews`). */
+async function sweep(): Promise<void> {
+  const ui = useUi()
+  const t = useTabs()
+  const front = t.activeId.value
+  const time = async (name: string, open: () => void) => {
+    const from = frames.length
+    const start = performance.now()
+    open()
+    await nextFrame()
+    detail[`${name}First`] = round(performance.now() - start)
+    await sleep(1500)
+    detail[`${name}Longest`] = round(Math.max(0, ...frames.slice(from)))
+  }
+  for (const v of ['overview', 'artifacts', 'tree', 'loaded', 'memory', 'git'] as const) await time(v, () => openView(v))
+  detail.nodesViews = nodes()
+  ui.sidePanelOpen.value = false
+  await sleep(500)
+  const settings = t.open({ kind: 'settings' })
+  await sleep(1500)
+  for (const s of ['appearance', 'notifications', 'modes', 'projects', 'accounts', 'models', 'memory', 'mcp', 'plugins', 'omp', 'shortcuts', 'about'] as const) {
+    await time(`settings-${s}`, () => (ui.settingsSection.value = s))
+  }
+  await t.close(settings)
+  if (front) t.activate(front)
+}
+
 async function workload(name: string, seconds: number): Promise<void> {
   switch (name) {
     case 'open': return
@@ -974,6 +1157,11 @@ async function workload(name: string, seconds: number): Promise<void> {
       return resumeFrames()
     }
     case 'scroll': return scroll(seconds)
+    case 'scroll-read': return scrollAll(seconds, 60)
+    case 'scroll-fast': return scrollAll(seconds, 400)
+    case 'scroll-jump': return scrollJump(seconds)
+    case 'scroll-hand': return scrollHand(seconds)
+    case 'sweep': return sweep()
     case 'type': return type()
     case 'type-during-stream':
       await Promise.all([stream('prose-200', seconds), type()])
@@ -1128,11 +1316,17 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
   // The session index the sidebar is built from, at startup and on every refresh.
   const sessionList = host.sessionList
   host.sessionList = () => perfSpan('session_list', sessionList)
-  // Sessions attach after the plugins ran, so every session's callback is captured here.
+  // Sessions attach after the plugins ran, so every session's callback is captured here, and
+  // let go of when its process closes: the callback holds the whole session (W25 §6.6).
   const attach = host.attach
   host.attach = (handle, onFrame) => {
     feeds.set(handle, onFrame)
     return attach(handle, onFrame)
+  }
+  const close = host.close
+  host.close = (handle) => {
+    feeds.delete(handle)
+    return close(handle)
   }
 
   const port = new MessageChannel()

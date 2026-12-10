@@ -19,6 +19,7 @@ export function kindOf(name: string): ArtifactKind {
 }
 
 export const KIND_LABEL: Record<ArtifactKind, string> = { page: 'Page', document: 'Document', image: 'Image', table: 'Table', code: 'Code' }
+export const KIND_ICON: Record<ArtifactKind, string> = { page: 'i-lucide-app-window', document: 'i-lucide-file-text', image: 'i-lucide-image', table: 'i-lucide-table', code: 'i-lucide-file-code' }
 
 /** Where an artifact is on disk: the session's folder is its file without `.jsonl` (omp's
  *  layout), its artifacts in `local/artifacts`. */
@@ -31,37 +32,6 @@ export function titleOf(name: string): string {
   const words = name.replace(/\.[^.]+$/, '').split(/[-_\s]+/).flatMap(w => (/^[a-z][a-z0-9]*[A-Z]/.test(w) ? w.split(/(?=[A-Z])/) : [w])).filter(Boolean)
   const title = words.map(w => (/[A-Z].*[A-Z]/.test(w) ? w : w.toLowerCase())).join(' ')
   return title.charAt(0).toUpperCase() + title.slice(1) || name
-}
-
-/** Rows of a CSV (`,`) or TSV (`\t`) text. A quoted field may hold the delimiter, line breaks
- *  and doubled quotes; CRLF line ends and a final line break are allowed. */
-export function parseTable(text: string, delimiter: ',' | '\t'): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let quoted = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!
-    if (quoted) {
-      if (c !== '"') field += c
-      else if (text[i + 1] === '"') field += text[++i]
-      else quoted = false
-    }
-    else if (c === '"' && field === '') quoted = true
-    else if (c === delimiter) {
-      row.push(field)
-      field = ''
-    }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++
-      rows.push([...row, field])
-      row = []
-      field = ''
-    }
-    else field += c
-  }
-  if (field || row.length) rows.push([...row, field])
-  return rows
 }
 
 /** Shiki's name for a file's language, where the extension isn't it already. */
@@ -77,11 +47,34 @@ export function sourceBlock(name: string, text: string): string {
   return `${fence}${LANGS[ext] ?? ext}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`
 }
 
+/** Lines the user added (in `mine`, not in `before`) that omp's next version (`theirs`) left out
+ *  (plans/W14-artifacts.md §3.1). Lines are compared trimmed; blank ones don't count. */
+// ponytail: a line the user added that omp then moved and reworded counts as dropped; a diff
+// that follows moves would tell, if this warns too often.
+export function droppedLines(before: string, mine: string, theirs: string): string[] {
+  const lines = (s: string) => new Set(s.split('\n').map(l => l.trim()).filter(Boolean))
+  const had = lines(before)
+  const kept = lines(theirs)
+  return [...lines(mine)].filter(l => !had.has(l) && !kept.has(l))
+}
+
 /** What a page's script in front reports (Rust `pages.rs`, `PRELUDE`). */
 export type PageMessage
   = | { kind: 'error', text: string }
+    /** What the page wrote to its console. */
+    | { kind: 'log', level: 'error' | 'warn' | 'log', text: string }
     | { kind: 'blocked', url: string, directive: string }
     | { kind: 'link', url: string }
+    /** The element the user pointed at (Point at…); none when they pressed Escape in the page. */
+    | { kind: 'picked', element?: PickedElement }
+
+export interface PickedElement {
+  /** Where it is, as a selector: `main > button#buy`. */
+  path: string
+  text: string
+  /** Its HTML, ending in `…` when cut short. */
+  html: string
+}
 
 const short = (v: unknown): string | undefined => (typeof v === 'string' ? v.slice(0, 2000) : undefined)
 
@@ -96,6 +89,13 @@ export function pageMessage(data: unknown): PageMessage | undefined {
   if (d.kind === 'error' && text !== undefined) return { kind: 'error', text }
   if (d.kind === 'blocked' && url !== undefined) return { kind: 'blocked', url, directive: short(d.directive) ?? '' }
   if (d.kind === 'link' && url !== undefined && /^https?:\/\//i.test(url)) return { kind: 'link', url }
+  if (d.kind === 'log' && text !== undefined) return { kind: 'log', level: d.level === 'error' || d.level === 'warn' ? d.level : 'log', text }
+  if (d.kind === 'picked') {
+    // The path goes in the message in backticks, on one line: nothing in it may end them.
+    const path = short(d.path)?.replace(/[`\s]+/g, ' ').trim().slice(0, 300)
+    const html = short(d.html)
+    return { kind: 'picked', element: path && html ? { path, text: text?.trim().slice(0, 300) ?? '', html } : undefined }
+  }
 }
 
 /** The host a load the page's CSP blocked was for, if the user could allow it: https only. */
@@ -105,6 +105,18 @@ export function blockedHost(url: string): string | undefined {
   const u = new URL(url)
   return u.protocol === 'https:' ? u.host.toLowerCase() : undefined
 }
+
+/** What pointing at an element puts in the composer, for the user to finish (plans/W14-artifacts.md
+ *  §3.5): where it is and its HTML, in a fence no run of backticks in it can close, then room to
+ *  say what to change. Its text is added when the HTML was cut short. */
+export function pointPrompt(url: string, el: PickedElement): string {
+  const text = el.html.endsWith('…') && el.text ? `Its text: ${JSON.stringify(el.text)}\n\n` : ''
+  return `In ${url}, this element, \`${el.path}\`:\n\n${sourceBlock('element.html', el.html)}\n\n${text}`
+}
+
+/** Code reads best unwrapped; prose and data wrap. The source editor starts so, by the file's name. */
+const UNWRAPPED: Record<string, true> = { js: true, mjs: true, jsx: true, ts: true, tsx: true, css: true, json: true }
+export const wrapsByDefault = (name: string): boolean => !UNWRAPPED[name.split('.').pop()?.toLowerCase() ?? '']
 
 const plainName = (name: string): string | undefined => (name && !/[/\\]/.test(name) && !name.startsWith('.') ? name : undefined)
 
@@ -155,4 +167,30 @@ export function firstCalls(items: readonly Item[]): Map<string, string> {
     }
   }
   return first
+}
+
+export interface ReplyArtifact {
+  name: string
+  /** How many of the reply's calls changed it. */
+  changes: number
+  /** The first of them: the artifact is new if no earlier call made it (`firstCalls`). */
+  first: string
+}
+
+/** The artifacts a reply made or changed, in the order it first touched them: one tile each at
+ *  its end (plans/W19-artifact-fold.md §3.2). */
+export function replyArtifacts(steps: readonly Item[]): ReplyArtifact[] {
+  const out = new Map<string, ReplyArtifact>()
+  for (const s of steps) {
+    if (s.kind !== 'assistant') continue
+    for (const p of s.parts) {
+      if (p.kind !== 'tool') continue
+      for (const name of changedArtifacts(p.call)) {
+        const t = out.get(name)
+        if (t) t.changes++
+        else out.set(name, { name, changes: 1, first: p.call.id })
+      }
+    }
+  }
+  return [...out.values()]
 }

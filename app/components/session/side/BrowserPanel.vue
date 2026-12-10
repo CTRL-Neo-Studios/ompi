@@ -1,36 +1,14 @@
 <script setup lang="ts">
-// omp's browser for this session: the tabs it manages now, the pages the agent visited, the
-// newest screenshot, and a switch to show the browser in a real window.
-import type { BrowserTab, Session } from '~/composables/useSession'
+// omp's browser for this session as a whole: the pages the agent visited and a switch to show
+// the browser in a real window. Each tab omp has open is a sidebar tab of its own
+// (plans/W20-sidebar-tabs.md §3.3).
+import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session }>()
-const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
 
-const tabs = ref<BrowserTab[]>([])
-const loading = ref(false)
-const error = ref('')
-
-async function load(): Promise<void> {
-  if (!props.session.caps.value.browser || props.session.handle.value === undefined) return
-  loading.value = true
-  try {
-    tabs.value = await props.session.browserTabs()
-    error.value = ''
-  }
-  catch (e) {
-    error.value = errorText(e)
-  }
-  finally {
-    loading.value = false
-  }
-}
-watch([() => props.session.settled.value, () => props.session.caps.value.browser], () => void load(), { immediate: true })
-
 const activity = computed(() => props.session.browser.value)
-/** The page omp looked at last: the newest tab, else the newest page it visited. */
-const current = computed(() => tabs.value.at(-1)?.url ?? activity.value.urls.at(-1))
 
 async function show(visible: boolean): Promise<void> {
   try {
@@ -44,78 +22,18 @@ async function show(visible: boolean): Promise<void> {
 </script>
 
 <template>
-  <!-- The browser omp is driving (UI-OVERHAUL §7, §8): its address and last screenshot, its
-       tabs, and a switch to show it in a window. A live view isn't observable over RPC. -->
+  <!-- The browser omp is driving (UI-OVERHAUL §7, §8; plans/W13 O3, plans/W20 §3.3). -->
   <div class="side-pane">
-    <div class="shot">
-      <div class="url">
-        <UIcon
-          name="i-lucide-globe"
-          class="size-3.5 shrink-0"
-        />
-        <span :title="current">{{ current ?? 'No page yet' }}</span>
-        <UButton
-          icon="i-lucide-refresh-cw"
-          size="xs"
-          variant="ghost"
-          class="ms-auto -me-1"
-          aria-label="Reload tabs"
-          :loading="loading"
-          :disabled="!session.caps.value.browser"
-          @click="load"
-        />
-      </div>
-      <button
-        v-if="activity.screenshot"
-        type="button"
-        class="block w-full"
-        title="Show the message that took it"
-        @click="emit('reveal', activity.screenshot.entryId)"
-      >
-        <img
-          :src="`data:${activity.screenshot.image.mimeType};base64,${activity.screenshot.image.data}`"
-          alt="The browser's last screenshot"
-          class="w-full"
-        >
-      </button>
-      <p
-        v-else
-        class="side-note grid aspect-[16/10] place-items-center px-4 text-center"
-      >
-        No screenshot in this session yet.
-      </p>
-    </div>
-
-    <div class="flex flex-col">
-      <div class="kv">
-        <span>Driven by omp</span>
-        <span
-          v-if="session.caps.value.browser"
-          class="num"
-        >{{ tabs.length }} tab{{ tabs.length === 1 ? '' : 's' }}</span>
-      </div>
-      <p
-        v-if="!session.caps.value.browser"
-        class="side-note"
-      >
-        This omp version doesn't let ompi list its browser tabs.
-      </p>
-      <p
-        v-else-if="error"
-        class="text-xs text-error"
-      >
-        {{ error }}
-      </p>
-      <div
-        v-for="t in tabs"
-        :key="t.name"
-        class="flex flex-col py-1 text-[13px]"
-        :title="t.url"
-      >
-        <span class="truncate text-highlighted">{{ t.title || t.name }}</span>
-        <span class="truncate text-xs text-dimmed">{{ t.url }}</span>
-      </div>
-    </div>
+    <p class="side-note">
+      The headless browser omp uses in this session. Each tab it has open shows as a tab of this
+      sidebar, with omp's latest screenshot of it. omp closes idle tabs after a while.
+    </p>
+    <p
+      v-if="!session.caps.value.browser"
+      class="side-note"
+    >
+      This omp version doesn't let ompi list its browser tabs.
+    </p>
 
     <div class="flex flex-wrap gap-1.5">
       <UButton
@@ -148,16 +66,5 @@ async function show(visible: boolean): Promise<void> {
         :title="u"
       >{{ u }}</span>
     </details>
-    <p class="side-note">
-      The headless browser omp uses in this session. omp closes idle tabs after a while.
-    </p>
   </div>
 </template>
-
-<style scoped>
-.shot { overflow: hidden; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-bg); }
-.shot .url { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-bottom: 1px solid var(--ui-border); font-size: 12px; color: var(--ui-text-muted); }
-.shot .url span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
-.kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
-</style>

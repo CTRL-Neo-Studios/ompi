@@ -2,6 +2,12 @@
 // Pure functions over parsed entries; the session composable feeds them.
 import { ProposeDetails } from './schema'
 import type { ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
+import { turnText } from './memory'
+import { splitAttachments } from './mentions'
+import type { FileRead } from './mentions'
+import { reviewOf, taskOutputs } from './review'
+import type { Review } from './review'
+import { titleOf } from './artifacts'
 
 export type Part
   = | { kind: 'text', text: string }
@@ -19,6 +25,12 @@ export interface ToolView {
   /** A `write` the model is still writing: its arguments' JSON so far (`draftField` reads it).
    *  `args` holds only the path, once its string is complete. Live turn only. */
   draft?: string
+  /** A `wait` with no report yet: what the jobs its agent started and hasn't seen end are, as
+   *  their row names them (`markWaits`). Saved conversations only. */
+  waitsOn?: string[]
+  /** A `task` call's review, once its reviewers have ended (plans/W17 §3.1). Saved
+   *  conversations only: omp writes it when the agents end. */
+  review?: Review
 }
 
 export interface Siblings {
@@ -29,10 +41,23 @@ export interface Siblings {
 }
 
 export type Item
-  = | { kind: 'user', entryId: string, text: string, images: ImageBlock[], files: string[], siblings: Siblings, time: string }
-    | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
-    /** `from`: the event is a message another agent sent (`text` is what it said). */
-    | { kind: 'event', entryId: string, icon: string, text: string, from?: string }
+  = | {
+    kind: 'user'
+    entryId: string
+    text: string
+    images: ImageBlock[]
+    /** Files the paperclip attached; mentions written in `text` stay there. */
+    files: string[]
+    /** What omp did with each mentioned path (its `fileMention` message), by the path as
+     *  written; absent when it read none, as for a steer. */
+    read?: Record<string, FileRead>
+    siblings: Siblings
+    time: string
+  }
+  | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
+    /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
+     *  what omp recalled, shown when the row opens. `folder`: the session moved there. */
+  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -108,7 +133,7 @@ const messageRole = (e: Entry): string | undefined => (e.type === 'message' ? e.
 
 /** Entries the transcript doesn't render (context notices, extension state, …). omp inserts
  *  them between a branch point and the next message, so each resend gets its own one. */
-const isHidden = (e: Entry) => e.type === 'other' || e.type === 'custom_message'
+const isHidden = (e: Entry) => e.type === 'other' || e.type === 'custom_message' || e.type === 'custom' || e.type === 'artifacts_edited'
 
 /** The visible branch point above an entry: its parent, skipping hidden entries. */
 function branchPoint(tree: Tree, entry: Entry): string | null {
@@ -147,27 +172,6 @@ function imagesOf(content: string | readonly UserBlock[]): ImageBlock[] {
   return content.filter((b): b is ImageBlock => b.type === 'image')
 }
 
-/** `@"path"` / `@'path'` / `@path` mentions; the composer sends attached files this way. */
-const MENTION = /@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g
-
-/** Split file mentions out of user text. Bare `@word` without `/` or `.` stays prose.
- *  Like omp, trailing punctuation after a bare mention is prose, not part of the path. */
-export function splitMentions(text: string): { text: string, files: string[] } {
-  const files: string[] = []
-  const rest = text.replace(MENTION, (whole: string, dq?: string, sq?: string, bare?: string) => {
-    if (bare === undefined) {
-      files.push(dq ?? sq ?? '')
-      return ''
-    }
-    const trail = /[)\]}>.,;:!?"'`]+$/.exec(bare)?.[0] ?? ''
-    const path = bare.slice(0, bare.length - trail.length)
-    if (!path.includes('/') && !path.includes('.')) return whole
-    files.push(path)
-    return trail
-  })
-  return { text: rest.replace(/[ \t]+$/gm, '').replace(/^\s+|\s+$/g, ''), files }
-}
-
 function assistantParts(content: readonly ContentBlock[], results: Map<string, ToolResult>): Part[] {
   const parts: Part[] = []
   for (const b of content) {
@@ -192,7 +196,7 @@ function assistantParts(content: readonly ContentBlock[], results: Map<string, T
   return parts
 }
 
-function event(e: Entry): { icon: string, text: string } | undefined {
+function event(e: Entry): { icon: string, text: string, memories?: { id: string, text: string }[] } | undefined {
   switch (e.type) {
     case 'model_change':
       return { icon: 'i-lucide-cpu', text: `Model: ${e.model}` }
@@ -204,6 +208,11 @@ function event(e: Entry): { icon: string, text: string } | undefined {
       return { icon: 'i-lucide-shrink', text: `Context compacted · ${e.tokensBefore.toLocaleString()} tokens before · the model now sees a summary of what is above` }
     case 'branch_summary':
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch' }
+    case 'custom': {
+      if (e.customType !== 'memory_recall') return undefined
+      const n = e.data.memories.length
+      return n ? { icon: 'i-lucide-brain-circuit', text: `Started with ${n} ${n === 1 ? 'memory' : 'memories'}`, memories: e.data.memories.map(m => ({ id: m.id, text: turnText(m.text) })) } : undefined
+    }
     default:
       return undefined
   }
@@ -226,10 +235,16 @@ function same(a: unknown, b: unknown): boolean {
 export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): Item[] {
   const path = activePath(tree, leafId)
   const results = new Map<string, ToolResult>()
+  /** Background `task` calls whose agents have ended, by call id, and each agent's answer. */
+  const jobs = new Map<string, unknown[]>()
+  const outputs = new Map<string, string>()
   for (const e of path) {
     if (e.type === 'message' && e.message.role === 'toolResult') {
       results.set(e.message.toolCallId, { content: e.message.content, details: e.message.details, isError: e.message.isError })
+      if (e.message.toolName === 'wait' || e.message.toolName === 'task') taskOutputs(textOf(e.message.content), outputs)
     }
+    else if (e.type === 'custom' && e.customType === 'job_result') jobs.set(e.toolCallId, e.progress)
+    else if (e.type === 'custom_message' && e.customType === 'async-result') taskOutputs(e.content, outputs)
   }
   const items: Item[] = []
   let seenMessage = false
@@ -238,8 +253,12 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       const m = e.message
       if (m.role === 'user') {
         seenMessage = true
-        const { text, files } = splitMentions(textOf(m.content))
+        const { text, files } = splitAttachments(textOf(m.content))
         items.push({ kind: 'user', entryId: e.id, text, images: imagesOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp })
+      }
+      else if (m.role === 'fileMention') {
+        const user = items.at(-1)
+        if (user?.kind === 'user') user.read = Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }]))
       }
       else if (m.role === 'assistant') {
         seenMessage = true
@@ -256,14 +275,28 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       }
       continue
     }
+    if (e.type === 'artifacts_edited') {
+      items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-pencil-line', text: `You edited ${e.names.map(n => titleOf(n)).join(', ')}` })
+      continue
+    }
     if (e.type === 'custom_message') {
-      items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })
+      if (e.customType === 'async-result') continue
+      if (e.customType === 'ompi-plugin') {
+        const failed = e.details.errors.length > 0
+        items.push({ kind: 'event', entryId: e.id, icon: failed ? 'i-lucide-puzzle' : 'i-lucide-plug-zap', text: failed ? `Turned on ${e.details.name}; it didn't load: ${e.details.errors.join('; ')}` : `Turned on ${e.details.name}; it loaded` })
+        continue
+      }
+      items.push(e.customType === 'session-move'
+        ? { kind: 'event', entryId: e.id, icon: 'i-lucide-folder-input', text: `Moved to ${e.details.cwd}`, folder: e.details.cwd }
+        : { kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })
       continue
     }
     if (!seenMessage && (e.type === 'model_change' || e.type === 'thinking_level_change')) continue
     const ev = event(e)
     if (ev) items.push({ kind: 'event', entryId: e.id, ...ev })
   }
+  markWaits(items)
+  if (jobs.size) attachReviews(items, jobs, outputs)
   if (!prev) return items
   const before = new Map(prev.map(i => [i.entryId, i]))
   let reused = 0
@@ -275,6 +308,40 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
   })
   return reused === items.length && items.length === prev.length ? prev : items
+}
+
+/** A saved conversation's `wait` that is still waiting has no report: omp writes one when it
+ *  returns. It waits on the jobs the agent started and hasn't seen end, so those are named on it
+ *  (its row then reads "Running sleep 150"): calls that went to the background, less the jobs a
+ *  wait since reported finished. */
+function markWaits(items: Item[]): void {
+  const open = new Map<string, string>()
+  for (const item of items) {
+    if (item.kind !== 'assistant') continue
+    for (const p of item.parts) {
+      if (p.kind !== 'tool') continue
+      const c = p.call
+      const job = c.result?.details?.async as { state?: unknown, jobId?: unknown } | undefined
+      if (typeof job?.jobId === 'string' && job.state === 'running') open.set(job.jobId, typeof c.args.command === 'string' ? c.args.command : c.intent ?? c.name)
+      const reported = c.name === 'wait' && Array.isArray(c.result?.details?.jobs) ? c.result.details.jobs as { id?: unknown, status?: unknown }[] : []
+      for (const j of reported) if (j.status !== 'running' && typeof j.id === 'string') open.delete(j.id)
+      if (c.name === 'wait' && c.status === 'running' && open.size) c.waitsOn = [...open.values()]
+    }
+  }
+}
+
+/** A `task` call that started omp's reviewers gets their review, from the `job_result` omp saved
+ *  when they ended. */
+function attachReviews(items: Item[], jobs: ReadonlyMap<string, unknown[]>, outputs: ReadonlyMap<string, string>): void {
+  for (const item of items) {
+    if (item.kind !== 'assistant') continue
+    for (const p of item.parts) {
+      if (p.kind !== 'tool' || p.call.name !== 'task') continue
+      const progress = jobs.get(p.call.id)
+      const review = progress && reviewOf(progress, outputs)
+      if (review) p.call.review = review
+    }
+  }
 }
 
 export interface RewindPlan {

@@ -1,0 +1,670 @@
+<script setup lang="ts">
+// The Git view (plans/W10-git.md §3.1–3.2): the repository around this session's folder, read
+// and changed with omp's own git engine through the bridge. The branch and where it stands, the
+// commit box, the staged files and the rest, and the chosen file's diff under them. Reference:
+// shown when asked for, and read again when it opens, after a turn, when the session's changes
+// move, when ompi comes back to the front, and after each action in it.
+import ConfirmModal from '~/components/ConfirmModal.vue'
+import type { Session } from '~/composables/useSession'
+import { errorText } from '~/utils/background'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
+import { discardQuestion, fileNote, hunkPatch, removeWorktreeQuestion, standing } from '~/utils/omp/git'
+import type { GitDiff, GitFile, GitStatus, HunkAction, Worktree } from '~/utils/omp/git'
+import { tildePath } from '~/utils/sessions'
+
+const props = defineProps<{ session: Session, pick?: { path: string, lines?: [number, number], seq: number } }>()
+const emit = defineEmits<{ reveal: [entryId: string] }>()
+const overlay = useOverlay()
+const toast = useToast()
+
+const status = ref<GitStatus>()
+const error = ref('')
+const loading = ref(false)
+const repo = computed(() => (status.value?.repo ? status.value : undefined))
+
+/** The file shown under the lists, and from which list. */
+const chosen = ref<{ path: string, staged: boolean }>()
+const chosenFile = computed(() => {
+  const c = chosen.value
+  return c && (c.staged ? repo.value?.staged : repo.value?.unstaged)?.find(f => f.path === c.path)
+})
+const diff = ref<GitDiff>()
+const diffError = ref('')
+
+/** A read asked for while one runs; it runs when that one ends, so an action's result shows. */
+let again = false
+async function load(): Promise<void> {
+  if (!props.session.caps.value.git || props.session.handle.value === undefined) return
+  if (loading.value) {
+    again = true
+    return
+  }
+  loading.value = true
+  try {
+    status.value = await props.session.gitStatus()
+    worktrees.value = status.value.repo ? await props.session.gitWorktrees().then(r => r.worktrees, () => []) : []
+    error.value = ''
+    const still = chosenFile.value
+    if (still) await show(still, chosen.value!.staged)
+    else chosen.value = diff.value = undefined
+  }
+  catch (e) {
+    error.value = errorText(e)
+  }
+  finally {
+    loading.value = false
+    if (again) {
+      again = false
+      void load()
+    }
+  }
+}
+watch([() => props.session.settled.value, () => props.session.caps.value.git, () => props.session.changes.value], () => void load(), { immediate: true })
+useEventListener(window, 'focus', () => void load())
+
+async function show(f: GitFile, staged: boolean): Promise<void> {
+  chosen.value = { path: f.path, staged }
+  try {
+    diff.value = await props.session.gitDiff(f, staged)
+    diffError.value = ''
+  }
+  catch (e) {
+    diff.value = undefined
+    diffError.value = errorText(e)
+  }
+}
+const toggle = (f: GitFile, staged: boolean) => (chosen.value?.path === f.path && chosen.value.staged === staged ? (chosen.value = diff.value = undefined) : void show(f, staged))
+
+/** An action on the repository is running; the others wait for it. */
+const busy = ref(false)
+async function act(what: string, run: () => Promise<unknown>): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await run()
+  }
+  catch (e) {
+    toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
+  }
+  finally {
+    busy.value = false
+    await load()
+  }
+}
+const ask = (q: { title: string, description: string, action: string }) => overlay.create(ConfirmModal, { destroyOnClose: true }).open(q).result
+/** A rename is two paths in the index: the new one and the one it left. */
+const pathsOf = (f: GitFile) => (f.origPath ? [f.path, f.origPath] : [f.path])
+const stage = (f: GitFile) => act(`stage ${name(f.path)}`, () => props.session.gitStage(pathsOf(f)))
+const unstage = (f: GitFile) => act(`unstage ${name(f.path)}`, () => props.session.gitUnstage(pathsOf(f)))
+async function discard(f: GitFile): Promise<void> {
+  if (await ask(discardQuestion(f))) await act(`throw away the changes to ${name(f.path)}`, () => props.session.gitDiscard([f.path]))
+}
+
+/** What each hunk of the chosen diff offers. A rename's or an untracked file's diff has no hunk
+ *  that applies on its own (`hunkPatch`), so those go by the whole file. */
+const hunkActions = computed((): HunkAction[] => {
+  const f = chosenFile.value
+  if (!f || diff.value?.kind !== 'text' || f.kind === 'renamed' || f.kind === 'untracked') return []
+  return chosen.value!.staged ? ['unstage'] : ['discard', 'stage']
+})
+const APPLY: Record<HunkAction, { cached?: boolean, reverse?: boolean }> = { stage: { cached: true }, unstage: { cached: true, reverse: true }, discard: { reverse: true } }
+async function onHunk(a: HunkAction, index: number, changed: number): Promise<void> {
+  const f = chosenFile.value
+  const patch = diff.value?.kind === 'text' ? hunkPatch(diff.value.diff, index) : undefined
+  if (!f || !patch) return
+  if (a === 'discard' && !(await ask(discardQuestion(f, changed)))) return
+  await act(`${a === 'discard' ? 'throw away' : a} the hunk`, () => props.session.gitApply(patch, APPLY[a]))
+}
+
+// The commit box (§3.2). A refusal (a hook, a merge in progress) needs the user, so it shows
+// under the box in omp's words rather than in a toast that goes away.
+const summary = ref('')
+const description = ref('')
+const amend = ref(false)
+const writing = ref(false)
+const committing = ref(false)
+const commitNote = ref<{ text: string, error: boolean }>()
+watch(amend, (on) => {
+  const last = repo.value?.last
+  if (on && last && !summary.value && !description.value) {
+    summary.value = last.subject
+    description.value = last.body
+  }
+})
+async function write(): Promise<void> {
+  writing.value = true
+  commitNote.value = undefined
+  try {
+    const m = await props.session.gitMessage()
+    summary.value = m.summary
+    description.value = m.body
+    if (m.warning) commitNote.value = { text: m.warning, error: false }
+  }
+  catch (e) {
+    commitNote.value = { text: errorText(e), error: true }
+  }
+  finally {
+    writing.value = false
+    // Writing stages everything when nothing was staged, as omp's /git does.
+    void load()
+  }
+}
+async function commit(): Promise<void> {
+  if (busy.value || writing.value || !summary.value.trim()) return
+  const body = description.value.trim()
+  busy.value = committing.value = true
+  commitNote.value = undefined
+  try {
+    await props.session.gitCommit(body ? `${summary.value.trim()}\n\n${body}` : summary.value.trim(), amend.value)
+    summary.value = description.value = ''
+    amend.value = false
+  }
+  catch (e) {
+    commitNote.value = { text: errorText(e), error: true }
+  }
+  finally {
+    busy.value = committing.value = false
+    await load()
+  }
+}
+const commitLabel = computed(() => (amend.value ? 'Amend' : repo.value?.staged.length ? 'Commit' : 'Commit all'))
+
+/** Files this session's tools changed, by path in the repository, with the message that did. */
+const mine = computed(() => {
+  const root = repo.value?.root
+  const out = new Map<string, string>()
+  if (root) for (const c of props.session.changes.value) if (c.path.startsWith(`${root}/`)) out.set(c.path.slice(root.length + 1), c.entryId)
+  return out
+})
+const ompWork = computed(() => !!repo.value && [...repo.value.staged, ...repo.value.unstaged].some(f => mine.value.has(f.path)))
+
+// Show in Git (Session › Changes) names a file by its absolute path: its diff opens once the
+// lists are in, unstaged first.
+let picked = 0
+/** Said when the file asked for has nothing git sees as changed. */
+const pickNote = ref('')
+/** Lines a review's finding names, picked out in that file's diff. */
+const marked = ref<{ path: string, lines: [number, number] }>()
+watch([() => props.pick?.seq, repo], () => {
+  const p = props.pick
+  const r = repo.value
+  if (!p || !r || p.seq === picked) return
+  picked = p.seq
+  const rel = p.path.startsWith(`${r.root}/`) ? p.path.slice(r.root.length + 1) : p.path
+  const un = r.unstaged.find(f => f.path === rel)
+  const f = un ?? r.staged.find(f => f.path === rel)
+  pickNote.value = f ? '' : `${name(rel)} has no change git sees: it is committed, or as it was.`
+  marked.value = p.lines ? { path: rel, lines: p.lines } : undefined
+  if (f) void show(f, !un)
+}, { immediate: true })
+
+// Have omp commit its work (§3.3): `/commit`, with what is typed as its instructions. omp
+// commits only the lines it and its subagents wrote, so the commit shows in the conversation.
+const askOpen = ref(false)
+const instructions = ref('')
+async function askOmp(): Promise<void> {
+  askOpen.value = false
+  try {
+    await props.session.prompt(`/commit ${instructions.value.trim()}`.trim())
+    instructions.value = ''
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t ask omp to commit', description: errorText(e), color: 'error' })
+  }
+}
+
+// Review… (plans/W17-review.md §3.2): `/review` with what is typed as its instructions; omp then
+// asks what to review (uncommitted changes, a branch, a commit, a request) in its own questions.
+const reviewOpen = ref(false)
+const focus = ref('')
+async function review(): Promise<void> {
+  reviewOpen.value = false
+  try {
+    await props.session.prompt(`/review ${focus.value.trim()}`.trim())
+    focus.value = ''
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t ask omp to review', description: errorText(e), color: 'error' })
+  }
+}
+const absolute = (f: GitFile) => `${repo.value!.root}/${f.path}`
+const menuOf = (f: GitFile, staged: boolean): MenuItems => [
+  staged
+    ? [{ label: 'Unstage', icon: 'i-lucide-minus', onSelect: () => void unstage(f) }]
+    : [
+        { label: 'Stage', icon: 'i-lucide-plus', onSelect: () => void stage(f) },
+        ...(f.kind === 'conflicted' ? [] : [{ label: 'Throw away the changes…', icon: 'i-lucide-undo-2', color: 'error' as const, onSelect: () => void discard(f) }]),
+      ],
+  ...(mine.value.has(f.path) ? [[{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', mine.value.get(f.path)!) }]] : []),
+  [...(f.kind === 'deleted' ? [] : [revealItem(absolute(f))]), copyItem('Copy path', f.path)],
+]
+const name = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+const dir = (p: string) => p.slice(0, p.lastIndexOf('/') + 1)
+const sections = computed(() => (repo.value
+  ? [
+      { title: 'Staged', staged: true, files: repo.value.staged },
+      { title: 'Changes', staged: false, files: repo.value.unstaged },
+    ].filter(s => s.files.length)
+  : []))
+
+// The repository's worktrees (plans/W16 §3.3): reference, folded, and shown only when there is
+// more than the main checkout.
+const ws = useWorkspaces()
+const tabs = useTabs()
+const worktrees = ref<Worktree[]>([])
+const here = computed(() => props.session.target.cwd)
+const short = (path: string) => tildePath(path, ws.omp.value?.agentDir)
+const sessionsIn = (path: string) => ws.sessions.value.filter(s => s.cwd === path).length
+function openThere(w: Worktree): void {
+  const p = ws.byPath(w.path) ?? ws.byPath(here.value)
+  if (p) tabs.openSession({ cwd: w.path, workspaceId: p.id, model: p.prefs.model, extraDirs: p.prefs.extraDirs })
+}
+async function removeWorktree(w: Worktree): Promise<void> {
+  // git removes a folder a session still works in without a word (§6): ompi refuses instead.
+  if (tabs.tabs.value.some(t => t.kind === 'session' && tabs.sessionOf(t.id)?.target.cwd === w.path)) {
+    toast.add({ title: 'A session is open in that worktree', description: 'Close its tab first.', color: 'warning' })
+    return
+  }
+  if (await ask(removeWorktreeQuestion(w, short(w.path)))) await act('remove the worktree', () => props.session.gitWorktreeRemove(w.path, (w.changed ?? 0) > 0))
+}
+const worktreeMenu = (w: Worktree): MenuItems => [
+  [{ label: 'Open a session there', icon: 'i-lucide-message-square-plus', onSelect: () => openThere(w) }, revealItem(w.path), copyItem('Copy path', w.path)],
+  ...(w.main || w.path === here.value ? [] : [[{ label: 'Remove…', icon: 'i-lucide-trash', color: 'error' as const, onSelect: () => void removeWorktree(w) }]]),
+]
+</script>
+
+<template>
+  <div class="side-pane">
+    <p
+      v-if="!session.caps.value.git"
+      class="side-note"
+    >
+      This omp version doesn't let ompi read the repository.
+    </p>
+    <p
+      v-else-if="error"
+      class="text-xs text-error"
+    >
+      {{ error }}
+    </p>
+    <p
+      v-else-if="status && !status.repo"
+      class="side-note"
+    >
+      This folder isn't in a git repository.
+    </p>
+    <template v-else-if="repo">
+      <div class="flex flex-col gap-0.5">
+        <div class="kv">
+          <UIcon
+            name="i-lucide-git-branch"
+            class="size-3.5 shrink-0 text-dimmed"
+          />
+          <span class="truncate font-medium text-highlighted">{{ repo.branch ?? 'no branch' }}</span>
+          <span class="num ms-auto shrink-0">{{ repo.unstaged.length }} changed · {{ repo.staged.length }} staged</span>
+          <UButton
+            icon="i-lucide-refresh-cw"
+            size="xs"
+            variant="ghost"
+            class="-me-1"
+            aria-label="Read the repository again"
+            :loading="loading"
+            @click="load"
+          />
+        </div>
+        <p
+          v-if="standing(repo)"
+          class="side-note"
+        >
+          {{ standing(repo) }}
+        </p>
+        <p
+          v-if="repo.worktreeOf"
+          class="side-note truncate"
+          :title="repo.worktreeOf"
+        >
+          A worktree of {{ name(repo.worktreeOf) }}
+        </p>
+      </div>
+
+      <p
+        v-if="!sections.length"
+        class="side-note"
+      >
+        Nothing to commit: the working tree matches the last commit.
+      </p>
+      <form
+        v-else
+        class="flex flex-col gap-1.5"
+        aria-label="Commit"
+        @submit.prevent="commit"
+      >
+        <UInput
+          v-model="summary"
+          placeholder="Summary"
+          aria-label="Summary"
+          size="sm"
+          :disabled="committing || writing"
+        />
+        <UTextarea
+          v-model="description"
+          placeholder="Description"
+          aria-label="Description"
+          size="sm"
+          :rows="2"
+          :maxrows="10"
+          autoresize
+          :disabled="committing || writing"
+          @keydown.meta.enter.prevent="commit"
+        />
+        <div class="flex items-center gap-2">
+          <USwitch
+            v-model="amend"
+            label="Amend"
+            size="xs"
+            :disabled="!repo.last || committing"
+          />
+          <UButton
+            label="Write a message"
+            icon="i-lucide-sparkles"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            class="ms-auto"
+            :loading="writing"
+            :disabled="busy"
+            @click="write"
+          />
+          <UButton
+            type="submit"
+            :label="commitLabel"
+            size="xs"
+            :loading="committing"
+            :disabled="busy || writing || !summary.trim()"
+          />
+        </div>
+        <p
+          v-if="commitNote"
+          class="text-xs whitespace-pre-wrap"
+          :class="commitNote.error ? 'text-error' : 'text-warning'"
+        >
+          {{ commitNote.text }}
+        </p>
+      </form>
+      <div class="-mt-3 -ms-2 flex items-center gap-1 self-start">
+        <UPopover
+          v-if="ompWork"
+          v-model:open="askOpen"
+          :content="{ align: 'start' }"
+        >
+          <UButton
+            label="Have omp commit its work…"
+            icon="i-lucide-git-commit-horizontal"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            :disabled="session.streaming.value"
+          />
+          <template #content>
+            <form
+              class="flex w-72 flex-col gap-2 p-3"
+              @submit.prevent="askOmp"
+            >
+              <p class="text-xs text-muted">
+                omp commits only the lines it and its subagents wrote in this conversation, and leaves everything else as it is.
+              </p>
+              <UInput
+                v-model="instructions"
+                placeholder="Instructions, if any"
+                aria-label="Instructions"
+                size="sm"
+                autofocus
+              />
+              <UButton
+                type="submit"
+                label="Commit"
+                size="xs"
+                class="self-end"
+              />
+            </form>
+          </template>
+        </UPopover>
+        <UPopover
+          v-model:open="reviewOpen"
+          :content="{ align: 'start' }"
+        >
+          <UButton
+            label="Review…"
+            icon="i-lucide-scan-search"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            :disabled="session.streaming.value"
+          />
+          <template #content>
+            <form
+              class="flex w-72 flex-col gap-2 p-3"
+              @submit.prevent="review"
+            >
+              <p class="text-xs text-muted">
+                omp's reviewers read the changes and report what is wrong, how serious and where; they change nothing. omp asks next what to review: these changes, a branch, a commit or a pull request.
+              </p>
+              <UInput
+                v-model="focus"
+                placeholder="What to look at, if anything"
+                aria-label="What to look at"
+                size="sm"
+                autofocus
+              />
+              <UButton
+                type="submit"
+                label="Review"
+                size="xs"
+                class="self-end"
+              />
+            </form>
+          </template>
+        </UPopover>
+      </div>
+
+      <section
+        v-for="s in sections"
+        :key="s.title"
+      >
+        <div class="side-sec flex items-center gap-1">
+          {{ s.title }} <span class="num">· {{ s.files.length }}</span>
+          <UButton
+            :label="s.staged ? 'Unstage all' : 'Stage all'"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            class="-my-1 ms-auto"
+            :disabled="busy"
+            @click="s.staged ? act('unstage everything', () => session.gitUnstage()) : act('stage everything', () => session.gitStage())"
+          />
+        </div>
+        <div class="flex flex-col">
+          <div
+            v-for="f in s.files"
+            :key="f.path"
+            v-menu="() => menuOf(f, s.staged)"
+            class="row"
+            :class="{ on: chosen?.path === f.path && chosen.staged === s.staged }"
+          >
+            <button
+              type="button"
+              class="pick"
+              :title="f.path"
+              :aria-expanded="chosen?.path === f.path && chosen.staged === s.staged"
+              @click="toggle(f, s.staged)"
+            >
+              <span
+                class="dot"
+                :class="{ mine: mine.has(f.path) }"
+                :title="mine.has(f.path) ? 'Changed in this session' : undefined"
+              />
+              <span
+                class="min-w-0 flex-1 truncate"
+                :class="{ 'line-through text-dimmed': f.kind === 'deleted' }"
+              ><span class="text-dimmed">{{ dir(f.path) }}</span>{{ name(f.path) }}</span>
+              <span
+                v-if="fileNote(f)"
+                class="shrink-0 text-xs"
+                :class="f.kind === 'conflicted' ? 'text-warning' : 'text-muted'"
+              >{{ fileNote(f) }}</span>
+              <span
+                v-if="f.additions || f.deletions"
+                class="num shrink-0 text-xs"
+              ><span class="text-success">+{{ f.additions ?? 0 }}</span> <span class="text-error">−{{ f.deletions ?? 0 }}</span></span>
+            </button>
+            <div class="acts">
+              <UButton
+                v-if="!s.staged && f.kind !== 'conflicted'"
+                icon="i-lucide-undo-2"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`Throw away the changes to ${f.path}…`"
+                title="Throw away the changes…"
+                :disabled="busy"
+                @click="discard(f)"
+              />
+              <UButton
+                :icon="s.staged ? 'i-lucide-minus' : 'i-lucide-plus'"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`${s.staged ? 'Unstage' : 'Stage'} ${f.path}`"
+                :title="s.staged ? 'Unstage' : 'Stage'"
+                :disabled="busy"
+                @click="s.staged ? unstage(f) : stage(f)"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <p
+        v-if="pickNote && !chosen"
+        class="side-note"
+      >
+        {{ pickNote }}
+      </p>
+      <section v-if="chosen">
+        <div class="side-sec flex items-center gap-1">
+          <span class="truncate">{{ chosen.path }}</span>
+          <span class="shrink-0">· {{ chosen.staged ? 'staged' : 'not staged' }}</span>
+        </div>
+        <p
+          v-if="diffError"
+          class="text-xs text-error"
+        >
+          {{ diffError }}
+        </p>
+        <GitDiff
+          v-else-if="diff"
+          :diff="diff"
+          :actions="hunkActions"
+          :busy="busy"
+          :mark="marked?.path === chosen.path ? marked.lines : undefined"
+          @hunk="onHunk"
+        />
+        <USkeleton
+          v-else
+          class="h-24 w-full"
+        />
+      </section>
+
+      <SideSection
+        v-if="worktrees.length > 1"
+        title="Worktrees"
+        :summary="String(worktrees.length)"
+      >
+        <div class="flex flex-col">
+          <div
+            v-for="w in worktrees"
+            :key="w.path"
+            v-menu="() => worktreeMenu(w)"
+            class="row"
+            :class="{ on: w.path === here }"
+          >
+            <div
+              class="pick flex-col items-start! gap-0!"
+              :title="w.path"
+            >
+              <span class="flex w-full items-center gap-1.5">
+                <UIcon
+                  name="i-lucide-git-branch"
+                  class="size-3.5 shrink-0 text-dimmed"
+                />
+                <span class="truncate">{{ w.branch ?? `detached at ${w.head?.slice(0, 7) ?? '…'}` }}</span>
+                <span
+                  v-if="w.main || w.path === here"
+                  class="shrink-0 text-xs text-muted"
+                >{{ w.path === here ? 'this session' : 'main checkout' }}</span>
+                <span
+                  v-if="w.changed"
+                  class="num ms-auto shrink-0 text-xs text-muted"
+                >{{ w.changed }} changed</span>
+              </span>
+              <span class="w-full truncate text-xs text-dimmed">{{ short(w.path) }}{{ sessionsIn(w.path) ? ` · ${sessionsIn(w.path) === 1 ? '1 session' : `${sessionsIn(w.path)} sessions`}` : '' }}</span>
+            </div>
+            <div class="acts">
+              <UButton
+                icon="i-lucide-message-square-plus"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`Open a session in ${short(w.path)}`"
+                title="Open a session there"
+                @click="openThere(w)"
+              />
+              <UButton
+                v-if="!w.main && w.path !== here"
+                icon="i-lucide-trash"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                :aria-label="`Remove the worktree on ${w.branch ?? short(w.path)}…`"
+                title="Remove…"
+                :disabled="busy"
+                @click="removeWorktree(w)"
+              />
+            </div>
+          </div>
+        </div>
+      </SideSection>
+    </template>
+    <USkeleton
+      v-else
+      class="h-24 w-full"
+    />
+    <!-- Folded by default: a long list made every render of the panel slow. Folded, it isn't
+         rendered at all (SideSection). It shows outside a repository too, as omp's edits count
+         there. -->
+    <SideSection
+      v-if="session.changes.value.length"
+      id="side-changes"
+      title="Changed by omp"
+      :summary="session.changes.value.length === 1 ? '1 file' : `${session.changes.value.length} files`"
+    >
+      <ChangedFiles
+        :session="session"
+        @reveal="emit('reveal', $event)"
+      />
+    </SideSection>
+  </div>
+</template>
+
+<style scoped>
+.kv { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.row { display: flex; align-items: center; margin: 0 -8px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
+.row:hover, .row.on { background: var(--ui-bg-elevated); }
+.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 2px 8px; text-align: left; }
+/* Shown while the row is pointed at; the path gives way to them. */
+.acts { display: none; align-items: center; padding-right: 2px; }
+.row:hover .acts, .row:focus-within .acts { display: flex; }
+.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.dot.mine { background: var(--ui-primary); }
+</style>

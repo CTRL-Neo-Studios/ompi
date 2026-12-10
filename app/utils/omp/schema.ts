@@ -3,6 +3,7 @@
 // roles and content blocks are kept as `other` so newer omp versions degrade instead of failing.
 import { z } from 'zod'
 import { TodoPhase } from './todos'
+import { readKind } from './mentions'
 
 const text = z.object({ type: z.literal('text'), text: z.string() })
 const image = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })
@@ -58,6 +59,13 @@ export const Message = z.union([
     details: ToolResult.shape.details,
     isError: z.boolean().catch(false),
   }),
+  // The files a prompt's mentions attached, right after it (plans/W15 §6): what omp did with
+  // each, without the contents.
+  z.object({
+    role: z.literal('fileMention'),
+    files: z.array(z.object({ path: z.string(), content: z.string().catch(''), lineCount: z.number().optional(), skippedReason: z.string().optional(), image: z.unknown().optional() })
+      .transform(f => ({ path: f.path, kind: readKind(f), lines: f.lineCount }))).catch([]),
+  }),
   z.object({ role: z.string() }).transform(m => ({ role: 'other' as const, originalRole: m.role })),
 ])
 export type Message = z.infer<typeof Message>
@@ -72,8 +80,27 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0) }),
   z.object({ ...base, type: z.literal('branch_summary'), summary: z.string().catch('') }),
   z.object({ ...base, type: z.literal('label'), targetId: z.string(), label: z.string().optional() }),
+  // The session's folder moved, by `/wt` or `/move` (plans/W16-worktrees.md §6).
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
+  // A plugin the user turned on in Creator Mode, and whether it loaded (plans/W24-creator-mode.md
+  // §3.3); the bridge sends it when the session has started again.
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-plugin'), details: z.object({ name: z.string(), errors: z.array(z.string()).catch([]) }) }),
+  // The note ompi's bridge gave omp that the user edited these artifacts (plans/W14-artifacts.md
+  // §3.1); it may ride on another of the bridge's messages, so it gets a type of its own.
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.string().startsWith('ompi-'), details: z.object({ edited: z.array(z.string()).min(1) }) })
+    .transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'artifacts_edited' as const, names: e.details.edited })),
+  // The memories omp recalled into a session's first turn (plans/W9-memory.md §6); written just
+  // before that turn's user message. Empty when nothing matched or recall failed.
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('memory_recall'), data: z.object({ memories: z.array(z.object({ id: z.string(), text: z.string() })).catch([]) }) }),
+  // A background `task` call's agents all ended (plans/W17-review.md §6): their rows, with what
+  // each reported through `yield`.
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('job_result'), data: z.object({ toolCallId: z.string(), result: z.object({ details: z.object({ progress: z.array(z.unknown()).catch([]) }).catch({ progress: [] }) }).catch({ details: { progress: [] } }) }) })
+    .transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: e.type, customType: e.customType, toolCallId: e.data.toolCallId, progress: e.data.result.details.progress })),
+  // A background job's result given to the model when nothing waited for it; its text holds the
+  // agents' answers (`<task-result>`).
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('async-result'), content: z.string().catch('') }),
   z.object({ ...base, type: z.string() }).transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'other' as const, originalType: e.type })),
 ])
 export type Entry = z.infer<typeof Entry>

@@ -154,6 +154,17 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
           </button>
         </div>
       </SettingRow>
+      <SettingRow
+        id="fold-work"
+        label="Fold work"
+        description="A run of thinking and tool calls folds under one line: what it did and how long it took, with an icon for each kind of step. A click opens it. What the model says, asks or makes always shows."
+      >
+        <USwitch
+          :model-value="transcript.work"
+          aria-label="Fold work"
+          @update:model-value="v => save(update('transcript', { work: v }))"
+        />
+      </SettingRow>
     </div>
 
     <h3 class="mt-2 text-sm font-medium text-highlighted">
@@ -200,12 +211,12 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
     <div class="set-card">
       <SettingRow
         id="artifacts-make"
-        label="Ask omp for artifacts"
-        description="Pages, documents, images, tables and programs omp makes as files that open beside the chat. Off, omp isn't told about them; ones it already made still show."
+        label="Artifacts on request"
+        description="Ask omp for a page, document or program you want to keep, and it makes it as a file that opens beside the chat. Without asking, omp answers in the conversation. Off, omp isn't told about artifacts; ones it already made still show."
       >
         <USwitch
           :model-value="settings.artifacts.make"
-          aria-label="Ask omp for artifacts"
+          aria-label="Artifacts on request"
           @update:model-value="v => save(update('artifacts', { make: v }))"
         />
       </SettingRow>

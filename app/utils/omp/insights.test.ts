@@ -69,23 +69,32 @@ describe('changedFiles', () => {
 })
 
 describe('browserActivity', () => {
-  test('collects opened URLs and the newest screenshot from eval results', () => {
+  test('collects opened URLs and the newest screenshot of each tab', () => {
     n = 0
     const cells = (...details: string[]) => ({ cells: [{ statusEvents: details.map(detail => ({ op: 'browser', detail })) }] })
+    const img = (data: string) => ({ type: 'image', data, mimeType: 'image/png' })
     const entries = parseEntries([
       call('c1', 'eval', { code: 'browser.open(…)' }),
       result('c1', 'eval', cells('open page https://example.com/')),
       call('c2', 'eval', { code: '…' }),
-      msg('toolResult', [{ type: 'text', text: 'Screenshot' }, { type: 'image', data: 'AAA', mimeType: 'image/png' }], {
+      msg('toolResult', [{ type: 'text', text: 'Screenshot' }, img('AAA')], {
         toolCallId: 'c2', toolName: 'eval', isError: false, details: cells('page.screenshot({})', 'open page https://example.com/'),
       }),
       call('c3', 'eval', { code: '1+1' }),
-      msg('toolResult', [{ type: 'image', data: 'PLOT', mimeType: 'image/png' }], { toolCallId: 'c3', toolName: 'eval', isError: false, details: { cells: [{ statusEvents: [] }] } }),
+      msg('toolResult', [img('PLOT')], { toolCallId: 'c3', toolName: 'eval', isError: false, details: { cells: [{ statusEvents: [] }] } }),
+      // Two tabs in one cell: the images come in the order of their screenshot events.
+      call('c4', 'eval', { code: '…' }),
+      msg('toolResult', [img('TWO'), img('ONE')], {
+        toolCallId: 'c4', toolName: 'eval', isError: false, details: cells('open one https://a.test/', 'two.screenshot({"fullPage":true})', 'one.goto("x").screenshot()'),
+      }),
+      call('c5', 'browser', { action: 'call', name: 'side' }),
+      msg('toolResult', [img('SIDE')], { toolCallId: 'c5', toolName: 'browser', isError: false, details: { action: 'call', name: 'side' } }),
     ])
     const a = browserActivity(entries)
-    expect(a.urls).toEqual(['https://example.com/'])
-    expect(a.screenshot?.image.data).toBe('AAA')
-    expect(a.screenshot?.entryId).toBe('e3')
+    expect(a.urls).toEqual(['https://example.com/', 'https://a.test/'])
+    expect(Object.fromEntries(Object.entries(a.shots).map(([k, s]) => [k, s.image.data]))).toEqual({ page: 'AAA', two: 'TWO', one: 'ONE', side: 'SIDE' })
+    expect(a.shots.page?.entryId).toBe('e3')
+    expect(a.results).toBe(4)
   })
 })
 

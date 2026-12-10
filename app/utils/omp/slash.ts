@@ -8,19 +8,29 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
   { name: 'new', source: 'ompi', description: 'New session in this workspace' },
   { name: 'fork', source: 'ompi', description: 'Fork this session' },
   { name: 'tree', source: 'ompi', description: 'Show the context graph' },
+  { name: 'extensions', source: 'ompi', description: 'Show what this session loads' },
+  { name: 'login', source: 'ompi', description: 'Sign in to a provider or add an API key (Settings › Accounts)' },
+  { name: 'logout', source: 'ompi', description: 'Sign out of an account (Settings › Accounts)' },
+  { name: 'memory', source: 'ompi', description: 'Show what omp remembers about this project' },
+  { name: 'git', source: 'ompi', description: 'Show the repository: changes, diffs, staging and committing' },
 ]
 
 /** Commands ompi does itself, with its own UI, even where omp also offers them over RPC. `ompi`
  *  is the bridge's command and is never typed by hand. */
-const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'queue', 'resume', 'settings', 'hotkeys', 'quit', 'exit', 'q', 'ompi'])
+const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind', 'extensions', 'status', 'hub', 'subagents', 'queue', 'resume', 'settings', 'hotkeys', 'login', 'logout', 'memory', 'git', 'quit', 'exit', 'q', 'ompi'])
+
+/** omp's `/wt` and `/move` (and their aliases) typed bare: ompi asks for the branch or the folder
+ *  first (plans/W16-worktrees.md §3.2). `/plugins` bare opens Settings › Plugins (plans/W21),
+ *  `/marketplace` its Find part (plans/W22). With arguments they go to omp as typed. */
+const BARE_LOCAL = new Set(['wt', 'worktree', 'move', 'cd', 'plugins', 'plugin', 'marketplace'])
 
 /** omp builtins that have run only in its terminal UI. Consulted only for a command omp's live
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
  *  newer omp that adds one over RPC gets it sent. */
 const TUI_ONLY = new Set([
-  'agents', 'btw', 'cleanse', 'clear', 'collab', 'copy', 'debug', 'delete', 'extensions', 'git', 'goal',
-  'guided-goal', 'hub', 'join', 'leave', 'live', 'login', 'logout', 'loop', 'omfg', 'open', 'pause', 'plan-review',
-  'record', 'restart', 'setup', 'providers', 'skills', 'tan', 'vibe', 'status',
+  'agents', 'btw', 'cleanse', 'clear', 'collab', 'copy', 'debug', 'delete', 'goal',
+  'guided-goal', 'join', 'leave', 'live', 'local', 'loop', 'omfg', 'open', 'pause', 'plan-review',
+  'record', 'restart', 'schedule', 'setup', 'providers', 'skills', 'tan', 'vibe',
 ])
 
 export type Routed = { kind: 'local', name: string, args: string } | { kind: 'send' }
@@ -31,7 +41,7 @@ export function routeSlash(text: string, hasAttachments: boolean, fromOmp: reado
   if (!m || hasAttachments) return { kind: 'send' }
   const name = m[1]!
   const local = { kind: 'local' as const, name, args: m[2]!.trim() }
-  if (OMPI_HANDLED.has(name)) return local
+  if (OMPI_HANDLED.has(name) || (BARE_LOCAL.has(name) && !local.args)) return local
   if (fromOmp.some(c => c.name === name || c.aliases?.includes(name))) return { kind: 'send' }
   return TUI_ONLY.has(name) ? local : { kind: 'send' }
 }
@@ -48,3 +58,13 @@ export function slashSuggestions(text: string, fromOmp: readonly SlashCommand[],
 
 /** A command that needs more typing before it can run (arguments or a subcommand). */
 export const needsArgs = (c: SlashCommand): boolean => !!c.input?.hint || !!c.subcommands?.length
+
+/** The command a user message was expanded from, as typed: `/commit` writes a long "## Commit
+ *  Request" with the draft for the model (omp's `prompts/commit-request.md`), and its bubble
+ *  shows `/commit` and the instructions instead (plans/W10-git.md §3.3). */
+export function typedCommand(text: string): string | undefined {
+  const m = /^## Commit Request\n\nThe user ran `\/commit`(?: with: ([\s\S]*?))?\n\nCommit the changes /.exec(text)
+  if (m) return `/commit${m[1] ? ` ${m[1]}` : ''}`
+  // `/review`'s "## Code Review Request" (plans/W17-review.md §3.1).
+  return /^## Code Review Request\n\n(?:### Mode\n|Mode: )/.test(text) ? '/review' : undefined
+}

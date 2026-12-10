@@ -4,7 +4,8 @@ import { applyFrame, approvalsByCall, draftField, draftTail, emptyLive } from '.
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
-import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, splitMentions, stepPlace } from './transcript'
+import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, stepPlace } from './transcript'
+import { splitAttachments } from './mentions'
 import type { Item, ToolView, Tree } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
@@ -68,6 +69,19 @@ describe('transcript', () => {
     expect(activePath(tree, 'f').map(e => e.id)).toEqual(['f'])
   })
 
+  test('memories omp recalled into the first turn become one row that holds them', () => {
+    const recall = (id: string, memories: unknown[]) => ({ type: 'custom', id, parentId: null, timestamp: 't', customType: 'memory_recall', data: { version: 1, scope: 's', text: '<memories>', memories, query: 'q' } })
+    const items = buildItems(buildTree(parseEntries([
+      recall('r', [{ id: 'm1', text: 'Ships on Fridays' }, { id: 'm2', text: 'Uses bun' }]),
+      msg('u1', 'r', 'user', 'When do we ship?'),
+      msg('a1', 'u1', 'assistant', [{ type: 'text', text: 'Friday' }]),
+    ])), 'a1')
+    expect(items[0]).toMatchObject({ kind: 'event', text: 'Started with 2 memories', memories: [{ id: 'm1', text: 'Ships on Fridays' }, { id: 'm2', text: 'Uses bun' }] })
+    expect(items.map(i => i.kind)).toEqual(['event', 'user', 'assistant'])
+    // Nothing recalled (another project, or recall failed): no row.
+    expect(buildItems(buildTree(parseEntries([recall('r', []), msg('u1', 'r', 'user', 'hi')])), 'u1').map(i => i.kind)).toEqual(['user'])
+  })
+
   test('plan mode and labels follow the last entry on the path', () => {
     const entries = parseEntries([
       msg('u1', null, 'user', 'x'),
@@ -82,11 +96,68 @@ describe('transcript', () => {
     expect(labels(entries).has('u1')).toBe(false)
   })
 
-  test('splits file mentions out of user text', () => {
-    expect(splitMentions('look at @"my docs/a b.txt" and @src/x.ts, thanks @bob')).toEqual({
-      text: 'look at  and , thanks @bob',
-      files: ['my docs/a b.txt', 'src/x.ts'],
+  test('the paperclip\'s files are the last paragraph of mentions; written ones stay in the text', () => {
+    expect(splitAttachments('look at @"my docs/a b.txt" and @src/x.ts, thanks @bob\n\n@a.md @"b c.md"')).toEqual({
+      text: 'look at @"my docs/a b.txt" and @src/x.ts, thanks @bob',
+      files: ['a.md', 'b c.md'],
     })
+    expect(splitAttachments('look at @a.md')).toEqual({ text: 'look at @a.md', files: [] })
+    expect(splitAttachments('@a.md')).toEqual({ text: '', files: ['a.md'] })
+  })
+
+  test('omp\'s read of a message\'s mentions goes with it', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'look at @notes.txt and @big.txt' }]),
+      { type: 'message', id: 'f1', parentId: 'u1', timestamp: 't', message: { role: 'fileMention', files: [
+        { path: 'notes.txt', content: '[notes.txt#0127]\n1:one\n2:two', lineCount: 2 },
+        { path: 'big.txt', content: '(skipped auto-read: too large, 6.0MB)', byteSize: 6291456, skippedReason: 'tooLarge' },
+      ] } },
+      msg('a1', 'f1', 'assistant', [{ type: 'text', text: 'ok' }]),
+      msg('u2', 'a1', 'user', [{ type: 'text', text: 'and @notes.txt' }]),
+    ])
+    const items = buildItems(buildTree(entries), 'u2')
+    expect(items.map(i => i.kind)).toEqual(['user', 'assistant', 'user'])
+    expect(items[0]).toMatchObject({ text: 'look at @notes.txt and @big.txt', read: { 'notes.txt': { kind: 'file', lines: 2 }, 'big.txt': { kind: 'tooLarge' } } })
+    // A message omp read nothing of (a steer) has no read.
+    expect(items[2]!.kind === 'user' && items[2]!.read).toBeUndefined()
+  })
+
+  test('a saved wait still waiting names the jobs its agent started and hasn\'t seen end', () => {
+    const bg = (id: string, jobId: string, command: string) => [
+      msg(`a${id}`, null, 'assistant', [{ type: 'toolCall', id: `c${id}`, name: 'bash', arguments: { command } }]),
+      msg(`r${id}`, `a${id}`, 'toolResult', [{ type: 'text', text: 'started' }], { toolCallId: `c${id}`, toolName: 'bash', isError: false, details: { async: { state: 'running', jobId, type: 'bash' } } }),
+    ]
+    const [a1, r1] = bg('1', 'j1', 'sleep 150')
+    const [a2, r2] = bg('2', 'j2', 'bun test')
+    const entries = parseEntries([
+      { ...a1!, parentId: null }, r1!, { ...a2!, parentId: 'r1' }, r2!,
+      // A first wait reported j2 done; the second, still waiting, waits on j1 alone.
+      msg('a3', 'r2', 'assistant', [{ type: 'toolCall', id: 'c3', name: 'wait', arguments: {} }]),
+      msg('r3', 'a3', 'toolResult', [], { toolCallId: 'c3', toolName: 'wait', isError: false, details: { op: 'wait', jobs: [{ id: 'j1', status: 'running' }, { id: 'j2', status: 'completed' }] } }),
+      msg('a4', 'r3', 'assistant', [{ type: 'toolCall', id: 'c4', name: 'wait', arguments: {} }]),
+    ])
+    const calls = buildItems(buildTree(entries), 'a4').flatMap(i => (i.kind === 'assistant' ? i.parts : [])).flatMap(p => (p.kind === 'tool' ? [p.call] : []))
+    expect(calls.map(c => [c.name, c.status, c.waitsOn])).toEqual([['bash', 'done', undefined], ['bash', 'done', undefined], ['wait', 'done', undefined], ['wait', 'running', ['sleep 150']]])
+  })
+
+  test('a move of the session\'s folder is a row naming where it went', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'hi' }]),
+      { type: 'custom_message', id: 'm1', parentId: 'u1', timestamp: 't', customType: 'session-move', content: 'moved', display: true, details: { fromCwd: '/p', cwd: '/w/x-1' } },
+    ])
+    expect(buildItems(buildTree(entries), 'm1').at(-1)).toMatchObject({ kind: 'event', text: 'Moved to /w/x-1', folder: '/w/x-1' })
+  })
+
+  test('the bridge\'s note that the user edited artifacts is a row, whatever message it rode on', () => {
+    const note = (id: string, parentId: string, customType: string, details?: object) => ({ type: 'custom_message', id, parentId, timestamp: 't', customType, content: 'note', display: false, details })
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'hi' }]),
+      note('n1', 'u1', 'ompi-edited', { edited: ['theme-notes.md', 'prices.csv'] }),
+      note('n2', 'n1', 'ompi-artifacts', { edited: ['theme-notes.md'] }),
+      // The bridge's other messages, without edits, show nothing.
+      note('n3', 'n2', 'ompi-mode'),
+    ])
+    expect(buildItems(buildTree(entries), 'n3').filter(i => i.kind === 'event').map(i => i.kind === 'event' && i.text)).toEqual(['You edited Theme notes, Prices', 'You edited Theme notes'])
   })
 
   test('live turn accumulates deltas per content block and tracks tools', () => {

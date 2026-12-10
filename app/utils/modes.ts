@@ -1,5 +1,6 @@
-// Modes: how the agent should work in a session. Build and Plan are built in; custom modes are
-// instructions plus an optional model and thinking level, stored by ompi (omp has no modes).
+// Modes: how the agent should work in a session. Build, Plan and Creator are built in; custom
+// modes are instructions plus an optional model and thinking level, stored by ompi (omp has no
+// modes).
 
 export interface Mode {
   id: string
@@ -13,11 +14,15 @@ export interface Mode {
   /** Thinking level to set when the mode is chosen. */
   thinking?: string
   icon?: string
+  /** Creator Mode (plans/W24-creator-mode.md): the bridge's own instructions for making plugins,
+   *  the made-plugins folder to write in, and its offer tool. */
+  creator?: boolean
 }
 
 export const BUILD: Mode = { id: 'build', name: 'Build', plan: false, icon: 'i-lucide-hammer' }
 export const PLAN: Mode = { id: 'plan', name: 'Plan', plan: true, icon: 'i-lucide-map' }
-export const BUILTIN_MODES: readonly Mode[] = [BUILD, PLAN]
+export const CREATOR: Mode = { id: 'creator', name: 'Creator', plan: false, icon: 'i-lucide-wand-sparkles', creator: true }
+export const BUILTIN_MODES: readonly Mode[] = [BUILD, PLAN, CREATOR]
 
 /** The mode list: built-ins first, then custom ones by name. */
 export function allModes(custom: readonly Mode[]): Mode[] {

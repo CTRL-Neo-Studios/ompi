@@ -73,6 +73,26 @@ describe.each(recordings)('replaying %s', (file) => {
 })
 
 describe('session reducer', () => {
+  test('omp\'s answer to /forget-approvals is a notice; other command output stays as text', () => {
+    const r = run(frames([
+      { type: 'command_output', text: 'Remembered approvals forgotten; the next read or write asks again.' },
+      { type: 'command_output', text: 'compacted' },
+    ]))
+    expect(r.state.notices.map(n => [n.level, n.text])).toEqual([['info', 'Remembered approvals forgotten; the next read or write asks again.']])
+    expect(r.state.commandOutput.map(o => o.text)).toEqual(['compacted'])
+  })
+
+  test('a move syncs the row omp saved and drops omp\'s report of it; a refusal stays', () => {
+    const r = run(frames([
+      { type: 'message_end', message: { role: 'custom', customType: 'session-move', content: 'moved', display: true, details: { fromCwd: '/p', cwd: '/w' } } },
+      { type: 'command_output', text: 'Moved to worktree /Users/u/.omp/wt/x-1 on branch x (cloned via apfs).' },
+      { type: 'command_output', text: 'Moved to /tmp/other.' },
+      { type: 'command_output', text: 'Worktree creation failed: Branch \'x\' already exists; pick another name.' },
+    ]))
+    expect(r.effects).toEqual(expect.arrayContaining([{ type: 'sync' }, { type: 'refresh-state' }]))
+    expect(r.state.commandOutput.map(o => o.text)).toEqual(['Worktree creation failed: Branch \'x\' already exists; pick another name.'])
+  })
+
   test('a crash mid-turn ends in exited with nothing live, open or stale', () => {
     const r = run([
       ...started,
@@ -199,6 +219,9 @@ describe('session reducer', () => {
     expect(run(frames([{ type: 'turn_end' }]), streaming).state.pendingPrompt).toBeUndefined()
     // A slash command never reaches the agent; prompt_result clears it.
     expect(run(frames([{ type: 'prompt_result', agentInvoked: false }]), sent).state.pendingPrompt).toBeUndefined()
+    // A bridge op's reply and result in between are not the prompt's.
+    const bridged = run(frames([{ type: 'extension_ui_request', id: 'u1', method: 'notify', message: 'ompi:{"req":"r1","ok":true}' }, { type: 'prompt_result', agentInvoked: false }]), sent).state
+    expect(bridged).toMatchObject({ pendingPrompt: { text: 'hi' }, bridgeResults: 0 })
     expect(run([{ type: 'prompted' }], sent).state.pendingPrompt).toBeUndefined()
     expect(run([{ type: 'exited' }], sent).state.pendingPrompt).toBeUndefined()
   })

@@ -14,7 +14,7 @@
 // Fixture sessions are generated there once and reused; delete that folder after changing
 // gen-session.ts. `--dry` only writes fixtures and the config; `--no-build` (prod) reuses the
 // last prod build. `prod` is `tauri build --debug`: production frontend, debug Rust.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -62,17 +62,44 @@ mkdirSync(workspace, { recursive: true })
 
 const TURNS = [40, 200, 1000]
 /** Session `k` of `turns` turns, found again by its timestamp prefix or generated. `tabs-N` uses
- *  k = 1…N-1 for sessions that are distinct files with the same shape. */
-function fixture(turns: number, k = 0): string {
+ *  k = 1…N-1 for sessions that are distinct files with the same shape. `mixed`: the history with
+ *  the extras (`@mN` in a run's name; gen-session.ts). */
+function fixture(turns: number, k = 0, mixed = false): string {
   const i = TURNS.indexOf(turns)
   if (i < 0 || k > 9) die(`no ${turns}-turn fixture #${k} (turns: ${TURNS.join(', ')}; at most 10 of each)`)
-  const stamp = `2026-11-${20 + k}T1${i}-00-00-000Z`
+  const stamp = `2026-${mixed ? 10 : 11}-${20 + k}T1${i}-00-00-000Z`
   const have = readdirSync(sessions).find(f => f.startsWith(`${stamp}_`) && f.endsWith('.jsonl'))
   if (have) return join(sessions, have)
-  const gen = Bun.spawnSync(['bun', join(import.meta.dir, 'gen-session.ts'), String(turns), sessions, stamp, workspace, `perf ${turns} turns${k ? ` #${k}` : ''}`])
+  const gen = Bun.spawnSync(['bun', join(import.meta.dir, 'gen-session.ts'), String(turns), sessions, stamp, workspace, `perf ${turns} turns${mixed ? ' mixed' : ''}${k ? ` #${k}` : ''}`, ...(mixed ? ['mixed'] : [])])
   if (!gen.success) die(`gen-session ${turns}: ${gen.stderr.toString()}`)
   console.log(`fixture: ${gen.stdout.toString().trim()}`)
   return gen.stdout.toString().split(' ')[0]!
+}
+
+/** `sweep`: a repository with 300 committed files, each changed since, for the Git view
+ *  (plans/W25-performance.md §3.4). Made once. */
+function repoFixture(): string {
+  const repo = join(base, 'repo')
+  if (existsSync(join(repo, '.git'))) return repo
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  const write = (edit: string) => {
+    for (let i = 0; i < 300; i++) writeFileSync(join(repo, 'src', `f${i}.ts`), Array.from({ length: 40 }, (_, l) => `export const v${l} = ${l} // file ${i} ${edit}\n`).join(''))
+  }
+  const git = (...a: string[]) => Bun.spawnSync(['git', '-c', 'user.name=perf', '-c', 'user.email=perf@example.com', ...a], { cwd: repo })
+  git('init', '-q', '-b', 'main')
+  write('one')
+  git('add', '.')
+  git('commit', '-qm', 'Fixture')
+  write('two')
+  console.log(`fixture: a repository with 300 changed files in ${repo}`)
+  return repo
+}
+
+/** `@r1`: a real conversation the user picked (W25.D3), copied into the perf store by hand as
+ *  `2026-09-20T10-00-00-000Z_<id>.jsonl` with its `cwd` set to the workspace, and deleted after. */
+function realFixture(): string {
+  const have = readdirSync(sessions).find(f => f.startsWith('2026-09-20T10-00-00-000Z_') && f.endsWith('.jsonl'))
+  return have ? join(sessions, have) : die(`no real conversation copied into ${sessions}`)
 }
 
 /** Runs with an omp store of their own, so no other run lists their sessions: `startup-N` (N
@@ -115,18 +142,21 @@ async function homeFixtures(n: number): Promise<void> {
 }
 
 type Run = { name: string, open?: { cwd: string, file?: string }, preset: string, off: string[], markdown?: boolean, trace?: boolean, workload: string, seconds: number, files?: string[], workspace?: string }
+/** Seconds per workload; the scroll runs' limit applies to each half (up, then back down). */
+const SECONDS: Record<string, number> = { 'scroll-read': 40, 'scroll-fast': 120, 'scroll-jump': 30, 'scroll-hand': 20 }
 const secondsOf = (workload: string) =>
-  workload === 'soak' ? soakMinutes * 60 : workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20
+  workload === 'soak' ? soakMinutes * 60 : SECONDS[workload] ?? (workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20)
 const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string[] } = {}): Run => {
-  const [workload, t] = spec.split('@t') as [string, string]
-  const turns = Number(t)
+  const [workload, t = ''] = spec.split(/@(?=[tmr]\d)/) as [string, string?]
+  const turns = Number(t.slice(1))
+  const mixed = t.startsWith('m')
   const own = ownStore(workload)
   const tabs = /^tabs-(\d+)$/.exec(workload)
   return {
     name: spec + (opt.suffix ?? ''),
     // t0: a new, empty session in the workspace (a stream needs a session to feed). Runs with a
     // store of their own open nothing.
-    open: own ? undefined : turns ? { cwd: workspace, file: fixture(turns) } : { cwd: workspace },
+    open: own ? undefined : workload === 'sweep' ? { cwd: repoFixture() } : t.startsWith('r') ? { cwd: workspace, file: realFixture() } : turns ? { cwd: workspace, file: fixture(turns, 0, mixed) } : { cwd: workspace },
     preset: opt.preset ?? 'default',
     off: opt.off ?? [],
     workload,
@@ -152,6 +182,10 @@ const suites: Record<string, () => Run[]> = {
   full: () => full.map(s => run(s)),
   paint: () => ['prose-200@t40', 'type@t40', 'scroll@t200'].flatMap(paint),
   soak: () => [run('soak@t40')],
+  // plans/W25-performance.md §3.2: scrolling back through a long conversation.
+  scroll: () => ['scroll-read@t200', 'scroll-fast@t200', 'scroll-jump@t200', 'scroll-read@t1000', 'scroll-fast@t1000', 'scroll-jump@t1000', 'scroll-read@m200', 'scroll-fast@m200'].map(s => run(s)),
+  // plans/W25-performance.md §3.3, §3.4: the mixed history, and the views built since 6 December.
+  since: () => ['open@m200', 'prose-200@m200', 'type@m200', 'sweep@t0'].map(s => run(s)),
 }
 const glob = args.only ? new Bun.Glob(args.only) : undefined
 // `workload@tN[#preset][+switch…][~md|~trace]`, e.g. `idle-cpu@t200#technical`, `type@t200+chat`,
@@ -359,6 +393,11 @@ function runCpu(wall?: { start: number, end: number }): string {
   const c = cpuBetween(inside[0]!, inside.at(-1)!)
   return ROLES.map(r => c[r]).join(' / ')
 }
+/** Peak WebKit content RSS over one run's window (MB). */
+const rssPeak = (wall?: { start: number, end: number }) => {
+  const inside = within(wall)
+  return inside.length ? `${Math.max(...inside.map(s => rssOf(s, 'webcontent')))}` : ''
+}
 /** WebKit content RSS over one run's window (MB), for the soak: start, end, peak, growth. */
 function rssOver(wall?: { start: number, end: number }) {
   const inside = within(wall)
@@ -389,8 +428,8 @@ const notes = (d: Record<string, unknown> = {}) => Object.entries(d).flatMap(([k
   return []
 }).join(', ')
 const rows = [
-  '| run | fps | p50 | p95 | max frame | %>33ms | input p95 | open first / settled | DOM nodes | CPU % app / web / gpu / omp | notes | top updates |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| run | fps | p50 | p95 | max frame | %>33ms | input p95 | open first / settled | DOM nodes | CPU % app / web / gpu / omp | web MB peak | notes | top updates |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
 ]
 const soaks: string[] = []
 let missing = 0
@@ -399,20 +438,20 @@ for (const r of runs) {
   const file = Bun.file(path)
   if (!await file.exists()) {
     missing++
-    rows.push(`| ${r.name} | missing | | | | | | | | | | |`)
+    rows.push(`| ${r.name} | missing | | | | | | | | | | | |`)
     continue
   }
   const j: Report & { error?: string } = await file.json()
   if (j.error) {
     missing++
-    rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | | | |`)
+    rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | | | | |`)
     continue
   }
   const top = Object.entries(j.updates ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${v}`).join(', ')
   const open = j.open ? `${Math.round(j.open.firstContentMs)} / ${Math.round(j.open.settledMs)}` : ''
   const over = j.frames.count ? f((100 * j.frames.over33) / j.frames.count) : ''
   const cpu = `${runCpu(j.wall)}${j.focused === false ? ' (unfocused)' : ''}`
-  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${notes(j.detail)} | ${top} |`)
+  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${rssPeak(j.wall)} | ${notes(j.detail)} | ${top} |`)
   const soak = j.detail?.soak
   if (soak) {
     // The probe can't see process memory: the runner's samples add it to the report.

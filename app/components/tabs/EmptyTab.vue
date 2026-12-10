@@ -23,7 +23,7 @@ const greeting = computed(() => {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
-const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.byPath(n.meta.cwd)).slice(0, 8))
+const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
 
 // The project: the one picked here, else the most recently used.
 const ADD = '·add'
@@ -38,9 +38,10 @@ const projectId = computed({
     }, report)
   },
 })
-const project = computed(() => ws.workspaces.value.find(w => w.id === projectId.value))
+const project = computed(() => (projectId.value === NO_PROJECT ? ws.noProject.value : ws.workspaces.value.find(w => w.id === projectId.value)))
 const projectItems = computed(() => [
   ...ws.workspaces.value.map(w => ({ label: w.name, value: w.id, description: w.path, icon: 'i-lucide-folder' })),
+  ...(ws.noProject.value ? [{ label: 'No project', value: NO_PROJECT, description: 'An empty folder of its own', icon: 'i-lucide-message-square-dashed' }] : []),
   { label: 'Open a folder…', value: ADD, icon: 'i-lucide-folder-plus' },
 ])
 
@@ -52,7 +53,7 @@ async function send() {
   if (!w || !message || sending.value) return
   sending.value = true
   try {
-    const id = tabs.openSession({ cwd: w.path, workspaceId: w.id, model: w.prefs.model, extraDirs: w.prefs.extraDirs })
+    const id = w.id === NO_PROJECT ? await newConversation() : tabs.openSession({ cwd: w.path, workspaceId: w.id, model: w.prefs.model, extraDirs: w.prefs.extraDirs })
     const s = tabs.sessionOf(id)
     if (!s) return
     await s.ensureRunning()
@@ -79,7 +80,7 @@ function onKeydown(e: KeyboardEvent) {
 /** A filter shows once the grid is longer than a screenful. */
 const FILTER_FROM = 12
 const query = ref('')
-const facts = computed(() => projectFacts(ws.sessions.value, now.value.getTime()))
+const facts = computed(() => projectFacts(ws.sessions.value, now.value.getTime(), ws.homeOf))
 /** Projects with a session open in a view, and whether one runs or waits for the user. */
 const live = computed(() => {
   const out = new Map<string, { running: boolean, waiting: boolean }>()
@@ -87,8 +88,8 @@ const live = computed(() => {
     const s = t.kind === 'session' ? tabs.sessionOf(t.id) : undefined
     if (!s) continue
     const st = tabs.statusOf(t.id)
-    const was = out.get(s.target.cwd)
-    out.set(s.target.cwd, { running: !!was?.running || st.streaming || st.agents > 0, waiting: !!was?.waiting || st.needsInput })
+    const was = out.get(ws.homeOf(s.target.cwd))
+    out.set(ws.homeOf(s.target.cwd), { running: !!was?.running || st.streaming || st.agents > 0, waiting: !!was?.waiting || st.needsInput })
   }
   return out
 })
@@ -106,13 +107,14 @@ function openProject(w: Workspace): void {
 }
 // A card's "…" menu mounts once the card is hovered or focused, as the sidebar's rows do.
 const armed = reactive(new Set<string>())
+const projectMenu = useProjectMenu()
 function actions(w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
       { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
-    ...(w.added ? [[{ label: 'Remove from ompi', icon: 'i-lucide-folder-minus', onSelect: () => background(() => ws.removeFolder(w.path), report) }]] : []),
+    projectMenu(w),
   ]
 }
 </script>
@@ -141,7 +143,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
               autoresize
               autofocus
               variant="none"
-              :placeholder="project ? `Ask omp to do something in ${project.name}…` : 'Ask omp to do something…'"
+              :placeholder="project && project.id !== NO_PROJECT ? `Ask omp to do something in ${project.name}…` : 'Ask omp to do something…'"
               :ui="{ base: 'px-0 text-base' }"
               class="w-full"
               @keydown="onKeydown"

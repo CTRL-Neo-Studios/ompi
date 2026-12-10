@@ -12,6 +12,7 @@ import type { OmpInfo, Scope, SessionMeta } from '~/utils/omp/types'
 /** The access scopes a session or workspace default can use. */
 export const SCOPES: { value: Scope, label: string, icon: string, description: string }[] = [
   { value: 'always-ask', label: 'Ask first', icon: 'i-lucide-shield', description: 'Edits and commands ask first' },
+  { value: 'always-ask-cached', label: 'Ask and remember', icon: 'i-lucide-shield-check', description: 'Edits ask once per file or folder; commands ask first' },
   { value: 'write', label: 'Edits allowed', icon: 'i-lucide-shield-half', description: 'Edits run; commands ask first' },
   { value: 'yolo', label: 'Full access', icon: 'i-lucide-shield-alert', description: 'Everything runs without asking' },
 ]
@@ -38,20 +39,48 @@ export interface Workspaces {
   omp: Ref<OmpInfo | undefined>
   ompError: Ref<string | undefined>
   sessions: ShallowRef<SessionMeta[]>
+  /** Projects in the sidebar and on Home. */
   workspaces: ComputedRef<Workspace[]>
+  /** Projects the user hid from the sidebar; Settings › Projects shows them again. */
+  hiddenWorkspaces: ComputedRef<Workspace[]>
   loading: Ref<boolean>
   refresh(): Promise<void>
   /** Look for omp again (after installing or updating it), then reload the session index. */
   recheck(): Promise<void>
   addFolder(path: string): Promise<Workspace>
-  removeFolder(path: string): Promise<void>
+  /** Out of the sidebar and Home, until shown again from Settings › Projects. Its sessions and
+   *  settings stay. */
+  hideFolder(path: string): Promise<void>
+  showFolder(path: string): Promise<void>
+  /** Delete every session of a project from omp's store. The folder itself isn't touched. */
+  deleteSessions(path: string): Promise<void>
   setPrefs(path: string, prefs: Partial<WorkspacePrefs>): Promise<void>
+  /** The project a folder belongs to; a worktree's is its main checkout's. */
   byPath(path: string): Workspace | undefined
+  /** The folder a session in `cwd` lists under: the main checkout for a git worktree, kept once
+   *  seen, so its sessions stay there after the worktree is removed (plans/W16 §3.1). */
+  homeOf(cwd: string): string
+  /** The worktree's branch, for a `cwd` that is (or was) a git worktree. */
+  worktreeOf(cwd: string): Link | undefined
   sessionByFile(file: string): SessionMeta | undefined
+  /** Delete a session; one without a project loses its folder too (plans/W23 §3.4). */
   deleteSession(file: string): Promise<void>
+  /** Conversations without a project, as one place: its sessions, "Ask first", no model of its
+   *  own (plans/W23-no-project.md). Undefined until the host has said where they live. */
+  noProject: ComputedRef<Workspace | undefined>
+  /** Whether a session in `cwd` is a conversation without a project. */
+  isNoProject(cwd: string): boolean
+}
+
+/** A git worktree's main checkout and branch, as the session index last read them. */
+export interface Link {
+  checkout: string
+  branch: string | null
 }
 
 const DEFAULT_PREFS: WorkspacePrefs = { scope: 'write', extraDirs: [] }
+/** The id conversations without a project share, for their overlay (`ws-no-project.yml`). */
+export const NO_PROJECT = 'no-project'
 
 /** A short, stable, filename-safe id for a folder path: two independent 32-bit FNV-1a hashes,
  *  so two folders sharing a workspace overlay by collision is practically impossible. */
@@ -75,16 +104,30 @@ export function useWorkspaces(): Workspaces {
   const ompError = ref<string>()
   const sessions = shallowRef<SessionMeta[]>([])
   const added = ref<string[]>([])
+  const hidden = ref<string[]>([])
   const prefs = ref<Record<string, WorkspacePrefs>>({})
+  const links = ref<Record<string, Link>>({})
+  const homeOf = (cwd: string) => links.value[cwd]?.checkout ?? cwd
+  /** Where conversations without a project keep their folders (the host's). */
+  const noProjectRoot = ref<string>()
+  const isNoProject = (cwd: string) => !!noProjectRoot.value && cwd.startsWith(`${noProjectRoot.value}/`)
+  /** Keep the worktrees the index names, and save the ones not seen before. */
+  function learn(list: readonly SessionMeta[]): void {
+    const fresh = list.filter(s => s.checkout && (links.value[s.cwd]?.checkout !== s.checkout || links.value[s.cwd]?.branch !== (s.branch ?? null)))
+    if (!fresh.length) return
+    links.value = { ...links.value, ...Object.fromEntries(fresh.map(s => [s.cwd, { checkout: s.checkout!, branch: s.branch ?? null }])) }
+    void persist()
+  }
   const loading = ref(true)
   let store: Store | undefined
 
-  const workspaces = computed<Workspace[]>(() => {
+  const all = computed<Workspace[]>(() => {
     const byPath = new Map<string, SessionMeta[]>()
     for (const s of sessions.value) {
-      const list = byPath.get(s.cwd)
+      if (isNoProject(s.cwd)) continue
+      const list = byPath.get(homeOf(s.cwd))
       if (list) list.push(s)
-      else byPath.set(s.cwd, [s])
+      else byPath.set(homeOf(s.cwd), [s])
     }
     for (const p of added.value) if (!byPath.has(p)) byPath.set(p, [])
     return [...byPath.entries()]
@@ -100,11 +143,20 @@ export function useWorkspaces(): Workspaces {
       .filter(w => w.added || !/^\/(private\/)?(tmp|var\/folders)\//.test(w.path))
       .sort((a, b) => (b.sessions[0]?.lastActivityMs ?? 0) - (a.sessions[0]?.lastActivityMs ?? 0) || a.name.localeCompare(b.name))
   })
+  const workspaces = computed(() => all.value.filter(w => !hidden.value.includes(w.path)))
+  const noProject = computed<Workspace | undefined>(() => {
+    const root = noProjectRoot.value
+    if (!root) return undefined
+    return { id: NO_PROJECT, path: root, name: 'No project', prefs: { scope: 'always-ask', extraDirs: [] }, sessions: sessions.value.filter(s => isNoProject(s.cwd)), added: false }
+  })
+  const hiddenWorkspaces = computed(() => all.value.filter(w => hidden.value.includes(w.path)))
 
   async function persist(): Promise<void> {
     store ??= await load('workspaces.json', { autoSave: false, defaults: {} })
     await store.set('added', added.value)
     await store.set('prefs', prefs.value)
+    await store.set('hidden', hidden.value)
+    await store.set('links', links.value)
     await store.save()
   }
 
@@ -115,6 +167,7 @@ export function useWorkspaces(): Workspaces {
       if (!omp.value) omp.value = await (again ? host.ompRedetect() : host.ompInfo())
       ompError.value = undefined
       sessions.value = await host.sessionList()
+      learn(sessions.value)
     }
     catch (e) {
       ompError.value = e instanceof Error ? e.message : String(e)
@@ -129,37 +182,64 @@ export function useWorkspaces(): Workspaces {
     ompError,
     sessions,
     workspaces,
+    hiddenWorkspaces,
     loading,
     refresh: () => refresh(),
     recheck: () => refresh(true),
     async addFolder(path) {
       if (!added.value.includes(path)) added.value = [...added.value, path]
+      hidden.value = hidden.value.filter(p => p !== path)
       await persist()
       return workspaces.value.find(w => w.path === path)!
     },
-    async removeFolder(path) {
-      added.value = added.value.filter(p => p !== path)
+    async hideFolder(path) {
+      if (!hidden.value.includes(path)) hidden.value = [...hidden.value, path]
       await persist()
+    },
+    async showFolder(path) {
+      hidden.value = hidden.value.filter(p => p !== path)
+      await persist()
+    },
+    async deleteSessions(path) {
+      // Every conversation without a project, when asked for theirs.
+      const mine = (s: SessionMeta) => (path === noProjectRoot.value ? isNoProject(s.cwd) : homeOf(s.cwd) === path)
+      // ponytail: one host call per session; a project with hundreds takes a moment.
+      for (const s of sessions.value.filter(mine)) {
+        await host.deleteSession(s.file)
+        if (isNoProject(s.cwd)) await host.noProjectRemove(s.cwd).catch(() => undefined)
+      }
+      sessions.value = sessions.value.filter(s => !mine(s))
     },
     async setPrefs(path, next) {
       prefs.value = { ...prefs.value, [path]: { ...DEFAULT_PREFS, ...prefs.value[path], ...next } }
       await persist()
     },
-    byPath: path => workspaces.value.find(w => w.path === path),
+    byPath: path => (isNoProject(path) ? noProject.value : all.value.find(w => w.path === homeOf(path))),
+    homeOf,
+    worktreeOf: cwd => links.value[cwd],
     sessionByFile: file => sessions.value.find(s => s.file === file),
     async deleteSession(file) {
+      const cwd = sessions.value.find(s => s.file === file)?.cwd
       await host.deleteSession(file)
       sessions.value = sessions.value.filter(s => s.file !== file)
+      // Its folder goes with it, unless a copy of the conversation still lives there.
+      if (cwd && isNoProject(cwd) && !sessions.value.some(s => s.cwd === cwd)) await host.noProjectRemove(cwd).catch(() => undefined)
     },
+    noProject,
+    isNoProject,
   }
 
   void (async () => {
     store = await load('workspaces.json', { autoSave: false, defaults: {} })
+    noProjectRoot.value = await host.noProjectRoot().catch(() => undefined)
     added.value = (await store.get<string[]>('added')) ?? []
     prefs.value = (await store.get<Record<string, WorkspacePrefs>>('prefs')) ?? {}
+    hidden.value = (await store.get<string[]>('hidden')) ?? []
+    links.value = (await store.get<Record<string, Link>>('links')) ?? {}
     // Listen before listing, so nothing written in between is missed; the list then merges in.
     await host.onSessions((c) => {
       sessions.value = mergeSessions(sessions.value, c)
+      learn(c.upserted)
     })
     await refresh()
   })()

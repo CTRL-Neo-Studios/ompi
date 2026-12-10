@@ -11,21 +11,28 @@ import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/uti
 import { perfTracer } from '~/utils/perf'
 import { shikiPlugin, startShiki } from '~/utils/shiki-worker'
 import type { Pace } from '~/utils/markdown-blocks'
-import { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl } from '#components'
+import OmpCode from '~/components/OmpCode.vue'
+import OmpPre from '~/components/OmpPre.vue'
+import OmpTable from '~/components/OmpTable.vue'
+import { visualsPlugin } from '~/utils/markdown-visuals'
+import { ProseA, ProseBlockquote, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProseStrong, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl } from '#components'
 
 // The prose components for what ompi's Markdown can hold (plans/PERFORMANCE-2.md §3.5). comark
 // looks a tag up here first; otherwise it finds Nuxt UI's global component, which Nuxt registers as
 // an async wrapper around it: two components per paragraph, list item or cell, not one.
-const components = { ProseA, ProseBlockquote, ProseCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre, ProseStrong, ProseTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl }
+// `pre`, `code` and `table` are ompi's own: they draw what a reply draws besides its text (svg
+// and mermaid, maths, charts under tables) and are Nuxt UI's otherwise (utils/markdown-visuals.ts).
+const components = { ProseA, ProseBlockquote, ProseCode: OmpCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre: OmpPre, ProseStrong, ProseTable: OmpTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl }
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
 // same objects keep a block's props equal between renders so it is never patched. Highlighting
 // runs in a worker (`utils/shiki-worker.ts`, plans/PERFORMANCE-2.md); its grammars warm from here.
-const plugins = [alert(), taskList(), shikiPlugin(), security()]
+// The visuals are marked last, after highlighting and the security pass (`utils/markdown-visuals.ts`).
+const plugins = [alert(), taskList(), shikiPlugin(), security(), visualsPlugin()]
 if (typeof window !== 'undefined') startShiki()
 // Settled messages still render without highlighting and highlight once they come near the
 // viewport: it saves the worker's time and, more, the main thread rendering spans nobody sees.
-const plainPlugins = [alert(), taskList(), security()]
+const plainPlugins = [alert(), taskList(), security(), visualsPlugin()]
 const FENCE = /^ {0,3}(?:```|~~~)/m
 // The tracer is a no-op unless the perf probe is on (its long-frame trace).
 const options = { registerDefaultPlugins: false, tracer: perfTracer } as const
@@ -63,7 +70,12 @@ function withBody(nodes: unknown[], body: string): unknown[] | undefined {
 
 <script setup lang="ts">
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ value: string, streaming?: boolean }>()
+const props = defineProps<{
+  value: string
+  streaming?: boolean
+  /** Highlight code at once, not when it comes near the view: a copy for print is never in view. */
+  eager?: boolean
+}>()
 
 // While streaming, each closed block is its own Markdown whose document never changes, so a delta
 // re-parses only the open tail. Keys are indices: when the tail closes, its instance stays (it
@@ -154,7 +166,7 @@ watch(() => props.streaming && splitBlocks(paced.value), (list) => {
 // scroller clips an observer rooted at the viewport, so the root is the scroller itself.
 const highlight = ref(false)
 watchEffect(() => {
-  if (props.streaming) highlight.value = true
+  if (props.streaming || props.eager) highlight.value = true
 })
 const whole = useTemplateRef<{ $el: Element }>('whole')
 let observer: IntersectionObserver | undefined

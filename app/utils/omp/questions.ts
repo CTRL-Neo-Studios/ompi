@@ -146,6 +146,10 @@ export interface AskItem {
   /** The answer was typed, not picked: the card quotes it. */
   typed?: boolean
   notes: string[]
+  /** The choices offered, for the opened card (plans/W13 O1); absent for a typed-only question. */
+  options?: string[]
+  /** The options picked. */
+  picked?: string[]
 }
 
 export interface AskSummary {
@@ -190,10 +194,13 @@ export function askSummary(call: ToolView): AskSummary | undefined {
   // omp's older questions: the picks, or the text typed in place of them.
   const results = records(d.results)
   if (results.length) {
+    // omp's result repeats the options; the call's arguments have them as `{label}` otherwise.
+    const offered = new Map(records(call.args.questions).map(q => [str(q.question), records(q.options).map(o => str(o.label))]))
     return { state: 'answered', items: results.map((q) => {
       const typed = str(q.customInput)
-      const picked = Array.isArray(q.selectedOptions) ? q.selectedOptions.filter(o => typeof o === 'string').join(', ') : ''
-      return { question: str(q.question), answer: typed || picked || undefined, typed: !!typed, notes: [] }
+      const chosen = Array.isArray(q.selectedOptions) ? q.selectedOptions.filter(o => typeof o === 'string') : []
+      const options = (Array.isArray(q.options) ? q.options.filter(o => typeof o === 'string') : offered.get(str(q.question)) ?? []).filter(Boolean)
+      return { question: str(q.question), answer: typed || chosen.join(', ') || undefined, typed: !!typed, notes: [], ...(options.length ? { options, picked: chosen } : {}) }
     }) }
   }
   // A form: each answer already in words (picks joined), and notes on the picks, by field name.
@@ -202,11 +209,15 @@ export function askSummary(call: ToolView): AskSummary | undefined {
   return { state: 'answered', items: records(d.answers).map((a) => {
     const name = str(a.name)
     const answer = str(a.answer)
+    const field = fields.get(name)
+    const options = field?.kind === 'choice' ? field.options.map(o => clean(spansText(o.label))).filter(Boolean) : []
     return {
       question: str(a.question),
       answer: answer || undefined,
-      typed: !!answer && typedIn(fields.get(name), answer),
+      typed: !!answer && typedIn(field, answer),
       notes: notes.filter(n => n.name === name).map(n => str(n.text)).filter(Boolean),
+      // ponytail: picks are matched by label in the joined answer, so a label holding ", " matches whole only.
+      ...(options.length ? { options, picked: options.filter(o => answer === o || answer.split(', ').includes(o)) } : {}),
     }
   }) }
 }

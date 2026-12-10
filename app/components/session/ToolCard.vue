@@ -2,20 +2,28 @@
 // One tool call as a single row (UI-OVERHAUL §7): "Read path", "Edited path +2 −1", "Ran
 // command". An edit's diff and other output open under the row, folded or previewed by default
 // (Settings › Appearance › Tool calls). A browser
-// row switches the right sidebar to Browser. A call waiting for approval says so; the approval
-// itself is a card in the composer's request slot.
-import { copyItem, vMenu } from '~/utils/menus'
+// row switches the right sidebar to Browser, and a change to an artifact opens it on the stage,
+// where its content and versions are (plans/W19-artifact-fold.md §3.1). A call waiting for
+// approval says so; the approval itself is a card in the composer's request slot.
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import { toolCallView } from '~/utils/omp/tools'
+import { artifactPath } from '~/utils/omp/artifacts'
+import { MEMORY_TOOLS, toolCallView } from '~/utils/omp/tools'
+import { changesOf } from '~/utils/omp/insights'
+import { clockText } from '~/utils/omp/agents'
+import { jobGlyph } from '~/utils/omp/jobs'
 import type { ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ call: ToolView, streaming?: boolean }>()
 const approval = useApproval(() => props.call.id)
+const session = useSessionHere()
+const changed = computed(() => (props.call.result ? changesOf(props.call.name, props.call.result.details, props.call.args, props.call.status === 'error').map(c => c.path) : []))
 
 const view = computed(() => toolCallView(props.call))
 const failed = computed(() => props.call.status === 'error')
 const running = computed(() => props.call.status === 'running')
 const isBrowser = computed(() => props.call.name === 'browser')
+const artifact = computed(() => view.value.artifact)
 
 /** What opens under the row: an edit's diff, or output, content, arguments, a long command. */
 const blocks = computed(() => {
@@ -29,7 +37,9 @@ const blocks = computed(() => {
   if (v.rawArgs) out.push({ text: JSON.stringify(v.rawArgs, null, 2) })
   return out
 })
-const hasBody = computed(() => !isBrowser.value && (!!view.value.diff?.length || blocks.value.length > 0))
+const hasBody = computed(() => !isBrowser.value && !artifact.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length || view.value.images.length > 0))
+/** The row does something on a click: opens its view, or what is under it. */
+const link = computed(() => isBrowser.value || !!artifact.value || hasBody.value)
 const lineCount = computed(() => view.value.diff?.length ?? blocks.value.reduce((n, b) => n + b.text.split('\n').length, 0))
 
 // Folding (UI-POLISH, from Settings › Appearance › Tool calls): Folded shows only the row;
@@ -42,10 +52,13 @@ function initial(): Shown {
   const pref = settings.value.transcript.tools
   if (pref === 'expanded') return 'all'
   if (failed.value) return 'preview'
-  if (pref === 'preview' && view.value.diff?.length) return 'preview'
+  // Pictures count as a preview: what a screenshot or an image `read` shows is the result.
+  if (pref === 'preview' && (view.value.diff?.length || view.value.images.length)) return 'preview'
   return 'folded'
 }
 const shown = ref<Shown>(initial())
+// A live call's result, and its pictures, arrive after the row is drawn.
+watch(() => view.value.images.length > 0, has => has && shown.value === 'folded' && settings.value.transcript.tools === 'preview' && (shown.value = 'preview'))
 watch(failed, f => f && shown.value === 'folded' && (shown.value = 'preview'))
 const clipped = computed(() => shown.value === 'preview' && lineCount.value > PREVIEW_LINES)
 const diffLines = computed(() => (clipped.value ? view.value.diff?.slice(0, PREVIEW_LINES) : view.value.diff) ?? [])
@@ -63,7 +76,9 @@ const shownBlocks = computed(() => {
 })
 
 function onRow() {
-  if (isBrowser.value) showSideTab('browser')
+  // omp's `browser` tool names its tab ("main" when it doesn't); the sidebar shows that tab.
+  if (isBrowser.value) openView('browser', typeof props.call.args.name === 'string' ? props.call.args.name : 'main')
+  else if (artifact.value) openView('artifact', artifact.value)
   else if (hasBody.value) shown.value = shown.value === 'folded' ? (settings.value.transcript.tools === 'expanded' || lineCount.value <= PREVIEW_LINES ? 'all' : 'preview') : 'folded'
 }
 
@@ -71,9 +86,16 @@ function onRow() {
 function contextMenu(): MenuItems {
   const v = view.value
   const { path, url } = props.call.args
+  const file = session?.sessionFile.value
+  const onDisk = file && artifact.value ? artifactPath(file, artifact.value) : undefined
   return [
+    ...(artifact.value ? [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', artifact.value!) }, ...(onDisk ? [revealItem(onDisk)] : [])] : []),
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
+    ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
+    ...(v.commits ? [{ label: 'Open Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git') }, ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
+    // The files an edit or write changed, each opening on its diff in the Git view (plans/W10 §3.4).
+    ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${p.slice(p.lastIndexOf('/') + 1)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', p) })) : []),
   ]
 }
 </script>
@@ -84,11 +106,11 @@ function contextMenu(): MenuItems {
     class="flex min-w-0 flex-col"
   >
     <component
-      :is="isBrowser || hasBody ? 'button' : 'div'"
-      :type="isBrowser || hasBody ? 'button' : undefined"
+      :is="link ? 'button' : 'div'"
+      :type="link ? 'button' : undefined"
       class="tool-row group"
-      :class="{ link: isBrowser || hasBody }"
-      :title="isBrowser ? 'Show the browser' : undefined"
+      :class="{ link }"
+      :title="isBrowser ? 'Show the browser' : artifact ? 'Open it' : undefined"
       :aria-expanded="hasBody ? shown !== 'folded' : undefined"
       @click="onRow"
     >
@@ -101,6 +123,7 @@ function contextMenu(): MenuItems {
       <span
         v-if="view.subject"
         class="subject"
+        :class="{ art: artifact }"
       >{{ view.subject.split('\n')[0] }}</span>
       <span
         v-if="view.after"
@@ -126,7 +149,35 @@ function contextMenu(): MenuItems {
       />
     </component>
 
+    <!-- A wait's jobs show while it waits, like omp's tiles; once it is done they fold with the rest. -->
+    <div
+      v-if="view.jobs?.length && (running || shown !== 'folded')"
+      class="jobs"
+    >
+      <div
+        v-for="j in view.jobs"
+        :key="j.id"
+      >
+        <AgentGlyph :status="jobGlyph(j)" />
+        <span class="truncate">{{ j.title }}</span>
+        <small
+          v-if="j.durationMs !== undefined"
+          class="num"
+        >{{ clockText(j.durationMs) }}</small>
+      </div>
+    </div>
     <template v-if="hasBody && shown !== 'folded'">
+      <div
+        v-if="view.images.length"
+        class="pics"
+      >
+        <OmpImage
+          v-for="(img, i) in view.images"
+          :key="i"
+          :image="img"
+          alt="Image from the tool"
+        />
+      </div>
       <div
         v-if="view.diff?.length"
         class="diff"
@@ -141,7 +192,7 @@ function contextMenu(): MenuItems {
         </div>
       </div>
       <div
-        v-else
+        v-else-if="shownBlocks.length"
         class="detail"
         :class="{ clipped }"
       >
@@ -163,6 +214,14 @@ function contextMenu(): MenuItems {
         <template v-else>
           Show less
         </template>
+      </button>
+      <button
+        v-if="MEMORY_TOOLS.has(call.name)"
+        type="button"
+        class="more"
+        @click="openView('memory')"
+      >
+        Open Memory
       </button>
     </template>
   </div>
@@ -188,6 +247,9 @@ function contextMenu(): MenuItems {
   color: var(--ui-text);
 }
 .tool-row.link:hover .subject { text-decoration: underline; text-underline-offset: 2px; }
+/* An artifact is named by its title, in the text's own face, and reads as the link it is. */
+.tool-row .subject.art { font-family: inherit; font-size: inherit; text-decoration: underline; text-decoration-color: var(--ui-border-accented); text-underline-offset: 3px; }
+.tool-row.link:hover .subject.art { text-decoration-color: currentColor; }
 .tool-row:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 4px; }
 .diff, .detail {
   max-height: 20rem;
@@ -208,4 +270,10 @@ function contextMenu(): MenuItems {
 .diff > div { padding: 0 12px; white-space: pre; }
 .detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; }
 .detail pre { white-space: pre-wrap; word-break: break-word; color: var(--ui-text-muted); }
+.jobs { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; padding: 6px 12px; border-radius: 8px; background: var(--ui-bg-elevated); font-size: 13px; color: var(--ui-text); }
+.jobs > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.jobs small { flex: none; margin-left: auto; font-size: 12px; color: var(--ui-text-dimmed); }
+/* A tool's pictures at a size that reads, never wider than the column or taller than a screenful. */
+.pics { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+.pics img { max-width: 100%; max-height: 20rem; border-radius: 8px; border: 1px solid var(--ui-border); }
 </style>

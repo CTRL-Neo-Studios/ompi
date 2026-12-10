@@ -4,12 +4,15 @@
 import type { Component } from 'vue'
 import type { Tab } from '~/composables/useTabs'
 import type { SettingsSection } from '~/composables/useUi'
+import AccountsSection from '~/components/settings/AccountsSection.vue'
 import AboutSection from '~/components/settings/AboutSection.vue'
 import AppearanceSection from '~/components/settings/AppearanceSection.vue'
 import McpSection from '~/components/settings/McpSection.vue'
+import MemorySection from '~/components/settings/MemorySection.vue'
 import ModelsSection from '~/components/settings/ModelsSection.vue'
 import NotificationsSection from '~/components/settings/NotificationsSection.vue'
 import OmpSection from '~/components/settings/OmpSection.vue'
+import PluginsSection from '~/components/settings/PluginsSection.vue'
 import ProjectsSection from '~/components/settings/ProjectsSection.vue'
 import ShortcutsSection from '~/components/settings/ShortcutsSection.vue'
 import ModesSettings from '~/components/ModesSettings.vue'
@@ -25,8 +28,11 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'notifications', label: 'Notifications', icon: 'i-lucide-bell', component: NotificationsSection },
   { id: 'modes', label: 'Modes', icon: 'i-lucide-sparkles', component: ModesSettings },
   { id: 'projects', label: 'Projects', icon: 'i-lucide-folder', component: ProjectsSection },
+  { id: 'accounts', label: 'Accounts', icon: 'i-lucide-key-round', component: AccountsSection },
   { id: 'models', label: 'Models', icon: 'i-lucide-cpu', component: ModelsSection },
+  { id: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit', component: MemorySection },
   { id: 'mcp', label: 'MCP servers', icon: 'i-lucide-plug', component: McpSection },
+  { id: 'plugins', label: 'Plugins', icon: 'i-lucide-package', component: PluginsSection },
   { id: 'omp', label: 'omp settings', icon: 'i-lucide-sliders-horizontal', component: OmpSection },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'i-lucide-keyboard', component: ShortcutsSection },
   { id: 'about', label: 'About', icon: 'i-lucide-info', component: AboutSection },
@@ -41,7 +47,7 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'appearance', row: 'accent', label: 'Accent', words: 'colour color highlight' },
   { section: 'appearance', row: 'fold-tools', label: 'Tool calls', words: 'fold collapse expand diff output preview transcript' },
   { section: 'appearance', row: 'fold-thinking', label: 'Thinking', words: 'fold collapse expand reasoning thought preview transcript' },
-  { section: 'appearance', row: 'artifacts-make', label: 'Ask omp for artifacts', words: 'artifact page document stage instruction system prompt' },
+  { section: 'appearance', row: 'artifacts-make', label: 'Artifacts on request', words: 'artifact page document stage instruction system prompt ask make file' },
   { section: 'appearance', row: 'sidebar-projects', label: 'Recent projects', words: 'sidebar projects count how many recent home' },
   { section: 'appearance', row: 'composer-markdown', label: 'Format Markdown as you type', words: 'composer prompt markdown bold italic code list format editor rich text' },
   { section: 'notifications', row: 'needs-input', label: 'When a session needs your answer', words: 'notify alert question approval' },
@@ -49,16 +55,26 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'modes', row: '', label: 'Modes', words: 'instructions system prompt custom mode build plan' },
   { section: 'projects', row: '', label: 'Projects', words: 'workspace folder access scope model rules always allow' },
   ...ws.workspaces.value.map(w => ({ section: 'projects' as const, row: `project-${w.id}`, label: w.name, words: `project ${w.path}` })),
+  { section: 'accounts', row: '', label: 'Accounts', words: 'sign in log in login logout sign out provider api key credentials subscription anthropic claude openai codex gemini' },
   { section: 'models', row: 'default-thinking', label: 'Default thinking', words: 'model reasoning effort level minimal low medium high xhigh max auto' },
   ...KNOWN_ROLES.map(r => ({ section: 'models' as const, row: `role-${r.role}`, label: `Model for ${r.role}`, words: `role model ${r.description}` })),
   { section: 'models', row: 'model-presets', label: 'Model presets', words: 'preset modelpreset roles save apply' },
   { section: 'mcp', row: '', label: 'MCP servers', words: 'mcp server tools add remove test stdio http sse command url headers env mcp.json' },
+  { section: 'plugins', row: '', label: 'Plugins', words: 'plugin plugins package npm extension skill enable disable features settings config upgrade remove uninstall doctor check' },
+  { section: 'memory', row: 'memory-on', label: 'Remember across sessions', words: 'memory remember recall retain mnemopi learn past sessions' },
+  { section: 'memory', row: 'memory-recall', label: 'Recall at the start of a session', words: 'memory recall first turn autorecall' },
+  { section: 'memory', row: 'memory-retain', label: 'Keep finished turns', words: 'memory retain transcript autoretain keep' },
+  { section: 'memory', row: 'memory-scope', label: 'Across projects', words: 'memory scoping project global bank' },
+  { section: 'memory', row: 'memory-meaning', label: 'Recall by meaning', words: 'memory embeddings semantic download fastembed' },
+  { section: 'memory', row: 'memory-kind', label: 'Other ways to remember', words: 'memory backend sharpshooter decisions local summaries hindsight server' },
   { section: 'omp', row: 'compaction-enabled', label: 'Compact automatically', words: 'omp compaction context summarise summarize auto' },
   { section: 'omp', row: 'compaction-threshold', label: 'Compact at', words: 'omp compaction threshold percent context window summarise summarize' },
   { section: 'omp', row: 'compaction-idle', label: 'Compact while idle', words: 'omp compaction context idle' },
   { section: 'omp', row: 'compaction-mid-turn', label: 'Compact mid-turn', words: 'omp compaction context tool loop' },
   { section: 'omp', row: 'omp-all', label: 'All omp settings', words: 'omp config advanced every key' },
   ...shortcutGroups().flatMap(g => g.items.map(s => ({ section: 'shortcuts' as const, row: `shortcut-${s.id}`, label: s.label, words: `shortcut key ${s.keys.join(' ')}` }))),
+  { section: 'about', row: 'ompi-version', label: 'Check for updates', words: 'ompi update version install upgrade' },
+  { section: 'about', row: 'update-channel', label: 'Update channel', words: 'updates release stable beta alpha prerelease' },
   { section: 'about', row: 'omp-binary', label: 'omp to run', words: 'binary path bun homebrew npm install which version OMPI_OMP_PATH' },
   { section: 'about', row: 'omp-version', label: 'omp version', words: 'about update' },
   { section: 'about', row: 'omp-data', label: 'Data folder', words: 'agent sessions store' },

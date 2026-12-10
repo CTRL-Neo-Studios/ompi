@@ -1,82 +1,54 @@
 <script setup lang="ts">
-// A `write` or `edit` of an artifact (plans/ARTIFACTS.md §3.3), shown as a card in place of its
-// tool row: title, kind, made or changed, and Open, which puts it on the stage. While a write
-// runs or is still being written, the lines so far; the stage shows them as they come. A failed
-// call stays a tool row, with its error.
+// An artifact in the conversation (plans/W19-artifact-fold.md §3): the tile at the end of a reply
+// for each artifact it made or changed, and the same tile, with the lines so far, while omp
+// writes one. A click puts the artifact on the stage.
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import type { ArtifactKind } from '~/utils/omp/artifacts'
-import { KIND_LABEL, artifactPath, artifactTargets, kindOf, titleOf } from '~/utils/omp/artifacts'
-import { draftTail } from '~/utils/omp/live'
-import type { ToolView } from '~/utils/omp/transcript'
+import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
 
-const props = defineProps<{ call: ToolView }>()
-const created = useArtifactCreated()
+const props = defineProps<{
+  name: string
+  /** The line under its title: its kind, and what happened to it. */
+  note: string
+  running?: boolean
+}>()
 const session = useSessionHere()
 
-const ICONS: Record<ArtifactKind, string> = {
-  page: 'i-lucide-app-window',
-  document: 'i-lucide-file-text',
-  image: 'i-lucide-image',
-  table: 'i-lucide-table',
-  code: 'i-lucide-file-code',
-}
-const running = computed(() => props.call.status === 'running')
-const cards = computed(() => artifactTargets(props.call).map((name) => {
-  const kind = kindOf(name)
-  return { name, title: titleOf(name), kind: KIND_LABEL[kind], icon: ICONS[kind] }
-}))
-const state = (name: string) => {
-  if (!running.value) return created(name, props.call.id) ? 'Created' : 'Updated'
-  // While the model writes it, the content is in the draft; once it runs, in the arguments.
-  const c = props.call
-  const lines = c.draft === undefined ? (typeof c.args.content === 'string' ? c.args.content.split('\n').length : undefined) : draftTail(c.draft, 'content', 0)?.lines
-  if (c.name !== 'write' || lines === undefined) return 'Updating…'
-  return `Writing… ${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'}`
-}
 /** The right-click menu: Open, and the file itself once the session has one. */
-function menuOf(name: string): MenuItems {
+function menu(): MenuItems {
   const file = session?.sessionFile.value
-  const path = file && artifactPath(file, name)
+  const path = file && artifactPath(file, props.name)
   return [
-    [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => showArtifact(name) }],
+    [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', props.name) }],
     ...(path ? [[revealItem(path), copyItem('Copy path', path)]] : []),
   ]
 }
 </script>
 
 <template>
-  <div
-    v-for="c in cards"
-    :key="c.name"
-    v-menu="() => menuOf(c.name)"
+  <button
+    v-menu="menu"
+    type="button"
     class="art-card"
+    :title="`Open ${titleOf(name)}`"
+    @click="openView('artifact', name)"
   >
     <UIcon
-      :name="c.icon"
+      :name="KIND_ICON[kindOf(name)]"
       class="size-5 shrink-0 text-muted"
     />
-    <div class="min-w-0 flex-1">
-      <div class="truncate font-medium text-highlighted">
-        {{ c.title }}
-      </div>
-      <div class="flex items-center gap-1.5 text-xs text-muted">
+    <span class="flex min-w-0 flex-col">
+      <span class="truncate font-medium text-highlighted">{{ titleOf(name) }}</span>
+      <span class="flex items-center gap-1.5 text-xs text-muted">
         <i
           v-if="running"
           class="spin"
           aria-hidden="true"
         />
-        <span>{{ c.kind }} · {{ state(c.name) }}</span>
-      </div>
-    </div>
-    <UButton
-      label="Open"
-      size="sm"
-      color="neutral"
-      variant="soft"
-      @click="showArtifact(c.name)"
-    />
-  </div>
+        <span class="truncate">{{ note }}</span>
+      </span>
+    </span>
+  </button>
 </template>
 
 <style scoped>
@@ -84,12 +56,16 @@ function menuOf(name: string): MenuItems {
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: 420px;
-  margin: 4px 0;
-  padding: 10px 10px 10px 12px;
+  min-width: 0;
+  max-width: 320px;
+  padding: 8px 14px 8px 12px;
   border: 1px solid var(--ui-border);
   border-radius: 10px;
   background: var(--ui-bg-elevated);
   font-size: 13.5px;
+  text-align: left;
+  transition: border-color .15s ease-out;
 }
+.art-card:hover { border-color: var(--ui-border-accented); }
+.art-card:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
 </style>

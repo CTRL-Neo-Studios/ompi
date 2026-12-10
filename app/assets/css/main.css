@@ -1,6 +1,7 @@
 /* Every palette variable is kept, since the accent picker can choose any of them at runtime. */
 @import "tailwindcss" theme(static);
 @import "@nuxt/ui";
+@import "@type32/codemirror-rich-obsidian-editor/tailwind.css";
 
 /* Nerd Font icons in session titles and output (UI-POLISH E4) sit in the private-use area, which
    Geist lacks. This face covers only that range, from a Nerd Font already installed, so other
@@ -20,6 +21,9 @@
 @theme {
   --font-sans: 'Geist', 'ompi-symbols', sans-serif;
   --font-mono: 'Geist Mono', 'ompi-symbols', monospace;
+  /* The document editor (W14.2) writes in the app's faces. */
+  --font-editor: var(--font-sans);
+  --font-editor-code: var(--font-mono);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
 }
 
@@ -185,6 +189,9 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 }
 .shell.no-left { --left: 8px; }
 .shell.no-right { --right: 8px; }
+/* An artifact over the whole width: the panel's column is down to a margin, and the panel hidden
+   in place (out of the grid, the sidebar would take its column). */
+.shell.stage-wide > .panel { visibility: hidden; }
 /* Dragging the stage's edge follows the pointer, without the columns' easing. */
 .shell.resizing { transition: none; cursor: col-resize; }
 .shell > .side {
@@ -200,12 +207,22 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side:first-child > * { width: 248px; }
 .shell > .side.right > * { width: var(--right-inner); }
 .shell > .side.right { position: relative; }
-/* The stage's inner edge: a strip along the sidebar's edge, beside the panel, shown on hover. */
+/* The sidebar's inner edge: a strip beside the panel, shown on hover, that sets the view's width. */
 .shell > .side.right > .stage-grip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 10px; flex: none; cursor: col-resize; }
 .stage-grip::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 32px; translate: 0 -50%; border-radius: 1px; background: var(--ui-border-accented); opacity: 0; transition: opacity .15s ease-out; }
 .stage-grip:hover::after, .shell.resizing .stage-grip::after { opacity: 1; }
 .shell.no-left > .side:first-child,
 .shell.no-right > .side.right { opacity: 0; pointer-events: none; }
+
+/* Printing a document (plans/W14-artifacts.md §3.2): paper gets the copy the stage puts in the
+   body, in the light theme's colours, and nothing of the app. */
+.print-root { display: none; color: var(--ui-text); }
+@media print {
+  @page { margin: 18mm; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  body > :not(.print-root) { display: none !important; }
+  .print-root { display: block; font-size: 11pt; }
+}
 .shell > .panel {
   --ui-header-height: 2.625rem;
   position: relative;

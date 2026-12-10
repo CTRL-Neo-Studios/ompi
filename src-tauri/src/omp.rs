@@ -196,13 +196,31 @@ pub(crate) struct Ran {
 
 /// Run omp to the end and keep both streams, whatever the exit code: `omp config set` reports a
 /// bad value on stderr with exit 1, and Settings reads that text. `cwd` set means "run there".
-pub(crate) async fn exec(bin: &Path, args: &[&str], env: &HashMap<String, String>, cwd: Option<&Path>) -> Result<Ran, String> {
+/// `input` goes to stdin, for what must never be an argument (a key: other users' `ps` shows
+/// arguments).
+pub(crate) async fn exec(bin: &Path, args: &[&str], env: &HashMap<String, String>, cwd: Option<&Path>, input: Option<&str>) -> Result<Ran, String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
     let mut cmd = tokio::process::Command::new(bin);
-    cmd.args(args).env_clear().envs(env).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    cmd.args(args)
+        .env_clear()
+        .envs(env)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     if let Some(dir) = cwd.filter(|d| d.is_dir()) {
         cmd.current_dir(dir);
     }
-    let out = tokio::time::timeout(OMP_TIMEOUT, cmd.output())
+    let run = async {
+        let mut child = cmd.spawn()?;
+        if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin.write_all(text.as_bytes()).await?;
+            // Dropping stdin closes it, so omp reads to the end.
+        }
+        child.wait_with_output().await
+    };
+    let out = tokio::time::timeout(OMP_TIMEOUT, run)
         .await
         .map_err(|_| format!("omp {} did not answer within {}s", args.join(" "), OMP_TIMEOUT.as_secs()))?
         .map_err(|e| format!("{}: {e}", bin.display()))?;
@@ -210,7 +228,7 @@ pub(crate) async fn exec(bin: &Path, args: &[&str], env: &HashMap<String, String
 }
 
 async fn run(bin: &PathBuf, args: &[&str], env: &HashMap<String, String>) -> Result<String, String> {
-    let ran = exec(bin, args, env, None).await?;
+    let ran = exec(bin, args, env, None, None).await?;
     if !ran.ok {
         return Err(format!("omp {} failed: {}", args.join(" "), ran.stderr.trim()));
     }
@@ -225,6 +243,13 @@ fn parse_version(v: &str) -> Option<[u32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn input_reaches_stdin_and_ends() {
+        let ran = exec(Path::new("/bin/cat"), &[], &HashMap::new(), None, Some("sk-secret")).await.unwrap();
+        assert!(ran.ok);
+        assert_eq!(ran.stdout, "sk-secret");
+    }
 
     #[test]
     fn sources_are_named_by_where_omp_lives() {

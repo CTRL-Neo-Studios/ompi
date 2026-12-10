@@ -50,7 +50,10 @@ describe('typing forms marks only around words', () => {
 })
 
 test('a sent message shows only the composer\'s formatting as formatting', () => {
-  expect(bubbleMarkdown('**bold** *it* ~~x~~ `a_b` __init__.py <div> [x](y) C:\\p')).toBe('**bold** *it* ~~x~~ `a_b` \\_\\_init\\_\\_.py \\<div\\> \\[x\\](y) C:\\\\p')
+  expect(bubbleMarkdown('**bold** *it* ~~x~~ `a_b` __init__.py <div> [x](y) C:\\p')).toBe('**bold** *it* ~~x~~ `a_b` \\_\\_init\\_\\_.py \\<div\\> &#91;x&#93;(y) C:\\\\p')
   expect(bubbleMarkdown('# note\n> quote\n1) one\n- item\n2. two\n---')).toBe('\\# note\n\\> quote\n1\\) one\n- item\n2. two\n\\---')
   expect(bubbleMarkdown('```py\ndef __init__(self): # x\n```\na_b')).toBe('```py\ndef __init__(self): # x\n```\na\\_b')
+  // A mention omp read becomes its chip's marked code; the rest stays escaped text, and code is left alone.
+  const read = (p: string) => p === 'my_notes.txt'
+  expect(bubbleMarkdown('see @my_notes.txt and @other_x.md, `@my_notes.txt`', read)).toBe('see `\u2064my_notes.txt` and @other\\_x.md, `@my_notes.txt`')
 })

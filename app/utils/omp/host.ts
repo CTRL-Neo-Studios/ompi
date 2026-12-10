@@ -3,12 +3,15 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
-import type { HostStatus, McpProbe, McpServer, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
+import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
+import type { CommentEvent } from './comments'
+import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
 export interface OpenArgs {
   cwd: string
   resume?: string
   model?: string
+  apiKey?: string
   extraDirs?: string[]
   workspaceId: string
   runKey: string
@@ -30,8 +33,9 @@ export type ArtifactContent
     | { kind: 'image', mime: string, base64: string }
     | { kind: 'binary', size: number }
 
-/** One saved state of an artifact. `disk`: the file differs from the last write or edit. */
-export interface ArtifactVersion { at: number, agent: string, tool: 'write' | 'edit' | 'disk', size: number }
+/** One saved state of an artifact. `user`: the user's edits in ompi, one per run of them;
+ *  `disk`: the file differs from the last of the others. */
+export interface ArtifactVersion { at: number, agent: string, tool: 'write' | 'edit' | 'user' | 'disk', size: number }
 /** An artifact (a file name in the session's `local/artifacts/`) and its versions, oldest first. */
 export interface ArtifactHistory { name: string, versions: ArtifactVersion[] }
 
@@ -52,8 +56,20 @@ export interface RequestOptions {
 
 const Response = z.object({ success: z.boolean(), command: z.string(), data: z.unknown().optional(), error: z.string().optional() })
 
+/** Each attached session's channel, by handle. Tauri keeps a channel's callback until the host
+ *  says the channel ended, and with it the whole session it feeds: a closed session's channel
+ *  lets go of it here (plans/W25-performance.md §6.6). The empty callback stays until then. */
+const channels = new Map<number, Channel<unknown>>()
+function release(handle: number): void {
+  const c = channels.get(handle)
+  if (c) c.onmessage = () => {}
+  channels.delete(handle)
+}
+
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
+  /** An image a session's entries refer to as `blob:sha256:<hash>`, as base64. */
+  ompBlob: (hash: string) => invoke<string>('omp_blob', { hash }),
   /** Look for omp again, after it was installed or updated. */
   ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
   /** Every omp install found (PATH, then the usual places), with versions. */
@@ -66,10 +82,17 @@ export const host = {
   /** `omp config set`: `value` is one argument (JSON for arrays and records). Resolves with the
    *  key as omp stored it; rejects with omp's own words when it refuses the value. */
   ompConfigSet: (key: string, value: string) => invoke<OmpConfigEntry>('omp_config_set', { key, value }),
+  /** Bytes in the folders `paths` name, files below them included; missing ones count 0. */
+  dirBytes: (paths: string[]) => invoke<number>('dir_bytes', { paths }),
+  /** What omp remembers about a project, newest first, from the memory file omp's status names. */
+  memoryList: (db: string) => invoke<MemoryRow[]>('memory_list', { db }),
   /** `omp config reset`: back to omp's default. Resolves with the key as it is afterwards. */
   ompConfigReset: (key: string) => invoke<OmpConfigEntry>('omp_config_reset', { key }),
   /** The values an enum key accepts. Only for keys of type `enum`. */
   ompConfigOptions: (key: string) => invoke<string[]>('omp_config_options', { key }),
+  /** Store an API key for a provider omp's `/login` doesn't offer (`omp auth import`; the key
+   *  goes over stdin). Sessions started afterwards use it; open ones don't (plans/W8 §6). */
+  ompAuthKey: (provider: string, key: string) => invoke('omp_auth_key', { provider, key }),
   /** The servers in omp's own `mcp.json`, by name, in file order. */
   mcpServers: () => invoke<Record<string, McpServer>>('mcp_servers'),
   /** Add (`renameFrom: null`), replace (`renameFrom`: its name before editing) or remove
@@ -77,6 +100,45 @@ export const host = {
   mcpSave: (name: string, server: McpServer | null, renameFrom: string | null) => invoke<Record<string, McpServer>>('mcp_save', { name, server, renameFrom }),
   /** Connect to a server definition and list its tools. Failures come back as `ok: false`. */
   mcpTest: (server: McpServer) => invoke<McpProbe>('mcp_test', { server }),
+  // omp's plugins through its `omp plugin` CLI (plans/W21-plugins.md). A change resolves with
+  // what it changed as omp has it afterwards.
+  pluginList: () => invoke<PluginList>('plugin_list'),
+  /** `scope` for a marketplace plugin. */
+  pluginSetEnabled: (name: string, enabled: boolean, scope?: string) => invoke<PluginList>('plugin_set_enabled', { name, enabled, scope }),
+  pluginFeatures: (name: string) => invoke<PluginFeatures>('plugin_features', { name }),
+  /** Exactly these features on. */
+  pluginSetFeatures: (name: string, on: string[]) => invoke<PluginFeatures>('plugin_set_features', { name, on }),
+  pluginSettings: (name: string) => invoke<PluginSettings>('plugin_settings', { name }),
+  /** `value: null` deletes the setting, back to its default. */
+  pluginSetSetting: (name: string, key: string, value: string | null) => invoke<PluginSettings>('plugin_set_setting', { name, key, value }),
+  pluginDoctor: (fix: boolean) => invoke<DoctorCheck[]>('plugin_doctor', { fix }),
+  pluginUpgrade: (name: string) => invoke<{ upgraded: string, from?: string, to: string, changed: boolean }>('plugin_upgrade', { name }),
+  pluginUninstall: (name: string) => invoke<PluginList>('plugin_uninstall', { name }),
+  // Finding and installing (plans/W22-marketplace.md).
+  /** A page of pi's catalog; `more` when there is another. */
+  pluginSearch: (text: string, from: number) => invoke<{ results: CatalogPackage[], more: boolean }>('plugin_search', { text, from }),
+  pluginPackage: (name: string) => invoke<PackageInfo>('plugin_package', { name }),
+  /** An npm name, a Git source or `name@marketplace`. Resolves with the installed list. */
+  pluginInstall: (spec: string) => invoke<PluginList>('plugin_install', { spec }),
+  marketplaces: () => invoke<Marketplace[]>('marketplace_list'),
+  marketplaceAdd: (source: string) => invoke<Marketplace[]>('marketplace_add', { source }),
+  /** One marketplace's catalog again, or all with `null`. */
+  marketplaceRefresh: (name: string | null) => invoke<Marketplace[]>('marketplace_refresh', { name }),
+  marketplaceRemove: (name: string) => invoke<Marketplace[]>('marketplace_remove', { name }),
+  marketplaceUpgrade: (id: string) => invoke<PluginList>('marketplace_upgrade', { id }),
+  pluginUpdates: () => invoke<PluginUpdate[]>('plugin_updates'),
+  // Conversations without a project (plans/W23-no-project.md): a folder each, under this root.
+  noProjectRoot: () => invoke<string>('no_project_root'),
+  noProjectNew: () => invoke<string>('no_project_new'),
+  noProjectFiles: (path: string) => invoke<number>('no_project_files', { path }),
+  noProjectRemove: (path: string) => invoke('no_project_remove', { path }),
+  // Creator Mode (plans/W24-creator-mode.md): made plugins' folder, offers, views.
+  madeRoot: () => invoke<string>('made_root'),
+  madeRead: (path: string) => invoke<MadePlugin>('made_read', { path }),
+  madeLink: (path: string) => invoke<PluginList>('made_link', { path }),
+  madeRemove: (path: string) => invoke('made_remove', { path }),
+  /** A frame's URL for view `view` of the plugin in `dir`; `state` and `theme` start its `window.ompi`. */
+  pluginViewPage: (dir: string, view: string, state: unknown, theme: ViewTheme) => invoke<string>('plugin_view_page', { dir, view, state, theme }),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
   /** `omp usage --json`: quota windows for every signed-in account. */
@@ -87,21 +149,38 @@ export const host = {
   ompHistory: (daysFrom: number, modelsFrom: number) => invoke<unknown>('omp_history', { daysFrom, modelsFrom }),
   artifacts: (file: string) => invoke<Artifact[]>('session_artifacts', { file }),
   readArtifact: (file: string, name: string) => invoke<ArtifactContent>('artifact_read', { file, name }),
+  /** The start of an artifact, for its tile in the Artifacts view (plans/W19 §3.4). */
+  artifactPreview: (file: string, name: string) => invoke<ArtifactContent>('artifact_preview', { file, name }),
   /** Every artifact with its versions, most recently changed first. */
   artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
   /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
-  /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path). */
-  artifactSave: (file: string, name: string, index: number, dest: string) => invoke('artifact_save', { file, name, index, dest }),
+  /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path); or that
+   *  version in another form the app made: `converted` as text (a document as a web page),
+   *  `picture` as a PNG in base64 (an SVG drawn). */
+  artifactSave: (file: string, name: string, index: number, dest: string, converted?: string, picture?: string) => invoke('artifact_save', { file, name, index, dest, converted, picture }),
+  /** The comments log of artifact `name` (`utils/omp/comments.ts`); empty when it has none. */
+  artifactComments: (file: string, name: string) => invoke<string>('artifact_comments', { file, name }),
+  /** Add one event to the comments log of artifact `name`. */
+  artifactComment: (file: string, name: string, event: CommentEvent) => invoke('artifact_comment', { file, name, event: JSON.stringify(event) }),
+  /** Save the user's `text` of artifact `name` as version `run` (one per run of edits), then to
+   *  the file if it still holds `base`. Whether the file was written. */
+  artifactWrite: (file: string, name: string, text: string, base: string, run: number) => invoke<boolean>('artifact_write', { file, name, text, base, run }),
   /** Register version `index` of page artifact `name` for a sandboxed frame, allowed to load
    *  from `hosts`; the URL the frame may load, once. */
   artifactPage: (file: string, name: string, index: number, hosts: string[]) => invoke<string>('artifact_page', { file, name, index, hosts }),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
-  close: (handle: number) => invoke('session_close', { handle }),
+  close: (handle: number) => {
+    release(handle)
+    return invoke('session_close', { handle })
+  },
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),
   /** Every running session process by key (a tab id), for reattaching after a reload. */
   live: () => invoke<{ key: string, handle: number }[]>('session_live'),
-  detach: (handle: number) => invoke('session_detach', { handle }),
+  detach: (handle: number) => {
+    release(handle)
+    return invoke('session_detach', { handle })
+  },
   /** Hidden idle sessions are stopped after a while and resumed when shown. */
   setVisible: (handle: number, visible: boolean) => invoke('session_visible', { handle, visible }),
   refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
@@ -129,6 +208,8 @@ export const host = {
   async attach(handle: number, onFrame: (raw: unknown) => void): Promise<void> {
     const channel = new Channel<unknown>()
     channel.onmessage = onFrame
+    release(handle)
+    channels.set(handle, channel)
     await invoke('session_attach', { handle, channel })
   },
 

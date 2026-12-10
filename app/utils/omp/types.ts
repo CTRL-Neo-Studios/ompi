@@ -2,7 +2,7 @@
 // Data that comes from omp itself is parsed in `schema.ts` / `frames.ts`.
 
 export type Phase = 'starting' | 'idle' | 'streaming' | 'exited'
-export type Scope = 'always-ask' | 'write' | 'yolo'
+export type Scope = 'always-ask' | 'always-ask-cached' | 'write' | 'yolo'
 
 export interface OmpInfo {
   path: string
@@ -56,6 +56,18 @@ export interface McpProbe {
   ms: number
 }
 
+/** One memory in a project's file, as the Rust reader lists it (`memory.rs`). */
+export interface MemoryRow {
+  id: string
+  /** `working`: as kept. `episodic`: omp's summary of older ones. */
+  store: 'working' | 'episodic'
+  content: string
+  source: string | null
+  timestamp: string | null
+  /** The omp session it came from. */
+  session: string | null
+}
+
 export interface SessionMeta {
   file: string
   id: string
@@ -72,6 +84,9 @@ export interface SessionMeta {
   parentSession: string | null
   /** Set on a copy omp wrote because the session was open in another process. */
   continuationOf: string | null
+  /** The main checkout when `cwd` is a git worktree (a `/wt` session), and its branch. */
+  checkout?: string | null
+  branch?: string | null
 }
 
 export interface SessionsChanged {
@@ -101,6 +116,20 @@ export interface BridgeCapabilities {
   browser: boolean
   /** The bridge can list and stop background jobs. */
   jobs: boolean
+  /** The bridge can list what the session loads (omp's `/extensions`). */
+  inventory: boolean
+  /** The bridge can list the providers omp takes an API key for. */
+  keyProviders: boolean
+  /** The bridge can report and apply omp's memory settings (plans/W9). */
+  memory: boolean
+  /** The bridge can read the repository with omp's git engine (plans/W10). */
+  git: boolean
+  /** The bridge can search the session's folder with omp's file search (plans/W15). */
+  files: boolean
+  /** The bridge can reload the session's plugins as `/reload-plugins` does (plans/W21). */
+  plugins: boolean
+  /** The bridge has Creator Mode: the offer tool, plugin views' relay, telling omp a plugin loaded (plans/W24). */
+  creator: boolean
 }
 
 export interface ContextBreakdown {

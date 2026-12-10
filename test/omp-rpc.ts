@@ -6,6 +6,8 @@ import type { Frame } from './recording'
 
 export interface OmpProcess {
   ready: Frame
+  /** The folder omp runs in, a fresh temporary one. */
+  cwd: string
   frames: Frame[]
   request(command: Frame, timeoutMs?: number): Promise<Frame>
   waitFor(pred: (f: Frame) => boolean, timeoutMs?: number): Promise<Frame>
@@ -91,6 +93,7 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
 
   return {
     ready,
+    cwd: work,
     frames,
     request,
     waitFor,

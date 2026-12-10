@@ -1,9 +1,10 @@
 //! A session's artifact folder (`<session stem>/` next to its file): tool output omp saved in
-//! full, plans, subagent transcripts, images. Listed and read here, never written.
+//! full, plans, subagent transcripts, images. Listed and read here; only artifacts are written.
 //!
 //! Ompi Artifacts (plans/ARTIFACTS.md) are the single files directly in its `local/artifacts/`,
-//! which omp writes with `write` and `edit`. Their versions are rebuilt from the session's
-//! transcripts: omp's own change journal skips the session folder.
+//! which omp writes with `write` and `edit`, and the user edits in ompi (plans/W14-artifacts.md
+//! §3.1). omp's versions are rebuilt from the session's transcripts: omp's own change journal
+//! skips the session folder. The user's are kept by ompi in `.ompi/versions/`.
 
 use crate::sessions::owned_session_file;
 use base64::Engine;
@@ -19,7 +20,18 @@ const MAX_DEPTH: usize = 3;
 const MAX_ENTRIES: usize = 2000;
 /// Text is returned up to this size, then marked truncated.
 const TEXT_CAP: u64 = 512 * 1024;
+/// A table opens whole in its grid, which draws only the rows in view (plans/W14 §3.4).
+const TABLE_CAP: u64 = 16 * 1024 * 1024;
+
+fn text_cap(name: &str) -> u64 {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".csv") || lower.ends_with(".tsv") { TABLE_CAP } else { TEXT_CAP }
+}
 const IMAGE_CAP: u64 = 8 * 1024 * 1024;
+/// What a tile in the Artifacts view shows of a file (plans/W19 §3.4): the start of a text, a
+/// picture whole if it is this small.
+const PREVIEW_TEXT: u64 = 2 * 1024;
+const PREVIEW_IMAGE: u64 = 1024 * 1024;
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +46,17 @@ pub struct Artifact {
 
 /// Where artifacts live, relative to the session folder.
 const ARTIFACTS: &str = "local/artifacts";
+/// The user's versions, relative to the session folder: `<name>/<run>`, one file per run of edits,
+/// named by when it began. A dot folder: forks copy it, `list` skips it, and `local://` (omp's
+/// view of the folder) doesn't reach it.
+const USER_VERSIONS: &str = ".ompi/versions";
+/// Comments on artifacts, relative to the session folder: `<name>.jsonl`, a log of events that ompi
+/// and omp's comments tool (the bridge) both append to (plans/W14-artifacts.md §3.3).
+const COMMENTS: &str = ".ompi/comments";
+/// A comments log is read up to this size.
+const COMMENTS_CAP: u64 = 4 * 1024 * 1024;
+/// One event is at most this long; a comment is a few paragraphs at most.
+const EVENT_CAP: usize = 64 * 1024;
 
 /// One saved state of an artifact.
 #[derive(Serialize, Debug, PartialEq, Clone)]
@@ -41,10 +64,11 @@ const ARTIFACTS: &str = "local/artifacts";
 pub struct Version {
     /// When it landed, in ms since the epoch.
     pub at: u64,
-    /// Who made it: `Main`, a subagent's id, or empty for a change found only on disk.
+    /// Who made it: `Main`, a subagent's id, or empty for the user or a change found only on disk.
     pub agent: String,
-    /// `write` or `edit`; `disk` when the file differs from the last write or edit (changed by
-    /// `bash` or outside omp, or copied by a fork from an earlier message).
+    /// `write` or `edit`; `user` for the user's edits in ompi; `disk` when the file differs from
+    /// the last of those (changed by `bash` or outside omp, or copied by a fork from an earlier
+    /// message).
     pub tool: &'static str,
     pub size: u64,
 }
@@ -109,6 +133,17 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Artifact>) {
 
 /// Read one artifact by its name from `list`. The name must stay inside the folder.
 pub fn read(agent_dir: &str, file: &str, name: &str) -> Result<Content, String> {
+    read_capped(agent_dir, file, name, text_cap(name), IMAGE_CAP)
+}
+
+/// The start of an artifact, for its tile. An SVG is a picture written as text: its tile needs
+/// all of it.
+pub fn preview(agent_dir: &str, file: &str, name: &str) -> Result<Content, String> {
+    let svg = name.to_ascii_lowercase().ends_with(".svg");
+    read_capped(agent_dir, file, name, if svg { PREVIEW_IMAGE } else { PREVIEW_TEXT }, PREVIEW_IMAGE)
+}
+
+fn read_capped(agent_dir: &str, file: &str, name: &str, cap: u64, image_cap: u64) -> Result<Content, String> {
     let rel = Path::new(name);
     if name.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(format!("invalid artifact name {name:?}"));
@@ -128,7 +163,7 @@ pub fn read(agent_dir: &str, file: &str, name: &str) -> Result<Content, String> 
         _ => None,
     };
     if let Some(mime) = mime {
-        if size > IMAGE_CAP {
+        if size > image_cap {
             return Ok(Content::Binary { size });
         }
         let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
@@ -137,12 +172,12 @@ pub fn read(agent_dir: &str, file: &str, name: &str) -> Result<Content, String> 
     use std::io::Read;
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
-        .and_then(|f| f.take(TEXT_CAP).read_to_end(&mut bytes))
+        .and_then(|f| f.take(cap).read_to_end(&mut bytes))
         .map_err(|e| format!("{name}: {e}"))?;
     if bytes.contains(&0) {
         return Ok(Content::Binary { size });
     }
-    Ok(Content::Text { text: String::from_utf8_lossy(&bytes).into_owned(), truncated: size > TEXT_CAP })
+    Ok(Content::Text { text: String::from_utf8_lossy(&bytes).into_owned(), truncated: size > cap })
 }
 
 /// The artifact a `local://` URL names: a plain file name directly in `local://artifacts/`.
@@ -183,7 +218,7 @@ fn transcripts(session: &Path, folder: &Path) -> Vec<(String, PathBuf)> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             if path.is_dir() {
-                if depth < MAX_DEPTH && name != "local" && name != "blobs" {
+                if depth < MAX_DEPTH && name != "local" && name != "blobs" && !name.starts_with('.') {
                     walk(&path, depth + 1, out);
                 }
             } else if let Some(stem) = name.strip_suffix(".jsonl").filter(|s| *s != "changes") {
@@ -259,18 +294,115 @@ fn replay(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
     hits
 }
 
+/// The user's versions (of `only`, if given), as hits; a version's time is its file's.
+fn user_hits(folder: &Path, only: Option<&str>) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let Ok(rd) = std::fs::read_dir(folder.join(USER_VERSIONS)) else { return hits };
+    for dir in rd.flatten() {
+        let name = dir.file_name().to_string_lossy().into_owned();
+        if artifact_name(&name).is_none() || only.is_some_and(|o| o != name) {
+            continue;
+        }
+        let Ok(runs) = std::fs::read_dir(dir.path()) else { continue };
+        // Only numbered files are runs (a dot file is one still being written, by `put`). In the
+        // order they began, so two saved in the same millisecond keep it (`hits` sorts stably).
+        let mut runs: Vec<(u64, PathBuf)> = runs.flatten().filter_map(|r| Some((r.file_name().to_str()?.parse().ok()?, r.path()))).collect();
+        runs.sort();
+        for (_, path) in runs {
+            let (Ok(meta), Ok(text)) = (path.metadata(), std::fs::read_to_string(&path)) else { continue };
+            hits.push(Hit { at: modified_ms(&meta), agent: String::new(), tool: "user", name: name.clone(), text });
+        }
+    }
+    hits
+}
+
+/// Every version of every artifact (of `only`, if given), omp's and the user's, oldest first.
+fn hits(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
+    let mut all = replay(session, folder, only);
+    all.extend(user_hits(folder, only));
+    all.sort_by_key(|h| h.at);
+    all
+}
+
+/// Write `text` to `path` whole: into a dot file beside it, then renamed over it, so a reader
+/// never sees half of it.
+fn put(path: &Path, text: &str) -> Result<(), String> {
+    let dir = path.parent().ok_or("no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tmp = dir.join(format!(".{}.ompi-tmp", path.file_name().unwrap_or_default().to_string_lossy()));
+    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })
+}
+
+/// Save the user's text of artifact `name` (plans/W14-artifacts.md §3.1). It is kept as version
+/// `run` (one per run of edits, replaced as the run goes on), then written to the file unless the
+/// file is no longer `base`, the text the user's editor started from: a change ompi hasn't shown
+/// the user is never written over. Returns whether the file was written.
+pub fn write(agent_dir: &str, file: &str, name: &str, text: &str, base: &str, run: u64) -> Result<bool, String> {
+    let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
+    let folder = folder(agent_dir, file)?;
+    // A link in the folder must not lead out of it.
+    let dir = folder.join(ARTIFACTS).canonicalize().map_err(|e| format!("artifact folder: {e}"))?;
+    let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
+    if !path.starts_with(&dir) || !path.is_file() {
+        return Err(format!("{name} is not a file in this session's artifacts"));
+    }
+    put(&folder.join(USER_VERSIONS).join(name).join(run.to_string()), text)?;
+    if std::fs::read(&path).map_err(|e| format!("{name}: {e}"))? != base.as_bytes() {
+        return Ok(false);
+    }
+    put(&path, text)?;
+    Ok(true)
+}
+
+fn comments_path(agent_dir: &str, file: &str, name: &str) -> Result<PathBuf, String> {
+    let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
+    Ok(folder(agent_dir, file)?.join(COMMENTS).join(format!("{name}.jsonl")))
+}
+
+/// The comments log of artifact `name`; empty when it has none.
+pub fn comments(agent_dir: &str, file: &str, name: &str) -> Result<String, String> {
+    let path = comments_path(agent_dir, file, name)?;
+    use std::io::Read;
+    let mut text = String::new();
+    match std::fs::File::open(&path) {
+        Ok(f) => f.take(COMMENTS_CAP).read_to_string(&mut text).map(|_| text).map_err(|e| format!("{name}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{name}: {e}")),
+    }
+}
+
+/// Add one event, a JSON object, to the comments log of artifact `name`. One write of a whole
+/// line in append mode, so an event omp's tool appends at the same moment isn't lost.
+pub fn comment(agent_dir: &str, file: &str, name: &str, event: &str) -> Result<(), String> {
+    if event.len() > EVENT_CAP || !serde_json::from_str::<Value>(event).is_ok_and(|v| v.is_object()) {
+        return Err("a comment event is one JSON object, up to 64 KB".into());
+    }
+    let path = comments_path(agent_dir, file, name)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    use std::io::Write;
+    // serde_json writes no raw line breaks inside strings, so the event stays one line.
+    let line = format!("{}\n", serde_json::from_str::<Value>(event).map_err(|e| e.to_string())?);
+    std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| f.write_all(line.as_bytes())).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 fn modified_ms(meta: &std::fs::Metadata) -> u64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Every artifact on disk with its versions, most recently changed first. The file itself is
-/// the newest version: when it differs from the last write or edit, it is one more (`disk`).
+/// the newest version: when it differs from the last write, edit or user's version, it is one
+/// more (`disk`).
 // ponytail: re-reads every transcript per call; cache by transcript size if long sessions make it slow.
 pub fn history(agent_dir: &str, file: &str) -> Result<Vec<History>, String> {
     let session = owned_session_file(agent_dir, file)?;
     let folder = session.with_extension("");
     let mut by: BTreeMap<String, (Vec<Version>, String)> = BTreeMap::new();
-    for h in replay(&session, &folder, None) {
+    for h in hits(&session, &folder, None) {
         let e = by.entry(h.name).or_default();
         e.0.push(Version { at: h.at, agent: h.agent, tool: h.tool, size: h.text.len() as u64 });
         e.1 = h.text;
@@ -298,10 +430,10 @@ pub fn history(agent_dir: &str, file: &str) -> Result<Vec<History>, String> {
 pub fn version(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<Content, String> {
     let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
     let session = owned_session_file(agent_dir, file)?;
-    let hits = replay(&session, &session.with_extension(""), Some(name));
+    let hits = hits(&session, &session.with_extension(""), Some(name));
     match hits.get(index) {
         Some(h) => {
-            let mut end = h.text.len().min(TEXT_CAP as usize);
+            let mut end = h.text.len().min(text_cap(name) as usize);
             while !h.text.is_char_boundary(end) {
                 end -= 1;
             }
@@ -323,7 +455,7 @@ fn full(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<Full, S
     let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
     let session = owned_session_file(agent_dir, file)?;
     let folder = session.with_extension("");
-    let mut hits = replay(&session, &folder, Some(name));
+    let mut hits = hits(&session, &folder, Some(name));
     if index < hits.len() {
         return Ok(Full::Text(hits.swap_remove(index).text));
     }
@@ -357,14 +489,17 @@ pub fn version_text(agent_dir: &str, file: &str, name: &str, index: usize) -> Re
 }
 
 /// Write version `index` of artifact `name`, in full, to `dest`: a path the user chose (Save as…).
-pub fn save(agent_dir: &str, file: &str, name: &str, index: usize, dest: &str) -> Result<(), String> {
+/// `converted` is the version in another form the app made of it (a document as a web page, an
+/// SVG as a PNG), and is written instead.
+pub fn save(agent_dir: &str, file: &str, name: &str, index: usize, dest: &str, converted: Option<&[u8]>) -> Result<(), String> {
     let dest = Path::new(dest);
     if !dest.is_absolute() {
         return Err(format!("{} is not an absolute path", dest.display()));
     }
-    match full(agent_dir, file, name, index)? {
-        Full::Text(t) => std::fs::write(dest, t),
-        Full::Disk(p) => std::fs::copy(p, dest).map(|_| ()),
+    match (converted, full(agent_dir, file, name, index)?) {
+        (Some(t), _) => std::fs::write(dest, t),
+        (None, Full::Text(t)) => std::fs::write(dest, t),
+        (None, Full::Disk(p)) => std::fs::copy(p, dest).map(|_| ()),
     }
     .map_err(|e| format!("{}: {e}", dest.display()))
 }
@@ -400,6 +535,11 @@ mod tests {
         assert!(read(&agent, &file, "../secret.txt").is_err());
         assert!(read(&agent, &file, "/etc/hosts").is_err());
         assert!(read(&agent, &file, "local").is_err());
+        // A tile's preview: the start of a text, an SVG whole.
+        std::fs::write(art.join("local/long.md"), "x".repeat(5000)).unwrap();
+        std::fs::write(art.join("local/pic.svg"), format!("<svg>{}</svg>", " ".repeat(5000))).unwrap();
+        assert_eq!(preview(&agent, &file, "local/long.md").unwrap(), Content::Text { text: "x".repeat(2048), truncated: true });
+        assert!(matches!(preview(&agent, &file, "local/pic.svg").unwrap(), Content::Text { truncated: false, .. }));
         // Only files in the session store qualify.
         assert!(list(&agent, &project.join("secret.txt").to_string_lossy()).is_err());
         std::fs::remove_dir_all(&base).unwrap();
@@ -492,11 +632,87 @@ mod tests {
         assert!(version(&agent, &file, "../s1.jsonl", 0).is_err());
         assert!(version(&agent, &file, "sub/x.html", 0).is_err());
         let out = base.join("saved.md");
-        save(&agent, &file, "notes.md", 1, &out.to_string_lossy()).unwrap();
+        save(&agent, &file, "notes.md", 1, &out.to_string_lossy(), None).unwrap();
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "n2");
-        save(&agent, &file, "notes.md", 2, &out.to_string_lossy()).unwrap();
+        save(&agent, &file, "notes.md", 2, &out.to_string_lossy(), None).unwrap();
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "n3");
-        assert!(save(&agent, &file, "notes.md", 0, "relative.md").is_err());
+        assert!(save(&agent, &file, "notes.md", 0, "relative.md", None).is_err());
+        save(&agent, &file, "notes.md", 0, &out.to_string_lossy(), Some(&[0x89, b'P', b'N', b'G'])).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), [0x89, b'P', b'N', b'G']);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_users_text_is_kept_as_a_version_and_never_written_over_an_unseen_change() {
+        let base = std::env::temp_dir().join(format!("ompi-artifact-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let project = base.join("sessions/-proj");
+        let folder = project.join("s1");
+        let art = folder.join(ARTIFACTS);
+        std::fs::create_dir_all(&art).unwrap();
+        let main = [
+            call("w1", "write", serde_json::json!({ "path": "local://artifacts/notes.md", "content": "omp" })),
+            result("w1", 100, serde_json::json!({}), false),
+        ];
+        std::fs::write(project.join("s1.jsonl"), main.join("\n") + "\n").unwrap();
+        std::fs::write(art.join("notes.md"), "omp").unwrap();
+        std::fs::write(base.join("outside.md"), "outside").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("outside.md"), art.join("link.md")).unwrap();
+        let agent = base.to_string_lossy().into_owned();
+        let file = project.join("s1.jsonl").to_string_lossy().into_owned();
+        let tools = |name: &str| history(&agent, &file).unwrap().into_iter().find(|a| a.name == name).unwrap().versions.into_iter().map(|v| v.tool).collect::<Vec<_>>();
+
+        // Only an existing artifact, directly in the folder, can be written.
+        for bad in ["../s1.jsonl", "sub/x.md", ".hidden", "missing.md", ""] {
+            assert!(write(&agent, &file, bad, "x", "", 1).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        assert!(write(&agent, &file, "link.md", "x", "outside", 1).is_err());
+        assert_eq!(std::fs::read_to_string(base.join("outside.md")).unwrap(), "outside");
+
+        // One run of edits is one version, however often it saves.
+        assert!(write(&agent, &file, "notes.md", "mine 1", "omp", 7).unwrap());
+        assert!(write(&agent, &file, "notes.md", "mine 2", "mine 1", 7).unwrap());
+        assert_eq!(std::fs::read_to_string(art.join("notes.md")).unwrap(), "mine 2");
+        assert_eq!(tools("notes.md"), ["write", "user"]);
+        assert_eq!(text(version(&agent, &file, "notes.md", 1).unwrap()), "mine 2");
+        // The version list and the artifact list don't show ompi's own files.
+        assert!(list(&agent, &file).unwrap().iter().all(|a| !a.name.contains("ompi")));
+
+        // The file changed since the editor loaded it: the user's text is kept as a version,
+        // and the file is left as it is.
+        std::fs::write(art.join("notes.md"), "changed by omp").unwrap();
+        assert!(!write(&agent, &file, "notes.md", "mine 3", "mine 2", 9).unwrap());
+        assert_eq!(std::fs::read_to_string(art.join("notes.md")).unwrap(), "changed by omp");
+        assert_eq!(tools("notes.md"), ["write", "user", "user", "disk"]);
+        assert_eq!(text(version(&agent, &file, "notes.md", 2).unwrap()), "mine 3");
+        assert_eq!(text(version(&agent, &file, "notes.md", 3).unwrap()), "changed by omp");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn comments_are_a_log_of_whole_lines_beside_the_artifact() {
+        let base = std::env::temp_dir().join(format!("ompi-artifact-comments-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let project = base.join("sessions/-proj");
+        std::fs::create_dir_all(project.join("s1").join(ARTIFACTS)).unwrap();
+        std::fs::write(project.join("s1.jsonl"), "{}\n").unwrap();
+        let agent = base.to_string_lossy().into_owned();
+        let file = project.join("s1.jsonl").to_string_lossy().into_owned();
+
+        assert_eq!(comments(&agent, &file, "notes.md").unwrap(), "");
+        // A text with a line break inside stays one line of the log.
+        comment(&agent, &file, "notes.md", r#"{"type":"thread","id":"a","text":"two\nlines"}"#).unwrap();
+        comment(&agent, &file, "notes.md", r#"{ "type": "resolve", "id": "a" }"#).unwrap();
+        assert_eq!(comments(&agent, &file, "notes.md").unwrap(), "{\"type\":\"thread\",\"id\":\"a\",\"text\":\"two\\nlines\"}\n{\"type\":\"resolve\",\"id\":\"a\"}\n");
+        // Only objects, only artifact names.
+        assert!(comment(&agent, &file, "notes.md", "[1]").is_err());
+        assert!(comment(&agent, &file, "notes.md", "{} {}").is_err());
+        assert!(comment(&agent, &file, "../s1.jsonl", "{}").is_err());
+        assert!(comments(&agent, &file, ".hidden").is_err());
+        // ompi's own files never show as artifacts.
+        assert!(list(&agent, &file).unwrap().is_empty());
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

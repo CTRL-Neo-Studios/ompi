@@ -9,8 +9,10 @@ import { Extension, markInputRule } from '@tiptap/core'
 import type { Editor } from '@tiptap/core'
 import { INPUT_RULES, plainDoc, plainParagraphs, promptText } from '~/utils/composer-markdown'
 import type { PmNode } from '~/utils/composer-markdown'
+import { fitBefore, mentionTail } from '~/utils/omp/mentions'
 
 const props = defineProps<{ placeholder: string, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
+const emit = defineEmits<{ caret: [before: string] }>()
 const text = defineModel<string>({ required: true })
 
 /** The text this editor last sent out: a change to the model that isn't it came from outside. */
@@ -27,6 +29,14 @@ watch(text, (v) => {
   editor.commands.focus('end')
 })
 
+// UEditor configures its placeholder once, so the composer's changing one (steering, an agent's
+// name) stayed at the first. A function is read on every redraw; a change asks for one.
+const placeholderOption = { placeholder: () => props.placeholder }
+watch(() => props.placeholder, () => {
+  const editor = editorRef.value?.editor
+  editor?.view.dispatch(editor.state.tr)
+})
+
 function onUpdate(value: PmNode): void {
   sent = promptText(value)
   text.value = sent
@@ -39,6 +49,14 @@ const ComposerMarks = Extension.create({
   addInputRules() {
     const m = this.editor.schema.marks
     return (['bold', 'italic', 'strike', 'code'] as const).flatMap(name => (m[name] ? [markInputRule({ find: INPUT_RULES[name], type: m[name] })] : []))
+  },
+})
+// The text before the caret in its paragraph, for the composer's `@` list (plans/W15 §3.1).
+const ComposerCaret = Extension.create({
+  name: 'composerCaret',
+  onSelectionUpdate() {
+    const { $from } = this.editor.state.selection
+    emit('caret', $from.parent.textBetween(0, $from.parentOffset, undefined, ' '))
   },
 })
 // Shift+Enter is what Enter is in an editor: the next list item, a new line in a code block, a
@@ -96,7 +114,19 @@ const editorProps = {
   },
 }
 
-defineExpose({ focus: () => editorRef.value?.editor?.commands.focus('end') })
+defineExpose({
+  focus: () => editorRef.value?.editor?.commands.focus('end'),
+  /** Put `insert` (a picked `@` mention) in place of the mention at the caret: the `length`
+   *  characters before it and the rest of the word after it. */
+  replaceMention: (length: number, quoted: boolean, insert: string) => {
+    const editor = editorRef.value?.editor
+    if (!editor) return
+    const { $from, from } = editor.state.selection
+    const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size, undefined, ' ')
+    const tail = mentionTail(after, quoted)
+    editor.chain().focus().deleteRange({ from: from - length, to: from + tail }).insertContent(fitBefore(insert, after.slice(tail))).run()
+  },
+})
 </script>
 
 <template>
@@ -107,8 +137,8 @@ defineExpose({ focus: () => editorRef.value?.editor?.commands.focus('end') })
     :starter-kit="{ heading: false, blockquote: false, horizontalRule: false, link: false, underline: false, dropcursor: false, gapcursor: false, trailingNode: false }"
     :image="false"
     :mention="false"
-    :placeholder="placeholder"
-    :extensions="[ComposerMarks, ComposerKeys]"
+    :placeholder="placeholderOption"
+    :extensions="[ComposerMarks, ComposerKeys, ComposerCaret]"
     :enable-input-rules="['bulletList', 'orderedList', 'codeBlock', 'composerMarks']"
     :enable-paste-rules="false"
     :editor-props="editorProps"

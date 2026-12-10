@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "kebab-case")]
 pub enum Scope {
     AlwaysAsk,
+    /// omp's `always-ask-cached`: asks like `AlwaysAsk`, and an answer can be remembered for the
+    /// file or folder, for the session or always (plans/W11-ask-and-remember.md).
+    AlwaysAskCached,
     Write,
     Yolo,
 }
@@ -65,6 +68,8 @@ pub fn workspace_body(rules: &BTreeMap<String, Policy>) -> String {
 
 /// Per-session mode, loaded after the workspace overlay so it wins.
 /// While planning, Full access is clamped to Write and executable tools are prompted.
+/// `task.structured` is on so omp's reviewers report findings through `yield`, as data ompi
+/// draws (plans/W17-review.md, W17.D8); off, they report in free text.
 pub fn run_body(scope: Scope, planning: bool) -> String {
     let mode = if planning && scope == Scope::Yolo { Scope::Write } else { scope };
     let mut tools = serde_json::json!({ "approvalMode": mode });
@@ -72,7 +77,7 @@ pub fn run_body(scope: Scope, planning: bool) -> String {
         let gated: BTreeMap<&str, Policy> = PLAN_GATED_TOOLS.iter().map(|t| (*t, Policy::Prompt)).collect();
         tools["approval"] = serde_json::to_value(gated).expect("map serializes");
     }
-    serde_json::json!({ "tools": tools }).to_string()
+    serde_json::json!({ "tools": tools, "task": { "structured": true } }).to_string()
 }
 
 /// Write via a temp file + rename so omp never reads a half-written overlay.
@@ -102,6 +107,9 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "yolo");
         assert!(v["tools"].get("approval").is_none());
+        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAskCached, true)).unwrap();
+        assert_eq!(v["tools"]["approvalMode"], "always-ask-cached", "omp's own name for Ask and remember");
+        assert_eq!(v["task"]["structured"], true, "reviewers yield findings as data");
     }
 
     #[test]

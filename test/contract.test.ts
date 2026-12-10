@@ -6,11 +6,20 @@
 //   OMPI_CONTRACT=1 OMPI_CONTRACT_MODEL=ollama/gemma4:latest OMPI_OMP=/path/to/omp bun test test/contract.test.ts
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { parseFrame } from '../app/utils/omp/frames'
+import { Inventory } from '../app/utils/omp/inventory'
+import { KeyProviders } from '../app/utils/omp/accounts'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
+import { GitDiff, GitStatus, Worktrees, hunkPatch } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
+
+/** A plugin's extension that answers its view (Creator Mode). */
+const VIEW_ECHO = join(import.meta.dir, 'fixtures/view-echo.ts')
 
 const enabled = !!process.env.OMPI_CONTRACT
 const MIN = [19, 4, 0]
@@ -29,7 +38,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     const parts = version.split(/[.-]/).slice(0, 3).map(Number)
     const supported = parts[0]! > MIN[0]! || (parts[0] === MIN[0] && (parts[1]! > MIN[1]! || (parts[1] === MIN[1] && parts[2]! >= MIN[2]!)))
     if (!supported) throw new Error(`omp ${version} is older than ompi's minimum ${MIN.join('.')}`)
-    omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE] })
+    omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE, VIEW_ECHO] })
   }, 90_000)
 
   afterAll(async () => {
@@ -69,20 +78,171 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 7, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 20, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
     expect(breakdown).not.toHaveProperty('unavailable')
     expect(await omp.bridge('jobs')).toMatchObject({ ok: true, running: [], recent: [] })
     expect(await omp.bridge('jobs.cancel', { id: 'no-such-job' })).toMatchObject({ ok: false, error: 'no-such-job isn\'t running' })
+    const inventory = await omp.bridge('inventory')
+    expect(inventory.ok).toBe(true)
+    // Each item's raw definition stays in omp; only what ompi shows crosses over.
+    const items = inventory.items as object[]
+    expect(Array.isArray(items)).toBe(true)
+    expect(items.some(i => 'raw' in i)).toBe(false)
+    expect(Inventory.parse(inventory).items.length).toBeGreaterThan(0)
+    expect(Array.isArray(inventory.disabled)).toBe(true)
+    const keys = KeyProviders.parse(await omp.bridge('keyProviders')).providers
+    expect(keys.find(k => k.id === 'openai')?.env).toBe('OPENAI_API_KEY')
   })
+
+  test('the bridge gives omp its comments tool, always loaded (plans/W14-artifacts.md §3.3)', async () => {
+    const state = await data({ type: 'get_state' })
+    expect(JSON.stringify(state)).toContain('artifact_comments')
+  })
+
+  test('Creator Mode turns its offer tool on and off, and plugin views reach their extension (plans/W24)', async () => {
+    const tools = async () => JSON.stringify(await data({ type: 'get_state' }))
+    expect(await tools()).not.toContain('offer_plugin')
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-made-')))
+    try {
+      expect(await omp.bridge('mode.set', { name: 'Creator', creator: root })).toMatchObject({ ok: true, mode: 'Creator' })
+      expect(await tools()).toContain('offer_plugin')
+      expect(await omp.bridge('mode.set', { name: 'Build', instructions: '' })).toMatchObject({ ok: true, mode: null })
+      expect(await tools()).not.toContain('offer_plugin')
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    expect(await omp.bridge('view.call', { plugin: 'echo', name: 'hi', data: [1] })).toMatchObject({ ok: true, data: { name: 'hi', data: [1] } })
+    expect(await omp.bridge('view.call', { plugin: 'echo', name: 'fail' })).toMatchObject({ ok: false, error: 'nope' })
+    const sent = omp.waitFor(f => typeof f.message === 'string' && f.message.startsWith('ompi-view:'))
+    await data({ type: 'prompt', message: '/echo-send' })
+    expect(JSON.parse(String((await sent).message).slice('ompi-view:'.length))).toEqual({ plugin: 'echo', data: { n: 1 }, open: 'main' })
+  })
+
+  test('the bridge reports omp\'s memory and applies its settings by id', async () => {
+    // Off here (a protocol host's default): applying `off` again touches no memory files.
+    const status = await omp.bridge('memory.status')
+    expect(status).toMatchObject({ ok: true, status: { backend: 'off', active: false } })
+    expect((status.cacheDirs as string[]).map(d => d.split('/').pop())).toEqual(['fastembed', 'fastembed-runtime'])
+    expect(await omp.bridge('memory.apply', { values: { 'memory.backend': 'off' } })).toMatchObject({ ok: true, status: { backend: 'off' } })
+    expect(await omp.bridge('memory.apply', { values: { 'no.such.setting': 1 } })).toMatchObject({ ok: false, error: 'omp has no setting no.such.setting' })
+    // What the Memory view calls; with memory off they answer without touching any memory files.
+    expect(await omp.bridge('memory.search', { query: 'deploy' })).toMatchObject({ ok: true, result: { backend: 'off', count: 0, items: [] } })
+    expect(await omp.bridge('memory.run', { verb: 'stats' })).toMatchObject({ ok: true, text: '' })
+    expect(await omp.bridge('memory.files')).toMatchObject({ ok: true, files: [] })
+    expect(await omp.bridge('memory.forget', { id: 'x' })).toMatchObject({ ok: false, error: 'omp\'s memory isn\'t running in this session' })
+  })
+
+  test('the bridge searches the session\'s folder as omp\'s @ list does', async () => {
+    await Bun.write(`${omp.cwd}/m/docs/guide.md`, '# guide\n')
+    await Bun.write(`${omp.cwd}/m/with space.txt`, 'x\n')
+    await Bun.write(`${omp.cwd}/m/node_modules/dep.js`, 'x\n')
+    await Bun.write(`${omp.cwd}/m/.gitignore`, 'node_modules\n')
+    const find = async (query: string) => ((await omp.bridge('files.find', { query })) as { matches: { path: string, dir: boolean }[] }).matches
+    // `m/` lists inside it, paths still from the session's folder; ignored folders are left out.
+    expect(await find('m/')).toEqual(expect.arrayContaining([{ path: 'm/docs', dir: true }, { path: 'm/with space.txt', dir: false }]))
+    expect((await find('m/')).some(h => h.path.includes('node_modules'))).toBe(false)
+    expect((await find('guide'))[0]).toEqual({ path: 'm/docs/guide.md', dir: false })
+    expect(await find('zzzz-nothing')).toEqual([])
+    // The git tests after this one read the folder's changes.
+    await Bun.$`rm -rf m`.cwd(omp.cwd)
+  }, 60_000)
+
+  test('the bridge reads the repository with omp\'s git engine', async () => {
+    // The session's folder isn't a repository yet; then it becomes one with one change of each kind.
+    expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: false })
+    const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c commit.gpgsign=false ${args}`.cwd(omp.cwd).quiet()
+    await git('init')
+    await Bun.write(`${omp.cwd}/a.txt`, 'one\ntwo\n')
+    await Bun.write(`${omp.cwd}/b.txt`, 'keep\n')
+    await git('add', '.')
+    await git('commit', '-m', 'base')
+    await Bun.write(`${omp.cwd}/a.txt`, 'ONE\ntwo\n')
+    await git('mv', 'b.txt', 'c.txt')
+    await Bun.write(`${omp.cwd}/new.txt`, 'fresh\n')
+    const status = GitStatus.parse(await omp.bridge('git.status'))
+    expect(status).toMatchObject({ repo: true, branch: 'main', detached: false, operation: null })
+    if (!status.repo) throw new Error('not a repository')
+    expect(status.staged).toEqual([expect.objectContaining({ kind: 'renamed', path: 'c.txt', origPath: 'b.txt' })])
+    expect(status.unstaged.map(f => [f.kind, f.path, f.additions, f.deletions])).toEqual([['modified', 'a.txt', 1, 1], ['untracked', 'new.txt', undefined, undefined]])
+    expect(GitDiff.parse(await omp.bridge('git.diff', { path: 'a.txt', kind: 'modified' }))).toMatchObject({ kind: 'text', diff: expect.stringContaining('@@ -1,2 +1,2 @@\n-one\n+ONE\n two') })
+    expect(GitDiff.parse(await omp.bridge('git.diff', { path: 'new.txt', kind: 'untracked' }))).toEqual({ kind: 'text', diff: '@@ -0,0 +1,1 @@\n+fresh\n' })
+  }, 60_000)
+
+  test('the bridge stages, throws away and commits with omp\'s git engine', async () => {
+    // Goes on in the repository the test above made: a.txt changed, b.txt renamed and staged,
+    // new.txt untracked.
+    const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`.cwd(omp.cwd).quiet()
+    const status = async () => {
+      const s = GitStatus.parse(await omp.bridge('git.status'))
+      if (!s.repo) throw new Error('not a repository')
+      return { last: s.last?.subject, staged: s.staged.map(f => f.path), unstaged: s.unstaged.map(f => f.path) }
+    }
+    // What is staged gets committed, and nothing else.
+    expect(await omp.bridge('git.commit', { message: 'rename b' })).toMatchObject({ ok: true, sha: expect.any(String) })
+    expect(await status()).toEqual({ last: 'rename b', staged: [], unstaged: ['a.txt', 'new.txt'] })
+    // One hunk of two staged, unstaged and thrown away.
+    const ten = Array.from({ length: 10 }, (_, i) => `${i + 1}`)
+    await Bun.write(`${omp.cwd}/long.txt`, `${ten.join('\n')}\n`)
+    await git('add', 'long.txt')
+    await git('commit', '-m', 'long')
+    await Bun.write(`${omp.cwd}/long.txt`, `${['1x', ...ten.slice(1, 9), '10x'].join('\n')}\n`)
+    const diff = GitDiff.parse(await omp.bridge('git.diff', { path: 'long.txt', kind: 'modified' }))
+    if (diff.kind !== 'text') throw new Error(diff.kind)
+    const [first, second] = [hunkPatch(diff.diff, 0)!, hunkPatch(diff.diff, 1)!]
+    expect(await omp.bridge('git.apply', { patch: second, cached: true })).toMatchObject({ ok: true })
+    expect(await git('diff', '--cached', '--', 'long.txt').text()).toContain('+10x')
+    expect(await git('diff', '--cached', '--', 'long.txt').text()).not.toContain('+1x')
+    expect(await omp.bridge('git.apply', { patch: second, cached: true, reverse: true })).toMatchObject({ ok: true })
+    expect(await git('diff', '--cached', '--name-only').text()).toBe('')
+    expect(await omp.bridge('git.apply', { patch: first, reverse: true })).toMatchObject({ ok: true })
+    expect(await Bun.file(`${omp.cwd}/long.txt`).text()).toBe(`${[...ten.slice(0, 9), '10x'].join('\n')}\n`)
+    // Whole files: an untracked one thrown away is deleted; staging, then amending with it.
+    expect(await omp.bridge('git.discard', { paths: ['new.txt'] })).toMatchObject({ ok: true })
+    expect(await Bun.file(`${omp.cwd}/new.txt`).exists()).toBe(false)
+    expect(await omp.bridge('git.stage', { paths: [] })).toMatchObject({ ok: false, error: 'paths must name at least one file' })
+    expect(await omp.bridge('git.stage', { paths: ['a.txt'] })).toMatchObject({ ok: true })
+    expect(await omp.bridge('git.commit', { message: 'long, and a', amend: true })).toMatchObject({ ok: true })
+    expect(await status()).toEqual({ last: 'long, and a', staged: [], unstaged: ['long.txt'] })
+    // Nothing staged: everything is committed.
+    expect(await omp.bridge('git.commit', { message: 'the rest' })).toMatchObject({ ok: true })
+    expect(await status()).toEqual({ last: 'the rest', staged: [], unstaged: [] })
+    expect(await omp.bridge('git.commit', { message: 'again' })).toMatchObject({ ok: false, error: 'nothing to commit' })
+  }, 60_000)
+
+  test('the bridge lists a repository\'s worktrees and removes one, keeping its branch', async () => {
+    const wt = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-wt-')))
+    rmSync(wt, { recursive: true })
+    const git = (...args: string[]) => Bun.$`git ${args}`.cwd(omp.cwd).quiet()
+    try {
+      await git('worktree', 'add', '-q', '-b', 'side', wt)
+      await Bun.write(`${wt}/side.txt`, 'new\n')
+      const list = async () => Worktrees.parse(await omp.bridge('git.worktrees')).worktrees
+      expect((await list()).map(w => ({ ...w, path: realpathSync(w.path) }))).toEqual([
+        { path: omp.cwd, branch: 'main', head: expect.any(String), main: true, changed: 0 },
+        { path: wt, branch: 'side', head: expect.any(String), main: false, changed: 1 },
+      ])
+      expect(await omp.bridge('git.worktreeRemove', { path: omp.cwd })).toMatchObject({ ok: false, error: 'the main checkout can\'t be removed' })
+      expect(await omp.bridge('git.worktreeRemove', { path: wt })).toMatchObject({ ok: false, error: 'it has uncommitted changes' })
+      expect(await omp.bridge('git.worktreeRemove', { path: wt, force: true })).toMatchObject({ ok: true })
+      expect((await list()).map(w => realpathSync(w.path))).toEqual([omp.cwd])
+      expect((await git('branch', '--list', 'side').text()).trim()).toBe('side')
+    }
+    finally {
+      rmSync(wt, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   test('sidebar and usage sources answer with the shapes ompi parses', async () => {
     const stats = SessionStats.parse(await data({ type: 'get_session_stats' }))
     expect(stats.tokens).toMatchObject({ input: expect.any(Number), output: expect.any(Number) })
     expect(await data({ type: 'get_tree' })).toMatchObject({ tree: expect.any(Array) })
     expect(await omp.bridge('browser.tabs')).toMatchObject({ ok: true, tabs: expect.any(Array) })
+    // omp's /reload-plugins without its line in the conversation (plans/W21 §3.3).
+    expect(await omp.bridge('plugins.reload')).toMatchObject({ ok: true })
     const history = StatsReport.parse(JSON.parse(await Bun.$`${process.env.OMPI_OMP ?? 'omp'} stats --json < /dev/null`.quiet().text()))
     expect(history.overall.totalRequests).toBeNumber()
     const usage = UsageReport.parse(JSON.parse(await Bun.$`${process.env.OMPI_OMP ?? 'omp'} usage --json < /dev/null`.text()))
@@ -93,6 +253,28 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('plan.enter')).toMatchObject({ ok: true, plan: { enabled: true } })
     expect(await omp.bridge('plan.exit')).toMatchObject({ ok: true, plan: { enabled: false } })
   })
+
+  test('after /move the bridge works in the new folder, and the move\'s entry parses', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-move-')))
+    let moved: string | undefined
+    try {
+      const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=other -c commit.gpgsign=false ${args}`.cwd(dir).quiet()
+      await git('init')
+      await git('commit', '--allow-empty', '-m', 'base')
+      const from = omp.frames.length
+      await data({ type: 'prompt', message: `/move ${dir}` })
+      await omp.waitFor(f => f.type === 'command_output' && omp.frames.indexOf(f) >= from)
+      expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: true, root: dir, branch: 'other' })
+      // omp files the moved session under the folder in its own store, outside `--session-dir`.
+      moved = SessionState.parse(await data({ type: 'get_state' })).sessionFile
+      const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
+      expect(entries.at(-1)).toMatchObject({ type: 'custom_message', customType: 'session-move', details: { cwd: dir } })
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+      if (moved && basename(dirname(moved)).endsWith(basename(dir))) rmSync(dirname(moved), { recursive: true, force: true })
+    }
+  }, 60_000)
 
   test('every frame omp sent is one ompi can parse or deliberately ignores', () => {
     const routed = new Set(['response', 'agent_start', 'agent_end', 'message_update', 'session_settled', 'prompt_result', 'available_commands_update'])

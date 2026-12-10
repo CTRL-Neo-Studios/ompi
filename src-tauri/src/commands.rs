@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, omp, ompcfg, sessions, watch};
+use crate::{artifacts, made, market, noproject, omp, ompcfg, plugins, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -118,6 +118,18 @@ pub async fn omp_config_set(key: String, value: String) -> Res<serde_json::Value
     ompcfg::config_set(&key, &value).await
 }
 
+/// Bytes below the folders `paths` name (omp's embedding caches, while they download).
+#[tauri::command]
+pub async fn dir_bytes(paths: Vec<String>) -> u64 {
+    tokio::task::spawn_blocking(move || ompcfg::dir_bytes(&paths)).await.unwrap_or(0)
+}
+
+/// Store an API key for `provider` through `omp auth import`, the key on stdin.
+#[tauri::command]
+pub async fn omp_auth_key(provider: String, key: String) -> Res<()> {
+    ompcfg::auth_key(&provider, &key).await
+}
+
 /// `omp config reset`: the key goes back to omp's default. Returns it as it is afterwards.
 #[tauri::command]
 pub async fn omp_config_reset(key: String) -> Res<serde_json::Value> {
@@ -149,6 +161,173 @@ pub async fn mcp_test(server: serde_json::Value) -> Res<ompcfg::McpProbe> {
     Ok(ompcfg::mcp_test(server).await)
 }
 
+// ── Plugins (plans/W21-plugins.md): omp's `omp plugin` CLI, see plugins.rs ───────────────────
+
+/// Installed plugins: `{ npm, marketplace }`, npm ones with their package's description.
+#[tauri::command]
+pub async fn plugin_list() -> Res<serde_json::Value> {
+    plugins::list().await
+}
+
+/// Switch a plugin on or off (`scope` for a marketplace one). Returns the list afterwards.
+#[tauri::command]
+pub async fn plugin_set_enabled(name: String, enabled: bool, scope: Option<String>) -> Res<serde_json::Value> {
+    plugins::set_enabled(&name, enabled, scope.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn plugin_features(name: String) -> Res<serde_json::Value> {
+    plugins::features(&name).await
+}
+
+/// Turn on exactly these features. Returns the features afterwards.
+#[tauri::command]
+pub async fn plugin_set_features(name: String, on: Vec<String>) -> Res<serde_json::Value> {
+    plugins::set_features(&name, &on).await
+}
+
+/// Settings and schema, secrets left out (`secretsSet` names those stored).
+#[tauri::command]
+pub async fn plugin_settings(name: String) -> Res<serde_json::Value> {
+    plugins::settings(&name).await
+}
+
+/// Set a setting, or delete it with `value: None`. Returns the settings afterwards.
+#[tauri::command]
+pub async fn plugin_set_setting(name: String, key: String, value: Option<String>) -> Res<serde_json::Value> {
+    plugins::set_setting(&name, &key, value.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn plugin_doctor(fix: bool) -> Res<serde_json::Value> {
+    plugins::doctor(fix).await
+}
+
+#[tauri::command]
+pub async fn plugin_upgrade(name: String) -> Res<serde_json::Value> {
+    plugins::upgrade(&name).await
+}
+
+/// Remove a plugin. Returns the list afterwards.
+#[tauri::command]
+pub async fn plugin_uninstall(name: String) -> Res<serde_json::Value> {
+    plugins::uninstall(&name).await
+}
+
+// ── Finding and installing plugins (plans/W22-marketplace.md), see market.rs ─────────────────
+
+/// A page of pi's catalog (npm packages tagged `pi-package`) matching `text`.
+#[tauri::command]
+pub async fn plugin_search(text: String, from: usize) -> Res<serde_json::Value> {
+    market::search(&text, from).await
+}
+
+/// An npm package as the install dialog shows it.
+#[tauri::command]
+pub async fn plugin_package(name: String) -> Res<serde_json::Value> {
+    market::package(&name).await
+}
+
+/// Install a package, a Git source or `name@marketplace`. Returns the installed list afterwards.
+#[tauri::command]
+pub async fn plugin_install(spec: String) -> Res<serde_json::Value> {
+    market::install(&spec).await
+}
+
+/// The marketplaces added, each with its catalog.
+#[tauri::command]
+pub async fn marketplace_list() -> Res<serde_json::Value> {
+    market::marketplaces().await
+}
+
+#[tauri::command]
+pub async fn marketplace_add(source: String) -> Res<serde_json::Value> {
+    market::add(&source).await
+}
+
+/// Fetch one marketplace's catalog again, or every one's with `name: None`.
+#[tauri::command]
+pub async fn marketplace_refresh(name: Option<String>) -> Res<serde_json::Value> {
+    market::refresh(name.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn marketplace_remove(name: String) -> Res<serde_json::Value> {
+    market::remove(&name).await
+}
+
+/// Upgrade a marketplace plugin. Returns the installed list afterwards.
+#[tauri::command]
+pub async fn marketplace_upgrade(id: String) -> Res<serde_json::Value> {
+    market::upgrade(&id).await
+}
+
+/// Installed plugins with a newer version: `[{ id, from, to }]`.
+#[tauri::command]
+pub async fn plugin_updates() -> Res<serde_json::Value> {
+    market::updates().await
+}
+
+// ── Conversations without a project (plans/W23-no-project.md), see noproject.rs ──────────────
+
+/// Where conversations without a project keep their folders.
+#[tauri::command]
+pub fn no_project_root(app: AppHandle) -> Res<String> {
+    Ok(noproject::root(&app_data(&app)?)?.to_string_lossy().into_owned())
+}
+
+/// A new empty folder for a conversation without a project.
+#[tauri::command]
+pub fn no_project_new(app: AppHandle) -> Res<String> {
+    Ok(noproject::create(&app_data(&app)?)?.to_string_lossy().into_owned())
+}
+
+/// Files omp left in a conversation's folder.
+#[tauri::command]
+pub fn no_project_files(app: AppHandle, path: String) -> Res<usize> {
+    noproject::files(&app_data(&app)?, &path)
+}
+
+/// Remove a conversation's folder, after its session is deleted.
+#[tauri::command]
+pub fn no_project_remove(app: AppHandle, path: String) -> Res<()> {
+    noproject::remove(&app_data(&app)?, &path)
+}
+
+// ── Creator Mode (plans/W24-creator-mode.md), see made.rs ────────────────────────────────────
+
+/// Where made plugins live, with ompi's guide in it.
+#[tauri::command]
+pub fn made_root(app: AppHandle) -> Res<String> {
+    Ok(made::root(&app_data(&app)?)?.to_string_lossy().into_owned())
+}
+
+/// What the offer card says about the made plugin in `path`.
+#[tauri::command]
+pub fn made_read(app: AppHandle, path: String) -> Res<made::Made> {
+    made::read(&app_data(&app)?, &path)
+}
+
+/// Turn a made plugin on: link it into omp. Returns the plugin list.
+#[tauri::command]
+pub async fn made_link(app: AppHandle, path: String) -> Res<serde_json::Value> {
+    made::link(&app_data(&app)?, &path).await
+}
+
+/// Delete a made plugin's folder, once omp has let go of it.
+#[tauri::command]
+pub fn made_remove(app: AppHandle, path: String) -> Res<()> {
+    made::remove(&app_data(&app)?, &path)
+}
+
+/// Register view `view` of the plugin in `dir` for a sandboxed frame, with what its
+/// `window.ompi` starts with, and return the frame's URL.
+#[tauri::command]
+pub fn plugin_view_page(pages: State<'_, Arc<crate::pages::Pages>>, dir: String, view: String, state: serde_json::Value, theme: serde_json::Value) -> Res<String> {
+    let file = made::view_file(&dir, &view)?;
+    Ok(crate::page_url(&pages.register_view(file, &serde_json::json!({ "state": state, "theme": theme }))))
+}
+
 /// Provider quota windows and resets for every signed-in account (`omp usage --json`).
 /// omp asks each provider live, so this takes a second or so.
 #[tauri::command]
@@ -173,6 +352,12 @@ pub async fn omp_history(days_from: i64, models_from: i64) -> Res<crate::history
     tokio::task::spawn_blocking(move || crate::history::read(&db, days_from, models_from))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// What omp remembers about a project: its memory file (`db`, as omp's memory status names it), read-only.
+#[tauri::command]
+pub async fn memory_list(db: String) -> Res<Vec<crate::memory::Memory>> {
+    tokio::task::spawn_blocking(move || crate::memory::list(&db)).await.map_err(|e| e.to_string())?
 }
 
 /// Run an omp subcommand that prints JSON, with no session and no stdin.
@@ -210,6 +395,12 @@ pub async fn artifact_read(file: String, name: String) -> Res<artifacts::Content
 }
 
 #[tauri::command]
+pub async fn artifact_preview(file: String, name: String) -> Res<artifacts::Content> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::preview(&agent, &file, &name)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn artifact_history(file: String) -> Res<Vec<artifacts::History>> {
     let agent = omp::get().await?.info.agent_dir.clone();
     tokio::task::spawn_blocking(move || artifacts::history(&agent, &file)).await.map_err(|e| e.to_string())?
@@ -221,10 +412,38 @@ pub async fn artifact_version(file: String, name: String, index: usize) -> Res<a
     tokio::task::spawn_blocking(move || artifacts::version(&agent, &file, &name, index)).await.map_err(|e| e.to_string())?
 }
 
+/// Save the user's text of artifact `name`, kept as version `run`; the file is written only if
+/// it is still `base`. Returns whether it was (plans/W14-artifacts.md §3.1).
 #[tauri::command]
-pub async fn artifact_save(file: String, name: String, index: usize, dest: String) -> Res<()> {
+pub async fn artifact_write(file: String, name: String, text: String, base: String, run: u64) -> Res<bool> {
     let agent = omp::get().await?.info.agent_dir.clone();
-    tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest)).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || artifacts::write(&agent, &file, &name, &text, &base, run)).await.map_err(|e| e.to_string())?
+}
+
+/// The comments log of artifact `name` (plans/W14-artifacts.md §3.3).
+#[tauri::command]
+pub async fn artifact_comments(file: String, name: String) -> Res<String> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::comments(&agent, &file, &name)).await.map_err(|e| e.to_string())?
+}
+
+/// Add one event to the comments log of artifact `name`.
+#[tauri::command]
+pub async fn artifact_comment(file: String, name: String, event: String) -> Res<()> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::comment(&agent, &file, &name, &event)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn artifact_save(file: String, name: String, index: usize, dest: String, converted: Option<String>, picture: Option<String>) -> Res<()> {
+    use base64::Engine as _;
+    let agent = omp::get().await?.info.agent_dir.clone();
+    // A picture the app drew (an SVG as a PNG) comes as base64; other forms are text.
+    let bytes = match picture {
+        Some(p) => Some(base64::engine::general_purpose::STANDARD.decode(p).map_err(|e| format!("picture: {e}"))?),
+        None => converted.map(String::into_bytes),
+    };
+    tokio::task::spawn_blocking(move || artifacts::save(&agent, &file, &name, index, &dest, bytes.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 /// Register version `index` of page artifact `name` for a sandboxed frame, allowed to load from
@@ -247,6 +466,10 @@ pub struct OpenArgs {
     cwd: String,
     pub(crate) resume: Option<String>,
     model: Option<String>,
+    /// omp's `--api-key` for `model`'s provider, held in memory only. Accounts sends a
+    /// placeholder so omp starts on a machine with no model yet (plans/W8 §6); never a real key,
+    /// since arguments show in `ps`.
+    api_key: Option<String>,
     #[serde(default)]
     extra_dirs: Vec<String>,
     workspace_id: String,
@@ -275,6 +498,14 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning });
         return Ok(Opened { handle, reattached: true, run });
     }
+    // A conversation without a project: its folder again if it went, and memory off for it (W23.D5).
+    let mut configs = ctx.configs;
+    if noproject::contains(&ctx.data, &args.cwd) {
+        noproject::ensure(&ctx.data, &args.cwd)?;
+        let off = overlays::dir(&ctx.data).join("no-project.yml");
+        overlays::write_atomic(&off, r#"{"memory":{"backend":"off"}}"#)?;
+        configs.push(off.to_string_lossy().into_owned());
+    }
     let ws = overlays::workspace_path(&ctx.data, &args.workspace_id)?;
     overlays::write_atomic(&ws, &overlays::workspace_body(&args.rules))?;
     let run = overlays::run_path(&ctx.data, &args.run_key)?;
@@ -283,15 +514,18 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     if !omp.info.supported {
         return Err(format!("omp {} is too old; ompi needs {} or later", omp.info.version, omp.info.min_version));
     }
+    // A file `/wt` or `/move` moved since the tab saved it is gone: open it where it went.
+    let resume = args.resume.map(|f| if Path::new(&f).exists() { f } else { sessions::moved(&omp.info.agent_dir, &f).unwrap_or(f) });
     let spawn = SpawnArgs {
         program: omp.info.path.clone().into(),
         env: omp.env.clone(),
         key: args.run_key.clone(),
         cwd: args.cwd,
-        resume: args.resume,
+        resume,
         model: args.model,
+        api_key: args.api_key,
         extra_dirs: args.extra_dirs,
-        configs: [vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()], ctx.configs].concat(),
+        configs: [vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()], configs].concat(),
         extensions: vec![ctx.bridge],
         owned_files: vec![run],
     };
@@ -390,6 +624,20 @@ pub async fn session_page(file: String, before: Option<u64>, max_bytes: Option<u
 pub async fn plan_read(file: String, slug: String) -> Res<String> {
     let agent = omp::get().await?.info.agent_dir.clone();
     tokio::task::spawn_blocking(move || sessions::read_plan(&agent, &file, &slug)).await.map_err(|e| e.to_string())?
+}
+
+/// An image omp saved by reference: a session's entries carry `blob:sha256:<hex>` in place of
+/// the picture, whose bytes are in omp's blob store. Returned as base64 for a `data:` URL. Only a
+/// hash of 64 hex digits is accepted, so the name can't reach outside that folder.
+#[tauri::command]
+pub async fn omp_blob(hash: String) -> Res<String> {
+    use base64::Engine;
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{hash} is not an image reference"));
+    }
+    let path = Path::new(&omp::get().await?.info.agent_dir).join("blobs").join(&hash);
+    let bytes = tokio::task::spawn_blocking(move || std::fs::read(&path)).await.map_err(|e| e.to_string())?.map_err(|e| format!("couldn't read the image: {e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 pub fn set_scope(data: &Path, runs: &Runs, run_key: String, scope: Scope, planning: bool) -> Res<()> {

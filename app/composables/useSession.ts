@@ -2,14 +2,17 @@
 // Frames and lifecycle events go into the reducer; its effects (entry syncs, state refreshes,
 // aborts, bridge replies) run here, in order. Persisted entries and the bridge live here too.
 // The tab registry caches one per session tab.
-import { computed, nextTick, ref, shallowRef } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { z } from 'zod'
 import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, withFileFacts } from '~/utils/omp/agents'
 import type { AgentFileFacts } from '~/utils/omp/agents'
 import { createBridge } from '~/utils/omp/bridge'
 import { parseFrame } from '~/utils/omp/frames'
 import { Jobs, jobsOf } from '~/utils/omp/jobs'
+import { Inventory } from '~/utils/omp/inventory'
 import { host } from '~/utils/omp/host'
+import { Accounts, KeyProviders, LoginProviders } from '~/utils/omp/accounts'
+import type { Account, KeyProvider, LoginProvider } from '~/utils/omp/accounts'
 import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 import { perfEnabled, perfSpan } from '~/utils/perf'
@@ -17,6 +20,8 @@ import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
+import { GitDiff, GitStatus, Worktrees } from '~/utils/omp/git'
+import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
 import type { Item } from '~/utils/omp/transcript'
@@ -25,6 +30,7 @@ import { SessionStats } from '~/utils/omp/usage'
 import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
 import { BUILD, PLAN } from '~/utils/modes'
+import { openView } from '~/composables/useUi'
 
 export interface SessionTarget {
   cwd: string
@@ -37,6 +43,9 @@ export interface SessionTarget {
   rules?: Record<string, Policy>
   /** `provider/model` for a new session. Resumed sessions keep their own model. */
   model?: string
+  /** omp's `--api-key` for `model`'s provider, in memory only: Accounts' placeholder that lets omp
+   *  start with no model set up. Never a real key (arguments show in `ps`). */
+  apiKey?: string
   extraDirs?: string[]
   /** Whether omp is told to make artifacts (Settings); read at every start. On when absent. */
   artifacts?: () => boolean
@@ -50,10 +59,25 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false) }),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
+/** omp's memory as the bridge reports it (plans/W9 §3.2). `model`: sharpshooter's, as omp's
+ *  diagnosis names it ("unavailable" when none resolves). `cacheDirs`: where recall by meaning
+ *  downloads to. */
+const MemoryStatus = z.object({
+  status: z.object({ backend: z.string(), active: z.boolean().catch(false) }).passthrough(),
+  model: z.string().optional(),
+  cacheDirs: z.array(z.string()).catch([]),
+})
+export type MemoryStatus = z.infer<typeof MemoryStatus>
+const Warming = z.object({ done: z.boolean(), error: z.string().optional() })
+/** A search hit: `source` `facts` marks a fact omp derived from another memory. */
+const MemoryHits = z.object({ result: z.object({ items: z.array(z.object({ id: z.string().optional(), content: z.string(), source: z.string().optional(), timestamp: z.string().optional() })).catch([]), message: z.string().optional() }) })
+export type MemoryHit = z.infer<typeof MemoryHits>['result']['items'][number]
+/** What omp did with an edit: `updated`, `deleted` or `invalidated`; `not_found`, `not_editable` when it couldn't. */
+const MemoryEdit = z.object({ result: z.object({ status: z.string() }) })
 /** `new_session` and `fork` answer `{cancelled: true}` when an extension vetoes the switch. */
 const Switched = z.object({ cancelled: z.boolean().catch(false) }).catch({ cancelled: false })
 function notCancelled(r: { cancelled: boolean }, what: string): void {
@@ -74,6 +98,9 @@ const Breakdown = z.object({
 
 /** Compaction and branch summaries answer only when they have finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
+/** A commit runs git's hooks and a written message waits on a model: both outlast the bridge's
+ *  30 s. Writing one took about 13 s with a local model (plans/W10 §6). */
+const GIT_WAIT_MS = 3 * 60_000
 /** The first page of a resumed session's file: small, so the first content shows fast. */
 const FIRST_PAGE_BYTES = 512 * 1024
 /** How much of a session's file is loaded at most; omp refuses replies past this size too. */
@@ -100,14 +127,19 @@ function nextFrame(): Promise<void> {
 
 /** `key` must be stable for the tab across webview reloads: the Rust host reattaches by it.
  *  `api` is the Rust host; tests pass a fake. */
-export function createSession(target: SessionTarget, initialScope: Scope, key: string, api: HostApi = host) {
+export function createSession(opened: SessionTarget, initialScope: Scope, key: string, api: HostApi = host) {
+  // Reactive: `/wt` and `/move` change the folder (below), and what reads `target.cwd` follows.
+  const target = reactive(opened)
   const handle = ref<number>()
   const sessionFile = ref(target.file)
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
   /** Set when only the newest part of the history is loaded, because all of it is too large. */
   const partial = ref<{ shown: number }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false })
+  /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
+   *  waits behind the slash command that asked the dialog (plans/W17 §6). */
+  const lastGit = shallowRef<GitStatus>()
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -154,10 +186,22 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   const tree = computed(() => buildTree(entries.value))
   /** Items keep their identity across syncs (see `buildItems`), so only changed ones re-render. */
   const items = computed<Item[]>(prev => perfSpan('items:build', () => buildItems(tree.value, leafId.value, prev)))
+  // The newest move in the file is where the session works now (plans/W16-worktrees.md §3.1).
+  watch(entries, (list) => {
+    const move = list.findLast(e => e.type === 'custom_message' && e.customType === 'session-move')
+    if (move?.type === 'custom_message' && move.customType === 'session-move') target.cwd = move.details.cwd
+  })
   const entryLabels = computed(() => labels(entries.value))
   const path = computed(() => activePath(tree.value, leafId.value))
   /** Files the agent changed on the current branch. */
   const changes = computed(() => changedFiles(path.value))
+  /** Files the latest turn changed, from the last message the user sent (plans/W12 D2), and that
+   *  message's id. */
+  const turnChanges = computed(() => {
+    const p = path.value
+    const last = p.findLastIndex(e => e.type === 'message' && e.message.role === 'user')
+    return { from: p[last]?.id, files: changedFiles(last < 0 ? p : p.slice(last)) }
+  })
   /** URLs the agent's browser visited on the current branch, and its newest screenshot. */
   const browser = computed(() => browserActivity(path.value))
   const streaming = computed(() => phase.value === 'streaming')
@@ -289,7 +333,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
   }
 
   /** `get_state` carries the system prompt and every tool schema (tens of kB), so refreshes
-   *  are merged: while one is in flight, further calls share a single follow-up. */
+   *  are merged: while one is in flight, further calls share a single follow-up. The in-flight
+   *  mark clears in `.finally`, which runs after the assignment even when the request fails at
+   *  once (no session running): a `finally` inside the body would run first, leave the failed
+   *  promise marked in flight for good, and every follow-up would chain another follow-up on it
+   *  forever, a microtask loop that froze the page (plans/W24-creator-mode.md §6). */
   let stateInFlight: Promise<void> | undefined
   let stateAgain: Promise<void> | undefined
   function refreshState(): Promise<void> {
@@ -301,16 +349,13 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       return stateAgain
     }
     stateInFlight = (async () => {
-      try {
-        const info = await api.request(need(), { type: 'get_state' }, SessionState)
-        dispatch({ type: 'state', info })
-        if (info.sessionFile) sessionFile.value = info.sessionFile
-        maybeTitle(info)
-      }
-      finally {
-        stateInFlight = undefined
-      }
-    })()
+      const info = await api.request(need(), { type: 'get_state' }, SessionState)
+      dispatch({ type: 'state', info })
+      if (info.sessionFile) sessionFile.value = info.sessionFile
+      maybeTitle(info)
+    })().finally(() => {
+      stateInFlight = undefined
+    })
     return stateInFlight
   }
 
@@ -326,8 +371,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     api.request(h, { type: 'prompt', message: '/rename' }).catch(() => undefined)
   }
 
-  /** From the frame queue: refresh without holding up the frames behind this one. */
+  /** From the frame queue: refresh without holding up the frames behind this one. Not while no
+   *  process runs (a frame left over from one that stopped): the next start fetches the state. */
   function refreshSoon(): void {
+    if (handle.value === undefined) return
     refreshState().catch((e: unknown) => notify('error', errorText(e)))
   }
 
@@ -397,6 +444,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
           break
         case 'bridge-reply':
           bridge.onNotify(eff.message)
+          break
+        case 'view':
+          if (eff.open) openView('plugin-view', `${eff.plugin}/${eff.open}`)
+          if (eff.data !== undefined) deliverView(eff.plugin, eff.data)
           break
         case 'full-access':
           scope.value = 'yolo'
@@ -496,6 +547,10 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
 
   // ── Turns ──────────────────────────────────────────────────────────────────────────────
 
+  /** Artifacts the user edited since the last prompt; the bridge tells omp at the next turn
+   *  (plans/W14-artifacts.md §3.1). Kept here, so an edit made while no process runs counts. */
+  const edited = new Set<string>()
+
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
     if (!message.trim() && !images?.length) return
@@ -503,6 +558,11 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     const steer = streaming.value
     if (!steer) dispatch({ type: 'prompted', text: message, images })
     if (!message.startsWith('/')) promptedHere = true
+    // A failed note mustn't stop the message; the edits stay for the next one.
+    if (edited.size && caps.value.modes) {
+      const names = [...edited]
+      await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
+    }
     await api.request(need(), {
       type: 'prompt',
       message,
@@ -589,7 +649,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
    *  the reported error names the step that failed. */
   async function setMode(next: Mode): Promise<void> {
     if (next.plan !== planning.value) await setPlanning(next.plan)
-    if (caps.value.modes) await bridge.call('mode.set', { name: next.name, instructions: next.instructions ?? '' }, ModeReply)
+    if (caps.value.modes) await bridge.call('mode.set', await modeArgs(next), ModeReply)
     else if (next.instructions) throw new Error('Custom modes need a newer omp: its extension API has no system-prompt hook.')
     mode.value = next
     if (next.model) {
@@ -598,6 +658,69 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     }
     if (next.thinking) await api.request(need(), { type: 'set_thinking_level', level: next.thinking })
     if (next.model || next.thinking) await refreshState()
+  }
+
+  /** What the bridge is given for a mode: a custom one's instructions, or Creator Mode's folder. */
+  async function modeArgs(m: Mode): Promise<Record<string, unknown>> {
+    if (!m.creator) return { name: m.name, instructions: m.instructions ?? '' }
+    if (!caps.value.creator) throw new Error('Creator Mode needs a newer omp: its extension API lacks what the mode uses.')
+    return { name: m.name, creator: await host.madeRoot() }
+  }
+
+  // ── Creator Mode (plans/W24-creator-mode.md §3.3–3.4) ─────────────────────────────────────
+
+  /** A plugin the user turned on here, to load once the turn ends. */
+  let pluginToLoad: string | undefined
+  /** The plugin loading now: the session starts again (a live line by the composer). */
+  const loadingPlugin = ref<string>()
+  /** Load the plugin `name` the user just turned on into this session: when the turn ends the
+   *  process starts again, and omp is told whether it loaded, with a turn to try it (W24.D4–D5). */
+  function loadPlugin(name: string): void {
+    pluginToLoad = name
+    if (!streaming.value) void loadNow()
+  }
+  watch(streaming, (on) => {
+    if (!on && pluginToLoad) void loadNow()
+  })
+  async function loadNow(): Promise<void> {
+    const name = pluginToLoad
+    pluginToLoad = undefined
+    if (!name || loadingPlugin.value) return
+    loadingPlugin.value = name
+    try {
+      if (handle.value !== undefined) await api.close(handle.value)
+      handle.value = undefined
+      dispatch({ type: 'exited' })
+      await start()
+      // ponytail: omp reports a load failure on stderr, which the host reads apart from the
+      // frames; a moment lets it arrive.
+      await new Promise(r => setTimeout(r, 300))
+      const errors = core.value.pluginErrors.filter(e => e.includes(`/${name}/`))
+      await bridge.call('creator.loaded', { name, errors }, z.object({}))
+    }
+    catch (e) {
+      notify('error', `Couldn't load ${name}: ${errorText(e)}`)
+    }
+    finally {
+      loadingPlugin.value = undefined
+    }
+  }
+
+  /** Who hears what each plugin's extension sends its views, by plugin. */
+  const viewListeners = new Map<string, Set<(data: unknown) => void>>()
+  /** What came for a plugin whose view isn't open yet (an extension that opens it and sends at
+   *  once): its view gets it when it starts listening. */
+  const viewBacklog = new Map<string, unknown[]>()
+  function deliverView(plugin: string, data: unknown): void {
+    const fs = viewListeners.get(plugin)
+    if (fs?.size) for (const f of fs) f(data)
+    // ponytail: the newest 20 per plugin; a view that never opens keeps them until the tab closes.
+    else viewBacklog.set(plugin, [...(viewBacklog.get(plugin) ?? []), data].slice(-20))
+  }
+  /** A view's `ompi.call(name, data)`, answered by its plugin's extension. */
+  async function viewCall(plugin: string, name: string, data: unknown): Promise<unknown> {
+    await ready()
+    return (await bridge.call('view.call', { plugin, name, data }, z.object({ data: z.unknown() }))).data
   }
 
   // ── Branches ───────────────────────────────────────────────────────────────────────────
@@ -637,6 +760,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         cwd: target.cwd,
         resume: file,
         model: modelOverride ?? (file ? undefined : target.model),
+        apiKey: target.apiKey,
         extraDirs: target.extraDirs,
         workspaceId: target.workspaceId,
         rules: target.rules,
@@ -691,7 +815,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
         // The overlay must match plan mode: planning clamps Full access and gates executable tools.
         if (opened.planning !== planning.value) await api.setScope(runKey, scope.value, planning.value)
         // The bridge forgets the mode with its process: give it the instructions again.
-        if (caps.value.modes && mode.value.instructions) await bridge.call('mode.set', { name: mode.value.name, instructions: mode.value.instructions, restore: true }, ModeReply)
+        if (caps.value.modes && (mode.value.instructions || mode.value.creator)) await bridge.call('mode.set', { ...(await modeArgs(mode.value)), restore: true }, ModeReply)
         // The bridge tells omp about artifacts unless told not to; it forgets that with its process.
         if (caps.value.modes && target.artifacts?.() === false) await bridge.call('artifacts.set', { on: false }, ArtifactsReply)
         // A name given before the first message lives only in omp's memory until the session's
@@ -742,6 +866,7 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     items,
     entryLabels,
     changes,
+    turnChanges,
     browser,
     live,
     streaming,
@@ -791,6 +916,19 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       titleAsked = true
       await refreshState()
     },
+    loadPlugin,
+    loadingPlugin,
+    pluginErrors: view('pluginErrors'),
+    viewCall,
+    /** Hear what `plugin`'s extension sends its view, starting with what came before; returns the
+     *  function that stops it. */
+    onViewMessage(plugin: string, f: (data: unknown) => void): () => void {
+      const fs = viewListeners.get(plugin) ?? new Set()
+      viewListeners.set(plugin, fs.add(f))
+      for (const d of viewBacklog.get(plugin) ?? []) f(d)
+      viewBacklog.delete(plugin)
+      return () => fs.delete(f)
+    },
     /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
     ensureRunning(): Promise<void> {
       return startPromise ?? (handle.value !== undefined ? Promise.resolve() : start())
@@ -831,11 +969,59 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
       await api.setScope(runKey, next, planning.value)
     },
     setPlanning: afterStart(setPlanning),
+    /** The user edited artifact `name` in ompi; omp is told before the next message. */
+    noteEdited(name: string): void {
+      edited.add(name)
+    },
     /** Tell a running process whether omp should make artifacts; one that starts later reads it then. */
     async setArtifacts(on: boolean): Promise<void> {
       if (handle.value === undefined || !caps.value.modes) return
       await bridge.call('artifacts.set', { on }, ArtifactsReply)
     },
+    /** omp's memory in this process; only with `caps.memory`. */
+    memoryStatus: afterStart(() => bridge.call('memory.status', {}, MemoryStatus)),
+    /** Apply memory settings ompi stored with `omp config set` to this running process, which
+     *  doesn't reread its config; one that starts later reads them then. */
+    async applyMemory(values: Record<string, unknown>): Promise<void> {
+      if (handle.value === undefined || !caps.value.memory) return
+      await bridge.call('memory.apply', { values }, z.object({}).passthrough())
+    },
+    /** Start recall by meaning's download, or ask whether it is done. */
+    warmMemory: afterStart(() => bridge.call('memory.warm', {}, Warming)),
+    /** Search what omp remembers, as the model's recall ranks it (50 at most). */
+    memorySearch: afterStart(async (query: string) => (await bridge.call('memory.search', { query }, MemoryHits)).result),
+    /** Keep `content`. Resolves with how many omp stored (0 with its reason). */
+    memorySave: afterStart(async (content: string) => (await bridge.call('memory.save', { content }, z.object({ result: z.object({ stored: z.number(), message: z.string().optional() }) }))).result),
+    memoryUpdate: afterStart(async (id: string, content: string) => (await bridge.call('memory.update', { id, content }, MemoryEdit)).result.status),
+    /** Delete a memory kept as written; retire one omp summarised. */
+    memoryForget: afterStart(async (id: string) => (await bridge.call('memory.forget', { id }, MemoryEdit)).result.status),
+    /** omp's `/memory stats` or `diagnose` (Markdown), `sync` or `clear`, without a line in the conversation. */
+    memoryRun: afterStart(async (verb: 'stats' | 'diagnose' | 'sync' | 'clear') => (await bridge.call('memory.run', { verb }, z.object({ text: z.string() }))).text),
+    /** The files the `local` and `sharpshooter` kinds keep for this project. */
+    memoryFiles: afterStart(() => bridge.call('memory.files', {}, z.object({ dir: z.string(), files: z.array(z.object({ name: z.string(), text: z.string() })) }))),
+    /** The repository around the session's folder, with omp's git engine (plans/W10). */
+    gitStatus: afterStart(async () => (lastGit.value = await bridge.call('git.status', {}, GitStatus))),
+    lastGit,
+    /** One file's change; `staged` for what is in the index. */
+    gitDiff: afterStart((file: GitFile, staged: boolean) => bridge.call('git.diff', { path: file.path, origPath: file.origPath, kind: file.kind, staged }, GitDiff)),
+    /** Stage these files, or everything without `paths`. */
+    gitStage: afterStart((paths?: string[]) => bridge.call('git.stage', { paths }, z.object({}).passthrough())),
+    gitUnstage: afterStart((paths?: string[]) => bridge.call('git.unstage', { paths }, z.object({}).passthrough())),
+    /** Throw away these files' unstaged changes; an untracked file is deleted. */
+    gitDiscard: afterStart((paths: string[]) => bridge.call('git.discard', { paths }, z.object({}).passthrough())),
+    /** Apply one hunk's patch to the index (`cached`) or the working tree, or undo it (`reverse`). */
+    gitApply: afterStart((patch: string, how: { cached?: boolean, reverse?: boolean }) => bridge.call('git.apply', { patch, ...how }, z.object({}).passthrough())),
+    /** Commit what is staged (everything when nothing is), or amend the last commit. Hooks run,
+     *  so it may take a while. */
+    gitCommit: afterStart((message: string, amend: boolean) => bridge.call('git.commit', { message, amend }, z.object({ sha: z.string().nullable() }), GIT_WAIT_MS)),
+    /** A message for what is staged, from the model omp picks for commits. */
+    gitMessage: afterStart(() => bridge.call('git.message', {}, z.object({ summary: z.string(), body: z.string(), warning: z.string().optional() }), GIT_WAIT_MS)),
+    /** The repository's worktrees, and removing one (plans/W16 §3.3). */
+    gitWorktrees: afterStart(() => bridge.call('git.worktrees', {}, Worktrees)),
+    gitWorktreeRemove: afterStart((path: string, force: boolean) => bridge.call('git.worktreeRemove', { path, force }, z.object({}).passthrough())),
+    /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
+     *  (plans/W15); paths relative to that folder. */
+    findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,
@@ -878,6 +1064,17 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     stats: afterStart(async (): Promise<SessionStats> => SessionStats.parse(await api.request(need(), { type: 'get_session_stats' }))),
     /** Browser tabs omp manages for this session's process. */
     browserTabs: afterStart(async (): Promise<BrowserTab[]> => (await bridge.call('browser.tabs', {}, BrowserTabs)).tabs),
+    /** Everything this session loads (context files, skills, rules, MCP servers, extensions…)
+     *  and omp's off-list. */
+    inventory: afterStart(async (): Promise<Inventory> => bridge.call('inventory', {}, Inventory)),
+    /** Every provider omp takes an API key for (`[]` from an omp that can't say). */
+    keyProviders: afterStart(async (): Promise<KeyProvider[]> => (caps.value.keyProviders ? (await bridge.call('keyProviders', {}, KeyProviders)).providers : [])),
+    /** Load plugins' skills and commands again (omp's `/reload-plugins`, plans/W21 §3.3). A
+     *  session that isn't running loads them when it starts. */
+    async reloadPlugins(): Promise<void> {
+      if (handle.value === undefined || !caps.value.plugins) return
+      await bridge.call('plugins.reload', {}, z.object({}))
+    },
     /** Show omp's browser in a real window (it then stays visible for later sessions too), or hide it again. */
     async showBrowser(visible: boolean): Promise<void> {
       await ready()
@@ -993,6 +1190,29 @@ export function createSession(target: SessionTarget, initialScope: Scope, key: s
     async stopJob(id: string): Promise<void> {
       await ready()
       await bridge.call('jobs.cancel', { id }, z.object({}))
+    },
+    /** The providers omp's `/login` offers, and whether each holds a credential (omp's, shared by
+     *  every session). */
+    async loginProviders(): Promise<LoginProvider[]> {
+      await ready()
+      return (await api.request(need(), { type: 'get_login_providers' }, LoginProviders)).providers
+    },
+    /** The credentials omp holds for a provider. */
+    async accounts(providerId: string): Promise<Account[]> {
+      await ready()
+      return (await api.request(need(), { type: 'get_logout_accounts', providerId }, Accounts)).accounts
+    },
+    /** Remove one credential; open sessions lose that provider's models at once (W8.0). */
+    async logout(providerId: string, credentialId: number): Promise<void> {
+      await ready()
+      await api.request(need(), { type: 'logout', providerId, credentialId })
+    },
+    /** Sign in to a provider. omp asks through this session's notices (the sign-in page) and
+     *  dialogs (a pasted code or key), and answers once the credential is stored; it waits up to
+     *  10 minutes for a pasted answer (W8.0). */
+    async login(providerId: string): Promise<void> {
+      await ready()
+      await api.request(need(), { type: 'login', providerId }, undefined, { timeoutMs: 11 * 60_000 })
     },
   }
 }

@@ -3,8 +3,9 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
-import { useUi } from './useUi'
+import { openView, useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
+import { useMoveSession } from './useMoveSession'
 import { background } from '~/utils/background'
 import { distinctSessions } from '~/utils/sessions'
 import { kbds } from '~/utils/shortcuts'
@@ -27,6 +28,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   const u = useUi()
   const toast = useToast()
   const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+  const move = useMoveSession()
+  const pluginViews = usePluginViews()
 
   const insert = (text: string) => {
     u.composerInsert.value = { text, seq: (u.composerInsert.value?.seq ?? 0) + 1 }
@@ -61,6 +64,18 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
               const w = ws.byPath(s?.target.cwd ?? '') ?? ws.workspaces.value[0]
               return w ? newSessionIn(w) : tabs.open({ kind: 'empty' })
             },
+          },
+          {
+            label: 'New conversation without a project',
+            icon: 'i-lucide-message-square-dashed',
+            kbds: kbds('newConversation'),
+            onSelect: () => newConversation(),
+          },
+          {
+            label: 'Make a plugin',
+            icon: 'i-lucide-wand-sparkles',
+            suffix: 'Creator Mode',
+            onSelect: () => newCreatorConversation(),
           },
           {
             label: 'Home',
@@ -103,7 +118,15 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             children: SCOPES.map(sc => ({ label: sc.label, description: sc.description, icon: sc.icon, onSelect: () => s.setScope(sc.value) })),
           },
           { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
+          { label: 'Show what this session loads', icon: 'i-lucide-layers', onSelect: () => openView('loaded') },
+          { label: 'Show the repository (Git)', icon: 'i-lucide-git-compare', disabled: !s.caps.value.git, onSelect: () => openView('git') },
+          // Plugins' views (plans/W24-creator-mode.md §3.4), in the sidebar.
+          ...pluginViews.views.value.map(v => ({ label: `Show ${v.title}`, suffix: v.plugin, icon: v.icon, onSelect: () => openView('plugin-view', v.key) })),
+          { label: 'Review changes…', icon: 'i-lucide-scan-search', disabled: s.streaming.value, onSelect: () => s.prompt('/review') },
+          { label: 'Forget remembered approvals', icon: 'i-lucide-eraser', onSelect: () => s.prompt('/forget-approvals') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
+          { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(s) },
+          { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
           { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },
         ],
       })

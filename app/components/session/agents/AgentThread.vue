@@ -46,6 +46,13 @@ watch(busy, b => (b ? resume() : (pause(), void pull())), { immediate: true })
 
 const items = computed(() => buildItems(buildTree(entries.value), entries.value.at(-1)?.id ?? null))
 const firstUser = computed(() => items.value.findIndex(i => i.kind === 'user'))
+/** The thread ends on a call still running: its row says what the agent is doing, so the
+ *  status line under it would only say it again. */
+const endsRunning = computed(() => {
+  const last = items.value.at(-1)
+  const part = last?.kind === 'assistant' ? last.parts.at(-1) : undefined
+  return part?.kind === 'tool' && part.call.status === 'running'
+})
 
 // omp wraps the assignment in a fixed opening line.
 const brief = (text: string) => text.replace(/^Complete assignment thoroughly:\s*/, '')
@@ -105,7 +112,7 @@ watch(() => items.value.length, async () => {
         v-else-if="item.kind === 'user'"
         class="you ms-auto max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
       >
-        {{ item.text }}
+        <UserText :text="item.text" />
       </p>
       <div
         v-else-if="item.kind === 'assistant'"
@@ -130,7 +137,7 @@ watch(() => items.value.length, async () => {
     </template>
 
     <div
-      v-if="busy && agent"
+      v-if="busy && agent && !endsRunning"
       class="flex items-center gap-2 text-[13px] text-muted"
       role="status"
     >

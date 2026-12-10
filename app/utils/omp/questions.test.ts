@@ -117,6 +117,13 @@ describe('an ask call in the transcript', () => {
       ['Lint?', 'oxlint', true],
       ['Skipped?', undefined, false],
     ])
+    // The opened card lists every option and marks the picks.
+    expect(s.items.map(i => [i.options, i.picked])).toEqual([
+      [['pnpm', 'bun'], ['bun']],
+      [['CI', 'Changesets'], ['CI', 'Changesets']],
+      [['Biome'], []],
+      [['a'], []],
+    ])
     expect(askText(s)).toBe('Package manager?\nbun\n\nInclude which extras?\nCI, Changesets\n\nLint?\n"oxlint"\n\nSkipped?\n(no answer)')
   })
 
@@ -130,8 +137,8 @@ describe('an ask call in the transcript', () => {
       notes: [{ name: 'auth', question: 'Which auth flows?', option: 'OAuth', value: 'oauth', text: 'GitHub first' }],
     } }))!
     expect(s.items).toEqual([
-      { question: 'Which database?', answer: 'Mongo, for the documents', typed: true, notes: [] },
-      { question: 'Which auth flows?', answer: 'Email + password, OAuth', typed: false, notes: ['GitHub first'] },
+      { question: 'Which database?', answer: 'Mongo, for the documents', typed: true, notes: [], options: ['Postgres'], picked: [] },
+      { question: 'Which auth flows?', answer: 'Email + password, OAuth', typed: false, notes: ['GitHub first'], options: ['Email + password', 'OAuth'], picked: ['Email + password', 'OAuth'] },
       { question: 'Anything else?', answer: 'Ship it', typed: true, notes: [] },
     ])
   })

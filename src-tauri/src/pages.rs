@@ -1,8 +1,9 @@
-//! Pages: an HTML artifact served to a sandboxed frame (plans/ARTIFACTS.md §4). Each page is
-//! registered under an unguessable token for one (session, artifact, version, allowed hosts);
-//! the response carries the page's own CSP, which is its only network barrier, and a script in
-//! front that reports errors, blocked loads and link clicks to the app. The app serves them on
-//! `artifact://localhost/<token>`, the e2e host over plain HTTP.
+//! Pages: an HTML artifact served to a sandboxed frame (plans/ARTIFACTS.md §4), or a plugin's
+//! view (plans/W24-creator-mode.md §3.4). Each page is registered under an unguessable token for
+//! one (session, artifact, version, allowed hosts) or one view file; the response carries the
+//! page's own CSP, which is its only network barrier, and a script in front that reports errors,
+//! blocked loads and link clicks to the app. The app serves them on `artifact://localhost/<token>`,
+//! the e2e host over plain HTTP.
 //!
 //! What keeps a page from the app's commands is the frame's sandbox, not this module: Tauri
 //! counts a registered scheme as the app's own origin, and only the invoke key, which a frame
@@ -16,11 +17,14 @@ use std::hash::{BuildHasher, Hasher};
 /// Pages a frame may still ask for; older tokens are forgotten.
 const KEEP: usize = 32;
 
+enum Source {
+    Artifact { agent: String, file: String, name: String, index: usize },
+    /// A plugin's view file, and what its `window.ompi` starts with (`{ state, theme }`).
+    View { path: std::path::PathBuf, boot: String },
+}
+
 struct Page {
-    agent: String,
-    file: String,
-    name: String,
-    index: usize,
+    source: Source,
     hosts: Vec<String>,
     /// The frame's one load is still to come (`admit`).
     unloaded: bool,
@@ -52,12 +56,24 @@ impl Pages {
             return Err(format!("{bad:?} is not a host name"));
         }
         let token = token();
+        self.push(token.clone(), Page { source: Source::Artifact { agent: agent.into(), file: file.into(), name: name.into(), index }, hosts, unloaded: true });
+        Ok(token)
+    }
+
+    /// Register a plugin's view file, with no network (W24.D8), and `boot` (`{ state, theme }`)
+    /// for its `window.ompi`; return its token.
+    pub fn register_view(&self, path: std::path::PathBuf, boot: &serde_json::Value) -> String {
+        let token = token();
+        self.push(token.clone(), Page { source: Source::View { path, boot: script_json(boot) }, hosts: Vec::new(), unloaded: true });
+        token
+    }
+
+    fn push(&self, token: String, page: Page) {
         let mut pages = self.pages.lock();
         if pages.len() >= KEEP {
             pages.pop_front();
         }
-        pages.push_back((token.clone(), Page { agent: agent.into(), file: file.into(), name: name.into(), index, hosts, unloaded: true }));
-        Ok(token)
+        pages.push_back((token, page));
     }
 
     /// Whether a navigation to page `token` may go ahead: once per registration, for the frame
@@ -72,14 +88,20 @@ impl Pages {
 
     /// The response for a request to `token` (the URL's path without its `/`).
     pub fn serve(&self, token: &str) -> Served {
-        let found = self.pages.lock().iter().find(|(t, _)| t == token).map(|(_, p)| (p.agent.clone(), p.file.clone(), p.name.clone(), p.index, p.hosts.clone()));
-        let Some((agent, file, name, index, hosts)) = found else {
-            return Served { status: 404, headers: base_headers("default-src 'none'".into()), body: b"Not found".to_vec() };
+        let not_found = |body: Vec<u8>| Served { status: 404, headers: base_headers("default-src 'none'".into()), body };
+        let found = self.pages.lock().iter().find(|(t, _)| t == token).map(|(_, p)| match &p.source {
+            Source::Artifact { agent, file, name, index } => (format!("{name} ({file})"), Ok((agent.clone(), file.clone(), name.clone(), *index)), p.hosts.clone()),
+            Source::View { path, boot } => (path.display().to_string(), Err((path.clone(), boot.clone())), p.hosts.clone()),
+        });
+        let Some((label, source, hosts)) = found else { return not_found(b"Not found".to_vec()) };
+        *self.last.lock() = Some(label);
+        let page = match source {
+            Ok((agent, file, name, index)) => artifacts::version_text(&agent, &file, &name, index).map(|html| with_prelude(&html, "")),
+            Err((path, boot)) => std::fs::read_to_string(&path).map(|html| with_prelude(&html, &view_prelude(&boot))).map_err(|e| format!("{}: {e}", path.display())),
         };
-        *self.last.lock() = Some(format!("{name} ({file})"));
-        match artifacts::version_text(&agent, &file, &name, index) {
-            Ok(html) => Served { status: 200, headers: base_headers(csp(&hosts)), body: with_prelude(&html).into_bytes() },
-            Err(e) => Served { status: 404, headers: base_headers("default-src 'none'".into()), body: e.into_bytes() },
+        match page {
+            Ok(html) => Served { status: 200, headers: base_headers(csp(&hosts)), body: html.into_bytes() },
+            Err(e) => not_found(e.into_bytes()),
         }
     }
 
@@ -126,10 +148,15 @@ fn csp(hosts: &[String]) -> String {
     )
 }
 
-/// The script in front of every page. It reports uncaught errors, unhandled rejections and
-/// loads the CSP blocked, turns clicks on web links into a request the app confirms, and gives
-/// pages an in-memory `localStorage`/`sessionStorage`, since the sandbox makes the real ones
-/// throw. It runs before the page, so the page can't remove its listeners first.
+/// The script in front of every page. It reports uncaught errors, unhandled rejections, what
+/// the page writes to its console and loads the CSP blocked, turns clicks on web links into a
+/// request the app confirms, and gives pages an in-memory `localStorage`/`sessionStorage`,
+/// since the sandbox makes the real ones throw. It runs before the page, so the page can't
+/// remove its listeners first.
+///
+/// Point at… (plans/W14-artifacts.md §3.5): the app posts `pick`, and until the next click or
+/// Escape the pointer's events stop at the window, before any listener of the page's; the
+/// element under the click is reported as its path, text and HTML, and the page never sees it.
 ///
 /// WebKit hides an uncaught error's text from a sandboxed page's own `error` event ("Script
 /// error."), so callbacks handed to timers, frames and event listeners are wrapped to report
@@ -138,6 +165,15 @@ fn csp(hosts: &[String]) -> String {
 const PRELUDE: &str = r#"<script>(() => {
 const post = m => { try { parent.postMessage(Object.assign({ ompi: 'artifact' }, m), '*') } catch {} }
 const cut = s => String(s).slice(0, 2000)
+const show = v => {
+  if (typeof v === 'string') return v
+  if (v instanceof Error) return v.stack || v.name + ': ' + v.message
+  try { const s = JSON.stringify(v); return s === undefined ? String(v) : s } catch { return String(v) }
+}
+for (const level of ['log', 'info', 'debug', 'warn', 'error']) {
+  const o = console[level]
+  console[level] = function (...a) { post({ kind: 'log', level, text: cut(a.map(show).join(' ')) }); return o.apply(console, a) }
+}
 let caught = 0
 const guard = f => typeof f !== 'function' ? f : function (...a) {
   try { return f.apply(this, a) } catch (err) { caught++; post({ kind: 'error', text: cut(err && err.stack ? err.name + ': ' + err.message + '\n' + err.stack : err) }); throw err }
@@ -166,6 +202,47 @@ add.call(document, 'click', e => {
   e.preventDefault()
   post({ kind: 'link', url: cut(a.href) })
 }, true)
+let picking = false
+let lit = null
+let litOutline = ''
+const light = el => {
+  if (lit) { lit.style.outline = litOutline; if (!lit.getAttribute('style')) lit.removeAttribute('style') }
+  lit = el
+  if (el) { litOutline = el.style.outline; el.style.outline = '2px solid #f97316' }
+}
+const plain = s => /^[\w-]+$/.test(s)
+const nameOf = el => {
+  if (el.id && plain(el.id)) return el.localName + '#' + el.id
+  const cls = [...el.classList].filter(plain).slice(0, 3)
+  const same = el.parentElement ? [...el.parentElement.children].filter(c => c.localName === el.localName) : []
+  return el.localName + (cls.length ? '.' + cls.join('.') : '') + (same.length > 1 ? ':nth-of-type(' + (same.indexOf(el) + 1) + ')' : '')
+}
+const pathOf = el => {
+  const parts = []
+  for (let e = el; e && e !== document.documentElement && parts.length < 6; e = e.parentElement) {
+    parts.unshift(nameOf(e))
+    if (e.id && plain(e.id)) break
+  }
+  return parts.join(' > ')
+}
+const endPick = () => { picking = false; light(null); document.documentElement.style.cursor = '' }
+add.call(window, 'message', e => {
+  if (e.source !== parent || !e.data || e.data.ompi !== 'artifact' || e.data.kind !== 'pick') return
+  if (e.data.on) { picking = true; document.documentElement.style.cursor = 'crosshair' } else endPick()
+})
+for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'mouseover', 'keydown']) add.call(window, t, e => {
+  if (!picking) return
+  if (t === 'keydown') { if (e.key === 'Escape') { endPick(); post({ kind: 'picked' }) } return }
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  const el = e.target && e.target.nodeType === 1 ? e.target : null
+  if (t === 'mouseover') light(el)
+  else if (t === 'click' && el) {
+    endPick()
+    const html = el.outerHTML
+    post({ kind: 'picked', path: pathOf(el), text: cut((el.innerText || '').trim()), html: html.length > 1500 ? html.slice(0, 1500) + '…' : html })
+  }
+}, true)
 const memory = () => {
   const d = new Map()
   return { getItem: k => d.has(String(k)) ? d.get(String(k)) : null, setItem: (k, v) => { d.set(String(k), String(v)) }, removeItem: k => { d.delete(String(k)) }, clear: () => d.clear(), key: i => [...d.keys()][i] ?? null, get length() { return d.size } }
@@ -175,17 +252,57 @@ for (const n of ['localStorage', 'sessionStorage']) {
 }
 })()</script>"#;
 
-/// `html` with the prelude first in its head: after `<head …>`, else after `<html …>`, else
-/// after the doctype, else at the start. Never before the doctype, which would put the page in
-/// quirks mode.
-fn with_prelude(html: &str) -> String {
+/// The script in front of a plugin's view, after `PRELUDE`: `window.ompi` (plans/W24 §3.4, the
+/// guide in `resources/creator-guide.md`) and the theme's colours as CSS variables. Messages to
+/// and from ompi are `{ ompi: 'view', kind, … }`; the app knows the frame by its window.
+const VIEW_PRELUDE: &str = r#"<script>(() => {
+const boot = __BOOT__
+const post = m => parent.postMessage(Object.assign({ ompi: 'view' }, m), '*')
+const root = document.documentElement
+const theme = t => { if (!t) return; for (const [k, v] of Object.entries(t.vars || {})) root.style.setProperty(k, v); if (t.scheme) root.style.colorScheme = t.scheme }
+theme(boot.theme)
+let state = boot.state ?? null
+let n = 0
+const waiting = new Map()
+const hearers = new Set()
+// Messages that came before the page listened: the first `on` gets them.
+const early = []
+Object.defineProperty(window, 'ompi', { value: Object.freeze({
+  get state() { return state },
+  save(v) { const s = JSON.stringify(v ?? null); if (s.length > 100000) throw new Error('ompi.save keeps up to 100 KB'); state = JSON.parse(s); post({ kind: 'save', state }) },
+  compose(text) { post({ kind: 'compose', text: String(text) }) },
+  call(name, data) { const id = ++n; post({ kind: 'call', id, name: String(name), data: data ?? null }); return new Promise((res, rej) => waiting.set(id, { res, rej })) },
+  on(f) { hearers.add(f); if (hearers.size === 1) for (const d of early.splice(0)) setTimeout(() => f(d)); return () => hearers.delete(f) },
+}) })
+addEventListener('message', e => {
+  const d = e.data
+  if (e.source !== parent || !d || d.ompi !== 'view') return
+  if (d.kind === 'theme') theme(d.theme)
+  else if (d.kind === 'reply') { const w = waiting.get(d.id); if (w) { waiting.delete(d.id); d.ok ? w.res(d.data) : w.rej(new Error(d.error)) } }
+  else if (d.kind === 'message') { if (hearers.size) for (const f of hearers) f(d.data); else early.push(d.data) }
+})
+})()</script>"#;
+
+fn view_prelude(boot: &str) -> String {
+    VIEW_PRELUDE.replace("__BOOT__", boot)
+}
+
+/// JSON that can sit in a `<script>`: nothing in it can end the element or a line of JS.
+fn script_json(v: &serde_json::Value) -> String {
+    v.to_string().replace("</", "<\\/").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+/// `html` with the prelude (and `extra` after it) first in its head: after `<head …>`, else after
+/// `<html …>`, else after the doctype, else at the start. Never before the doctype, which would
+/// put the page in quirks mode.
+fn with_prelude(html: &str, extra: &str) -> String {
     // Byte offsets in `lower` are offsets in `html`: ASCII lowercasing keeps every length.
     let lower = html.to_ascii_lowercase();
     let at = tag_end(&lower, "<head")
         .or_else(|| tag_end(&lower, "<html"))
         .or_else(|| lower.trim_start().starts_with("<!doctype").then(|| tag_end(&lower, "<!doctype")).flatten())
         .unwrap_or(0);
-    format!("{}{PRELUDE}{}", &html[..at], &html[at..])
+    format!("{}{PRELUDE}{extra}{}", &html[..at], &html[at..])
 }
 
 /// Just past the first `tag` that is the whole tag name (`<head`, not `<header`).
@@ -206,13 +323,31 @@ mod tests {
 
     #[test]
     fn the_prelude_goes_first_in_the_head_and_never_before_the_doctype() {
-        let p = |h: &str| with_prelude(h).replace(PRELUDE, "|P|");
+        let p = |h: &str| with_prelude(h, "").replace(PRELUDE, "|P|");
         assert_eq!(p("<!doctype html><html lang=en><head><title>x</title></head>"), "<!doctype html><html lang=en><head>|P|<title>x</title></head>");
         assert_eq!(p("<!DOCTYPE html>\n<HTML><body>x"), "<!DOCTYPE html>\n<HTML>|P|<body>x");
         assert_eq!(p("<!doctype html><p>x"), "<!doctype html>|P|<p>x");
         assert_eq!(p("<p>bare</p>"), "|P|<p>bare</p>");
         // A `<header>` element is not the head.
         assert_eq!(p("<!doctype html><header>h</header>"), "<!doctype html>|P|<header>h</header>");
+    }
+
+    #[test]
+    fn a_view_gets_window_ompi_with_its_state_and_no_network() {
+        let dir = std::env::temp_dir().join(format!("ompi-view-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("v.html"), "<!doctype html><head></head><body>v").unwrap();
+        let pages = Pages::default();
+        let t = pages.register_view(dir.join("v.html"), &serde_json::json!({ "state": { "note": "</script><script>alert(1)" }, "theme": null }));
+        let s = pages.serve(&t);
+        assert_eq!(s.status, 200);
+        let body = String::from_utf8(s.body).unwrap();
+        assert!(body.starts_with(&format!("<!doctype html><head>{PRELUDE}<script>(() => {{\nconst boot = {{")));
+        assert!(body.contains(r#""note":"<\/script><script>alert(1)""#), "saved state can't end the script");
+        assert!(s.headers.iter().any(|(h, v)| *h == "Content-Security-Policy" && v.contains("connect-src 'none'")));
+        std::fs::remove_file(dir.join("v.html")).unwrap();
+        assert_eq!(pages.serve(&t).status, 404, "a view whose file is gone");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

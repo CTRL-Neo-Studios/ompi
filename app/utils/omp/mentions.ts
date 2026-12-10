@@ -1,0 +1,138 @@
+// The composer's `@` list (plans/W15-mentions.md §3.1): the mention being typed at the caret,
+// what picking a file puts in its place, and the list's order. omp resolves what is sent.
+
+/** A file or folder the list offers, relative to the session's folder. */
+export interface FileHit {
+  path: string
+  dir: boolean
+  /** git has uncommitted changes to it. */
+  dirty?: boolean
+}
+
+// omp reads a mention only at the start of a word (`utils/file-mentions.ts`): after a space, an
+// opening bracket or a quote. Quoted, it may hold spaces until its closing quote.
+const TYPING = /(?:^|[\s([{<"'`])@("[^"]*|[^\s@"]*)$/
+
+/** The mention being typed: the text before the caret ends in `@…`. `length` is how much of it
+ *  is before the caret, `query` what to search for. */
+export function mentionAt(before: string): { length: number, query: string, quoted: boolean } | undefined {
+  const body = TYPING.exec(before)?.[1]
+  if (body === undefined) return undefined
+  const quoted = body.startsWith('"')
+  return { length: body.length + 1, query: quoted ? body.slice(1) : body, quoted }
+}
+
+/** How much of the mention is after the caret, when it is moved back into one: picking replaces
+ *  the whole word, its closing quote included. */
+export const mentionTail = (after: string, quoted: boolean): number => (quoted ? /^[^"]*"?/ : /^[^\s@"]*/).exec(after)![0].length
+
+/** `insert` for a place followed by `after`: a file's mention ends in a space, unless one follows. */
+export const fitBefore = (insert: string, after: string): string => (/^\s/.test(after) ? insert.trimEnd() : insert)
+
+/** What picking `hit` writes: `@path ` for a file; `@path/` for a folder, which keeps the list
+ *  open inside it. A path with a space or a quote is quoted, as the composer's attachments are;
+ *  a folder's quote stays open while its contents are listed. */
+export function mentionText(hit: FileHit): string {
+  const path = hit.path.replaceAll('"', '') + (hit.dir ? '/' : '')
+  if (!/[\s']/.test(path)) return hit.dir ? `@${path}` : `@${path} `
+  return hit.dir ? `@"${path}` : `@"${path}" `
+}
+
+/** How well a path matches what is typed, as omp's list ranks it: lower is better. */
+function tier(query: string, path: string): number {
+  const q = query.slice(query.lastIndexOf('/') + 1).toLowerCase()
+  if (!q) return 2
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  const stem = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name
+  if (name === q || stem === q) return 0
+  if (name.startsWith(q) || name.includes(`-${q}`) || name.includes(`_${q}`) || name.includes(`.${q}`)) return 1
+  return name.includes(q) || path.toLowerCase().includes(q) ? 2 : 3
+}
+
+/** The list's rows: omp's matches by how well the name matches, files with uncommitted changes
+ *  first among equals, else omp's order. With nothing typed, the files this conversation
+ *  changed come first (W15.D5). */
+export function rankFiles(query: string, found: readonly FileHit[], dirty: ReadonlySet<string>, changed: readonly string[], limit = 25): FileHit[] {
+  const seen = new Set<string>()
+  const rows = [...(query ? [] : changed.map(path => ({ path, dir: false }))), ...found]
+    .filter(h => !seen.has(h.path) && !!seen.add(h.path))
+    .map((h, i) => ({ ...h, dirty: dirty.has(h.path), i, tier: query ? tier(query, h.path) : 0 }))
+  if (query) rows.sort((a, b) => a.tier - b.tier || Number(b.dirty) - Number(a.dirty) || a.i - b.i)
+  return rows.slice(0, limit).map(({ path, dir, dirty }) => ({ path, dir, dirty }))
+}
+
+// ── Sent messages (plans/W15 §3.2) ─────────────────────────────────────────────────────────
+
+/** A mention as omp finds it in sent text (`utils/file-mentions.ts`): `@path`, `@"a path"`,
+ *  `@'a path'`, at the start of a word. */
+const SENT = /(^|[\s([{<"'`])@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g
+
+export type Piece = string | { path: string, raw: string }
+
+/** `text` cut at its mentions. A bare one leaves its trailing punctuation to the text, as omp
+ *  does; a bare `@word` with no `/` or `.` is prose. */
+export function mentionPieces(text: string): Piece[] {
+  const out: Piece[] = []
+  let from = 0
+  for (const m of text.matchAll(SENT)) {
+    const start = m.index + m[1]!.length
+    const bare = m[4]
+    const path = bare === undefined ? (m[2] ?? m[3])! : bare.replace(/[)\]}>.,;:!?"'`]+$/, '')
+    if (bare !== undefined && !/[/.]/.test(path)) continue
+    const raw = bare === undefined ? m[0].slice(m[1]!.length) : `@${path}`
+    if (start > from) out.push(text.slice(from, start))
+    out.push({ path, raw })
+    from = start + raw.length
+  }
+  if (from < text.length) out.push(text.slice(from))
+  return out
+}
+
+/** The files the paperclip attached: the composer sends them as a last paragraph of mentions
+ *  alone. Mentions written in the text stay in it. */
+export function splitAttachments(text: string): { text: string, files: string[] } {
+  const cut = text.lastIndexOf('\n\n')
+  const last = cut < 0 ? text : text.slice(cut + 2)
+  const pieces = mentionPieces(last)
+  if (!pieces.some(p => typeof p !== 'string') || pieces.some(p => typeof p === 'string' && p.trim())) return { text: text.trim(), files: [] }
+  return { text: cut < 0 ? '' : text.slice(0, cut).trim(), files: pieces.flatMap(p => (typeof p === 'string' ? [] : [p.path])) }
+}
+
+/** What omp did with a mentioned file, from its `fileMention` message. */
+export type ReadKind = 'file' | 'folder' | 'picture' | 'tooLarge' | 'binary'
+export interface FileRead { kind: ReadKind, lines?: number }
+
+/** What omp attached for one mention (a `fileMention` file). Its text reads as a folder unless
+ *  it opens with omp's numbered-lines header (`[notes.txt#0127]`) or the name has an extension.
+ *  ponytail: a guess from the text, as omp doesn't say; a file without an extension read with
+ *  numbered lines off reads as a folder. */
+export function readKind(f: { path: string, content: string, skippedReason?: string, image?: unknown }): ReadKind {
+  if (f.skippedReason === 'tooLarge' || f.skippedReason === 'binary') return f.skippedReason
+  if (f.image) return 'picture'
+  if (/^\[[^\]\n]+#[0-9A-Z]{4}\]/.test(f.content)) return 'file'
+  return f.path.endsWith('/') || !/\.[^/.]+$/.test(f.path) ? 'folder' : 'file'
+}
+
+/** A mention's chip: what it says after the name, and whether it needs the user's eye. */
+export interface Chip { note: string, folder: boolean, warn?: boolean, title?: string }
+
+/** The chip for mentioned `path`: from omp's read of it, or `undefined` when omp read nothing
+ *  the message mentioned, as in a steer or a follow-up (§6). */
+export function chipOf(read: FileRead | undefined, path: string): Chip {
+  if (!read) return { note: 'not read', folder: path.endsWith('/'), title: 'omp reads what a message mentions only when the message starts a turn, and only paths that exist. This one was sent while omp was working, or the path wasn\'t there.' }
+  const n = read.lines
+  const folder = read.kind === 'folder'
+  switch (read.kind) {
+    case 'folder': return { note: n === undefined ? 'folder' : `folder, ${n} ${n === 1 ? 'entry' : 'entries'}`, folder }
+    case 'picture': return { note: 'picture', folder }
+    case 'tooLarge': return { note: 'too large, not read', folder, warn: true }
+    case 'binary': return { note: 'binary, not read', folder, warn: true }
+    default: return { note: n === undefined ? 'read' : `${n} ${n === 1 ? 'line' : 'lines'}`, folder }
+  }
+}
+
+/** The chip for `path` in a message omp read as `read`: with a read, a path it didn't resolve is
+ *  text (undefined); without one (a steer, a follow-up, a message to an agent) every mention is
+ *  a path omp didn't read. */
+export const mentionChip = (read: Readonly<Record<string, FileRead>> | undefined, path: string): Chip | undefined =>
+  (!read ? chipOf(undefined, path) : read[path] && chipOf(read[path], path))

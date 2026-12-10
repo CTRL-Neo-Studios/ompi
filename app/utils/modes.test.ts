@@ -4,7 +4,7 @@ import { allModes, cleanMode } from './modes'
 
 test('built-ins come first, custom modes by name', () => {
   const list = allModes([{ id: 'w', name: 'Writing', plan: false }, { id: 'd', name: 'Discuss', plan: false }])
-  expect(list.map(m => m.name)).toEqual(['Build', 'Plan', 'Discuss', 'Writing'])
+  expect(list.map(m => m.name)).toEqual(['Build', 'Plan', 'Creator', 'Discuss', 'Writing'])
 })
 
 test('saving a mode trims it and refuses clashes and bad models', () => {

@@ -70,8 +70,15 @@ export interface SessionCore {
   pendingPlan?: ProposedPlan
   /** A prompt sent from idle, shown until its entry is persisted (or omp says it is done with it). */
   pendingPrompt?: { text: string, images: ImageBlock[] }
+  /** Bridge replies whose own `prompt_result` is still to come. Each op is a `/ompi` prompt, and
+   *  its result must not be taken for the pending prompt's: the Git view asks while `/commit` is
+   *  being drafted, and the bubble went. */
+  bridgeResults: number
   /** ompi asked omp for a title (`/rename`); its one-line report is not shown as command output. */
   titling: boolean
+  /** Plugin failures since the process started (`extension_error`), as `path: error`
+   *  (plans/W24-creator-mode.md §3.3). */
+  pluginErrors: string[]
   seq: number
 }
 
@@ -111,6 +118,8 @@ export type Effect
     | { type: 'bridge-reply', message: string }
     /** The user chose "Switch to full access" in the bridge's file guard. */
     | { type: 'full-access' }
+    /** A plugin's extension sent its view something, or asked to open it (plans/W24 §3.4). */
+    | { type: 'view', plugin: string, data?: unknown, open?: string }
     /** Look for a plan proposed on the active path (needs the synced entries). */
     | { type: 'find-plan' }
     /** Dispatch this event once the effects before it are done. */
@@ -127,6 +136,14 @@ const BRIDGE_PREFIX = 'ompi:'
 const TITLE_REPORT = /^(Session renamed to |Could not generate a session title|Rename failed: |Session name not changed)/
 /** The file guard's request to switch the session to full access; ompi owns the access overlay. */
 const ACCESS_PREFIX = 'ompi-access:'
+/** What a plugin's extension sends its view, through the bridge. */
+const VIEW_PREFIX = 'ompi-view:'
+/** omp's answer to `/forget-approvals`, which ompi sends from its menus: a notice, not text above
+ *  the composer. */
+const FORGOTTEN = /^Remembered approvals forgotten/
+/** omp's report of a `/wt` or `/move` that worked: the `session-move` row says it (plans/W16
+ *  §3.1), and it is there after a reload, which this text isn't. Refusals still show. */
+const MOVED = /^Moved to (worktree )?\//
 
 export function initialCore(): SessionCore {
   return {
@@ -143,10 +160,12 @@ export function initialCore(): SessionCore {
     notices: [],
     commandOutput: [],
     titling: false,
+    pluginErrors: [],
     commands: [],
     compacting: false,
     planning: false,
     seq: 0,
+    bridgeResults: 0,
   }
 }
 
@@ -167,7 +186,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'frame':
       return onFrame(s, e.frame, e.at ?? Date.now())
     case 'starting':
-      return step({ ...s, activity: 'starting', exit: undefined })
+      return step({ ...s, activity: 'starting', exit: undefined, pluginErrors: [] })
     case 'started':
       // Frames during start (a turn that began, or ended) already set the activity.
       return step(s.activity === 'starting' ? { ...s, activity: e.activity } : s)
@@ -202,7 +221,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
 
 /** Process gone: nothing live, nothing pending, no stale flags. Its jobs ended with it. */
 function ended(s: SessionCore): SessionCore {
-  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, jobs: { running: [], recent: s.jobs.recent } }
+  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, bridgeResults: 0, jobs: { running: [], recent: s.jobs.recent } }
 }
 
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
@@ -236,7 +255,9 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
         ...(s.planning ? [{ type: 'find-plan' } as const] : []),
       )
     // Sent once per prompt: a slash command that never reached the agent leaves nothing to sync.
+    // A bridge reply comes just before its own prompt's result, which is not the user's.
     case 'prompt_result':
+      if (s.bridgeResults > 0 && !f.agentInvoked) return step({ ...s, bridgeResults: s.bridgeResults - 1 })
       return step(s.pendingPrompt ? { ...s, pendingPrompt: undefined } : s)
     case 'session_settled':
       return step({ ...s, settled: true }, { type: 'refresh-state' })
@@ -246,17 +267,29 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return onUi(s, f)
     case 'command_output': {
       if (s.titling && TITLE_REPORT.test(f.text)) return step({ ...s, titling: false })
+      if (FORGOTTEN.test(f.text)) return step(notice(s, 'info', stripAnsi(f.text)))
+      if (MOVED.test(f.text)) return step(s)
       const seq = s.seq + 1
       return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text: stripAnsi(f.text) }] })
     }
     case 'available_commands_update':
       return step({ ...s, commands: f.commands })
+    // A message omp adds outside a turn (the `session-move` row after `/wt` or `/move`) has no
+    // turn_end to sync it, and a move renames the session's file after omp's config_update.
+    case 'message_end':
+      if (s.activity === 'streaming' || f.message.role !== 'other' || f.message.originalRole !== 'custom') return step(s)
+      return step(s, { type: 'sync' }, { type: 'refresh-state' })
     case 'session_info_update':
       return step(s.info ? { ...s, info: { ...s.info, sessionName: f.title } } : s)
     case 'config_update':
     case 'model_changed':
     case 'thinking_level_changed':
       return step(s, { type: 'refresh-state' })
+    // A plugin that failed to load (the host reads it off omp's stderr) or threw in a handler.
+    case 'extension_error': {
+      const what = f.event === 'load' ? `A plugin didn't load: ${f.extensionPath}` : `A plugin failed in ${f.extensionPath || f.event}`
+      return step({ ...notice(s, 'error', `${what}: ${f.error}`), pluginErrors: [...s.pluginErrors, `${f.extensionPath}: ${f.error}`] })
+    }
     case 'notice':
       // omp's info notices are mostly MCP mount chatter; surface our own and real problems.
       return step(f.source === 'ompi' || f.level !== 'info' ? notice(s, f.level, f.message) : s)
@@ -282,8 +315,12 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
     case 'cancel':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== f.targetId) })
     case 'notify':
-      if (f.message.startsWith(BRIDGE_PREFIX)) return step(s, { type: 'bridge-reply', message: f.message })
+      if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
+      if (f.message.startsWith(VIEW_PREFIX)) {
+        const m = parseJson(f.message.slice(VIEW_PREFIX.length)) as { plugin?: unknown, data?: unknown, open?: unknown } | undefined
+        return typeof m?.plugin === 'string' ? step(s, { type: 'view', plugin: m.plugin, data: m.data, open: typeof m.open === 'string' ? m.open : undefined }) : step(s)
+      }
       if (f.message.startsWith(JOBS_PREFIX)) {
         const jobs = jobsOf(parseJson(f.message.slice(JOBS_PREFIX.length)))
         return step(jobs ? { ...s, jobs } : s)

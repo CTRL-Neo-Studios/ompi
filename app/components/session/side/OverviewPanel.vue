@@ -1,16 +1,18 @@
 <script setup lang="ts">
-// Overview (UI-OVERHAUL §7, Right sidebar): how full the context is, what fills it, and the files
-// changed on this branch. Minimal shows a percentage and a bar; Default a large figure over a
-// grid of 100 dots, one per percent, where hovering a breakdown row picks out its share.
+// The Session view (UI-OVERHAUL §7, plans/W12-focus.md §3.3): what is live open, what is finished
+// or reference folded to one line, and a section with nothing to say not shown. How full the
+// context is shows as a percentage and a bar (Minimal) or a large figure over a grid of 100 dots,
+// one per percent (Default); what fills it opens on a click, and hovering a row picks out its share.
 import type { Session } from '~/composables/useSession'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
+import type { GitStatus } from '~/utils/omp/git'
+import { tildePath } from '~/utils/sessions'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
 
 const props = defineProps<{ session: Session }>()
 const todo = computed(() => todoSummary(props.session.todos.value))
-const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
 
 const breakdown = ref<ContextBreakdown>()
@@ -51,6 +53,10 @@ const dotColour = (i: number) => {
 
 /** The breakdown row under the pointer. */
 const pick = ref<number>()
+/** The breakdown rows are reference: shown on request. */
+const breakdownShown = ref(false)
+const jobs = computed(() => props.session.jobs.value)
+const agentsRunning = computed(() => props.session.agents.value.filter(a => a.status === 'running').length)
 
 const compactK = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 const k = (n: number) => compactK.format(n).toLowerCase()
@@ -58,11 +64,20 @@ const k = (n: number) => compactK.format(n).toLowerCase()
 // This session's totals (omp's `/session` numbers), after each turn.
 const ui = useUi()
 const stats = ref<SessionStats>()
-watch(() => [props.session.settled.value, props.session.handle.value] as const, async () => {
+const repo = ref<GitStatus>()
+const ws = useWorkspaces()
+/** Shown when the session works outside its project's folder: a worktree, or after `/move`. */
+const folder = computed(() => {
+  const cwd = props.session.target.cwd
+  return ws.byPath(cwd)?.path === cwd ? undefined : tildePath(cwd, ws.omp.value?.agentDir)
+})
+watch(() => [props.session.settled.value, props.session.handle.value, props.session.target.cwd] as const, async () => {
   if (props.session.handle.value === undefined) return
   stats.value = await props.session.stats().catch(() => stats.value)
+  // The branch is normal state, so it shows here and in the Git view, not in the header
+  // (plans/W10-git.md, W10.D5).
+  if (props.session.caps.value.git) repo.value = await props.session.gitStatus().catch(() => repo.value)
 }, { immediate: true })
-const money = (n: number) => (n === 0 ? '$0' : n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`)
 
 const compactNote = ref('')
 async function compact() {
@@ -79,65 +94,65 @@ async function compact() {
 
 <template>
   <div class="side-pane">
-    <section
-      v-if="session.jobs.value.running.length || session.jobs.value.recent.length"
+    <SideSection
+      v-if="jobs.running.length || jobs.recent.length"
       id="side-jobs"
+      title="Jobs"
+      :summary="jobs.running.length ? `${jobs.running.length} running` : `${jobs.recent.length} finished`"
+      :open="jobs.running.length > 0"
     >
-      <p class="side-sec">
-        Jobs<template v-if="session.jobs.value.running.length">
-          · {{ session.jobs.value.running.length }} running
-        </template>
-      </p>
       <JobsList :session="session" />
-    </section>
+    </SideSection>
 
-    <section
+    <SideSection
       v-if="todo.total"
       id="side-todo"
+      title="To-do"
+      :summary="`${todo.done} of ${todo.total} done`"
+      :open="todo.open"
     >
-      <p class="side-sec">
-        To-do · {{ todo.done }} of {{ todo.total }} done
-      </p>
       <TodoList :phases="session.todos.value" />
-    </section>
+    </SideSection>
 
-    <section>
-      <p class="side-sec">
-        Context
-      </p>
-      <template v-if="capacity">
-        <div class="plain">
-          <div class="kv">
-            <span class="text-highlighted"><span class="num">{{ percent }}%</span> used</span>
-            <span class="num text-dimmed">{{ k(used) }} of {{ k(capacity) }}</span>
-          </div>
-          <div class="meter">
-            <i :style="{ width: `${percent}%` }" />
-            <s
-              v-if="compactAt"
-              :style="{ left: `${compactAt.percent}%` }"
-            />
-          </div>
+    <SideSection
+      v-if="capacity"
+      id="side-context"
+      title="Context"
+      open
+    >
+      <div class="plain">
+        <div class="kv">
+          <span class="text-highlighted"><span class="num">{{ percent }}%</span> used</span>
+          <span class="num text-dimmed">{{ k(used) }} of {{ k(capacity) }}</span>
         </div>
-        <div class="micro">
-          <div class="big">
-            <b>{{ percent }}</b><span>% used<br><span class="num">{{ k(used) }} of {{ k(capacity) }}</span></span>
-          </div>
-          <div
-            class="matrix"
-            :data-pick="pick"
-            role="img"
-            :aria-label="`${percent}% of the context window used`"
-          >
-            <i
-              v-for="(d, i) in dots"
-              :key="i"
-              :class="{ f: d.filled, at: compactAt && i === compactAt.percent - 1 }"
-              :data-part="d.part"
-              :style="d.filled && field.on.value ? { background: dotColour(i) } : undefined"
-            />
-          </div>
+        <div class="meter">
+          <i :style="{ width: `${percent}%` }" />
+          <s
+            v-if="compactAt"
+            :style="{ left: `${compactAt.percent}%` }"
+          />
         </div>
+      </div>
+      <div class="micro">
+        <div class="big">
+          <b>{{ percent }}</b><span>% used<br><span class="num">{{ k(used) }} of {{ k(capacity) }}</span></span>
+        </div>
+        <div
+          class="matrix"
+          :data-pick="pick"
+          role="img"
+          :aria-label="`${percent}% of the context window used`"
+        >
+          <i
+            v-for="(d, i) in dots"
+            :key="i"
+            :class="{ f: d.filled, at: compactAt && i === compactAt.percent - 1 }"
+            :data-part="d.part"
+            :style="d.filled && field.on.value ? { background: dotColour(i) } : undefined"
+          />
+        </div>
+      </div>
+      <template v-if="detailed && breakdownShown">
         <div
           v-for="(p, i) in parts"
           :key="p.label"
@@ -147,84 +162,78 @@ async function compact() {
         >
           <span>{{ p.label }}</span><span class="num">{{ k(p.tokens) }}</span>
         </div>
-        <template v-if="detailed">
-          <div
-            v-if="compactAt"
-            class="kv text-dimmed"
-            title="omp summarises the conversation on its own when the context reaches this. Change it in Settings › omp settings."
-          >
-            <span>Compacts at</span><span class="num">{{ k(compactAt.tokens) }} · {{ compactAt.percent }}%</span>
-          </div>
-          <div
-            v-else-if="detailed.autoCompactBufferTokens"
-            class="kv text-dimmed"
-            title="Kept free so omp can compact the conversation before the window fills"
-          >
-            <span>Kept for compaction</span><span class="num">{{ k(detailed.autoCompactBufferTokens) }}</span>
-          </div>
-          <div class="kv">
-            <span>Free</span><span class="num">{{ k(detailed.freeTokens) }}</span>
-          </div>
-        </template>
-        <p
-          v-else-if="breakdown?.unavailable"
-          class="side-note mt-1"
+        <div
+          v-if="compactAt"
+          class="kv text-dimmed"
+          title="omp summarises the conversation on its own when the context reaches this. Change it in Settings › omp settings."
         >
-          No breakdown: {{ breakdown.unavailable }}
-        </p>
+          <span>Compacts at</span><span class="num">{{ k(compactAt.tokens) }} · {{ compactAt.percent }}%</span>
+        </div>
+        <div
+          v-else-if="detailed.autoCompactBufferTokens"
+          class="kv text-dimmed"
+          title="Kept free so omp can compact the conversation before the window fills"
+        >
+          <span>Kept for compaction</span><span class="num">{{ k(detailed.autoCompactBufferTokens) }}</span>
+        </div>
+        <div class="kv">
+          <span>Free</span><span class="num">{{ k(detailed.freeTokens) }}</span>
+        </div>
       </template>
-      <p
-        v-else
-        class="side-note"
+      <button
+        v-if="detailed"
+        type="button"
+        class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
+        :aria-expanded="breakdownShown"
+        @click="breakdownShown = !breakdownShown"
       >
-        Shows once the session has started.
+        {{ breakdownShown ? 'Hide what fills it' : 'What fills it' }}<UIcon
+          name="i-lucide-chevron-right"
+          class="size-3.5 transition-[rotate]"
+          :class="{ 'rotate-90': breakdownShown }"
+        />
+      </button>
+      <p
+        v-else-if="breakdown?.unavailable"
+        class="side-note mt-1"
+      >
+        No breakdown: {{ breakdown.unavailable }}
       </p>
-    </section>
+    </SideSection>
 
-    <section v-if="session.agents.value.length">
-      <p class="side-sec">
-        Agents
-      </p>
+    <SideSection
+      v-if="session.agents.value.length"
+      title="Agents"
+      :summary="agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished`"
+      :open="agentsRunning > 0"
+    >
       <AgentsList :session="session" />
-    </section>
+    </SideSection>
 
-    <section>
-      <p class="side-sec">
-        Changes
-      </p>
-      <ChangedFiles
-        :session="session"
-        @reveal="emit('reveal', $event)"
-      />
-    </section>
-
-    <section class="flex flex-col gap-1.5">
-      <p class="side-sec mb-0">
-        Compact
-      </p>
-      <UInput
-        v-model="compactNote"
-        placeholder="What to keep (optional)"
-        size="sm"
-        @keydown.enter="compact"
-      />
-      <UButton
-        label="Compact now"
-        size="sm"
-        variant="outline"
-        class="self-start"
-        :disabled="session.streaming.value || session.handle.value === undefined"
-        @click="compact"
-      />
-    </section>
-
-    <section v-if="stats">
-      <p class="side-sec">
-        This session
-      </p>
-      <div class="kv">
-        <span>Cost</span><span class="num">{{ money(stats.cost) }}</span>
+    <SideSection title="Compact">
+      <div class="flex flex-col gap-1.5">
+        <UInput
+          v-model="compactNote"
+          placeholder="What to keep (optional)"
+          size="sm"
+          @keydown.enter="compact"
+        />
+        <UButton
+          label="Compact now"
+          size="sm"
+          variant="outline"
+          class="self-start"
+          :disabled="session.streaming.value || session.handle.value === undefined"
+          @click="compact"
+        />
       </div>
+    </SideSection>
+
+    <!-- Cost and context tokens are in the header already; this is the rest of omp's `/session`. -->
+    <SideSection
+      v-if="stats"
+      title="This session"
+    >
       <div class="kv">
         <span>Tokens in · out</span><span class="num">{{ k(stats.tokens.input ?? 0) }} · {{ k(stats.tokens.output ?? 0) }}</span>
       </div>
@@ -233,6 +242,24 @@ async function compact() {
       </div>
       <div class="kv">
         <span>Messages · tool calls</span><span class="num">{{ stats.userMessages + stats.assistantMessages }} · {{ stats.toolCalls }}</span>
+      </div>
+      <button
+        v-if="repo?.repo"
+        type="button"
+        class="kv w-full text-left hover:text-highlighted"
+        title="Show the repository"
+        @click="openView('git')"
+      >
+        <span>Branch</span><span class="truncate">{{ repo.branch ?? `detached at ${repo.head?.slice(0, 7) ?? '…'}` }}<span class="text-dimmed"> · {{ repo.staged.length + repo.unstaged.length ? `${repo.staged.length + repo.unstaged.length} changed` : 'clean' }}</span></span>
+      </button>
+      <div
+        v-if="folder"
+        class="kv"
+      >
+        <span>Folder</span><span
+          class="truncate"
+          :title="session.target.cwd"
+        >{{ folder }}</span>
       </div>
       <button
         type="button"
@@ -244,7 +271,7 @@ async function compact() {
           class="size-3.5"
         />
       </button>
-    </section>
+    </SideSection>
   </div>
 </template>
 

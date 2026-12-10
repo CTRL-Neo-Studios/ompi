@@ -62,6 +62,7 @@ fn fake(scenario: &str) -> SpawnArgs {
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
         resume: None,
         model: None,
+        api_key: None,
         extra_dirs: vec![],
         configs: vec![],
         extensions: vec![],

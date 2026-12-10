@@ -10,31 +10,73 @@
 // The interfaces below describe omp internals that are not public API. `hello` reports
 // which ones exist so ompi can hide features whose functions disappeared in a newer omp.
 
-import { dirname as pathDirname, resolve as pathResolve, sep as pathSep } from 'node:path'
-import { statSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
+import { realpathSync, statSync } from 'node:fs'
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 
-const VERSION = 7
+const VERSION = 20
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
+/** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
+const DIFF_MAX = 900_000
+/** Each side of a changed picture; two fit under the frame limit once in base64. */
+const IMAGE_MAX = 300_000
+const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif' }
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i
+const dataUrl = (path: string, data: Uint8Array): string => `data:${IMAGE_TYPES[path.split('.').pop()!.toLowerCase()]};base64,${Buffer.from(data).toString('base64')}`
 
-/** What omp is told about artifacts (plans/ARTIFACTS.md §3.2): the files ompi shows beside the
- *  chat. ompi turns it off with `artifacts.set`. */
+/** What omp is told about artifacts (plans/ARTIFACTS.md §3.2, plans/W13 §3): files the user asks
+ *  for, shown beside the chat. ompi turns it off with `artifacts.set`. */
 const ARTIFACTS = `# Artifacts
 
-Some answers are a thing the user will keep, look at or reuse: a page, a document, a drawing, a chart, a table of data, a standalone program. Make each one an artifact: one file written with the \`write\` tool to \`local://artifacts/<name>.<ext>\`. The path always starts with \`local://artifacts/\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`, \`local://artifacts/http-status-codes.csv\`. The user sees it beside the chat.
+An artifact is a file the user keeps and opens beside the chat: a page, a document, a standalone program, a data file. Make one only when the user asks for it ("make it an artifact", "as a page", "a file I can keep") or asks you to change one they have. Everything else is answered in the conversation, as the Visuals section says: diagrams as \`mermaid\` or \`svg\` code blocks, numbers as a Markdown table, code as a code block, explanations as prose. Changes to the project's own files are made where those files are.
 
-Not an artifact: short answers, explanations, snippets, and changes to the project's own files (edit those where they are).
+When asked, write one file with the \`write\` tool to \`local://artifacts/<name>.<ext>\`. The path always starts with \`local://artifacts/\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`, \`local://artifacts/http-status-codes.csv\`.
 
 Pick the kind by extension:
 - \`.html\` page: one self-contained file with its CSS and JS inline. It has no network: no CDN scripts or styles, no web fonts, no remote images; write what you need yourself. It has no storage either (localStorage, cookies): keep state in variables.
 - \`.md\` document.
-- \`.svg\` or \`.png\` image.
-- \`.csv\` or \`.tsv\` table.
+- \`.svg\` or \`.png\` image. Give an SVG a width, a height and a viewBox.
+- \`.csv\` or \`.tsv\` table: the first row names the columns.
 - any other text extension: code.
 
-To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file.
+To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file. The user edits artifacts too: read one again before you change it, and keep their changes.
 
-Reply with one line saying what you made or changed. Don't repeat its content in the reply.`
+The user can comment on a document artifact. Read and answer comments with the \`artifact_comments\` tool, not by editing files: for each, change the document, reply, or both, and say in the reply what you changed.
+
+Reply with one line saying what you made or changed, naming the artifact by its file name in code (\`pomodoro-timer.html\`): the user sees it as a link that opens it. Don't repeat its content in the reply.`
+
+/** How to show things in a reply. omp's own prompt has this only for its terminal (`tui.renderSvg`,
+ *  `renderMermaid`, `autoGraph`), so in RPC mode the model isn't told; ompi draws ```svg and
+ *  ```mermaid blocks, maths and charts under number tables (`utils/markdown-visuals.ts`), in the
+ *  colours named here. Joins every system prompt, artifacts on or off. */
+const DRAWINGS = `# Visuals
+
+The reader sees your reply rendered. Pick the first form that fits, one form per idea, never the same content twice:
+- Numbers to compare: a Markdown table with a label column and number columns (one unit per column); a bar chart is drawn under it. Don't chart it again.
+- Flow, sequence, state, classes or entities: a \`mermaid\` code block (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram; xychart-beta for line and bar charts). It shows as a diagram.
+- A drawing mermaid can't make (layout, mockup, geometry): an \`svg\` code block; it shows as a picture.
+  - The viewBox sets the size: 1 unit is about 1 px, font-size 14 is body text, at most 1000 wide.
+  - Colours only through currentColor and var(--fg), var(--muted), var(--border), var(--surface), var(--accent), var(--success), var(--warning), var(--error); for series var(--c1) to var(--c6). They follow the reader's theme. Never paint a background.
+  - Static and self-contained: no scripts, animation, foreignObject or links to other files.
+- Maths: LaTeX in $…$ inline or $$…$$ on its own line.
+Don't describe a drawing again in words; add only what it doesn't say.`
+
+/** Creator Mode's instructions (plans/W24-creator-mode.md §3.1), for the folder made plugins
+ *  live in. They join the system prompt while the mode is on, as a custom mode's do. */
+const creatorInstructions = (root: string) => `The user wants to change their own harness: omp, and ompi, the app they use it in. You make what they ask for as an omp plugin, and offer it; the user turns it on.
+
+1. Before writing, read ${root}/GUIDE.md (ompi's guide: a plugin's layout, the smallest one that works, views in ompi), then omp's own docs on what you need: omp://skills/authoring-extensions.md, omp://extensions.md. They match the omp that is running.
+2. Write each plugin in a folder of its own: ${root}/<name>/, the name in lowercase letters, digits and dashes. Make the smallest thing that works first.
+3. Call \`offer_plugin\` with the folder. Never run \`omp plugin\` yourself (link, install, enable), and don't write in omp's own folders.
+4. If the user turns it on, end your turn: ompi starts this session again so the plugin loads, then tells you whether it did. Then try what you made, and say in a line or two how to use it. To change a plugin, edit its files and offer it again.`
+const OFFER_ON = 'Turn it on'
+const OFFER_NOT_NOW = 'Not now'
+/** The title of the offer's question: ompi draws its own card for it (`app/utils/omp/requests.ts`). */
+const OFFER_PREFIX = 'ompi-offer:'
+/** What a plugin's extension sends its view, or asks to open (plans/W24 §3.4), to ompi. */
+const VIEW_PREFIX = 'ompi-view:'
+/** What omp drops past 1 MiB a frame; a view message is cut off well before. */
+const VIEW_MAX = 512_000
 
 interface ContentBlock {
   type: string
@@ -66,6 +108,7 @@ interface PlanModeState {
 }
 
 interface SessionManager {
+  getSessionFile?(): string | undefined
   getCwd?(): string
   getAdditionalDirectories?(): string[]
   addWorkspaceDirectory?(directory: string): Promise<string | null>
@@ -73,6 +116,55 @@ interface SessionManager {
   getEntries?(): Entry[]
   appendMessageToBranch?(message: AgentMessage, parentId: string | null): string
   appendModeChange?(mode: string, data?: object): void
+}
+
+/** A changed file as omp's git model lists it (`cli/git-tui/model/state.ts`). */
+interface GitFile {
+  readonly path: string
+  readonly origPath?: string
+  /** modified, added, deleted, renamed, untracked, conflicted */
+  readonly kind: string
+  readonly additions?: number
+  readonly deletions?: number
+}
+
+interface GitModelLike {
+  branch: string | null
+  staged: GitFile[]
+  unstaged: GitFile[]
+  headCommit: { subject: string, body: string } | null
+  refresh(): Promise<boolean>
+  loadChangeStats(): Promise<unknown>
+  /** Both take every file when `files` is absent or empty. */
+  stage(files?: readonly { path: string }[]): Promise<void>
+  unstage(files?: readonly { path: string }[]): Promise<void>
+  discard(files: readonly GitFile[]): Promise<void>
+  commit(message: string, options?: { amend?: boolean }): Promise<void>
+  applyPatch(patch: string, options?: { cached?: boolean, reverse?: boolean }): Promise<void>
+}
+
+/** omp's native git repository (`@oh-my-pi/pi-natives/vcs`), the calls ompi makes. */
+interface GitRepo {
+  info(): { repoRoot: string }
+  linkedWorktree(): { root: string, primaryRoot: string } | null
+  headSync(): { kind: string, branch?: string, commit?: string }
+  operationKind(): Promise<string | null>
+  diffText(options: { files?: string[], cached?: boolean }): Promise<string>
+  showBlob(spec: string, maxBytes?: number): Promise<{ data: Uint8Array, truncated: boolean }>
+  /** The main checkout first (plans/W16 §6). Absent from an omp that predates them. */
+  worktrees?(): Promise<{ path: string, head?: string, branch?: string, detached: boolean }[]>
+  /** False, and nothing removed, when the worktree has changes and `force` is off. */
+  worktreeRemove?(path: string, force: boolean): Promise<boolean>
+  /** Forgets worktrees whose folders are gone. */
+  worktreePrune?(): Promise<unknown>
+}
+
+/** A memory kind's hooks, as `/memory` calls them (`memory-backend/types.ts`). */
+interface MemoryBackend {
+  stats?(agentDir: string, cwd: string, session: AgentSession): Promise<string | undefined>
+  diagnose?(agentDir: string, cwd: string, session: AgentSession): Promise<string | undefined>
+  enqueue(agentDir: string, cwd: string, session: AgentSession): Promise<void>
+  clear(agentDir: string, cwd: string, session: AgentSession): Promise<void>
 }
 
 interface AgentSession {
@@ -85,7 +177,34 @@ interface AgentSession {
   hasBuiltInTool?(name: string): boolean
   getEnabledToolNames?(): string[]
   refreshBaseSystemPrompt?(): Promise<void>
+  /** Resolves once a memory setting change has restarted the session's memory. */
+  settleMemoryBackend?(): Promise<void>
+  /** mnemopi's state while it is the memory in use (`mnemopi/state.ts`). */
+  getMnemopiSessionState?(): { editScopedMemory(op: 'update' | 'forget' | 'invalidate', id: string, options?: { content?: string }): Promise<{ status: string, bank?: string, store?: string }> } | undefined
   setActiveToolsByName?(names: string[]): Promise<void>
+  /** omp's settings, read with its `cfg…` handles (`extensibility/settings`). */
+  settings?: unknown
+  /** The session's extension-package lanes, so plugin modules are listed too. */
+  effectiveExtensionRoots?: unknown
+  /** Where each provider's credential comes from (`auth/cascade.ts`). */
+  modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
+  /** Reloads skills and slash commands, as omp's `/reload-plugins` does after clearing its plugin caches. */
+  refreshSkillsAndCommands?(): Promise<void>
+}
+
+/** One thing omp loaded, as its `/extensions` lists it (`extensibility/inventory/types.ts`). */
+interface InventoryItem {
+  id: string
+  kind: string
+  name: string
+  displayName?: string
+  description?: string
+  trigger?: string
+  path: string
+  source: { provider: string, providerName: string, level: string }
+  state: string
+  disabledReason?: string
+  shadowedBy?: string
 }
 
 interface AgentRef {
@@ -103,6 +222,8 @@ interface CommandContext {
   /** Public extension API since omp 19.3. */
   getAsyncJobSnapshot?(): { running: Job[], recent: Job[] } | null
   cancelAsyncJob?(id: string): boolean
+  /** omp's memory, whichever kind `memory.backend` picks (`memory-backend/runtime.ts`). */
+  memory?: { status(): Promise<{ backend: string } & Record<string, unknown>>, search(query: string, options?: { limit?: number }): Promise<unknown> }
 }
 
 /** One background job, as `getAsyncJobSnapshot` lists it (the fields ompi shows). */
@@ -127,16 +248,73 @@ interface ApprovalRequested {
 
 interface ExtensionApi {
   pi?: { AgentRegistry?: { global?(): { list?(): AgentRef[] } } }
+  /** omp's TypeBox, for tool parameters. */
+  typebox?: { Type: TypeBuilder }
   registerCommand(name: string, options: { description: string, handler(args: string, ctx: CommandContext): Promise<void> }): void
+  registerTool?(tool: ToolDefinition): void
+  getActiveTools?(): string[]
+  setActiveTools?(names: string[]): Promise<void>
+  sendMessage?(message: { customType: string, content: string, display: boolean, details?: unknown }, options?: { triggerTurn?: boolean }): void
+  /** The bus every extension of the process shares (W24.0). */
+  events?: { on(channel: string, listener: (data: unknown) => void): () => void, emit(channel: string, data: unknown): void }
   on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
   on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => BeforeAgentStart | undefined): void
   on?(event: 'tool_execution_end' | 'agent_end', handler: (event: unknown, ctx: CommandContext) => void): void
+  on?(event: 'session_start', handler: (event: unknown, ctx: CommandContext) => Promise<void>): void
+}
+
+/** The parts of TypeBox the bridge's tool uses. */
+interface TypeBuilder {
+  Object(props: Record<string, unknown>): unknown
+  String(opts?: object): unknown
+  Optional(t: unknown): unknown
+  Union(ts: unknown[]): unknown
+  Literal(v: string): unknown
+}
+
+interface ToolDefinition {
+  name: string
+  label: string
+  description: string
+  parameters: unknown
+  loadMode?: 'essential' | 'discoverable'
+  approval?: 'read' | 'write' | 'exec'
+  execute(toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: unknown, ctx?: CommandContext): Promise<{ content: { type: 'text', text: string }[], details?: unknown }>
+}
+
+/** A thread of comments, as `app/utils/omp/comments.ts` folds them (keep the two in step). */
+interface CommentThread {
+  id: string
+  quote: string
+  messages: { by: string, text: string }[]
+  resolved: boolean
+}
+
+function foldComments(log: string): CommentThread[] {
+  const threads = new Map<string, CommentThread>()
+  for (const line of log.split('\n')) {
+    let e: Record<string, unknown>
+    try {
+      e = JSON.parse(line) as Record<string, unknown>
+    }
+    catch {
+      continue
+    }
+    const id = String(e.id)
+    const t = threads.get(id)
+    if (e.type === 'thread' && !t) threads.set(id, { id, quote: String(e.quote ?? ''), messages: [{ by: String(e.by), text: String(e.text) }], resolved: false })
+    else if (e.type === 'reply' && t) t.messages.push({ by: String(e.by), text: String(e.text) })
+    else if (e.type === 'resolve' && t) t.resolved = true
+    else if (e.type === 'reopen' && t) t.resolved = false
+    else if (e.type === 'delete') threads.delete(id)
+  }
+  return [...threads.values()]
 }
 
 interface BeforeAgentStart {
   systemPrompt?: string[]
-  message?: { customType: string, content: string, display: boolean }
+  message?: { customType: string, content: string, display: boolean, details?: unknown }
 }
 
 interface ToolCall {
@@ -232,6 +410,90 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // resolves to the instance omp itself uses.
   let tabsModule: Promise<{ listTabs?(): BrowserTab[] }> | undefined
   const loadTabs = () => (tabsModule ??= import('@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor'))
+  // What omp's `/extensions` lists, built by the same function, and the off-list it reads.
+  let inventoryModule: Promise<{ loadAllExtensions?(cwd: string | undefined, disabled: string[], roots?: unknown): Promise<InventoryItem[]> }> | undefined
+  const loadInventory = () => (inventoryModule ??= import('@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager'))
+  let settingsModule: Promise<{ cfgDisabledExtensions?: { get(settings: unknown): string[] } }> | undefined
+  const loadSettings = () => (settingsModule ??= import('@oh-my-pi/pi-coding-agent/extensibility/settings'))
+  // The providers omp reads an API key for, from the environment or its credential store. From
+  // the package root: `pi-ai/env-api-key` doesn't resolve inside omp 19.4.8's binary (why is unknown).
+  let envKeysModule: Promise<{ listProvidersWithEnvKey?(): string[], getEnvApiKeyName?(provider: string): string | undefined }> | undefined
+  const loadEnvKeys = () => (envKeysModule ??= import('@oh-my-pi/pi-ai'))
+  // Every setting omp declares, by id: the memory options live in modules an extension can't
+  // import (`mnemopi/*`, `sharpshooter/*`), but they all register here (plans/W9 §6).
+  let registryModule: Promise<{ all?(): { id: string, override(settings: unknown, value: unknown): void }[] }> | undefined
+  const loadRegistry = () => (registryModule ??= import('@oh-my-pi/pi-coding-agent/config/registry'))
+  let memoryModule: Promise<{ resolveMemoryBackend?(settings: unknown): Promise<MemoryBackend> }> | undefined
+  const loadMemory = () => (memoryModule ??= import('@oh-my-pi/pi-coding-agent/memory-backend'))
+  // Where the `local` kind keeps its files for a project; its parent holds every kind's folder.
+  let memoriesModule: Promise<{ getMemoryRoot?(agentDir: string, cwd: string): string }> | undefined
+  const loadMemories = () => (memoriesModule ??= import('@oh-my-pi/pi-coding-agent/memories'))
+  // omp's plugin roots and their caches, which its `/reload-plugins` clears (`discovery/helpers`).
+  let discoveryModule: Promise<{ clearPluginRootsAndCaches?(extra?: readonly string[]): void, resolveActiveProjectRegistryPath?(cwd: string): Promise<string | null> }> | undefined
+  const loadDiscovery = () => (discoveryModule ??= import('@oh-my-pi/pi-coding-agent/discovery/helpers'))
+  /** The session's memory backend with the folder and project its hooks take. */
+  const memoryOf = async (s: AgentSession, ctx: CommandContext) => {
+    const backend = await (await loadMemory()).resolveMemoryBackend?.(s.settings)
+    if (!backend) throw new Error('this omp version has no memory backends')
+    const agentDir = (s.settings as { getAgentDir?(): string }).getAgentDir?.() ?? ''
+    return { backend, agentDir, cwd: s.sessionManager?.getCwd?.() ?? ctx.cwd ?? '' }
+  }
+  const requireMemory = (ctx: CommandContext) => {
+    if (!ctx.memory) throw new Error('this omp version has no memory API')
+    return ctx.memory
+  }
+  const requireMnemopi = () => {
+    const st = requireSession().getMnemopiSessionState?.()
+    if (!st) throw new Error('omp\'s memory isn\'t running in this session')
+    return st
+  }
+  let utilsModule: Promise<{ getFastembedCacheDir?(): string, getFastembedRuntimeDir?(): string }> | undefined
+  const loadUtils = () => (utilsModule ??= import('@oh-my-pi/pi-utils'))
+  // omp's own git engine, the one its `/git` view runs on (plans/W10-git.md §2): `GitModel` for
+  // the lists, the native `vcs` binding for diffs and blobs. Both load from an extension (§6).
+  let gitModule: Promise<{ GitModel?: new (cwd: string) => GitModelLike }> | undefined
+  const loadGit = () => (gitModule ??= import('@oh-my-pi/pi-coding-agent/cli/git-tui/state'))
+  let vcsModule: Promise<{ requireGit?(dir: string): GitRepo, gitInfo?(dir: string): unknown }> | undefined
+  const loadVcs = () => (vcsModule ??= import('@oh-my-pi/pi-natives/vcs'))
+  const canGit = () => Promise.all([loadGit(), loadVcs()]).then(([g, v]) => typeof g.GitModel === 'function' && typeof v.requireGit === 'function', () => false)
+  /** The folder the session works in; the repository is the one around it. */
+  const gitCwd = (ctx: CommandContext): string => str(main()?.sessionManager?.getCwd?.() ?? ctx.cwd, 'the session\'s folder')
+  const requireRepo = async (ctx: CommandContext): Promise<GitRepo> => {
+    const vcs = await loadVcs()
+    if (!vcs.requireGit) throw new Error('this omp version has no git engine ompi can use')
+    return vcs.requireGit(gitCwd(ctx))
+  }
+  const gitModel = async (ctx: CommandContext): Promise<GitModelLike> => {
+    const { GitModel } = await loadGit()
+    if (!GitModel) throw new Error('this omp version has no git engine ompi can use')
+    return new GitModel(gitCwd(ctx))
+  }
+  /** How many files a worktree has changed, untracked ones too; `null` when its folder can't be
+   *  read (a worktree whose folder is gone). */
+  const worktreeChanges = async (path: string): Promise<number | null> => {
+    const { GitModel } = await loadGit()
+    if (!GitModel) return null
+    try {
+      const m = new GitModel(path)
+      await m.refresh()
+      return new Set([...m.staged, ...m.unstaged].map(f => f.path)).size
+    }
+    catch {
+      return null
+    }
+  }
+  /** The files an op names. Never empty: omp's model reads an empty list as every file. */
+  const gitPaths = (v: unknown): { path: string }[] => {
+    if (!Array.isArray(v) || !v.length) throw new Error('paths must name at least one file')
+    return v.map(p => ({ path: str(p, 'path') }))
+  }
+  let commitModule: Promise<{ generateGitCommit?(o: { cwd: string, stageIfEmpty?: boolean }): Promise<{ commit: { type: string, scope: string | null, summary: string, body: string[], footers?: string[] }, validationError: string | null }> }> | undefined
+  const loadCommit = () => (commitModule ??= import('@oh-my-pi/pi-coding-agent/commit/conventional/service'))
+  // omp's own file search, the one its terminal's `@` list runs on (plans/W15-mentions.md §6).
+  let nativesModule: Promise<{ fuzzyFind?(o: { query: string, path: string, hidden?: boolean, gitignore?: boolean, cache?: boolean, maxResults?: number, timeoutMs?: number }): Promise<{ matches: { path: string, isDirectory: boolean }[], totalMatches: number }> }> | undefined
+  const loadNatives = () => (nativesModule ??= import('@oh-my-pi/pi-natives'))
+  /** The recall-by-meaning download `memory.warm` started in this process. */
+  let warming: { done: boolean, error?: string } | undefined
 
   /** Every capability is probed, never assumed: ompi hides what a newer omp no longer has. */
   const capabilities = async (s: AgentSession | undefined) => ({
@@ -239,6 +501,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
     editAssistant: !!(s?.sessionManager?.appendMessageToBranch && s.sessionManager.getEntry && s.sessionManager.getEntries),
     context: await loadContext().then(m => typeof m.computeSessionContextBreakdown === 'function', () => false),
     browser: await loadTabs().then(m => typeof m.listTabs === 'function', () => false),
+    inventory: await Promise.all([loadInventory(), loadSettings()]).then(([m, c]) => typeof m.loadAllExtensions === 'function' && !!c.cfgDisabledExtensions, () => false),
+    keyProviders: await loadEnvKeys().then(m => typeof m.listProvidersWithEnvKey === 'function', () => false),
+    files: await loadNatives().then(m => typeof m.fuzzyFind === 'function', () => false),
+    plugins: !!s?.refreshSkillsAndCommands && await loadDiscovery().then(m => typeof m.clearPluginRootsAndCaches === 'function', () => false),
+    creator: !!(pi.getActiveTools && pi.setActiveTools && pi.sendMessage && pi.events),
   })
 
   const planState = (s: AgentSession) => {
@@ -266,6 +533,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
   let artifacts = true
   /** The artifacts message went out in this process, or the session already had it. */
   let artifactsTold = false
+  /** Artifacts the user edited in ompi since the last turn began (plans/W14-artifacts.md §3.1). */
+  const edited = new Set<string>()
 
   // Two channels, because models differ in what they honour: the instructions join the system
   // prompt of every request while the mode is active (they outlive compaction), and the first
@@ -283,15 +552,143 @@ export default function ompiBridge(pi: ExtensionApi): void {
       if (!had) tell = ARTIFACTS
     }
     // One message per turn: a mode change that comes at the same time rides along.
-    const content = [tell, announce].filter(Boolean).join('\n\n')
-    const message = content ? { customType: tell ? 'ompi-artifacts' : 'ompi-mode', content, display: false } : undefined
+    // Without this, a whole-file `write` drops the user's text (W14 §6 (a)); omp's `edit` refuses
+    // a changed file on its own.
+    const note = edited.size
+      ? `The user edited ${[...edited].map(n => `local://artifacts/${n}`).join(', ')} by hand since you last read ${edited.size === 1 ? 'it' : 'them'}. Read ${edited.size === 1 ? 'it' : 'each'} again before you change ${edited.size === 1 ? 'it' : 'them'}, and keep the user's changes.`
+      : undefined
+    const content = [tell, announce, note].filter(Boolean).join('\n\n')
+    // ompi shows `details.edited` in the conversation ("You edited …").
+    const message = content
+      ? { customType: tell ? 'ompi-artifacts' : note ? 'ompi-edited' : 'ompi-mode', content, display: false, ...(note ? { details: { edited: [...edited] } } : {}) }
+      : undefined
     announce = undefined
+    edited.clear()
     const added = [
+      DRAWINGS,
       ...(artifacts ? [ARTIFACTS] : []),
       ...(mode ? [`# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`] : []),
     ]
-    const systemPrompt = added.length ? [...e.systemPrompt, ...added] : undefined
-    return systemPrompt || message ? { ...(systemPrompt ? { systemPrompt } : {}), ...(message ? { message } : {}) } : undefined
+    return { systemPrompt: [...e.systemPrompt, ...added], ...(message ? { message } : {}) }
+  })
+
+  // Comments on document artifacts (plans/W14-artifacts.md §3.3): omp lists, answers and adds
+  // them here. Each change is one line appended to the log ompi appends to as well, so neither
+  // loses the other's. Always loaded, so omp needn't search for it (W14 §6 (d)).
+  const Type = pi.typebox?.Type
+  if (Type) {
+    pi.registerTool?.({
+      name: 'artifact_comments',
+      label: 'Comments',
+      description: 'Read, answer and add comments on a document artifact (local://artifacts/<name>.md). op "list": its open threads, each with an id, the words it is on and its messages. op "reply": answer thread `id` with `text`. op "add": a new comment `text` on the exact words `quote` of the document (no quote: on the whole document). The user resolves threads.',
+      parameters: Type.Object({
+        op: Type.Union([Type.Literal('list'), Type.Literal('reply'), Type.Literal('add')]),
+        artifact: Type.String({ description: 'local://artifacts/<name>' }),
+        id: Type.Optional(Type.String()),
+        text: Type.Optional(Type.String()),
+        quote: Type.Optional(Type.String()),
+      }),
+      loadMode: 'essential',
+      approval: 'write',
+      async execute(_id, p) {
+        const name = str(p.artifact, 'artifact').replace(/^local:\/\/artifacts\//, '')
+        if (!/^[^/\\.][^/\\]*$/.test(name)) throw new Error(`${String(p.artifact)} is not an artifact: name one as local://artifacts/<name>`)
+        const file = main()?.sessionManager?.getSessionFile?.()
+        if (!file) throw new Error('This session has no folder yet.')
+        const folder = file.replace(/\.jsonl$/, '')
+        const log = pathJoin(folder, '.ompi', 'comments', `${name}.jsonl`)
+        const threads = foldComments(await readFile(log, 'utf8').catch(() => ''))
+        const append = async (e: object) => {
+          await mkdir(pathDirname(log), { recursive: true })
+          await appendFile(log, `${JSON.stringify({ ...e, at: Date.now() })}\n`)
+        }
+        const done = (text: string, details: object) => ({ content: [{ type: 'text' as const, text }], details: { artifact: name, op: p.op, ...details } })
+        if (p.op === 'reply') {
+          const id = str(p.id, 'id')
+          if (!threads.some(t => t.id === id)) throw new Error(`No thread ${id} on ${name}; list them first.`)
+          await append({ type: 'reply', id, by: 'omp', text: str(p.text, 'text') })
+          return done(`Replied to ${id}.`, { id })
+        }
+        if (p.op === 'add') {
+          const text = str(p.text, 'text')
+          const quote = typeof p.quote === 'string' ? p.quote : ''
+          let prefix = ''
+          let suffix = ''
+          if (quote) {
+            const doc = await readFile(pathJoin(folder, 'local', 'artifacts', name), 'utf8')
+            const at = doc.indexOf(quote)
+            if (at < 0) throw new Error('The quote isn\'t in the document word for word; copy the words as they are.')
+            prefix = doc.slice(Math.max(0, at - 32), at)
+            suffix = doc.slice(at + quote.length, at + quote.length + 32)
+          }
+          const id = Math.random().toString(36).slice(2, 10)
+          await append({ type: 'thread', id, by: 'omp', quote, prefix, suffix, text })
+          return done(`Added comment ${id}.`, { id })
+        }
+        const open = threads.filter(t => !t.resolved)
+        const text = open.length
+          ? open.map(t => `[${t.id}] ${t.quote ? `on “${t.quote}”` : 'on the whole document'}\n${t.messages.map(m => `  ${m.by}: ${m.text}`).join('\n')}`).join('\n\n')
+          : 'No open comments.'
+        return done(text, { count: open.length })
+      },
+    })
+  }
+
+  // Creator Mode (plans/W24-creator-mode.md §3.3): omp offers a plugin it wrote in the
+  // made-plugins folder; the answer comes from ompi's card. The tool is active only in the mode.
+  /** The folder made plugins live in, while Creator Mode is on. */
+  let creatorRoot: string | undefined
+  const OFFER_TOOL = 'offer_plugin'
+  const setOfferTool = async (on: boolean) => {
+    if (!pi.getActiveTools || !pi.setActiveTools) return
+    const active = pi.getActiveTools()
+    if (on === active.includes(OFFER_TOOL)) return
+    await pi.setActiveTools(on ? [...active, OFFER_TOOL] : active.filter(t => t !== OFFER_TOOL))
+  }
+  if (Type) {
+    pi.registerTool?.({
+      name: OFFER_TOOL,
+      label: 'Offer plugin',
+      description: 'Offer the plugin you wrote to the user, who turns it on or not; answers with their choice. `folder`: the plugin\'s folder, directly in the made-plugins folder.',
+      parameters: Type.Object({ folder: Type.String({ description: '<made-plugins folder>/<name>' }) }),
+      // The offer card is the user's question; omp's own approval would ask twice.
+      approval: 'read',
+      async execute(_id, p, _signal, _update, ctx) {
+        const root = creatorRoot
+        if (!root) throw new Error('Plugins are offered in Creator Mode only.')
+        const folder = pathResolve(root, str(p.folder, 'folder'))
+        if (pathDirname(folder) !== pathResolve(root)) throw new Error(`Write the plugin in a folder of its own directly in ${root}, then offer that folder.`)
+        const pkg = await readFile(pathJoin(folder, 'package.json'), 'utf8').catch(() => undefined)
+        if (pkg === undefined) throw new Error(`${folder} has no package.json yet: write the plugin first.`)
+        try {
+          JSON.parse(pkg)
+        }
+        catch (e) {
+          throw new Error(`${folder}/package.json isn't valid JSON (${e instanceof Error ? e.message : String(e)}). Write it as plain JSON, with no Markdown fences, then offer it again.`, { cause: e })
+        }
+        if (!ctx?.ui.select) throw new Error('ompi can\'t show the offer.')
+        const choice = await ctx.ui.select(OFFER_PREFIX + JSON.stringify({ folder }), [OFFER_ON, OFFER_NOT_NOW])
+        const text = choice === OFFER_ON
+          ? 'The user turned it on. End your turn now: ompi starts this session again so the plugin loads, then tells you whether it did.'
+          : `The user didn't turn it on. Its files stay in ${folder}; ask what to change, or leave it.`
+        return { content: [{ type: 'text', text }], details: { folder, on: choice === OFFER_ON } }
+      },
+    })
+  }
+
+  // Plugin views (plans/W24 §3.4): what a plugin's extension sends its view, or asks to open, goes
+  // to ompi; a view's calls go to the extension (`view.call`). Both over the bus extensions share.
+  let viewCtx: CommandContext | undefined
+  pi.on?.('session_start', async (_e, ctx) => {
+    viewCtx = ctx
+    await setOfferTool(false)
+  })
+  pi.events?.on('ompi:view', (m) => {
+    const o = (m ?? {}) as { plugin?: unknown, data?: unknown, open?: unknown }
+    if (typeof o.plugin !== 'string' || !viewCtx) return
+    const body = JSON.stringify({ plugin: o.plugin, data: o.data, open: typeof o.open === 'string' ? o.open : undefined })
+    if (body.length > VIEW_MAX) viewCtx.ui.notify(`${o.plugin} sent its view a message over 500 KB; ompi dropped it.`, 'warning')
+    else viewCtx.ui.notify(VIEW_PREFIX + body, 'info')
   })
 
   // Background jobs (plans/JOBS-TODOS.md §3.2). omp has no job event for extensions, so the
@@ -333,8 +730,328 @@ export default function ompiBridge(pi: ExtensionApi): void {
   const ops: Record<string, Op> = {
     async hello(_a, ctx) {
       const s = main()
-      const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function' }
+      const memory = typeof ctx.memory?.status === 'function' && (await loadRegistry().then(m => typeof m.all === 'function', () => false))
+      const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function', memory, git: await canGit() }
       return { version: VERSION, capabilities: caps, ...(s ? planState(s) : { plan: { enabled: false } }) }
+    },
+
+    /** What omp's memory is and holds (plans/W9 §3.2), the folders recall by meaning downloads
+     *  into, and for sharpshooter the model it would use: "unavailable" means it keeps nothing. */
+    async 'memory.status'(_a, ctx) {
+      const s = requireSession()
+      if (!ctx.memory) throw new Error('this omp version has no memory API')
+      const status = await ctx.memory.status()
+      let model: string | undefined
+      if (status.backend === 'sharpshooter') {
+        const m = await memoryOf(s, ctx)
+        model = /^- Model: (.+)$/m.exec(await m.backend.diagnose?.(m.agentDir, m.cwd, s) ?? '')?.[1]
+      }
+      const u = await loadUtils().catch(() => ({} as Awaited<ReturnType<typeof loadUtils>>))
+      const cacheDirs = [u.getFastembedCacheDir?.(), u.getFastembedRuntimeDir?.()].filter((d): d is string => !!d)
+      return { status, model, cacheDirs }
+    },
+
+    /** Apply memory settings to this running session; ompi has already stored them with
+     *  `omp config set`, which a running omp doesn't reread. omp restarts its memory to match. */
+    async 'memory.apply'(a, ctx) {
+      const s = requireSession()
+      const all = (await loadRegistry()).all?.() ?? []
+      const values = a.values && typeof a.values === 'object' ? a.values as Record<string, unknown> : {}
+      for (const [id, value] of Object.entries(values)) {
+        const setting = all.find(x => x.id === id)
+        if (!setting) throw new Error(`omp has no setting ${id}`)
+        setting.override(s.settings, value)
+      }
+      await s.settleMemoryBackend?.()
+      return { status: await ctx.memory?.status() }
+    },
+
+    /** Start the recall-by-meaning download now, with one search, rather than in the user's
+     *  next turn, where it waits without a word (20 s here). Returns at once; asked again, says
+     *  whether it is done. Off the network the search falls back to keywords and downloads nothing. */
+    async 'memory.warm'(_a, ctx) {
+      if (!ctx.memory) throw new Error('this omp version has no memory API')
+      if (!warming || warming.error) {
+        const w: { done: boolean, error?: string } = { done: false }
+        warming = w
+        ctx.memory.search('ompi warm-up', { limit: 1 }).then(() => (w.done = true), (e: unknown) => {
+          w.done = true
+          w.error = e instanceof Error ? e.message : String(e)
+        })
+      }
+      return { ...warming }
+    },
+
+    /** Search what omp remembers, ranked as the model would get it: 50 at most. */
+    async 'memory.search'(a, ctx) {
+      return { result: await requireMemory(ctx).search(str(a.query, 'query'), { limit: 50 }) }
+    },
+
+    /** Keep `content`, as `/memory` would. */
+    async 'memory.save'(a, ctx) {
+      return { result: await requireMemory(ctx).save({ content: str(a.content, 'content') }) }
+    },
+
+    /** Change one memory's text: only one kept as written; a summary or a derived fact can't be. */
+    async 'memory.update'(a) {
+      return { result: await requireMnemopi().editScopedMemory('update', str(a.id, 'id'), { content: str(a.content, 'content') }) }
+    },
+
+    /** Forget one memory: deleted when kept as written, retired when it is one of omp's summaries
+     *  (omp only deletes the former). A derived fact goes with its source. */
+    async 'memory.forget'(a) {
+      const st = requireMnemopi()
+      const id = str(a.id, 'id')
+      const r = await st.editScopedMemory('forget', id)
+      return { result: r.status === 'not_found' && r.store === 'episodic' ? await st.editScopedMemory('invalidate', id) : r }
+    },
+
+    /** omp's own reports and upkeep, as `/memory` runs them, without a line in the conversation:
+     *  `stats`, `diagnose` (Markdown), `sync`, `clear` (this project's memory). */
+    async 'memory.run'(a, ctx) {
+      const s = requireSession()
+      const { backend, agentDir, cwd } = await memoryOf(s, ctx)
+      switch (a.verb) {
+        case 'stats':
+          return { text: (await backend.stats?.(agentDir, cwd, s)) ?? '' }
+        case 'diagnose':
+          return { text: (await backend.diagnose?.(agentDir, cwd, s)) ?? '' }
+        case 'sync':
+          await backend.enqueue(agentDir, cwd, s)
+          return { text: '' }
+        case 'clear':
+          await backend.clear(agentDir, cwd, s)
+          await s.refreshBaseSystemPrompt?.()
+          return { text: '' }
+        default:
+          throw new Error(`unknown memory command ${String(a.verb)}`)
+      }
+    },
+
+    /** The files the `local` and `sharpshooter` kinds keep for this project, as Markdown; none
+     *  for the others. */
+    async 'memory.files'(_a, ctx) {
+      const s = requireSession()
+      const status = await requireMemory(ctx).status()
+      const { agentDir, cwd } = await memoryOf(s, ctx)
+      const root = (await loadMemories()).getMemoryRoot?.(agentDir, cwd)
+      if (!root) throw new Error('this omp version doesn\'t say where it keeps memory files')
+      const [dir, names]: [string, string[]] = status.backend === 'local'
+        ? [root, ['memory_summary.md', 'MEMORY.md', 'learned.md']]
+        : status.backend === 'sharpshooter' && typeof status.scope === 'string'
+          ? [pathResolve(pathDirname(root), 'sharpshooter', status.scope), ['architecture.md', 'product.md', 'style.md']]
+          : ['', []]
+      const files = await Promise.all(names.map(async name => ({ name, text: await readFile(pathResolve(dir, name), 'utf8').catch(() => '') })))
+      return { dir, files: files.filter(f => f.text.trim()) }
+    },
+
+    /** The repository around the session's folder: branch, what is in progress, and its staged
+     *  and unstaged files with counts (plans/W10 §3.1). `{ repo: false }` outside a repository. */
+    async 'git.status'(_a, ctx) {
+      const cwd = gitCwd(ctx)
+      const vcs = await loadVcs()
+      if (!vcs.requireGit) throw new Error('this omp version has no git engine ompi can use')
+      if (!vcs.gitInfo?.(cwd)) return { repo: false }
+      const repo = vcs.requireGit(cwd)
+      const m = await gitModel(ctx)
+      await m.refresh()
+      await m.loadChangeStats()
+      const head = repo.headSync()
+      const row = (f: GitFile) => ({ path: f.path, origPath: f.origPath, kind: f.kind, additions: f.additions, deletions: f.deletions })
+      return {
+        repo: true,
+        root: repo.info().repoRoot,
+        branch: m.branch,
+        head: head.commit ?? null,
+        detached: head.kind === 'detached',
+        operation: await repo.operationKind(),
+        worktreeOf: repo.linkedWorktree()?.primaryRoot ?? null,
+        last: m.headCommit && { subject: m.headCommit.subject, body: m.headCommit.body },
+        staged: m.staged.map(row),
+        unstaged: m.unstaged.map(row),
+      }
+    },
+
+    /** One file's change: git's unified diff (`text`), a picture's two versions (`image`),
+     *  `binary`, a conflicted file with its markers (`conflict`), or `tooLarge`, since a reply
+     *  past omp's 1 MiB frame limit never arrives (§6). Untracked files read as all added. */
+    async 'git.diff'(a, ctx) {
+      const repo = await requireRepo(ctx)
+      const path = str(a.path, 'path')
+      const abs = pathResolve(repo.info().repoRoot, path)
+      const staged = a.staged === true
+      if (a.kind === 'conflicted') {
+        const text = await readFile(abs, 'utf8')
+        return text.length > DIFF_MAX ? { kind: 'tooLarge', bytes: text.length } : { kind: 'conflict', text }
+      }
+      if (a.kind === 'untracked') {
+        const data = await readFile(abs)
+        if (data.includes(0)) return IMAGE.test(path) && data.length <= IMAGE_MAX ? { kind: 'image', new: dataUrl(path, data) } : { kind: 'binary' }
+        if (data.length > DIFF_MAX) return { kind: 'tooLarge', bytes: data.length }
+        const lines = data.toString('utf8').replace(/\n$/, '').split('\n')
+        return { kind: 'text', diff: `@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join('\n')}\n` }
+      }
+      const files = typeof a.origPath === 'string' && a.origPath ? [a.origPath, path] : [path]
+      const diff = await repo.diffText({ files, cached: staged })
+      if (/^Binary files /m.test(diff)) {
+        if (!IMAGE.test(path)) return { kind: 'binary' }
+        // Before and after: the last commit and the index for staged changes, the index and the
+        // file on disk for the rest.
+        const blob = (spec: string) => repo.showBlob(spec, IMAGE_MAX).then(b => (b.truncated ? undefined : dataUrl(path, b.data)), () => undefined)
+        const after = staged ? await blob(`:${path}`) : await readFile(abs).then(d => (d.length > IMAGE_MAX ? undefined : dataUrl(path, d)), () => undefined)
+        return { kind: 'image', old: await blob(`${staged ? 'HEAD' : ''}:${path}`), new: after }
+      }
+      return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
+    },
+
+    /** Files and folders in the session's folder that match `query`, as omp's `@` list finds
+     *  them: ignored ones left out, dot-files in, best first (plans/W15 §3.1). `src/comp` searches
+     *  inside `src/`. Paths are relative to the session's folder; a folder's has no `/` at the end. */
+    async 'files.find'(a, ctx) {
+      const { fuzzyFind } = await loadNatives()
+      if (!fuzzyFind) throw new Error('this omp version can\'t search files for ompi')
+      const cwd = gitCwd(ctx)
+      const query = typeof a.query === 'string' ? a.query : ''
+      const slash = query.lastIndexOf('/')
+      const inside = slash > 0 && (await stat(pathResolve(cwd, query.slice(0, slash))).then(s => s.isDirectory(), () => false))
+      const base = inside ? query.slice(0, slash + 1) : ''
+      const found = await fuzzyFind({ query: inside ? query.slice(slash + 1) : query, path: pathResolve(cwd, base), hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 })
+      return { matches: found.matches.map(m => ({ path: base + m.path.replace(/\/$/, ''), dir: m.isDirectory })) }
+    },
+
+    /** The repository's worktrees, the main checkout first (plans/W16 §3.3): each one's branch
+     *  and how many files it has changed (`null` when its folder can't be read). */
+    async 'git.worktrees'(_a, ctx) {
+      const repo = await requireRepo(ctx)
+      if (!repo.worktrees) throw new Error('this omp version can\'t list worktrees')
+      const list = await repo.worktrees()
+      return { worktrees: await Promise.all(list.map(async (w, i) => ({ path: w.path, branch: w.branch?.replace(/^refs\/heads\//, '') ?? null, head: w.head ?? null, main: i === 0, changed: await worktreeChanges(w.path) }))) }
+    },
+    /** Remove a linked worktree, with its changes when `force` is on; its branch stays. Never the
+     *  main checkout, nor the one this session works in. */
+    async 'git.worktreeRemove'(a, ctx) {
+      const path = str(a.path, 'path')
+      const repo = await requireRepo(ctx)
+      if (!repo.worktrees || !repo.worktreeRemove) throw new Error('this omp version can\'t remove worktrees')
+      // git names the main checkout as it was opened (`/var/…`), the session may sit under the
+      // resolved path (`/private/var/…`): compare them resolved.
+      const real = (p: string) => {
+        try {
+          return realpathSync(p)
+        }
+        catch {
+          return p
+        }
+      }
+      const list = await repo.worktrees()
+      const at = list.findIndex(w => real(w.path) === real(path))
+      if (at < 0) throw new Error('it isn\'t a worktree of this repository')
+      if (at === 0) throw new Error('the main checkout can\'t be removed')
+      const cwd = real(gitCwd(ctx))
+      const there = real(list[at]!.path)
+      if (cwd === there || cwd.startsWith(`${there}/`)) throw new Error('this session works there')
+      // omp's binding removes a worktree whose only changes are new files without asking (§6).
+      if (a.force !== true && await worktreeChanges(list[at]!.path) !== 0) throw new Error('it has uncommitted changes')
+      if (!(await repo.worktreeRemove(list[at]!.path, true))) throw new Error('git couldn\'t remove it')
+      // The binding removes the folder and can leave git's record of it: the list kept it (§6).
+      await repo.worktreePrune?.()
+      return {}
+    },
+
+    /** Stage the files `paths` names, or everything without it (plans/W10 §3.2). */
+    async 'git.stage'(a, ctx) {
+      await (await gitModel(ctx)).stage(a.paths === undefined ? undefined : gitPaths(a.paths))
+      return {}
+    },
+    async 'git.unstage'(a, ctx) {
+      await (await gitModel(ctx)).unstage(a.paths === undefined ? undefined : gitPaths(a.paths))
+      return {}
+    },
+    /** Throw away the unstaged changes of the files `paths` names; an untracked one is deleted.
+     *  Staged changes are left: unstage them first. */
+    async 'git.discard'(a, ctx) {
+      const want = new Set(gitPaths(a.paths).map(f => f.path))
+      const m = await gitModel(ctx)
+      await m.refresh()
+      const files = m.unstaged.filter(f => want.has(f.path))
+      if (!files.length) throw new Error('nothing to discard: those files have no unstaged changes')
+      await m.discard(files)
+      return {}
+    },
+    /** Apply one hunk's patch: to the index (`cached`), to the working tree, or undo it
+     *  (`reverse`). How the view stages, unstages and throws away a hunk. */
+    async 'git.apply'(a, ctx) {
+      await (await gitModel(ctx)).applyPatch(str(a.patch, 'patch'), { cached: a.cached === true, reverse: a.reverse === true })
+      return {}
+    },
+    /** Commit what is staged, or everything when nothing is; `amend` replaces the last commit
+     *  with what is staged and this message. Hooks run; a refusal comes back as the error. */
+    async 'git.commit'(a, ctx) {
+      const message = str(a.message, 'message')
+      const amend = a.amend === true
+      const m = await gitModel(ctx)
+      await m.refresh()
+      if (!amend && !m.staged.length) {
+        if (!m.unstaged.length) throw new Error('nothing to commit')
+        await m.stage()
+      }
+      await m.commit(message, { amend })
+      return { sha: (await requireRepo(ctx)).headSync().commit ?? null }
+    },
+    /** A commit message for what is staged (everything gets staged when nothing is, as in
+     *  omp's `/git`), written by the model omp picks for commits. */
+    async 'git.message'(_a, ctx) {
+      const { generateGitCommit } = await loadCommit()
+      if (!generateGitCommit) throw new Error('this omp version can\'t write commit messages for ompi')
+      const { commit: c, validationError } = await generateGitCommit({ cwd: gitCwd(ctx), stageIfEmpty: true })
+      const body = c.body.map(d => `- ${d}`).join('\n')
+      return {
+        summary: `${c.type}${c.scope ? `(${c.scope})` : ''}: ${c.summary}`,
+        body: c.footers?.length ? `${body}\n\n${c.footers.join('\n')}` : body,
+        warning: validationError ?? undefined,
+      }
+    },
+
+    /** Every provider omp takes an API key for, with the variable it reads one from (absent when
+     *  omp works it out, as for Bedrock) and where the key in use comes from: `api_key` (stored),
+     *  `env`, `oauth`, `config`, or nothing. Settings › Accounts offers keys for them (plans/W8). */
+    async keyProviders() {
+      const m = await loadEnvKeys()
+      if (!m.listProvidersWithEnvKey) throw new Error('this omp version can\'t list the providers it takes keys for')
+      const keys = main()?.modelRegistry?.authStorage?.keys
+      return { providers: m.listProvidersWithEnvKey().map(id => ({ id, env: m.getEnvApiKeyName?.(id), source: keys?.source?.(id)?.kind })) }
+    },
+
+    /** Everything this session loads, as omp's `/extensions` lists it. Each item's raw
+     *  definition stays here: the list is ~40 kB without it. */
+    async inventory(_a, ctx) {
+      const s = requireSession()
+      const [m, c] = await Promise.all([loadInventory(), loadSettings()])
+      if (!m.loadAllExtensions || !c.cfgDisabledExtensions || !s.settings) throw new Error('this omp version can\'t list what it loads')
+      const disabled = [...c.cfgDisabledExtensions.get(s.settings)]
+      const items = await m.loadAllExtensions(ctx.cwd, disabled, s.effectiveExtensionRoots)
+      return {
+        disabled,
+        items: items.map(i => ({
+          id: i.id, kind: i.kind, name: i.name, displayName: i.displayName, trigger: i.trigger, path: i.path,
+          description: i.description && i.description.length > 300 ? `${i.description.slice(0, 299)}…` : i.description,
+          source: { provider: i.source.provider, providerName: i.source.providerName, level: i.source.level },
+          state: i.state, disabledReason: i.disabledReason, shadowedBy: i.shadowedBy,
+        })),
+      }
+    },
+
+    /** What omp's `/reload-plugins` does, without its line in the conversation: plugin caches
+     *  cleared, skills and slash commands loaded again. Extensions and tools keep what the
+     *  process started with (plans/W21-plugins.md §3.3). */
+    async 'plugins.reload'(_a, ctx) {
+      const s = requireSession()
+      const m = await loadDiscovery()
+      if (!m.clearPluginRootsAndCaches || !s.refreshSkillsAndCommands) throw new Error('this omp version can\'t reload its plugins')
+      const project = await m.resolveActiveProjectRegistryPath?.(s.sessionManager?.getCwd?.() ?? ctx.cwd ?? '')
+      m.clearPluginRootsAndCaches(project ? [project] : undefined)
+      await s.refreshSkillsAndCommands()
+      return {}
     },
 
     /** The jobs now, for a page that just attached; pushes follow while any runs. */
@@ -349,10 +1066,21 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return {}
     },
 
+    /** A custom mode's `instructions`, or Creator Mode with `creator`: the made-plugins folder,
+     *  which the session may then write in, and the offer tool on (plans/W24 §3.1). */
     async 'mode.set'(a) {
-      const instructions = typeof a.instructions === 'string' ? a.instructions.trim() : ''
+      const root = typeof a.creator === 'string' && a.creator ? pathResolve(a.creator) : undefined
+      const instructions = root ? creatorInstructions(root) : typeof a.instructions === 'string' ? a.instructions.trim() : ''
       const previous = mode
       mode = instructions ? { name: typeof a.name === 'string' && a.name ? a.name : 'Custom', instructions } : undefined
+      creatorRoot = root
+      await setOfferTool(!!root)
+      const s = main()
+      const sm = s?.sessionManager
+      if (root && sm?.addWorkspaceDirectory && !(sm.getAdditionalDirectories?.() ?? []).some(d => pathResolve(d) === root)) {
+        await sm.addWorkspaceDirectory(root)
+        await s?.refreshBaseSystemPrompt?.()
+      }
       if (mode && (mode.name !== previous?.name || mode.instructions !== previous.instructions)) {
         // `restore`: ompi giving a restarted process the mode the session already had.
         announce = a.restore === true
@@ -365,9 +1093,47 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return { mode: mode?.name ?? null }
     },
 
+    /** A view's `ompi.call(name, data)`, to its plugin's extension (plans/W24 §3.4). */
+    async 'view.call'(a) {
+      const plugin = str(a.plugin, 'plugin')
+      const name = str(a.name, 'name')
+      const bus = pi.events
+      if (!bus) throw new Error('this omp version has no event bus for extensions')
+      const data = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${plugin} didn't answer ${name}`)), 30_000)
+        const settle = (f: (v: unknown) => void) => (v: unknown) => {
+          clearTimeout(timer)
+          f(v)
+        }
+        bus.emit(`ompi:call:${plugin}`, { name, data: a.data ?? null, reply: settle(resolve), fail: settle(e => reject(new Error(e instanceof Error ? e.message : String(e)))) })
+      })
+      return { data: data ?? null }
+    },
+
+    /** The session started again with a plugin the user turned on: omp is told whether it loaded,
+     *  and gets a turn to try it (W24.D5). */
+    async 'creator.loaded'(a) {
+      const name = str(a.name, 'name')
+      const errors = Array.isArray(a.errors) ? a.errors.map(String) : []
+      if (!pi.sendMessage) throw new Error('this omp version can\'t send a message from an extension')
+      const content = errors.length
+        ? `The user turned on the plugin ${name} and ompi started this session again, but it didn't load:\n${errors.map(e => `- ${e}`).join('\n')}\nFix it, then offer it again.`
+        : `The user turned on the plugin ${name}; ompi started this session again and it loaded. Try what you made, then say in a line or two how to use it.`
+      pi.sendMessage({ customType: 'ompi-plugin', content, display: true, details: { name, errors } }, { triggerTurn: true })
+      return {}
+    },
+
     async 'artifacts.set'(a) {
       artifacts = a.on === true
       return { on: artifacts }
+    },
+
+    /** The user edited these artifacts (file names in `local://artifacts/`); the next turn is told. */
+    async 'artifacts.edited'(a) {
+      for (const n of Array.isArray(a.names) ? a.names : []) {
+        if (typeof n === 'string') edited.add(n)
+      }
+      return { edited: [...edited] }
     },
 
     async 'plan.enter'(a) {

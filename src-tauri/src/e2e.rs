@@ -84,6 +84,7 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&opts.data);
     std::fs::create_dir_all(&opts.data).map_err(|e| format!("{}: {e}", opts.data.display()))?;
     std::fs::create_dir_all(&opts.workspace).map_err(|e| format!("{}: {e}", opts.workspace.display()))?;
+    crate::made::root(&opts.data)?;
     let notes = opts.workspace.join("notes.txt");
     if !notes.exists() {
         std::fs::write(&notes, "hello\n").map_err(|e| e.to_string())?;
@@ -134,10 +135,11 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     // The launcher waits for this line.
     println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
 
-    // Report only the e2e workspace's sessions, as the app reports only projects it knows.
-    let (sessions_tx, root) = (server.events.0.clone(), server.workspace.clone());
+    // Report only the e2e workspace's sessions (its worktrees' too), and conversations without a
+    // project, as the app reports only projects it knows.
+    let (sessions_tx, root, data) = (server.events.0.clone(), server.workspace.clone(), server.data.clone());
     let sink: crate::watch::Sink = Arc::new(move |mut c: crate::watch::SessionsChanged| {
-        c.upserted.retain(|m| Path::new(&m.cwd).starts_with(&root));
+        c.upserted.retain(|m| in_workspace(m, &root) || crate::noproject::contains(&data, &m.cwd));
         if c.upserted.is_empty() && c.removed.is_empty() {
             return;
         }
@@ -280,19 +282,58 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         // omp's CLI and agent folder already point at the isolated store (PI_CODING_AGENT_DIR).
         "omp_config_list" => to_value(commands::omp_config_list().await?),
         "omp_config_set" => to_value(commands::omp_config_set(arg(&args, "key")?, arg(&args, "value")?).await?),
+        "dir_bytes" => to_value(commands::dir_bytes(arg(&args, "paths")?).await),
+        "memory_list" => to_value(commands::memory_list(arg(&args, "db")?).await?),
         "omp_config_reset" => to_value(commands::omp_config_reset(arg(&args, "key")?).await?),
+        "omp_auth_key" => to_value(commands::omp_auth_key(arg(&args, "provider")?, arg(&args, "key")?).await?),
         "omp_config_options" => to_value(commands::omp_config_options(arg(&args, "key")?).await?),
         "mcp_servers" => to_value(commands::mcp_servers().await?),
         "mcp_save" => to_value(commands::mcp_save(arg(&args, "name")?, arg(&args, "server")?, arg(&args, "renameFrom")?).await?),
         "mcp_test" => to_value(commands::mcp_test(arg(&args, "server")?).await?),
+        // The plugins folder follows PI_CONFIG_DIR, which the harness's start line sets.
+        "plugin_list" => to_value(commands::plugin_list().await?),
+        "plugin_set_enabled" => to_value(commands::plugin_set_enabled(arg(&args, "name")?, arg(&args, "enabled")?, arg(&args, "scope")?).await?),
+        "plugin_features" => to_value(commands::plugin_features(arg(&args, "name")?).await?),
+        "plugin_set_features" => to_value(commands::plugin_set_features(arg(&args, "name")?, arg(&args, "on")?).await?),
+        "plugin_settings" => to_value(commands::plugin_settings(arg(&args, "name")?).await?),
+        "plugin_set_setting" => to_value(commands::plugin_set_setting(arg(&args, "name")?, arg(&args, "key")?, arg(&args, "value")?).await?),
+        "plugin_doctor" => to_value(commands::plugin_doctor(arg(&args, "fix")?).await?),
+        "plugin_upgrade" => to_value(commands::plugin_upgrade(arg(&args, "name")?).await?),
+        "plugin_uninstall" => to_value(commands::plugin_uninstall(arg(&args, "name")?).await?),
+        "plugin_search" => to_value(commands::plugin_search(arg(&args, "text")?, arg(&args, "from")?).await?),
+        "plugin_package" => to_value(commands::plugin_package(arg(&args, "name")?).await?),
+        "plugin_install" => to_value(commands::plugin_install(arg(&args, "spec")?).await?),
+        "marketplace_list" => to_value(commands::marketplace_list().await?),
+        "marketplace_add" => to_value(commands::marketplace_add(arg(&args, "source")?).await?),
+        "marketplace_refresh" => to_value(commands::marketplace_refresh(arg(&args, "name")?).await?),
+        "marketplace_remove" => to_value(commands::marketplace_remove(arg(&args, "name")?).await?),
+        "marketplace_upgrade" => to_value(commands::marketplace_upgrade(arg(&args, "id")?).await?),
+        "plugin_updates" => to_value(commands::plugin_updates().await?),
+        "no_project_root" => to_value(crate::noproject::root(&s.data)?.to_string_lossy()),
+        "no_project_new" => to_value(crate::noproject::create(&s.data)?.to_string_lossy()),
+        "no_project_files" => to_value(crate::noproject::files(&s.data, &arg::<String>(&args, "path")?)?),
+        "no_project_remove" => to_value(crate::noproject::remove(&s.data, &arg::<String>(&args, "path")?)?),
+        "made_root" => to_value(crate::made::root(&s.data)?.to_string_lossy()),
+        "made_read" => to_value(crate::made::read(&s.data, &arg::<String>(&args, "path")?)?),
+        "made_link" => to_value(crate::made::link(&s.data, &arg::<String>(&args, "path")?).await?),
+        "made_remove" => to_value(crate::made::remove(&s.data, &arg::<String>(&args, "path")?)?),
+        "plugin_view_page" => {
+            let file = crate::made::view_file(&arg::<String>(&args, "dir")?, &arg::<String>(&args, "view")?)?;
+            let token = s.pages.register_view(file, &json!({ "state": arg::<Value>(&args, "state")?, "theme": arg::<Value>(&args, "theme")? }));
+            to_value(format!("http://127.0.0.1:{}/{token}", s.pages_port))
+        }
         "omp_usage" => to_value(commands::omp_usage().await?),
         "omp_stats" => to_value(commands::omp_stats().await?),
         "omp_history" => to_value(commands::omp_history(arg(&args, "daysFrom")?, arg(&args, "modelsFrom")?).await?),
         "session_artifacts" => to_value(commands::session_artifacts(arg(&args, "file")?).await?),
         "artifact_read" => to_value(commands::artifact_read(arg(&args, "file")?, arg(&args, "name")?).await?),
+        "artifact_preview" => to_value(commands::artifact_preview(arg(&args, "file")?, arg(&args, "name")?).await?),
         "artifact_history" => to_value(commands::artifact_history(arg(&args, "file")?).await?),
         "artifact_version" => to_value(commands::artifact_version(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?).await?),
-        "artifact_save" => to_value(commands::artifact_save(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?, arg(&args, "dest")?).await?),
+        "artifact_save" => to_value(commands::artifact_save(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?, arg(&args, "dest")?, arg(&args, "converted")?, arg(&args, "picture")?).await?),
+        "artifact_write" => to_value(commands::artifact_write(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "text")?, arg(&args, "base")?, arg(&args, "run")?).await?),
+        "artifact_comments" => to_value(commands::artifact_comments(arg(&args, "file")?, arg(&args, "name")?).await?),
+        "artifact_comment" => to_value(commands::artifact_comment(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "event")?).await?),
         "artifact_page" => {
             let agent = crate::omp::get().await?.info.agent_dir.clone();
             let token = s.pages.register(&agent, &arg::<String>(&args, "file")?, &arg::<String>(&args, "name")?, arg(&args, "index")?, arg(&args, "hosts")?)?;
@@ -302,7 +343,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
             let all = commands::session_list().await?;
-            to_value(all.into_iter().filter(|m| Path::new(&m.cwd).starts_with(&s.workspace)).collect::<Vec<_>>())
+            to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace) || crate::noproject::contains(&s.data, &m.cwd)).collect::<Vec<_>>())
         }
         "session_open" => {
             let open: OpenArgs = arg(&args, "args")?;
@@ -358,6 +399,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         }
         "session_delete" => to_value(commands::session_delete(arg(&args, "file")?).await?),
         "plan_read" => to_value(commands::plan_read(arg(&args, "file")?, arg(&args, "slug")?).await?),
+        "omp_blob" => to_value(commands::omp_blob(arg(&args, "hash")?).await?),
         "session_page" => {
             let agent = crate::omp::get().await?.info.agent_dir.clone();
             let page = crate::sessions::read_page(&agent, &arg::<String>(&args, "file")?, arg(&args, "before")?, arg(&args, "maxBytes")?)?;
@@ -382,4 +424,9 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "e2e_save_path" => Ok(Value::String(s.workspace.join("saved-plan.md").to_string_lossy().into_owned())),
         other => Err(format!("e2e host: unknown command {other}")),
     }
+}
+
+/// A session in the e2e workspace, or in a worktree of it (`/wt`).
+fn in_workspace(m: &crate::sessions::SessionMeta, root: &Path) -> bool {
+    Path::new(&m.cwd).starts_with(root) || m.checkout.as_deref().is_some_and(|c| Path::new(c).starts_with(root))
 }

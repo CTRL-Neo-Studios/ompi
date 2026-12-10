@@ -7,10 +7,14 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 
 /** Commands the Rust host serves; the rest are plugin calls handled in the page. */
 const HOST_COMMANDS = new Set([
-  'omp_info', 'omp_redetect', 'omp_models', 'omp_usage', 'omp_stats', 'omp_history', 'session_artifacts', 'artifact_read', 'artifact_history', 'artifact_version', 'artifact_save', 'artifact_page', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_live', 'session_send',
+  'omp_info', 'omp_redetect', 'omp_models', 'omp_usage', 'omp_stats', 'omp_history', 'session_artifacts', 'artifact_read', 'artifact_preview', 'artifact_history', 'artifact_version', 'artifact_save', 'artifact_write', 'artifact_comments', 'artifact_comment', 'artifact_page', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_live', 'session_send',
   'session_visible', 'session_request', 'session_refresh_file', 'session_close', 'session_delete', 'plan_read', 'plan_save',
   'scope_set', 'workspace_rules_set', 'omp_candidates', 'omp_choose', 'session_page',
-  'omp_config_list', 'omp_config_set', 'omp_config_reset', 'omp_config_options', 'mcp_servers', 'mcp_save', 'mcp_test',
+  'omp_config_list', 'omp_config_set', 'omp_config_reset', 'omp_config_options', 'mcp_servers', 'mcp_save', 'mcp_test', 'omp_blob', 'omp_auth_key', 'dir_bytes', 'memory_list',
+  'plugin_list', 'plugin_set_enabled', 'plugin_features', 'plugin_set_features', 'plugin_settings', 'plugin_set_setting', 'plugin_doctor', 'plugin_upgrade', 'plugin_uninstall',
+  'plugin_search', 'plugin_package', 'plugin_install', 'marketplace_list', 'marketplace_add', 'marketplace_refresh', 'marketplace_remove', 'marketplace_upgrade', 'plugin_updates',
+  'no_project_root', 'no_project_new', 'no_project_files', 'no_project_remove',
+  'made_root', 'made_read', 'made_link', 'made_remove', 'plugin_view_page',
 ])
 
 type Args = Record<string, unknown>
@@ -162,8 +166,10 @@ async function plugin(cmd: string, args: Args, call: (cmd: string, args?: Args) 
       return null
     // ompi's own updates. A debug build has no updater, which is what a page gets here too;
     // `localStorage['ompi-e2e:update'] = '9.9.9'` stands in for a release, whose download
-    // stops at 42% and never installs.
+    // stops at 42% and never installs. `window.__ompiUpdateCheck` holds the last check's
+    // options (the channel header).
     case 'plugin:updater|check': {
+      Object.assign(window, { __ompiUpdateCheck: args })
       const version = localStorage.getItem('ompi-e2e:update')
       if (!version) throw new Error('updater.check not allowed. Plugin not found')
       return { rid: 1, currentVersion: '0.0.0', version, rawJson: {} }

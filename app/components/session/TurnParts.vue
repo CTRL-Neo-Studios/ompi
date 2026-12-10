@@ -1,11 +1,15 @@
 <script setup lang="ts">
 // The parts of one assistant message: thinking, text, images and tool calls. Consecutive tool
 // calls form one block of rows. Used for saved messages and for the turn that is streaming.
+// An artifact omp is writing now shows as its tile; once written it is a row, and the reply
+// ends with its tile (`MessageGroup`, plans/W19-artifact-fold.md).
 import ArtifactCard from '~/components/session/ArtifactCard.vue'
 import AskCard from '~/components/session/AskCard.vue'
 import AgentsBlock from '~/components/session/agents/AgentsBlock.vue'
 import ToolCard from '~/components/session/ToolCard.vue'
-import { artifactTargets } from '~/utils/omp/artifacts'
+import ReviewBlock from '~/components/session/ReviewBlock.vue'
+import { KIND_LABEL, artifactTargets, kindOf } from '~/utils/omp/artifacts'
+import { draftTail } from '~/utils/omp/live'
 import { askSummary } from '~/utils/omp/questions'
 import type { Part, ToolView } from '~/utils/omp/transcript'
 
@@ -35,8 +39,14 @@ const { settings } = useSettings()
 const thinking = computed(() => settings.value.transcript.thinking)
 const opened = ref<Record<number, boolean>>({})
 const isOpen = (i: number) => opened.value[i] ?? thinking.value === 'expanded'
-/** A `write` or `edit` of an artifact is a card; failed, it stays a row with its error. */
-const isArtifact = (c: ToolView) => c.status !== 'error' && artifactTargets(c).length > 0
+const isWriting = (c: ToolView) => c.status === 'running' && artifactTargets(c).length > 0
+/** How far a write has got: while the model writes it, the content is in the draft; once it
+ *  runs, in the arguments. */
+function writingNote(c: ToolView, name: string): string {
+  const lines = c.draft === undefined ? (typeof c.args.content === 'string' ? c.args.content.split('\n').length : undefined) : draftTail(c.draft, 'content', 0)?.lines
+  const state = c.name !== 'write' || lines === undefined ? 'Updating…' : `Writing… ${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'}`
+  return `${KIND_LABEL[kindOf(name)]} · ${state}`
+}
 /** An `ask` is a card with its answers; a failed one other than dismissed stays a row. */
 const asks = computed(() => new Map(props.parts.flatMap((p) => {
   if (p.kind !== 'tool' || p.call.name !== 'ask') return []
@@ -81,12 +91,12 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
       :value="s.text"
       :streaming="live(i)"
     />
-    <img
+    <OmpImage
       v-else-if="s.kind === 'image'"
-      :src="`data:${s.mimeType};base64,${s.data}`"
+      :image="s"
       class="max-h-72 self-start rounded-md"
       alt="Image from the model"
-    >
+    />
     <div
       v-else
       class="flex flex-col gap-0.5 self-stretch text-[13px]"
@@ -96,10 +106,16 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
         v-for="c in s.calls"
         :key="c.id"
       >
-        <ArtifactCard
-          v-if="isArtifact(c)"
-          :call="c"
-        />
+        <template v-if="isWriting(c)">
+          <ArtifactCard
+            v-for="name in artifactTargets(c)"
+            :key="name"
+            :name="name"
+            :note="writingNote(c, name)"
+            running
+            class="my-1 self-start"
+          />
+        </template>
         <AskCard
           v-else-if="asks.has(c.id)"
           :summary="asks.get(c.id)!"
@@ -109,6 +125,10 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
           v-else
           :call="c"
           :streaming="streaming"
+        />
+        <ReviewBlock
+          v-if="c.review"
+          :review="c.review"
         />
       </template>
     </div>

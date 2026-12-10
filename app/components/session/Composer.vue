@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The composer (UI-OVERHAUL §7, Island): Enter sends (steers while streaming), ⌘Enter queues a
-// follow-up, Esc aborts. `/` autocompletes slash commands; TUI-only commands map to ompi features
-// or are refused. With a request waiting in the slot above (`requests`), Enter and Esc in an empty
-// composer answer it instead. `fused` squares the top corners to join the slot's card. With
+// follow-up, Esc aborts. `/` autocompletes slash commands, `@` files and folders (plans/W15);
+// TUI-only commands map to ompi features or are refused. With a request waiting in the slot
+// above (`requests`), Enter and Esc in an empty composer answer it instead. `fused` squares the
+// top corners to join the slot's card. With
 // Settings › Appearance › Composer › "Format Markdown as you type" on, the text box is
 // `ComposerEditor` (its own chunk, never loaded otherwise); either way the arrows in the corner
 // make the box tall for a long message, until it's sent.
@@ -12,7 +13,9 @@ import type { Session } from '~/composables/useSession'
 import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
-import { needsArgs, routeSlash, slashSuggestions } from '~/utils/omp/slash'
+import { needsArgs, routeSlash, slashSuggestions, typedCommand } from '~/utils/omp/slash'
+import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from '~/utils/omp/mentions'
+import type { FileHit } from '~/utils/omp/mentions'
 import { imageBlock } from '~/utils/omp/schema'
 import type { ImageBlock } from '~/utils/omp/schema'
 
@@ -32,13 +35,73 @@ const images = ref<ImageBlock[]>([])
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
-const editor = useTemplateRef<{ focus: () => void }>('editor')
+const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void }>('editor')
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()
 const slash = computed(() => (props.session.openAgent.value || text.value === dismissed.value ? undefined : slashSuggestions(text.value, props.session.commands.value)))
 watch(slash, () => (selected.value = 0))
+
+// The `@` list (plans/W15-mentions.md §3.1). The text before the caret in its line, which either
+// text box reports, says whether a mention is being typed; omp's own search fills the list.
+const caret = ref('')
+/** The caret text the `@` list was dismissed at (Esc); typing on brings it back. */
+const atDismissed = ref<string>()
+const at = computed(() => (props.session.caps.value.files && !slash.value?.length && caret.value !== atDismissed.value ? mentionAt(caret.value) : undefined))
+function readCaret(): void {
+  if (markdown.value) return
+  const box = prompt.value?.textareaRef
+  caret.value = box ? box.value.slice(0, box.selectionStart).split('\n').at(-1)! : ''
+}
+watch(text, () => void nextTick(readCaret))
+const found = ref<FileHit[]>([])
+/** Each search's number: an answer to an older one is dropped. */
+let asked = 0
+watch(() => at.value?.query, async (query) => {
+  const n = ++asked
+  if (query === undefined) return void (found.value = [])
+  const hits = await props.session.findFiles(query).catch(() => [])
+  if (n === asked) found.value = hits
+})
+/** A path relative to the session's folder, as the list and omp use; undefined outside it. */
+function inFolder(path: string): string | undefined {
+  const cwd = props.session.target.cwd.replace(/\/$/, '')
+  return path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : undefined
+}
+// Files with uncommitted changes get a dot; read once each time the list opens.
+const dirty = ref<ReadonlySet<string>>(new Set())
+watch(() => !!at.value, async (open) => {
+  if (!open || !props.session.caps.value.git) return
+  const s = await props.session.gitStatus().catch(() => undefined)
+  if (s?.repo) dirty.value = new Set([...s.staged, ...s.unstaged].flatMap(f => inFolder(`${s.root}/${f.path}`) ?? []))
+})
+const changedHere = computed(() => props.session.changes.value.filter(c => c.kind !== 'deleted').flatMap(c => inFolder(c.path) ?? []))
+const fileList = computed(() => (at.value ? rankFiles(at.value.query, found.value, dirty.value, changedHere.value) : []))
+watch(fileList, () => (selected.value = 0))
+
+/** Put the picked file in place of the mention at the caret, all of it: the caret can be back
+ *  inside one. */
+function pickFile(hit: FileHit): void {
+  const a = at.value
+  if (!a) return
+  const insert = mentionText(hit)
+  if (markdown.value) return editor.value?.replaceMention(a.length, a.quoted, insert)
+  const box = prompt.value?.textareaRef
+  if (!box) return
+  const caretAt = box.selectionStart
+  const start = caretAt - a.length
+  const rest = text.value.slice(caretAt + mentionTail(text.value.slice(caretAt), a.quoted))
+  const put = fitBefore(insert, rest)
+  text.value = text.value.slice(0, start) + put + rest
+  void nextTick(() => {
+    box.focus()
+    box.setSelectionRange(start + put.length, start + put.length)
+    readCaret()
+  })
+}
+const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')))
 
 const queued = computed(() => {
   const q = props.session.state.value?.queuedMessages
@@ -102,6 +165,24 @@ async function send(mode: 'send' | 'followUp') {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  const hits = fileList.value
+  if (hits.length) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      atDismissed.value = caret.value
+      return
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      selected.value = (selected.value + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length
+      return
+    }
+    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.isComposing)) {
+      e.preventDefault()
+      pickFile(hits[selected.value]!)
+      return
+    }
+  }
   const list = slash.value
   if (list?.length) {
     if (e.key === 'Escape') {
@@ -250,6 +331,37 @@ const placeholder = computed(() =>
         />
       </button>
     </div>
+    <div
+      v-else-if="fileList.length"
+      class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
+      role="listbox"
+      aria-label="Files and folders"
+    >
+      <button
+        v-for="(f, i) in fileList"
+        :key="f.path"
+        type="button"
+        role="option"
+        :aria-selected="i === selected"
+        class="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm"
+        :class="i === selected ? 'bg-elevated' : ''"
+        @mouseenter="selected = i"
+        @mousedown.prevent
+        @click="pickFile(f)"
+      >
+        <UIcon
+          :name="f.dir ? 'i-lucide-folder' : 'i-lucide-file'"
+          class="size-4 shrink-0 text-dimmed"
+        />
+        <span class="shrink-0 font-mono text-highlighted">{{ baseName(f.path) }}{{ f.dir ? '/' : '' }}</span>
+        <span class="min-w-0 flex-1 truncate font-mono text-xs text-dimmed">{{ parentOf(f.path) }}</span>
+        <span
+          v-if="f.dirty"
+          class="size-1.5 shrink-0 rounded-full bg-warning"
+          title="Uncommitted changes"
+        />
+      </button>
+    </div>
 
     <div
       v-if="queued.length"
@@ -264,7 +376,7 @@ const placeholder = computed(() =>
           :name="q.queue === 'steering' ? 'i-lucide-corner-down-right' : 'i-lucide-list-end'"
           class="size-4 text-muted"
         />
-        <span class="min-w-0 flex-1 truncate">{{ q.m }}</span>
+        <span class="min-w-0 flex-1 truncate">{{ typedCommand(q.m) ?? q.m }}</span>
         <span class="text-xs text-dimmed">{{ q.queue === "steering" ? "steering" : "after this turn" }}</span>
         <UButton
           icon="i-lucide-x"
@@ -329,6 +441,8 @@ const placeholder = computed(() =>
       variant="naked"
       :ui="{ root: 'gap-1.5 rounded-none p-0 before:hidden', body: 'min-h-10 pe-6', base: 'px-0' }"
       @keydown="onKeydown"
+      @keyup="readCaret"
+      @mouseup="readCaret"
       @paste="onPaste"
     >
       <template
@@ -341,6 +455,7 @@ const placeholder = computed(() =>
           :placeholder="placeholder"
           :on-key="onKeydown"
           :on-paste="onPaste"
+          @caret="caret = $event"
         />
       </template>
       <template #footer>

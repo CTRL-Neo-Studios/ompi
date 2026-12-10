@@ -48,7 +48,7 @@ export const jobTitle = (j: Job): string => j.intent || j.label || j.id
 
 const GLYPHS: Record<string, AgentStatus> = { running: 'running', completed: 'completed', failed: 'failed', cancelled: 'aborted' }
 /** A job's status as the agents' glyph shows it. */
-export const jobGlyph = (j: Job): AgentStatus => GLYPHS[j.status] ?? 'ended'
+export const jobGlyph = (j: { status: string }): AgentStatus => GLYPHS[j.status] ?? 'ended'
 
 /** How long a job ran, or has run so far; undefined for a settled job omp gave no end for. */
 export const jobMs = (j: Job, now: number): number | undefined =>

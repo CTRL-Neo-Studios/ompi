@@ -3,13 +3,11 @@ import { useLocalStorage } from '@vueuse/core'
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 
-/** The right sidebar's sections (`ContextPanel`). */
-export type SideTab = 'overview' | 'artifacts' | 'tree' | 'browser'
-/** An artifact open on the stage (plans/ARTIFACTS.md §3.4): its name in `local/artifacts/` and
- *  its file on disk. */
-export interface StagedArtifact { name: string, path: string }
+/** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
+ *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md). */
+export type SideView = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact' | 'plugin-view'
 /** Settings' sections (`SettingsTab`). */
-export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'models' | 'mcp' | 'omp' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 
 export interface UiState {
   paletteOpen: Ref<boolean>
@@ -20,9 +18,10 @@ export interface UiState {
   sidePanelOpen: Ref<boolean>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
-  /** Set to show a section of the right sidebar; the active session's panel follows it. With
-   *  `artifact`, that artifact opens on the stage. */
-  sideTabRequest: Ref<{ tab: SideTab, entryId?: string, artifact?: string, seq: number } | undefined>
+  /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
+   *  the tree entry to pick out, or the artifact to open; `lines`, the lines of the file Git
+   *  shows to pick out (a review's finding); `quiet`, open an artifact's tab without showing it. */
+  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], quiet?: boolean, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
@@ -32,6 +31,9 @@ export interface UiState {
   composerInsert: Ref<{ text: string, append?: boolean, seq: number } | undefined>
   /** Set to scroll the active session's transcript to an entry (`revealEntry`). */
   revealRequest: Ref<{ entryId: string, seq: number } | undefined>
+  /** The artifact on the stage takes the whole width, the conversation hidden behind it
+   *  (plans/W14-artifacts.md §3.6). */
+  stageWide: Ref<boolean>
 }
 
 let ui: UiState | undefined
@@ -41,30 +43,26 @@ export function useUi(): UiState {
     usageOpen: ref(false),
     sidePanelOpen: useLocalStorage('ompi:right-sidebar', false),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
-    sideTabRequest: ref(),
+    viewRequest: ref(),
     modelPickerRequest: ref(0),
     composerInsert: ref(),
     revealRequest: ref(),
+    stageWide: ref(false),
     settingsSection: ref('appearance'),
   }
   return ui
 }
 
-/** The last side-tab request a panel acted on, so one that mounts later doesn't replay it. */
-export const sideTabHandled = { seq: 0 }
+/** The last view request a panel acted on, so one that mounts later doesn't replay it. */
+export const viewHandled = { seq: 0 }
 
-/** Open the right sidebar on one of its sections; with `entryId`, pick out that tree row. */
-export function showSideTab(tab: SideTab, entryId?: string): void {
+/** Open the right sidebar on a view: `tree` with an entry picks out that turn, `artifact` takes
+ *  an artifact's name in `local/artifacts/` and opens its tab. `quiet` opens that tab behind the
+ *  one shown, and leaves the sidebar as it is. */
+export function openView(view: SideView, arg?: string, lines?: [number, number], quiet = false): void {
   const u = useUi()
-  u.sidePanelOpen.value = true
-  u.sideTabRequest.value = { tab, entryId, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
-}
-
-/** Open an artifact of the active session on the stage, by its name in `local/artifacts/`. */
-export function showArtifact(name: string): void {
-  const u = useUi()
-  u.sidePanelOpen.value = true
-  u.sideTabRequest.value = { tab: 'artifacts', artifact: name, seq: (u.sideTabRequest.value?.seq ?? 0) + 1 }
+  if (!quiet) u.sidePanelOpen.value = true
+  u.viewRequest.value = { view, arg, lines, quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
 }
 
 /** Scroll the active session's transcript to an entry. The transcript mounts only its newest

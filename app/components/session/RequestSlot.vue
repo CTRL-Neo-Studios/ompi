@@ -15,6 +15,7 @@ import type { Dialog } from '~/utils/omp/schema'
 import { toolCallView } from '~/utils/omp/tools'
 import { pendingCalls } from '~/utils/omp/transcript'
 import { host } from '~/utils/omp/host'
+import { OFFER_NOT_NOW, OFFER_PREFIX } from '~/utils/omp/plugins'
 import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session, rewind?: { text: string } }>()
@@ -27,13 +28,15 @@ type Request
     | { key: string, kind: 'approval', dialog: ApprovalDialog }
     | { key: string, kind: 'questions', dialog: Dialog }
     | { key: string, kind: 'dialog', dialog: Dialog }
+    | { key: string, kind: 'offer', dialog: Extract<Dialog, { method: 'select' }> }
     | { key: string, kind: 'plan' }
 
 const queue = computed<Request[]>(() => {
   const out: Request[] = []
   if (props.rewind) out.push({ key: 'rewind', kind: 'rewind', text: props.rewind.text })
   for (const d of props.session.dialogs.value) {
-    if (isApproval(d)) out.push({ key: d.id, kind: 'approval', dialog: d })
+    if (d.method === 'select' && d.title.startsWith(OFFER_PREFIX)) out.push({ key: d.id, kind: 'offer', dialog: d })
+    else if (isApproval(d)) out.push({ key: d.id, kind: 'approval', dialog: d })
     else if (d.method === 'ask' || d.method === 'form') out.push({ key: d.id, kind: 'questions', dialog: d })
     else out.push({ key: d.id, kind: 'dialog', dialog: d })
   }
@@ -64,6 +67,12 @@ const approval = computed(() => {
   if (r?.kind !== 'approval') return undefined
   const call = callByDialog.value.get(r.dialog.id)
   return approvalView(r.dialog, call ? toolCallView(call).subject : undefined)
+})
+/** The Remember… menu (Ask and remember's grants, plans/W11). */
+const rememberItems = computed(() => {
+  const r = shown.value
+  if (r?.kind !== 'approval') return []
+  return (approval.value?.remember ?? []).map(a => ({ label: a.label, description: a.description, onSelect: () => act(r.dialog, a) }))
 })
 
 /** "Always allow <tool> here": a workspace rule, then this call approved once. */
@@ -100,7 +109,22 @@ const formOf = (d: Dialog) => (d.method === 'ask' ? askForm(d.questions) : d.met
 const questionsForm = computed(() => (shown.value?.kind === 'questions' ? formOf(shown.value.dialog) : undefined))
 
 const typed = ref('')
-const view = computed(() => (shown.value?.kind === 'dialog' ? dialogView(shown.value.dialog) : undefined))
+/** omp's base-branch question lists the branch the session is on, which it then refuses: the
+ *  last status the Git view or This session read says which (see `dialogView`). */
+const view = computed(() => {
+  if (shown.value?.kind !== 'dialog') return undefined
+  const git = props.session.lastGit.value
+  return dialogView(shown.value.dialog, git?.repo ? (git.branch ?? undefined) : undefined)
+})
+/** A long list (branches, commits) gets a filter. */
+const LONG = 8
+const filter = ref('')
+watch(view, () => (filter.value = ''))
+const choices = computed(() => {
+  if (view.value?.kind !== 'choice') return []
+  const q = filter.value.trim().toLowerCase()
+  return q ? view.value.options.filter(o => o.label.toLowerCase().includes(q)) : view.value.options
+})
 watch(view, v => (typed.value = v?.kind === 'text' ? v.prefill : ''))
 
 // --- time limits: a dialog omp limits answers itself as cancelled when time runs out
@@ -149,6 +173,7 @@ function dismiss(): boolean {
     act(r.dialog, a)
   }
   else if (r.kind === 'dialog') void reply(r.dialog, cancelled())
+  else if (r.kind === 'offer') void reply(r.dialog, choose(OFFER_NOT_NOW))
   else return false
   return true
 }
@@ -197,7 +222,7 @@ watch(() => current.value?.key, async (k) => {
         class="ask"
         :class="{ calm: shown.kind !== 'approval', ping }"
         role="dialog"
-        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : 'Question from omp'"
+        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : shown.kind === 'offer' ? 'omp made a plugin' : 'Question from omp'"
         @keydown="onKey"
       >
         <p
@@ -207,7 +232,13 @@ watch(() => current.value?.key, async (k) => {
           1 of {{ queue.length }} waiting
         </p>
 
-        <template v-if="shown.kind === 'rewind'">
+        <PluginOffer
+          v-if="shown.kind === 'offer'"
+          :key="shown.key"
+          :session="session"
+          :dialog="shown.dialog"
+        />
+        <template v-else-if="shown.kind === 'rewind'">
           <div class="what">
             Rewind to here?
           </div>
@@ -252,21 +283,38 @@ watch(() => current.value?.key, async (k) => {
             class="detail"
           >{{ approval.detail }}</pre>
           <div class="btns">
-            <UButton
-              v-for="a in approval.actions"
+            <template
+              v-for="(a, i) in approval.actions"
               :key="a.label"
-              :label="a.label"
-              size="sm"
-              :variant="a.primary ? 'solid' : 'outline'"
-              @click="act(shown.dialog, a)"
             >
-              <template
-                v-if="a.primary || a.dismiss"
-                #trailing
+              <!-- Ask and remember's grants sit in one menu after Allow once (plans/W11 D2). -->
+              <UDropdownMenu
+                v-if="i === 1 && rememberItems.length"
+                :items="rememberItems"
+                :content="{ align: 'start' }"
+                :ui="{ content: 'max-w-96', itemDescription: 'truncate' }"
               >
-                <kbd :class="a.primary ? 'opacity-60' : 'text-xs opacity-60'">{{ a.primary ? '↵' : 'esc' }}</kbd>
-              </template>
-            </UButton>
+                <UButton
+                  label="Remember…"
+                  trailing-icon="i-lucide-chevron-down"
+                  size="sm"
+                  variant="outline"
+                />
+              </UDropdownMenu>
+              <UButton
+                :label="a.label"
+                size="sm"
+                :variant="a.primary ? 'solid' : 'outline'"
+                @click="act(shown.dialog, a)"
+              >
+                <template
+                  v-if="a.primary || a.dismiss"
+                  #trailing
+                >
+                  <kbd :class="a.primary ? 'opacity-60' : 'text-xs opacity-60'">{{ a.primary ? '↵' : 'esc' }}</kbd>
+                </template>
+              </UButton>
+            </template>
           </div>
         </template>
 
@@ -287,20 +335,39 @@ watch(() => current.value?.key, async (k) => {
             {{ view.title }}
           </div>
           <template v-if="view.kind === 'choice'">
-            <div class="mt-2.5 flex flex-col gap-1">
+            <UInput
+              v-if="view.options.length > LONG"
+              v-model="filter"
+              placeholder="Filter"
+              aria-label="Filter the choices"
+              size="sm"
+              icon="i-lucide-search"
+              class="mt-2.5 w-full"
+              autofocus
+            />
+            <div
+              class="mt-2.5 flex flex-col gap-1"
+              :class="{ 'max-h-72 overflow-y-auto': view.options.length > LONG }"
+            >
               <button
-                v-for="o in view.options"
+                v-for="o in choices"
                 :key="o.value"
                 type="button"
                 class="choice"
                 @click="reply(shown.dialog, choose(o.value))"
               >
-                <span class="text-highlighted">{{ o.value }}</span>
+                <span class="text-highlighted">{{ o.label }}</span>
                 <span
                   v-if="o.description"
                   class="block text-xs text-muted"
                 >{{ o.description }}</span>
               </button>
+              <p
+                v-if="!choices.length"
+                class="text-xs text-muted"
+              >
+                Nothing matches.
+              </p>
             </div>
             <div class="btns mt-2.5">
               <UButton

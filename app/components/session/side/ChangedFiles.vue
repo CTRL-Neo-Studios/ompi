@@ -1,13 +1,19 @@
 <script setup lang="ts">
-// Files the agent changed on the current branch, newest first. Clicking one reveals the
-// message that made its latest change.
+// Files the agent changed on the current branch, newest first, in the Git view, folded until
+// asked for. Clicking one reveals the message that made its latest change; its menu also picks it
+// in the Git view, or throws its changes away (plans/W10-git.md §3.3).
+import ConfirmModal from '~/components/ConfirmModal.vue'
 import type { Session } from '~/composables/useSession'
+import { errorText } from '~/utils/background'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
+import { discardQuestion } from '~/utils/omp/git'
 import type { ChangeKind, ChangedFile } from '~/utils/omp/insights'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
+const overlay = useOverlay()
+const toast = useToast()
 
 const KIND: Record<ChangeKind, { letter: string, color: string, label: string }> = {
   modified: { letter: 'M', color: 'text-warning', label: 'Modified' },
@@ -23,8 +29,30 @@ function short(p: string): string {
 }
 const files = computed(() => props.session.changes.value)
 const totals = computed(() => files.value.reduce((t, f) => ({ adds: t.adds + f.adds, dels: t.dels + f.dels }), { adds: 0, dels: 0 }))
+/** Throw away what git has as this file's unstaged change: omp's edits, and any made since. */
+async function discard(f: ChangedFile): Promise<void> {
+  try {
+    const s = await props.session.gitStatus()
+    const rel = s.repo && f.path.startsWith(`${s.root}/`) ? f.path.slice(s.root.length + 1) : undefined
+    const file = s.repo ? s.unstaged.find(u => u.path === rel) : undefined
+    if (!file) {
+      toast.add({ title: 'Nothing to throw away', description: s.repo ? 'git has no unstaged change to this file: it is staged, committed, or as it was.' : 'This folder isn\'t in a git repository.' })
+      return
+    }
+    if (await overlay.create(ConfirmModal, { destroyOnClose: true }).open(discardQuestion(file)).result) await props.session.gitDiscard([file.path])
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t throw the changes away', description: errorText(e), color: 'error' })
+  }
+}
 const menuOf = (f: ChangedFile): MenuItems => [
   [{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', f.entryId) }],
+  ...(props.session.caps.value.git
+    ? [[
+        { label: 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', f.path) },
+        { label: 'Throw away this file\'s changes…', icon: 'i-lucide-undo-2', color: 'error' as const, onSelect: () => void discard(f) },
+      ]]
+    : []),
   [...(f.kind === 'deleted' ? [] : [revealItem(f.path)]), copyItem('Copy path', f.path)],
 ]
 </script>

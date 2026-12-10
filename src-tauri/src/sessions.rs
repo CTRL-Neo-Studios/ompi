@@ -29,6 +29,10 @@ pub struct SessionMeta {
     /// The session this file continues: omp moved the conversation here because the original
     /// file was open in another process. Same history, same title; a copy, not a branch.
     pub continuation_of: Option<String>,
+    /// The main checkout when `cwd` is a linked git worktree (a `/wt` session), and the
+    /// worktree's branch: the sidebar lists the session under that project (plans/W16 §3.1).
+    pub checkout: Option<String>,
+    pub branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -133,10 +137,14 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
         .map_or(0, |d| d.as_millis() as u64);
     let title = title.or(rec.title.filter(|t| !t.trim().is_empty())).or_else(|| first_prompt(lines));
     let tail = read_end(path);
+    let cwd = rec.cwd?;
+    // ponytail: read with the file, so a branch switched in the worktree shows once the
+    // session writes again.
+    let (checkout, branch) = worktree_of(&cwd).map_or((None, None), |(c, b)| (Some(c), b));
     Some(SessionMeta {
         file: path.to_string_lossy().into_owned(),
         id: rec.id?,
-        cwd: rec.cwd?,
+        cwd,
         title,
         created: rec.timestamp.unwrap_or_default(),
         modified_ms,
@@ -144,7 +152,26 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
         last_prompt: tail.prompt,
         parent_session: rec.parent_session,
         continuation_of: rec.continuation_of,
+        checkout,
+        branch,
     })
+}
+
+/// The main checkout and branch of a linked git worktree: its `.git` is a file naming
+/// `<checkout>/.git/worktrees/<name>`, whose `HEAD` names the branch (none when detached).
+fn worktree_of(cwd: &str) -> Option<(String, Option<String>)> {
+    let text = std::fs::read_to_string(Path::new(cwd).join(".git")).ok()?;
+    let gitdir = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
+    let (checkout, _) = gitdir.split_once("/.git/worktrees/")?;
+    let head = std::fs::read_to_string(Path::new(gitdir).join("HEAD")).ok();
+    Some((checkout.to_string(), head.and_then(|h| h.trim().strip_prefix("ref: refs/heads/").map(str::to_string))))
+}
+
+/// Where a session's file is now: `/wt` and `/move` move it to the new folder's place in the
+/// store under the same name and delete the old one (plans/W16 §6). `None` when it is nowhere.
+pub fn moved(agent_dir: &str, file: &str) -> Option<String> {
+    let name = Path::new(file).file_name()?;
+    std::fs::read_dir(root(agent_dir)).ok()?.flatten().map(|d| d.path().join(name)).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
 /// How much of a file's end is read for its last message, growing while none is found whole.
@@ -262,7 +289,8 @@ fn first_prompt(lines: impl Iterator<Item = std::io::Result<String>>) -> Option<
             serde_json::Value::Array(blocks) => blocks.iter().filter_map(|b| b.get("text")?.as_str()).collect::<Vec<_>>().join(" "),
             _ => continue,
         };
-        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // `/review` sends a long "## Code Review Request"; its Mode line says what is reviewed.
+        let one_line = review_mode(&text).map_or_else(|| text.split_whitespace().collect::<Vec<_>>().join(" "), |m| format!("Review: {}", m.strip_prefix("Reviewing ").unwrap_or(m)));
         if one_line.is_empty() {
             continue;
         }
@@ -273,6 +301,14 @@ fn first_prompt(lines: impl Iterator<Item = std::io::Result<String>>) -> Option<
         return Some(out);
     }
     None
+}
+
+/// The Mode line of omp's `/review` request (plans/W17-review.md §3.1): "Reviewing uncommitted
+/// changes (staged + unstaged)", "custom instructions".
+fn review_mode(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("## Code Review Request\n\n")?;
+    let line = rest.strip_prefix("### Mode\n\n").or_else(|| rest.strip_prefix("Mode: "))?.lines().next()?;
+    Some(line.trim().trim_end_matches('.')).filter(|l| !l.is_empty())
 }
 
 /// Resolve `file` and require it to be a `.jsonl` directly inside a project folder of the store.
@@ -628,5 +664,37 @@ mod tests {
         std::fs::write(d.path.join("sessions/-proj/a/local/add-hello-plan.md"), "1. step").unwrap();
         assert_eq!(read_plan(&agent, &f.to_string_lossy(), "add-hello").unwrap(), "1. step");
         assert!(read_plan(&agent, &f.to_string_lossy(), "../../x").is_err());
+    }
+
+    #[test]
+    fn a_worktree_session_names_its_checkout_and_branch_and_a_moved_file_is_found() {
+        let (d, agent) = store();
+        let repo = d.path.join("repo");
+        std::fs::create_dir_all(repo.join(".git/worktrees/wt1")).unwrap();
+        std::fs::write(repo.join(".git/worktrees/wt1/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        let wt = d.path.join("wt1");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", repo.join(".git/worktrees/wt1").display())).unwrap();
+        std::fs::create_dir_all(d.path.join("sessions/-wt1")).unwrap();
+        let f = d.path.join("sessions/-wt1/t_s1.jsonl");
+        write(&f, &[&format!(r#"{{"type":"session","id":"s1","timestamp":"t","cwd":"{}"}}"#, wt.display())]);
+        let main = d.path.join("sessions/-proj/t_s2.jsonl");
+        write(&main, &[&format!(r#"{{"type":"session","id":"s2","timestamp":"t","cwd":"{}"}}"#, repo.display())]);
+        let mut all = list(&agent);
+        all.sort_by(|x, y| x.id.cmp(&y.id));
+        assert_eq!(all[0].checkout.as_deref(), Some(&*repo.to_string_lossy()));
+        assert_eq!(all[0].branch.as_deref(), Some("feature/x"));
+        assert_eq!((all[1].checkout.as_deref(), all[1].branch.as_deref()), (None, None), "the main checkout's own `.git` is a folder");
+        let gone = d.path.join("sessions/-proj/t_s1.jsonl");
+        assert_eq!(moved(&agent, &gone.to_string_lossy()).as_deref(), Some(&*f.to_string_lossy()));
+        assert_eq!(moved(&agent, &d.path.join("sessions/-proj/nope.jsonl").to_string_lossy()), None);
+    }
+
+    #[test]
+    fn a_review_session_is_titled_by_what_it_reviews() {
+        let prompt = |text: &str| first_prompt(std::iter::once(Ok(serde_json::json!({ "type": "message", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }).to_string())));
+        assert_eq!(prompt("## Code Review Request\n\n### Mode\n\nReviewing commit `90558ee`\n\n### Changed Files").as_deref(), Some("Review: commit `90558ee`"));
+        assert_eq!(prompt("## Code Review Request\n\nMode: custom instructions.\n").as_deref(), Some("Review: custom instructions"));
+        assert_eq!(prompt("## Code Review Request: mine").as_deref(), Some("## Code Review Request: mine"));
     }
 }

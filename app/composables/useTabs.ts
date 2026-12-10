@@ -5,16 +5,19 @@
 // still say "tab" from before the overhaul.
 import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
-import type { Component, ComputedRef, Ref } from 'vue'
-import { computed, defineAsyncComponent, markRaw, ref, shallowReactive, watch } from 'vue'
+import type { Component, ComputedRef, EffectScope, Ref } from 'vue'
+import { computed, defineAsyncComponent, effectScope, markRaw, ref, shallowReactive, watch } from 'vue'
 import { host } from '~/utils/omp/host'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
 import { useSettings } from './useSettings'
-import { useWorkspaces, workspaceId } from './useWorkspaces'
+import { NO_PROJECT, useWorkspaces, workspaceId } from './useWorkspaces'
 import type { Workspace } from './useWorkspaces'
+import { useUi } from './useUi'
+import { CREATOR } from '~/utils/modes'
+import type { SettingsSection } from './useUi'
 
 export type TabParams
   = | { kind: 'empty' }
@@ -43,7 +46,9 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
       const name = session?.state.value?.sessionName
       if (name) return name
       if (tab.kind !== 'session') return 'Session'
-      const meta = tab.target.file ? useWorkspaces().sessionByFile(tab.target.file) : undefined
+      // The session's own file: `/wt` and `/move` rename it (plans/W16 §6).
+      const file = session?.sessionFile.value ?? tab.target.file
+      const meta = file ? useWorkspaces().sessionByFile(file) : undefined
       return meta?.title ?? (tab.target.file ? 'Untitled session' : 'New session')
     },
     icon: () => 'i-lucide-message-square',
@@ -61,6 +66,8 @@ export interface Tabs {
   active: ComputedRef<Tab | undefined>
   activeSession: ComputedRef<Session | undefined>
   sessionOf(tabId: string): Session | undefined
+  /** Sessions whose omp process is running. */
+  running(): Session[]
   /** `agents`: how many of the task tool's agents are working. */
   statusOf(tabId: string): { streaming: boolean, needsInput: boolean, planning: boolean, exited: boolean, agents: number }
   /** Running and needs-input state of any session process, by session file, from `omp:status`. */
@@ -87,11 +94,29 @@ export const LIVE_SESSIONS = 4
 /** Views kept mounted. Older quiet ones are dropped; the sidebar opens them again. */
 export const RECENT_VIEWS = 8
 
+/** Settings, opened at one of its sections. */
+export function openSettings(section: SettingsSection): void {
+  useUi().settingsSection.value = section
+  useTabs().open({ kind: 'settings' })
+}
+
 export function useTabs(): Tabs {
   if (shared) return shared
   const tabs = ref<Tab[]>([])
   const activeId = ref<string>()
   const sessions = shallowReactive(new Map<string, Session>())
+  /** Each session's watchers and computeds, stopped when the session is dropped: a watcher on
+   *  app-wide state (Settings) would otherwise keep a closed session's whole history in memory
+   *  (plans/W25-performance.md §6.6). */
+  const scopes = new Map<string, EffectScope>()
+  /** Forget a session's view; its process is the caller's to stop. */
+  function drop(id: string): Session | undefined {
+    const s = sessions.get(id)
+    sessions.delete(id)
+    scopes.get(id)?.stop()
+    scopes.delete(id)
+    return s
+  }
   const closed: TabParams[] = []
   const statusByFile = shallowReactive(new Map<string, HostStatus>())
   let store: Store | undefined
@@ -114,15 +139,21 @@ export function useTabs(): Tabs {
       const saved = tab.target.file ? accessByFile[tab.target.file] : undefined
       const modes = useModes()
       const settings = useSettings().settings
-      s = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+      const scope = effectScope(true)
+      scopes.set(tab.id, scope)
+      s = scope.run(() => {
+        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        watch(sess.scope, () => void persist())
+        // Recorded by session file, so the session is back in its mode after a restart.
+        watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
+          if (file) void modes.recordActive(file, id).catch(() => undefined)
+        })
+        watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch(() => undefined))
+        // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
+        watch([sess.sessionFile, () => sess.target.cwd], () => void persist())
+        return sess
+      })!
       sessions.set(tab.id, s)
-      watch(s.scope, () => void persist())
-      const sess = s
-      // Recorded by session file, so the session is back in its mode after a restart.
-      watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
-        if (file) void modes.recordActive(file, id).catch(() => undefined)
-      })
-      watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch(() => undefined))
     }
     return s
   }
@@ -133,8 +164,9 @@ export function useTabs(): Tabs {
     // A session tab is persisted by its file, so it resumes the same session after restart.
     const saved = recent.value.map((t) => {
       if (t.kind !== 'session') return t
-      const file = sessions.get(t.id)?.sessionFile.value ?? t.target.file
-      return file ? { ...t, target: { ...t.target, file } } : { id: t.id, kind: 'empty' as const }
+      const s = sessions.get(t.id)
+      const file = s?.sessionFile.value ?? t.target.file
+      return file ? { ...t, target: { ...t.target, file, cwd: s?.target.cwd ?? t.target.cwd } } : { id: t.id, kind: 'empty' as const }
     })
     await store.set('tabs', saved)
     for (const sess of sessions.values()) {
@@ -200,8 +232,7 @@ export function useTabs(): Tabs {
   function dropOldViews(): void {
     for (const id of order.value.slice(RECENT_VIEWS)) {
       if (id === activeId.value || !quiet(id)) continue
-      const s = sessions.get(id)
-      sessions.delete(id)
+      const s = drop(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
       order.value = order.value.filter(x => x !== id)
       void s?.stop()
@@ -221,11 +252,7 @@ export function useTabs(): Tabs {
     const id = crypto.randomUUID()
     const tab: Tab = { id, ...params }
     if (opts.replace) {
-      const old = sessions.get(opts.replace)
-      if (old) {
-        void old.stop()
-        sessions.delete(opts.replace)
-      }
+      void drop(opts.replace)?.stop()
       tabs.value = tabs.value.map(t => (t.id === opts.replace ? tab : t))
       order.value = order.value.map(x => (x === opts.replace ? id : x))
     }
@@ -256,6 +283,7 @@ export function useTabs(): Tabs {
     recent,
     activeSession: computed(() => (active.value ? sessions.get(active.value.id) : undefined)),
     sessionOf: id => sessions.get(id),
+    running: () => [...sessions.values()].filter(s => s.handle.value !== undefined),
     statusOf(id) {
       const s = sessions.get(id)
       return {
@@ -304,7 +332,7 @@ export function useTabs(): Tabs {
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
-      if (s) sessions.delete(id)
+      drop(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
       order.value = order.value.filter(x => x !== id)
       if (activeId.value === id) {
@@ -348,7 +376,29 @@ export function useTabs(): Tabs {
 }
 
 export async function newSessionIn(ws: Workspace): Promise<void> {
+  if (ws.id === NO_PROJECT) return void (await newConversation())
   useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model, extraDirs: ws.prefs.extraDirs })
+}
+
+/** A conversation without a project (plans/W23-no-project.md): an empty folder of its own, made
+ *  now; it starts on "Ask first" with memory off (the host's overlay). Resolves with its view. */
+export async function newConversation(): Promise<string> {
+  const cwd = await host.noProjectNew()
+  return useTabs().openSession({ cwd, workspaceId: NO_PROJECT })
+}
+
+/** A conversation without a project in Creator Mode (plans/W24-creator-mode.md §3.1), with
+ *  `text` waiting in its composer for the user to finish. */
+export async function newCreatorConversation(text?: string): Promise<void> {
+  const id = await newConversation()
+  const s = useTabs().sessionOf(id)
+  if (!s) return
+  await s.ensureRunning()
+  await s.setMode(CREATOR)
+  if (text) {
+    const ui = useUi()
+    ui.composerInsert.value = { text, append: false, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
+  }
 }
 
 export function useTabTitle(tabId: string): string {
