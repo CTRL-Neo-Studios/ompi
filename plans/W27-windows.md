@@ -1,7 +1,8 @@
 # W27 — A Windows compatibility pass — plan
 
-Written 10 December 2026. Status: W27.0 under way: CI's half done (§6.1–6.4), the user's walk on
-Windows waiting. Decisions agreed as proposed, 10 December 2026 (§4); D4's means changed by W27.0 (§6.3).
+Written 10 December 2026. Status: W27.0's CI half done (§6.1–6.4), the user's walk on Windows
+under way (§6.5); W27.1 done in code and CI, its walk on Windows waiting (§6.6). Decisions agreed
+as proposed, 10 December 2026 (§4); D4 kept, as §6.3 says.
 Direction: interface first, commands second (`AGENTS.md`).
 The user's words: "Windows Compatibility pass".
 
@@ -336,3 +337,37 @@ checked by pictures from CI as well as on the user's PC.
 ### 6.5 The walk on Windows (W27.0 a)
 
 Waiting for the user.
+
+### 6.6 Starting (W27.1, 10 December 2026)
+
+- **Finding omp** (`omp.rs`): on Windows the environment is the process' own, its names in
+  capitals (`Path` is read as `PATH`); PATH is searched for `omp.exe`, then `omp.cmd`; after PATH,
+  omp's installer's folder, bun's and npm's, so an omp installed while ompi runs is found by
+  "Check again" without a restart. The home folder is `USERPROFILE` when `HOME` is unset. The
+  missing-omp text gives the PowerShell install line. macOS: unchanged.
+- **Child processes:** all five places start them through `omp::command`, which on Windows
+  sets `CREATE_NO_WINDOW`. A forced stop (`omp::kill`, `omp::end_tree`) runs
+  `taskkill /T /F` first on Windows, so what omp started ends too.
+- **Settings › MCP's check:** a bare command is looked up as `.exe`, then `.cmd`
+  (`omp::resolve`: `npx` is `npx.cmd`), and runs in the home folder.
+- **The buttons:** `withGlobalTauri: true`; the `pointer-events` rule on decorum's bar gives
+  its buttons clicks back (`.decorum-tb-btn`). CI's first picture showed the three buttons
+  drawn and the click reaching close, refused: decorum calls `minimize`, `toggleMaximize` and
+  `close`, which the capability didn't allow. With `core:window:allow-minimize`,
+  `allow-toggle-maximize` and `allow-close` added, the window closes by its button. Hovering
+  maximize opens Windows 11's snap layouts. The global API reaches the main page only: Tauri
+  adds its scripts, the global one with them, to the main frame (`for_main_frame_only`,
+  `tauri-2.13.0/src/manager/webview.rs`), so artifact and plugin pages still have neither.
+- **Tests:** `windows_finds_omp_as_exe_or_cmd` (Windows only); `a_real_omp_starts_a_session_with_the_bridge`
+  (opt-in, `OMPI_REAL_OMP=1`): omp found as the app finds it, a session started as the app
+  starts one, the bridge's `/ompi` command there.
+
+| Check | Result |
+|---|---|
+| macOS: `cargo test --features e2e`, clippy | 83 pass; clippy only the two warnings from before W26 |
+| macOS: the real-omp test | Passes |
+| Windows CI, run 48487436869 | The real-omp test passes (omp from PATH, the bridge loaded); the app finds omp from PATH; it closes by its close button, both launches |
+| Not yet seen | Console windows and the forced stop in a real session; an npm (`omp.cmd`) install; "Check again" finding a fresh install. They wait for the walk on Windows |
+
+The buttons sit over the header's right end (the details button, the token count) and the
+toasts; W27.3 keeps room for them.
