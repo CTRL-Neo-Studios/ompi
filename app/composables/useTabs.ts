@@ -5,8 +5,8 @@
 // still say "tab" from before the overhaul.
 import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
-import type { Component, ComputedRef, Ref } from 'vue'
-import { computed, defineAsyncComponent, markRaw, ref, shallowReactive, watch } from 'vue'
+import type { Component, ComputedRef, EffectScope, Ref } from 'vue'
+import { computed, defineAsyncComponent, effectScope, markRaw, ref, shallowReactive, watch } from 'vue'
 import { host } from '~/utils/omp/host'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
 import { createSession } from './useSession'
@@ -105,6 +105,18 @@ export function useTabs(): Tabs {
   const tabs = ref<Tab[]>([])
   const activeId = ref<string>()
   const sessions = shallowReactive(new Map<string, Session>())
+  /** Each session's watchers and computeds, stopped when the session is dropped: a watcher on
+   *  app-wide state (Settings) would otherwise keep a closed session's whole history in memory
+   *  (plans/W25-performance.md §6.6). */
+  const scopes = new Map<string, EffectScope>()
+  /** Forget a session's view; its process is the caller's to stop. */
+  function drop(id: string): Session | undefined {
+    const s = sessions.get(id)
+    sessions.delete(id)
+    scopes.get(id)?.stop()
+    scopes.delete(id)
+    return s
+  }
   const closed: TabParams[] = []
   const statusByFile = shallowReactive(new Map<string, HostStatus>())
   let store: Store | undefined
@@ -127,17 +139,21 @@ export function useTabs(): Tabs {
       const saved = tab.target.file ? accessByFile[tab.target.file] : undefined
       const modes = useModes()
       const settings = useSettings().settings
-      s = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+      const scope = effectScope(true)
+      scopes.set(tab.id, scope)
+      s = scope.run(() => {
+        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        watch(sess.scope, () => void persist())
+        // Recorded by session file, so the session is back in its mode after a restart.
+        watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
+          if (file) void modes.recordActive(file, id).catch(() => undefined)
+        })
+        watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch(() => undefined))
+        // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
+        watch([sess.sessionFile, () => sess.target.cwd], () => void persist())
+        return sess
+      })!
       sessions.set(tab.id, s)
-      watch(s.scope, () => void persist())
-      const sess = s
-      // Recorded by session file, so the session is back in its mode after a restart.
-      watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
-        if (file) void modes.recordActive(file, id).catch(() => undefined)
-      })
-      watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch(() => undefined))
-      // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
-      watch([sess.sessionFile, () => sess.target.cwd], () => void persist())
     }
     return s
   }
@@ -216,8 +232,7 @@ export function useTabs(): Tabs {
   function dropOldViews(): void {
     for (const id of order.value.slice(RECENT_VIEWS)) {
       if (id === activeId.value || !quiet(id)) continue
-      const s = sessions.get(id)
-      sessions.delete(id)
+      const s = drop(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
       order.value = order.value.filter(x => x !== id)
       void s?.stop()
@@ -237,11 +252,7 @@ export function useTabs(): Tabs {
     const id = crypto.randomUUID()
     const tab: Tab = { id, ...params }
     if (opts.replace) {
-      const old = sessions.get(opts.replace)
-      if (old) {
-        void old.stop()
-        sessions.delete(opts.replace)
-      }
+      void drop(opts.replace)?.stop()
       tabs.value = tabs.value.map(t => (t.id === opts.replace ? tab : t))
       order.value = order.value.map(x => (x === opts.replace ? id : x))
     }
@@ -321,7 +332,7 @@ export function useTabs(): Tabs {
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
-      if (s) sessions.delete(id)
+      drop(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
       order.value = order.value.filter(x => x !== id)
       if (activeId.value === id) {

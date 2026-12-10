@@ -14,7 +14,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Scrolling back through a long conversation, which lagged in the test harness's dev build and was never measured in the built app; what everything built since 6 December costs; then the fixes the numbers rank first. W25.0 measured; W25.1, the window both ways, built; W25.2 is next | [plans/W25-performance.md](plans/W25-performance.md) |
+| W25 | Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first. Scrolling back through a long conversation, which lagged in the test harness's dev build and was never measured in the built app; what everything built since 6 December costs; then the fixes the numbers rank first. W25.0 measured; W25.1, the window both ways, built; W25.2, closed sessions let go of, built; W25.3, the full suite and the soak, is next | [plans/W25-performance.md](plans/W25-performance.md) |
 
 ## Next
 

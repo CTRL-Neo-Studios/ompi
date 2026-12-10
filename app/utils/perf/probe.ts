@@ -1316,11 +1316,17 @@ export function startProbe(app: NuxtApp, opts: { build: 'dev' | 'prod', param: s
   // The session index the sidebar is built from, at startup and on every refresh.
   const sessionList = host.sessionList
   host.sessionList = () => perfSpan('session_list', sessionList)
-  // Sessions attach after the plugins ran, so every session's callback is captured here.
+  // Sessions attach after the plugins ran, so every session's callback is captured here, and
+  // let go of when its process closes: the callback holds the whole session (W25 §6.6).
   const attach = host.attach
   host.attach = (handle, onFrame) => {
     feeds.set(handle, onFrame)
     return attach(handle, onFrame)
+  }
+  const close = host.close
+  host.close = (handle) => {
+    feeds.delete(handle)
+    return close(handle)
   }
 
   const port = new MessageChannel()

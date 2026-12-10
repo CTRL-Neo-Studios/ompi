@@ -1,6 +1,6 @@
 # W25 — Another optimization pass — plan
 
-Written 9 December 2026. Status: W25.0 and W25.1 done (§6), W25.2 next. The decisions as
+Written 9 December 2026. Status: W25.0, W25.1 and W25.2 done (§6), W25.3 next. The decisions as
 proposed (§4), the user's word given 9 December 2026.
 The roadmap's words: "Another optimization pass, as `plans/PERFORMANCE-2.md` was: measure first.
 Includes scrolling a long conversation, which lagged in the test harness's dev build and hasn't
@@ -381,3 +381,41 @@ Built as §3.5 says, in `Transcript.vue`:
   - WebKit drawing what the frame before changed.
 - **What is left** is the per-block cost: §3.5's "cheaper blocks" (the settled thought, then
   prose). A real block mounts in 32–42 ms at p95, just over the 33 ms that would pick it.
+
+### 6.6 W25.2, the three other findings (9 December 2026)
+
+**1 and 2 went with W25.1; nothing else changed for them.** Run on W25.1's build, early and late
+in one launch (`w25-2a`, `w25-2b`):
+
+| Run | W25.0 | Now, early / late in the launch |
+|---|---|---|
+| `artifact-stream@t40` | 42.6 fps, p95 25 ms, WebKit 101 % | 59.9 / 60 fps, p95 18 ms, WebKit 26–27 % |
+| Palette open, p95 (its mount) | 145 ms (28) | 53 / 45 ms (27 / 30) |
+| Model picker open, p95 (its mount) | 223 ms (121) | 55 / 46 ms (29 / 32) |
+
+- The cost was the transcript behind them. With about 30 blocks mounted (W25.0), every change
+  restyled and laid out a page of 26k nodes and more: a delta of the stream, or a dialog.
+- The stage and the live card still re-render per delta, about 1,200 times in 20 s. At 60 fps
+  that costs nothing measurable, so it stays.
+- The kill-switches (`blur`, `field`, `chat`) changed nothing on the stream.
+
+**3, WebKit's memory: closed sessions were never let go.**
+- Opening and closing the same 1,000-turn session ten times in one launch grew WebKit's memory
+  by 110–130 MB each time: 313 MB to 1.6 GB (`w25-2mem`).
+- In headless Chromium against the harness, the JS heap after a forced collection grew 20 MB
+  per open and close of 200 turns.
+- Heap snapshots named two holders of a closed session; the probe held it a third way:
+  1. Tauri's callback for the session's frame channel. Tauri keeps it until the host says the
+     channel ended. `host.ts` now points a closed or detached session's channel at an empty
+     callback.
+  2. The watchers `useTabs` puts on each session. One of them watches Settings, which lives as
+     long as the app, so the watcher kept the session alive. Each session and its watchers now
+     run in an effect scope, stopped when the session is dropped (close, replace, and views
+     beyond the recent ones).
+  3. The perf probe's own frame callbacks, held by handle. Let go of on close now.
+- After the fix:
+  - Chromium's heap: 73 MB after each of four open and close cycles.
+  - The built app (`w25-2mem3`): 317 MB, then 502, 603, 688, and level from there at
+    692–721 MB over the next seven cycles, against 1.6 GB before.
+- Likely also why W25.0's late runs were slower than its early ones: `artifact-stream` and the
+  overlays ran 28–30 runs into a launch holding 3.8 GB. Not measured apart.

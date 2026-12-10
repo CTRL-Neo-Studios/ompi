@@ -56,6 +56,16 @@ export interface RequestOptions {
 
 const Response = z.object({ success: z.boolean(), command: z.string(), data: z.unknown().optional(), error: z.string().optional() })
 
+/** Each attached session's channel, by handle. Tauri keeps a channel's callback until the host
+ *  says the channel ended, and with it the whole session it feeds: a closed session's channel
+ *  lets go of it here (plans/W25-performance.md §6.6). The empty callback stays until then. */
+const channels = new Map<number, Channel<unknown>>()
+function release(handle: number): void {
+  const c = channels.get(handle)
+  if (c) c.onmessage = () => {}
+  channels.delete(handle)
+}
+
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
   /** An image a session's entries refer to as `blob:sha256:<hash>`, as base64. */
@@ -160,11 +170,17 @@ export const host = {
    *  from `hosts`; the URL the frame may load, once. */
   artifactPage: (file: string, name: string, index: number, hosts: string[]) => invoke<string>('artifact_page', { file, name, index, hosts }),
   open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
-  close: (handle: number) => invoke('session_close', { handle }),
+  close: (handle: number) => {
+    release(handle)
+    return invoke('session_close', { handle })
+  },
   status: (handle: number) => invoke<HostStatus | null>('session_status', { handle }),
   /** Every running session process by key (a tab id), for reattaching after a reload. */
   live: () => invoke<{ key: string, handle: number }[]>('session_live'),
-  detach: (handle: number) => invoke('session_detach', { handle }),
+  detach: (handle: number) => {
+    release(handle)
+    return invoke('session_detach', { handle })
+  },
   /** Hidden idle sessions are stopped after a while and resumed when shown. */
   setVisible: (handle: number, visible: boolean) => invoke('session_visible', { handle, visible }),
   refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
@@ -192,6 +208,8 @@ export const host = {
   async attach(handle: number, onFrame: (raw: unknown) => void): Promise<void> {
     const channel = new Channel<unknown>()
     channel.onmessage = onFrame
+    release(handle)
+    channels.set(handle, channel)
     await invoke('session_attach', { handle, channel })
   },
 
