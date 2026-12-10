@@ -205,7 +205,7 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
     case 'mode_change':
       return { icon: 'i-lucide-map', text: e.mode === 'plan' ? 'Plan mode on' : e.mode === 'none' ? 'Plan mode off' : `Mode: ${e.mode}` }
     case 'compaction':
-      return { icon: 'i-lucide-shrink', text: `Context compacted · ${e.tokensBefore.toLocaleString()} tokens before · the model now sees a summary of what is above` }
+      return { icon: 'i-lucide-shrink', text: `Context compacted · ${e.tokensBefore.toLocaleString()} tokens before · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}` }
     case 'branch_summary':
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch' }
     case 'custom': {
@@ -238,6 +238,8 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
   /** Background `task` calls whose agents have ended, by call id, and each agent's answer. */
   const jobs = new Map<string, unknown[]>()
   const outputs = new Map<string, string>()
+  /** Where the newest compaction on the path starts keeping messages as they are. */
+  let kept: { from: string, by: string } | undefined
   for (const e of path) {
     if (e.type === 'message' && e.message.role === 'toolResult') {
       results.set(e.message.toolCallId, { content: e.message.content, details: e.message.details, isError: e.message.isError })
@@ -245,10 +247,13 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     else if (e.type === 'custom' && e.customType === 'job_result') jobs.set(e.toolCallId, e.progress)
     else if (e.type === 'custom_message' && e.customType === 'async-result') taskOutputs(e.content, outputs)
+    else if (e.type === 'compaction') kept = e.firstKeptEntryId ? { from: e.firstKeptEntryId, by: e.id } : undefined
   }
   const items: Item[] = []
   let seenMessage = false
   for (const e of path) {
+    // Its id is no entry's: rewind looks past it (`entryAfter`).
+    if (e.id === kept?.from) items.push({ kind: 'event', entryId: `${kept.by}:kept`, icon: 'i-lucide-scissors-line-dashed', text: 'Kept from here · the model sees what is above as a summary' })
     if (e.type === 'message') {
       const m = e.message
       if (m.role === 'user') {
@@ -361,9 +366,17 @@ export function rewindPlan(tree: Tree, items: readonly Item[], index: number): R
   if (!item || item.kind === 'event') return undefined
   const after = items.slice(index + 1).filter(i => i.kind !== 'event').length
   if (item.kind === 'user') return { target: item.entryId, drops: after + 1, draft: true }
-  const next = items[index + 1]
-  const target = next && tree.byId.get(next.entryId)?.parentId
+  const target = entryAfter(tree, items, index)?.parentId
   return after > 0 && target ? { target, drops: after, draft: false } : undefined
+}
+
+/** The entry of the first item after `index` that has one (a "Kept from here" row has none). */
+function entryAfter(tree: Tree, items: readonly Item[], index: number): Entry | undefined {
+  for (let i = index + 1; i < items.length; i++) {
+    const e = tree.byId.get(items[i]!.entryId)
+    if (e) return e
+  }
+  return undefined
 }
 
 /** The indices `rewindPlan` has a plan for, in one pass from the end. */
@@ -373,8 +386,7 @@ export function rewindable(tree: Tree, items: readonly Item[]): ReadonlySet<numb
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!
     if (item.kind === 'event') continue
-    const next = items[i + 1]
-    if (item.kind === 'user' || (after > 0 && next && tree.byId.get(next.entryId)?.parentId)) out.add(i)
+    if (item.kind === 'user' || (after > 0 && entryAfter(tree, items, i)?.parentId)) out.add(i)
     after++
   }
   return out

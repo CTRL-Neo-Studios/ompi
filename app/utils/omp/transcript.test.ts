@@ -308,6 +308,29 @@ describe('transcript', () => {
     expect(items[0]!.kind !== 'event' && items[0]!.time).toBe('t')
     expect(sorted(rewindable(tree, items))).toEqual(planned(tree, items))
   })
+
+  test('a compaction marks the message the model sees as it is from, and rewind looks past the mark', () => {
+    const compaction = (id: string, parentId: string, firstKeptEntryId: string) => ({ type: 'compaction', id, parentId, timestamp: 't', summary: 's', tokensBefore: 9, firstKeptEntryId })
+    const entries = parseEntries([
+      msg('u1', null, 'user', 'first'),
+      msg('a1', 'u1', 'assistant', [{ type: 'text', text: 'one' }]),
+      msg('u2', 'a1', 'user', 'second'),
+      msg('a2', 'u2', 'assistant', [{ type: 'text', text: 'two' }]),
+      compaction('c1', 'a2', 'u2'),
+      msg('u3', 'c1', 'user', 'third'),
+      msg('a3', 'u3', 'assistant', [{ type: 'text', text: 'three' }]),
+    ])
+    const tree = buildTree(entries)
+    const items = buildItems(tree, 'a3')
+    expect(items.map(i => i.entryId)).toEqual(['u1', 'a1', 'c1:kept', 'u2', 'a2', 'c1', 'u3', 'a3'])
+    expect(items[5]!.kind === 'event' && items[5]!.text).toContain('"Kept from here"')
+    // The reply above the mark still rewinds to itself.
+    expect(rewindPlan(tree, items, 1)).toEqual({ target: 'a1', drops: 4, draft: false })
+    expect(sorted(rewindable(tree, items))).toEqual(planned(tree, items))
+    // Only the newest compaction's mark shows; one that kept nothing has none.
+    const again = buildTree(parseEntries([...entries.map(e => ({ ...e })), compaction('c2', 'a3', '')]))
+    expect(buildItems(again, 'c2').some(i => i.entryId.endsWith(':kept'))).toBe(false)
+  })
 })
 
 const sorted = (s: ReadonlySet<number>) => [...s].sort((a, b) => a - b)

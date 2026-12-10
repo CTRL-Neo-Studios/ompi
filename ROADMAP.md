@@ -14,13 +14,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing in progress | |
+| W26 | An error-handling pass. ompi is built as if each step works. Every failure ends somewhere on purpose: shown where "What earns space" puts it, or in a log. After any failure a session is usable or says why not; nothing loops or freezes without the app noticing. Tested by making a fake host fail at every call. The W24 freeze came from one of these (`plans/W24-creator-mode.md` §6) | [plans/W26-error-handling.md](plans/W26-error-handling.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W26 | An error-handling pass. ompi is built as if each step works. Every failure ends somewhere on purpose: shown where "What earns space" puts it, or in a log. After any failure a session is usable or says why not; nothing loops or freezes without the app noticing. Tested by making a fake host fail at every call. The W24 freeze came from one of these (`plans/W24-creator-mode.md` §6) | [plans/W26-error-handling.md](plans/W26-error-handling.md) |
+| — | Nothing queued | |
 
 ## Later
 
@@ -57,6 +57,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W23 | Conversations without a project: "No project" on Home, the palette, ⌘⇧N. omp runs in an empty folder ompi makes for each, on "Ask first", memory off; the empty state and the header's "No project" say what that means, with Move to a project… and Give it a folder…. They group under "No project" in the sidebar; Delete removes the folder too (counting what omp wrote there), Delete all… clears them | [plans/W23-no-project.md](plans/W23-no-project.md) |
 | W24 | Creator Mode: a third mode beside Build and Plan (and Make a plugin… in Settings › Plugins and the palette). omp reads ompi's guide and its own docs, writes an ordinary omp plugin in ompi's made-plugins folder and offers it; the card says what it adds and what turning it on means. Turn it on links it, the session starts again when the turn ends, and omp is told whether it loaded and tries it. A plugin can bring views: pages in sidebar tabs that can reach only their own extension. Made plugins say so in Settings › Plugins, with Change it… and Remove with their files; any plugin that fails to load says so in the conversation | [plans/W24-creator-mode.md](plans/W24-creator-mode.md) |
 | W25 | Another optimization pass, measured first. A long conversation keeps only the turns near the view in the page, loading them a few per frame and leaving measured space for the rest, so scrolling holds 60 fps at 200 and 1,000 turns (frames of up to 3.3 s before) and the page stays under 3k elements. Closed conversations are let go of: memory no longer grows with every one opened. What is left is in the backlog | [plans/W25-performance.md](plans/W25-performance.md) |
+| W28 | Where a compaction cuts: a "Kept from here" row sits above the first message the model still sees as it is, and the compaction's own row points to it. Only the newest compaction's cut shows; one that kept nothing has none | `app/utils/omp/transcript.ts` |
 
 ## Before the roadmap
 

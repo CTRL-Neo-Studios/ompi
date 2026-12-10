@@ -1,6 +1,6 @@
 # W26 — An error-handling pass — plan
 
-Written 9 December 2026. Status: planned; decisions proposed (§4), nothing built.
+Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0 done (§6); W26.1 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space",
 which puts failures on the first level: "Needs the user: approvals, questions, failures. In the
 conversation, at once."
@@ -60,9 +60,10 @@ again by hand). Nothing here was run; W26.0 runs it.
 
 The roadmap's count of 39 was one pattern; these are all of them.
 
-- **The two startup loads have no catch** (`useTabs.ts`, `useWorkspaces.ts`). If `tabs.json`
-  or `workspaces.json` can't be read, no tab is ever shown, nothing is saved for the rest of
-  the run, and the sidebar says it is loading for good. No message.
+- **The two startup loads have no catch** (`useTabs.ts`, `useWorkspaces.ts`). If the store
+  itself fails, no tab is ever shown, nothing is saved for the rest of the run, and the sidebar
+  says it is loading for good. A broken or unreadable `tabs.json` doesn't do this: the store
+  starts empty instead, and the file is saved over (§6.2).
 - **Frames are dropped silently in four places**: a line from omp that isn't JSON, one that
   isn't UTF-8, a frame of a known kind that doesn't fit its schema, and a session file entry
   that doesn't. Unknown kinds are meant to be ignored; a known kind that stopped fitting is
@@ -139,11 +140,12 @@ after any of them:
 4. **Quiet afterwards.** Once the failure is handled the session makes no more calls by
    itself. This is the rule the W24 freeze broke.
 
-**The sweep.** The fake host learns to fail the n-th call, in four ways: refuse at once, never
-answer, answer after the process has ended, and end the process. A script plays a session's
-life (start, a prompt, a turn with tools, a plan approved, a plugin loaded, a rename, stop,
-restart). The sweep runs the script once per call and per way of failing and checks the four
-rules each time. What breaks a rule is fixed; the sweep stays as the test. (D6)
+**The sweep.** The fake host learns to fail the n-th call, in four ways: refuse at once, time
+out (every host call has a bound, §6.1), answer and then end the process, and end the process
+before answering. A script plays a session's life (start, a prompt and its turn, a rename, a
+plugin loaded, stop, restart). The sweep runs the script once per call and per way of failing
+and checks the four rules each time. What breaks a rule is fixed; the sweep stays as the test.
+(D6) Plan approval and tools in the turn join the script in W26.2.
 
 A few cases are also run for real in the harness (W26.0), since a fake can only fail the way
 it was told to.
@@ -161,7 +163,7 @@ it was told to.
 The 14 that hide something and the 3 that leave state wrong are each put right by §3.1's rule;
 the 17 uncaught ones get a catch that follows it. The 41 dropped rightly stay as they are.
 
-## 4. Decisions (proposed)
+## 4. Decisions (agreed 9 December 2026, as proposed)
 
 | # | Question | Proposed |
 |---|---|---|
@@ -195,4 +197,55 @@ which is omp's to say and ompi shows.
 
 ## 6. Findings
 
-None yet.
+### 6.1 The sweep (W26.0 a)
+
+`OMPI_SWEEP=1 bun test app/composables/useSession.test.ts`. A session's life makes 40 calls to
+the host; 160 runs (40 × 4 ways) take about a second. 47 broke a rule, from three causes:
+
+| Cause | Runs | What the user sees |
+|---|---|---|
+| A message sent to a session that isn't running | 40 (every failure that ends a start) | The message shows in the conversation as sent, and stays; it is also back in the composer, and a toast says "This session isn't running." `prompt` shows it before `need()` throws, outside the catch that takes it back. Seen in the harness too (§6.2) |
+| The sync that closes a turn fails | 1 (`get_entries` timing out at the turn's end) | The session says Working until it is stopped; a rename and a plugin load wait behind it, and the plugin then loads in the middle of the stop. Likely cause, to confirm in W26.2: the failed sync ends the effects after it, the `synced` that closes the turn among them, and `syncChain.then(fn, () => undefined)` skips the next sync after a failed one |
+| The agents subscription fails at start | 6 (`set_subagent_subscription`, `get_subagents`, refused or timed out, at each of the three starts) | Nothing. The Agents view stays empty |
+
+No run left the session unusable (rule 1) or still calling the host (rule 4).
+
+Every host call is bounded on the Rust side: a request and a start 60 s, a close about 7 s,
+the rest answer at once (stdin writes are queued, never awaited). A call can only go
+unanswered for good when the page loses its channel to the host, which the heartbeat (§3.2)
+covers. The sweep's "never answers" became "times out".
+
+### 6.2 Real cases (W26.0 b)
+
+Run in the harness (real omp 19.4.9, headless Chromium), 9 December 2026.
+
+| Case | What the user sees | Verdict |
+|---|---|---|
+| omp killed while starting | "omp stopped", "omp exited before it was ready", Restart | Explained; the signal isn't named |
+| omp killed at idle | "omp stopped", "omp exited (signal: 9 (SIGKILL))", Restart | Explained |
+| A message sent after either | §6.1's first cause | Broken |
+| The bridge kept from loading | No notice. ompi's hello, `/ompi eyJ…`, reaches the model as the user's message, and the model starts a turn reasoning about the base64 (stopped after 15 s). omp sends a slash command it doesn't know on to the model (`agent-session.ts`, about line 10081–10111) | Broken: a turn paid for on a cloud model, and a junk message written into the session |
+| `tabs.json` unreadable | Home, no tabs; the file is saved over at once with the empty state. No message | Data lost silently |
+| `workspaces.json` unreadable | "No projects yet"; saved over at the next change. No message | Data lost silently |
+| A page frozen for 12 s | Sessions keep running (the same omp process) | Fine |
+| The page reloaded | Sessions are reattached (the same omp process) | A reload is safe, as D4 needs |
+
+The store plugin (`tauri-plugin-store` 2.5.1, `StoreBuilder::build`) ignores a read or parse
+error and starts empty, so `load()` doesn't fail on a broken file; the e2e store does the same.
+D7 matters more than the inventory said: today the file is lost, not just unread.
+
+Not run, and why: a kill in the middle of a turn (it would load the 9.6 GB local model again;
+the sweep's last two ways cover ompi's side, and Rust answers waiting requests at once); the
+web view's process killed, a frozen WKWebView reloaded, and a Rust panic, which need the native
+app and are run in W26.1 with the nets they test.
+
+### 6.3 The decisions, after W26.0
+
+- **D6** holds: the sweep found two causes the reading missed, in a second.
+- **D4** holds on the page's side: a reload keeps sessions. Whether WKWebView's `reload()` gets
+  through to a hung content process is tested natively in W26.1; if it doesn't, the host ends
+  that process and the crash path reloads it.
+- **D2**: not tested; these runs didn't watch for uncaught errors.
+- **W26.2 adds**: a message sent to a stopped session starts it again, as Restart does, and one
+  that still can't go leaves the conversation; ompi checks the bridge loaded before it sends
+  any `/ompi` prompt, and says so when it didn't.

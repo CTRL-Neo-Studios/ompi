@@ -20,7 +20,14 @@ interface Options {
   lineBytes?: number
   /** Command types that fail. */
   fail?: string[]
+  /** Fail the `at`-th call to the host, counting every method from 1 (plans/W26 §3.4). */
+  fault?: { at: number, how: Fault }
 }
+
+/** How a call fails: refused at once; refused when the host's own bound runs out (every host
+ *  call has one: 60 s for a request or a start, 7 s for a close; the rest answer at once);
+ *  answered, then the process ends; or the process ends before it answers. */
+type Fault = 'refuse' | 'timeout' | 'late' | 'end'
 
 function fakeHost(o: Options = {}) {
   let deliver: ((raw: unknown) => void) | undefined
@@ -101,7 +108,37 @@ function fakeHost(o: Options = {}) {
     }) as HostApi['request'],
   }
   const count = (type: string) => requests.filter(r => r.type === type).length
-  return { api, calls, prompts, scopes, requests, ops, log, pages, count, frame: (raw: unknown) => deliver!(raw) }
+  /** Processes that have ended, which refuse every call; each call made, by method (a request
+   *  by its command type), in order; and who hears an end. */
+  const ended = new Set<number>()
+  const trail: string[] = []
+  const out = { api, calls, prompts, scopes, requests, ops, log, pages, count, trail, ended, exited: undefined as ((handle: number) => void) | undefined, frame: (raw: unknown) => deliver?.(raw) }
+  for (const [k, f] of Object.entries(api) as [string, (...a: unknown[]) => Promise<unknown>][]) {
+    (api as Record<string, unknown>)[k] = async (...args: unknown[]) => {
+      trail.push(k === 'request' ? `request ${String((args[1] as { type?: unknown }).type)}` : k)
+      const how = o.fault?.at === trail.length ? o.fault.how : undefined
+      const held = typeof args[0] === 'number' ? args[0] : undefined
+      if (held !== undefined && ended.has(held) && k !== 'close') throw new Error('session process exited before replying')
+      if (how === 'refuse') throw new Error(`${k} refused`)
+      if (how === 'timeout') {
+        await new Promise(r => setTimeout(r, 50))
+        throw new Error(`omp did not answer ${k} within 60 s`)
+      }
+      const end = (handle?: number) => {
+        if (handle === undefined) return
+        ended.add(handle)
+        out.exited?.(handle)
+      }
+      if (how === 'end') {
+        end(held)
+        throw new Error(k === 'open' ? 'omp exited before it was ready' : 'session process exited before replying')
+      }
+      const r = await f(...args)
+      if (how === 'late') end(held ?? (r as { handle?: number } | undefined)?.handle)
+      return r
+    }
+  }
+  return out
 }
 
 const target = { cwd: '/work/project', workspaceId: 'ws' }
@@ -577,4 +614,74 @@ describe('session lifecycle', () => {
     expect(s.planning.value).toBe(true)
     expect(s.currentMode.value.name).toBe('Plan')
   })
+})
+
+/** plans/W26 §3.4: a session's life played once per call it makes and per way that call can
+ *  fail, then held to four rules. Off until W26.2 has fixed what it finds: `OMPI_SWEEP=1`. */
+describe.skipIf(!process.env.OMPI_SWEEP)('failure sweep (plans/W26 §3.4)', () => {
+  // Real time: a call that never answers can't be awaited, only outwaited. The runs go in parallel.
+  // Above the 300 ms a plugin load waits for omp's stderr.
+  const STEP_MS = 500
+  const timed = (p: Promise<unknown>): Promise<'ok' | 'threw' | 'hung'> => Promise.race([
+    p.then(() => 'ok' as const, () => 'threw' as const),
+    new Promise<'hung'>(r => setTimeout(r, STEP_MS, 'hung')),
+  ])
+
+  async function play(run: string, fault?: { at: number, how: Fault }) {
+    const h = fakeHost({ fault })
+    const s = createSession(target, 'write', run, h.api)
+    let exits = 0
+    watch(s.exit, e => e && exits++, { flush: 'sync' })
+    h.exited = handle => s.onStatus({ handle, phase: 'exited', needsInput: false, sessionFile: null, exit: 'omp exited (signal: 9)' })
+    const steps: [string, () => Promise<unknown>][] = [
+      ['start', () => s.ensureRunning()],
+      ['prompt', async () => {
+        await s.prompt('hello')
+        for (const f of [{ type: 'agent_start' }, delta('m1', 'hi'), { type: 'turn_end' }, { type: 'agent_end' }, { type: 'session_settled' }]) h.frame(f)
+        await settle()
+      }],
+      ['rename', () => s.rename('named')],
+      ['plugin', async () => {
+        s.loadPlugin('coin')
+        await settle()
+        while (s.loadingPlugin.value) await settle()
+      }],
+      ['stop', () => s.stop()],
+      ['restart', () => s.ensureRunning()],
+    ]
+    const outcome: string[] = []
+    const broken: string[] = []
+    for (const [name, step] of steps) {
+      outcome.push(`${name} ${await timed(step())}`)
+      await settle()
+      // 2. Nothing left on: every step ends its own work (the turn the prompt step plays ends).
+      const marks = { working: s.streaming.value, starting: s.phase.value === 'starting', loadingPlugin: !!s.loadingPlugin.value, pendingPrompt: !!s.pendingPrompt.value, compacting: s.compacting.value }
+      for (const [mark, on] of Object.entries(marks)) if (on) broken.push(`${mark} left on after ${name}`)
+    }
+    // 4. Quiet afterwards.
+    const made = h.trail.length
+    await new Promise(r => setTimeout(r, 50))
+    if (h.trail.length > made) broken.push(`kept calling: ${h.trail.slice(made).join(', ')}`)
+    // 3. Said once: a step that threw is a toast; an error notice and an exit are in the conversation.
+    const said = outcome.filter(o => o.endsWith('threw')).length + s.notices.value.filter(n => n.level === 'error').length + exits
+    if (fault && fault.at <= made && said === 0) broken.push('said nothing')
+    // 1. Usable or explained: with the fault past, Restart and a prompt work.
+    const restart = await timed(s.ensureRunning())
+    const again = await timed(s.prompt('again'))
+    if (restart !== 'ok' || again !== 'ok' || !h.prompts.some(p => p.message === 'again')) broken.push(`not usable: restart ${restart}, prompt ${again}`)
+    return { trail: h.trail.slice(0, made), outcome, broken }
+  }
+
+  test('after any call fails in any way, a session is usable, has nothing left on, said so, and is quiet', async () => {
+    const base = await play('sweep-base')
+    expect(base.broken).toEqual([])
+    const ways: Fault[] = ['refuse', 'timeout', 'late', 'end']
+    const runs = await Promise.all(base.trail.flatMap((call, i) => ways.map(async (how) => {
+      const r = await play(`sweep-${i}-${how}`, { at: i + 1, how })
+      return { at: `${i + 1} ${call} ${how}`, outcome: r.outcome.filter(o => !o.endsWith('ok')).join('; '), broken: r.broken }
+    })))
+    const failed = runs.filter(r => r.broken.length)
+    console.log(`${base.trail.length} calls × ${ways.length} ways; ${failed.length} broke a rule\n${failed.map(r => `${r.at} | ${r.outcome} | ${r.broken.join('; ')}`).join('\n')}`)
+    expect(failed).toEqual([])
+  }, 60_000)
 })
