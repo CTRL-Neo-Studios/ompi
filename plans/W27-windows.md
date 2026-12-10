@@ -318,11 +318,14 @@ the global Tauri API (`controls.js`: "Tauri API not found. Exiting."). ompi has
 `withGlobalTauri: false`, so Windows gets no buttons at all: the window can be closed by Alt+F4
 or the taskbar only. §2.2's CSS never comes into play.
 
-D4 holds (buttons over ompi's own header, one surface), and its means change: ompi draws the
-three buttons itself in the header, on Windows only, with `@tauri-apps/api/window` (minimize,
-maximize, close), and turns the title bar off itself; decorum stays for macOS' traffic lights.
-The other way was to turn on `withGlobalTauri`, which hands the whole API to any script in the
-page for one plugin's buttons.
+D4 holds (buttons over ompi's own header, one surface), and decorum stays its means: W27.1
+turns on `withGlobalTauri`, keeps §2.2's `pointer-events` rule to macOS, and checks by a CI
+picture that the buttons are drawn and close the window. Turning it on costs little: the main
+page already has the raw IPC (`window.__TAURI_INTERNALS__`) whatever the setting, and artifact
+and plugin pages, their own origins, have neither today (`test/perf/results/*/artifact-pages`);
+W27.1 checks they still have neither with the setting on. If decorum's script still draws nothing
+(it waits for `DOMContentLoaded` from a script run at page load, which may come after it), ompi
+draws the three buttons itself with `@tauri-apps/api/window`, on Windows only.
 
 ### 6.4 What CI showed of the runner
 
