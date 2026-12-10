@@ -1,6 +1,6 @@
 # W26 — An error-handling pass — plan
 
-Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0 done (§6); W26.1 built, its native checks to run (§6.4).
+Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0 and W26.1 done (§6); W26.2 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space",
 which puts failures on the first level: "Needs the user: approvals, questions, failures. In the
 conversation, at once."
@@ -273,5 +273,13 @@ Built:
   `a_reader_that_panics_ends_its_session_with_the_reason`). Each pass of the idle reaper runs as
   its own task, so one that panics is logged and the next still runs.
 
-The native checks (a crashed web view, a frozen page and its reload, an uncaught error reaching
-the toast and the log) are still to run.
+Checked in the native app on 9 December 2026 (`tauri dev` under its own identifier,
+`dev.ompi.w26`, with omp on the e2e agent folder), each with a throwaway plugin since deleted:
+
+| Case | What happened |
+|---|---|
+| A script error and a promise nobody waited on | Two toasts, "Something in ompi went wrong", each with Copy details and Reload; both in `ompi.log` with where they came from |
+| A page frozen in an endless loop | 10 s later the log has "the page hasn't answered for 10 s" and the sheet asks, Wait or Reload. Reload brought the page back, in the same web view process: WKWebView's `reload()` gets through a hung page, so no process has to be ended (D4) |
+| The web view's process killed | Logged, reloaded by itself at once in a new process |
+
+Not checked natively: Settings › About › Log, and Copy details.
