@@ -345,7 +345,7 @@ fn is_response(v: &Value, id: u64) -> bool {
 async fn probe_stdio(server: &Value, env: &HashMap<String, String>) -> Result<Found, String> {
     let command = server.get("command").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).ok_or("The server has no command")?;
     let args: Vec<String> = server.get("args").and_then(Value::as_array).map(|a| a.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect()).unwrap_or_default();
-    let mut cmd = tokio::process::Command::new(command);
+    let mut cmd = omp::command(omp::resolve(command, env));
     cmd.args(&args)
         .env_clear()
         .envs(env)
@@ -354,7 +354,7 @@ async fn probe_stdio(server: &Value, env: &HashMap<String, String>) -> Result<Fo
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    if let Some(home) = env.get("HOME").filter(|h| Path::new(h).is_dir()) {
+    if let Some(home) = Some(omp::home(env)).filter(|h| Path::new(h).is_dir()) {
         cmd.current_dir(home);
     }
     let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("{command} wasn't found on your PATH") } else { format!("Couldn't start {command}: {e}") })?;
@@ -415,7 +415,7 @@ async fn probe_stdio(server: &Value, env: &HashMap<String, String>) -> Result<Fo
     // too); one that stays is killed.
     drop(stdin);
     if tokio::time::timeout(Duration::from_millis(400), child.wait()).await.is_err() {
-        let _ = child.start_kill();
+        omp::kill(&mut child).await;
         let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
     }
     let _ = tokio::time::timeout(Duration::from_millis(200), drain).await;

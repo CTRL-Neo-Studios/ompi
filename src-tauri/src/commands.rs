@@ -365,7 +365,7 @@ async fn omp_json(what: &str, args: &[&str], timeout_secs: u64) -> Res<serde_jso
     let omp = omp::get().await?;
     let out = tokio::time::timeout(
         Duration::from_secs(timeout_secs),
-        tokio::process::Command::new(&omp.info.path)
+        omp::command(&omp.info.path)
             .args(args)
             .env_clear()
             .envs(&omp.env)

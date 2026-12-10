@@ -357,3 +357,35 @@ async fn form_questions_need_input_and_replay_on_attach() {
     assert!(!host.status(h).unwrap().needs_input, "answered");
     host.close(h).await;
 }
+
+/// A real omp, found as the app finds it and started as the app starts a session, with the
+/// bridge, as far as the bridge's `/ompi` command (plans/W27-windows.md W27.1). Opt-in
+/// (`OMPI_REAL_OMP=1`): it needs omp installed and a model it can start with.
+#[tokio::test]
+async fn a_real_omp_starts_a_session_with_the_bridge() {
+    if std::env::var_os("OMPI_REAL_OMP").is_none() {
+        return;
+    }
+    let omp = crate::omp::get().await.expect("omp is found");
+    let cwd = std::env::temp_dir().join(format!("ompi-real-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let args = SpawnArgs {
+        program: omp.info.path.clone().into(),
+        env: omp.env.clone(),
+        key: "real".into(),
+        cwd: cwd.to_string_lossy().into_owned(),
+        resume: None,
+        model: None,
+        api_key: None,
+        extra_dirs: vec![],
+        configs: vec![],
+        extensions: vec![root().join("src-tauri/resources/ompi-bridge.ts").to_string_lossy().into_owned()],
+        owned_files: vec![],
+    };
+    let host = Arc::new(Host::default());
+    let h = host.open(Arc::new(Seen::default()), args).await.expect("the session starts");
+    let commands = data(&host.request(h, r#"{"type":"get_available_commands"}"#.into()).await.unwrap());
+    assert!(commands["commands"].as_array().unwrap().iter().any(|c| c["name"] == "ompi"), "the bridge loaded: {commands}");
+    host.close(h).await;
+    let _ = std::fs::remove_dir_all(&cwd);
+}

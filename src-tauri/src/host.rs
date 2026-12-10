@@ -14,7 +14,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, oneshot, watch};
 
 const STDERR_TAIL: usize = 200;
@@ -159,7 +159,7 @@ impl Host {
         // and `--resume` on a missing file fails: it starts as a new session instead. Checked
         // after the wait, which a closing process may end by writing the file.
         let resume = args.resume.as_deref().filter(|f| std::path::Path::new(f).exists());
-        let mut cmd = Command::new(&args.program);
+        let mut cmd = crate::omp::command(&args.program);
         cmd.args(["--mode", "rpc-ui"]);
         if let Some(f) = resume {
             cmd.args(["--resume", f]);
@@ -232,6 +232,8 @@ impl Host {
             if let Some(p) = host.procs.lock().get_mut(&handle) {
                 p.stderr.push_back(format!("ompi stopped reading omp's output: {e}\n"));
             }
+            let pid = host.children.lock().get(&handle).and_then(Child::id);
+            crate::omp::end_tree(pid).await;
             if let Some(c) = host.children.lock().get_mut(&handle) {
                 let _ = c.start_kill();
             }
@@ -269,7 +271,7 @@ impl Host {
             remove_files(&p.owned_files);
         }
         if let Some(mut c) = self.children.lock().remove(&handle) {
-            let _ = c.start_kill();
+            tokio::spawn(async move { crate::omp::kill(&mut c).await });
         }
         if tail.is_empty() { msg } else { format!("{msg}\n\n{tail}") }
     }
@@ -678,7 +680,8 @@ fn remove_files(files: &[PathBuf]) {
 
 async fn wait_or_kill(mut child: Child) {
     if tokio::time::timeout(SHUTDOWN_GRACE, child.wait()).await.is_err() {
-        let _ = child.kill().await;
+        crate::omp::kill(&mut child).await;
+        let _ = child.wait().await;
     }
 }
 

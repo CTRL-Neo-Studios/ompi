@@ -412,10 +412,15 @@ html:not([data-preset="minimal"]) .stream-caret {
    pack. */
 html[data-preset="minimal"] .deco { display: none; }
 
+/* decorum's bar lies over the page's top edge: clicks go through it to the page, except on the
+   window buttons it draws on Windows (plans/W27-windows.md §6.3). */
 div[data-tauri-decorum-tb] {
   pointer-events: none;
   div[data-tauri-drag-region] {
     pointer-events: none;
+  }
+  .decorum-tb-btn {
+    pointer-events: auto;
   }
 }
 

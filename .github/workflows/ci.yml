@@ -120,6 +120,15 @@ jobs:
           ANTHROPIC_API_KEY: probe-not-a-key
         run: bun test test/contract.test.ts 2>&1 | Tee-Object probe/contract.txt
 
+      # W27.1: omp found as the app finds it, a session started as the app starts one.
+      - name: A real omp through the host
+        continue-on-error: true
+        working-directory: src-tauri
+        env:
+          OMPI_REAL_OMP: '1'
+          ANTHROPIC_API_KEY: probe-not-a-key
+        run: cargo test --locked a_real_omp -- --nocapture 2>&1 | Tee-Object ../probe/real-omp.txt
+
       - name: Build the app
         continue-on-error: true
         run: bun run tauri build --debug --no-bundle 2>&1 | Tee-Object probe/tauri-build.txt
