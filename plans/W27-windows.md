@@ -336,7 +336,27 @@ checked by pictures from CI as well as on the user's PC.
 
 ### 6.5 The walk on Windows (W27.0 a)
 
-Waiting for the user.
+**Step 1: which build, and the bridge's path (10 December 2026, on the user's PC).**
+
+- `Downloads\ompi-windows-debug.zip` holds one file, `ompi.exe` (34,935,296 bytes, 13:08); the
+  same `ompi.exe` sits unzipped in `Downloads` with no `resources\` folder beside it. No other
+  ompi install was found under `%LOCALAPPDATA%`, `%LOCALAPPDATA%\Programs` or
+  `%ProgramFiles%`. The data folder in use is `%APPDATA%\dev.ctrlneo.ompi` (the identifier
+  without `.app`), so the build run was the debug exe, not alpha.2.
+- No `--mode rpc-ui` omp was running when checked; the running `omp.exe` processes were the
+  user's own TUI sessions.
+- `%LOCALAPPDATA%\dev.ctrlneo.ompi\logs\ompi.log` has 8 lines, 15:17:02 to 15:19:01, each
+  `[page][ERROR] Agents won't show live: session process exited before replying` or `… session
+  process is gone`. It doesn't name the bridge.
+- Run by hand in an empty folder, `omp --mode rpc-ui -e
+  C:\Users\wilso\Downloads\resources\ompi-bridge.ts` (the path `bridge_path` resolves for that
+  exe) prints `Failed to load extension ~/Downloads/resources/ompi-bridge.ts: Failed to load
+  extension: Cannot find module 'C:\Users\wilso\Downloads\resources\ompi-bridge.ts?mti…`, then
+  `ready`: the user's error, word for word.
+
+Issue 2's plugin error is the missing file: that build shipped without the bridge. Nothing in
+the host or the bridge is at fault, so step 2 has nothing to fix. A build from "ci: Ship the
+bridge beside the Windows debug build" on, unzipped whole, is what the next walk runs.
 
 ### 6.6 Starting (W27.1, 10 December 2026)
 
