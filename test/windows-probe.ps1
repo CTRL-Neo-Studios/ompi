@@ -11,6 +11,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool paint);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
 }
 '@
@@ -30,6 +31,9 @@ function Run($name) {
   Start-Sleep 15
   $p.Refresh()
   $h = $p.MainWindowHandle
+  # The runner's screen is 1024×768, smaller than the window: fit it so its right end shows.
+  [W]::MoveWindow($h, 0, 0, 1000, 700, $true) | Out-Null
+  Start-Sleep 1
   [W]::SetForegroundWindow($h) | Out-Null
   Shot $name
   $r = New-Object W+R

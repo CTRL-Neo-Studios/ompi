@@ -102,7 +102,11 @@ jobs:
           "$env:LOCALAPPDATA\omp" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           irm https://omp.sh/install.ps1 | iex
 
+      # omp starts only with a model: a made-up key picks its default one, and `--offline`
+      # keeps it from being used.
       - name: What omp sends
+        env:
+          ANTHROPIC_API_KEY: probe-not-a-key
         continue-on-error: true
         run: |
           Get-ChildItem "$env:LOCALAPPDATA\omp" | Out-String
@@ -112,6 +116,8 @@ jobs:
         continue-on-error: true
         env:
           OMPI_CONTRACT: '1'
+          OMPI_CONTRACT_MODEL: ''
+          ANTHROPIC_API_KEY: probe-not-a-key
         run: bun test test/contract.test.ts 2>&1 | Tee-Object probe/contract.txt
 
       - name: Build the app
