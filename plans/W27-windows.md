@@ -1,0 +1,273 @@
+# W27 — A Windows compatibility pass — plan
+
+Written 10 December 2026. Status: plan only, nothing started; decisions proposed, not agreed (§4).
+Direction: interface first, commands second (`AGENTS.md`).
+The user's words: "Windows Compatibility pass".
+
+## 1. What it is for
+
+ompi was written and run on macOS only. The release workflow has built a Windows installer since
+it was added (0.1.0-alpha.2, 10 December 2026: `build (windows-x86_64)` succeeded and was
+published), so a Windows user can install ompi today. Nobody has run it there.
+
+When W27 is done, ompi on Windows 10 and 11 does what it does on macOS: it finds omp, sessions
+start and work, paths read right, the window and the keys are Windows' own, and the tests that
+keep it so run on Windows in CI. macOS does not change.
+
+## 2. What there is
+
+Everything in this section is read from code on macOS on 10 December 2026. None of it has been
+seen on Windows; §2.9 lists what reading can't answer.
+
+### 2.1 What already holds
+
+- It compiles and bundles for Windows (the release run above). `main.rs` hides the console in
+  release builds.
+- The config and the Rust host already carry the Windows forms of the app's addresses:
+  `http://ipc.localhost`, `http://asset.localhost`, `http://artifact.localhost` in the CSP, and
+  `page_url` / `page_token` / `is_app_url` in `lib.rs`.
+- A session is stopped by closing omp's input, which is the same everywhere. Frames are read with
+  either line ending.
+- Every shortcut in `app/utils/shortcuts.ts` is declared with `meta`, which Nuxt UI binds to Ctrl
+  and shows as Ctrl off macOS.
+- Fonts are bundled (Geist); nothing names a macOS font.
+- Tauri's path resolver returns plain `C:\…` paths (it strips `\\?\`), so the bridge's path reaches
+  omp in the usual form.
+- omp supports Windows itself: `irm https://omp.sh/install.ps1 | iex` installs
+  `%LOCALAPPDATA%\omp\omp.exe` and adds it to the user's PATH.
+
+### 2.2 What stops it before a session starts
+
+| What | Where | Why |
+|---|---|---|
+| The window's minimize, maximize and close buttons can't be clicked | `app/assets/css/main.css:415` | On Windows `tauri-plugin-decorum` removes the native title bar and draws its own buttons inside `div[data-tauri-decorum-tb]`. The app sets `pointer-events: none` on that element (on macOS it only lies over the page's top), and the buttons inherit it. Alt+F4 still closes |
+| omp is never found | `src-tauri/src/omp.rs:166-183` | The environment comes from a login shell (`$SHELL -l -i -c 'env -0'`, `/bin/zsh` if unset). Windows has neither; the fallback is the process environment |
+| | `omp.rs:186`, `:101` | PATH folders are searched for a file named `omp`. On Windows it is `omp.exe`, or `omp.cmd` from npm |
+| | `omp.rs:152` | The fallback environment holds the name as Windows spells it, `Path`; the lookup asks for `PATH` |
+| | `omp.rs:94`, `:100` | The usual install places are POSIX ones, under `HOME`, which Windows doesn't set |
+
+With no omp, the sidebar says "omp not found on PATH. Install it from https://omp.sh, or set
+OMPI_OMP_PATH." and no session can start. Settings › About › "omp to run" lists nothing to pick.
+
+### 2.3 Paths
+
+omp and Tauri hand ompi Windows paths (`C:\Users\x\proj`); git usually writes `C:/…`. ompi's own
+code assumes `/` in three layers.
+
+**The page**, in 19 files. By what breaks:
+
+| What | Where |
+|---|---|
+| A project's name, a session's title and a file chip's label are the whole path | `useWorkspaces.ts:138`, `SessionHeader.vue:179`, `NewSessionStart.vue:16`, `useActions.ts:95`, `MentionChip.vue:11`, `Composer.vue:103,398`, `SessionTab.vue:201`, `inventory.ts:58`, `ToolCard.vue:71,101`, `requests.ts:98` |
+| The home folder is never shortened to `~` | `utils/sessions.ts:130` (finds the home folder by `/Users/…` or `/home/…` in omp's data folder), `LoadedPanel.vue:71` |
+| "Is this path absolute" is "does it start with `/`", so `C:\…` gets the folder glued in front or loses its button | `MentionChip.vue:13`, `ReviewBlock.vue:35`, `LoadedPanel.vue:212` |
+| "Is this file inside that folder" is a prefix test with `/` | `Composer.vue:69,77,114` (files changed here, dropped and attached files), `ChangedFiles.vue:27,36`, `GitPanel.vue:177,194,231`, `ReviewBlock.vue:37`, `mentions.ts:43-122` |
+| A conversation without a project isn't told from a project | `useWorkspaces.ts:104` |
+| omp's temp folders show as projects | `useWorkspaces.ts:143` (hides `/tmp`, `/var/folders` only) |
+| One folder can become two projects | `useWorkspaces.ts:88-98,218`: a project's identity is its path's exact text, and Windows spells one folder many ways (`C:\Proj`, `c:\proj`, `C:/Proj`) |
+| Paths built with `/` onto a Windows path | `artifacts.ts:26`, `useSession.ts:525`: Windows opens these; reveal and comparisons see a mixed spelling |
+
+**The Rust host**, three places; the rest uses `Path` and is right:
+
+- `artifacts.rs:282` matches a tool result's path by `/artifacts/<name>`: an artifact's versions made by `edit` are lost.
+- `memory.rs:25` expands `~/` with `HOME`: the memory list is empty.
+- `omp.rs:118-123` names where an omp came from by `/`-patterns; the label falls back to the folder.
+
+**The bridge** (`src-tauri/resources/ompi-bridge.ts`), three places:
+
+- `:381` expands `~` with `process.env.HOME`: the allowed-folders check resolves home paths wrong.
+- `:952` tests "this session works in that worktree" with `/`: the guard against removing the
+  session's own worktree doesn't fire.
+- `:915-919` splits an `@` query at `/`.
+
+**Permissions:** revealing a file is allowed under `$HOME/**` only
+(`src-tauri/capabilities/default.json`). A project on `D:\` can't be revealed. (The same is true
+of `/Volumes/…` on macOS today.)
+
+### 2.4 Processes
+
+- Each child process opens a console window for a moment in the built app: nothing sets
+  `CREATE_NO_WINDOW`. Five places start one: `host.rs:162`, `omp.rs:167,204`, `commands.rs:368`,
+  `ompcfg.rs:348`.
+- A forced stop ends omp's own process only. If omp is npm's `omp.cmd`, that process is `cmd.exe`
+  and omp itself lives on. (Closing omp's input, the ordinary stop, still reaches it.)
+- Settings › MCP › the check of a server starts its command as written: `npx` is `npx.cmd` on
+  Windows and isn't found (`ompcfg.rs:348`). It also runs in `HOME` (`:357`).
+
+### 2.5 Files
+
+- Config, MCP and artifact writes go to a temp file and are renamed over the old one
+  (`overlays.rs:90`, `ompcfg.rs:218`, `artifacts.rs:332`). On Windows a rename fails while another
+  process has the file open. So does deleting a session's file or a no-project folder a process
+  still stands in (`sessions.rs` delete, `noproject.rs`).
+- `market.rs:291` tells a linked plugin by `is_symlink`. On Windows a link is likely a junction,
+  which isn't one.
+- Nothing in the repo fixes line endings (no `.gitattributes`). A Windows checkout turns the test
+  recordings into CRLF.
+- The memory transcript and a heading in it are matched with a bare `\n` (`utils/omp/memory.ts:8`,
+  `MemoryPanel.vue:139`); diffs are split on `\n` and keep a `\r` per line of a CRLF file
+  (`utils/omp/git.ts:70,99`, `GitDiff.vue:126`).
+
+### 2.6 The window and the keys
+
+- Room is kept for the macOS traffic lights where Windows has none: a 36 px strip at the top of
+  the sidebar (`AppSidebar.vue:228`) and 68 px left of the header when the sidebar is closed
+  (`SessionHeader.vue:123`, `SessionTab.vue:496`).
+- Nothing keeps room where Windows' buttons are. The header's right end (the details button, the
+  token count) and the toasts (top right) lie under them.
+- Five hints are written with `⌘` as text: `AppSidebar.vue:244,256,269,502`, and the composer's
+  placeholder (`Composer.vue:287`).
+- Three key handlers look at ⌘ only: `Composer.vue:180,198` (Enter in the file and command lists)
+  and `QuestionsCard.vue:138` (⌘↵ in a text answer; Ctrl+Enter adds a line instead).
+- Ctrl+W, Ctrl+T, Ctrl+Shift+T and Ctrl+Alt+arrows may be taken by WebView2 or by Windows before
+  the page sees them. Not known.
+- The page has no idea which system it is on: `@tauri-apps/plugin-os` is installed and permitted
+  and never used.
+- A crashed web view isn't reloaded: Tauri's hook is macOS-only ("Linux / Windows / Android:
+  Unsupported", `tauri-2.13.0/src/app.rs:1997`). The heartbeat (W26.1) notices after 10 s and
+  asks to reload, as for a frozen page.
+
+### 2.7 Words
+
+- "Reveal in Finder" / "Show in Finder", twelve times in seven files.
+- "bun, Homebrew, npm" (Settings › About), "whichever macOS is using" (Appearance), "on this Mac"
+  (Memory).
+- The omp-missing message gives no way to install it on Windows.
+- README: the log's place and the dev notes are macOS'.
+
+### 2.8 Tests and tools
+
+- CI runs on `macos-latest` only. It is red today for another reason: `Cargo.lock` still says
+  ompi 0.1.0-alpha.1, `Cargo.toml` says alpha.2, and `cargo test --locked` refuses.
+- `cargo test` doesn't compile on Windows: one symlink call isn't behind `cfg(unix)`
+  (`made.rs:228`).
+- The host tests start `test/fake-omp.ts` by its `#!` line, which Windows ignores; they pass on
+  only `PATH`, `HOME`, `TMPDIR` (`host_tests.rs:54`). Other tests use `/bin/sh` and `/bin/cat`
+  (`ompcfg.rs:671`, `omp.rs:249`).
+- The e2e host reads `/dev/urandom` for its token (`e2e.rs:172`) and can't start on Windows.
+- The perf harness is macOS' throughout (`ps`, signals, `osascript`, the `.app` path).
+- This Mac can't check Windows code: `cargo check --target x86_64-pc-windows-msvc` stops at
+  `ring`'s C sources, which need Windows' headers. The target itself is installed.
+
+### 2.9 What reading can't answer
+
+| Question | Why it matters |
+|---|---|
+| Which separator omp sends for a session's folder, a repository's root (`repoRoot`), a session file, `@` hits, paths in tool calls, and `~` in a memory file's path | §2.3's fixes must compare what really arrives |
+| Whether omp's bundled binary loads the bridge from `C:\…` given with `-e` | Every session |
+| Whether `omp plugin link` works without Developer Mode, and what kind of link it makes | Creator Mode's "Turn it on" (W24) |
+| Whether renames and deletes really collide with omp holding a file | §2.5: fix only what is seen |
+| Which chords WebView2 and Windows take | §2.6 |
+| How the masks, the blur behind the composer and the scrollbars look and cost in WebView2 | Three masks are `-webkit-` only; scrollbars were styled for macOS' overlay ones |
+| What the file watcher reports under a `\\?\` root | The session list keeping current |
+| Notifications' app name, printing an artifact, drops at 125 % and 150 % scale | Each has a macOS-shaped assumption |
+| What the installer shows: it isn't code-signed | The first thing a Windows user sees |
+
+## 3. Design
+
+### 3.1 Paths: kept as they come, read by one set of helpers
+
+A path is never rewritten: omp, git and Windows each get back the spelling they gave. The page
+reads paths through one file, `app/utils/paths.ts`, whose functions take `/` and `\` alike:
+the last part, the folder, "is absolute" (`/…`, `C:\…`, `C:/…`, `\\server\…`), "inside this
+folder" (answering the rest of the path), joining with the separator the base uses, "the same
+folder" (separators alike, and letter case too when the path starts with a drive), and `~` for
+the home folder, which comes from Tauri's `homeDir()` instead of a guess from omp's data folder.
+The 19 files of §2.3 use them. A project's identity is made from the "same folder" form, so one
+folder is one project; ids stored on macOS don't change.
+
+These are functions of text, so their tests run on macOS against both spellings. Rust keeps
+`Path`; its three places and the bridge's three (`node:path`, `os.homedir()`) are fixed where
+they are.
+
+### 3.2 Finding omp
+
+On Windows there is no login shell to ask and no need for one: a program started from Explorer
+gets the user's current environment. ompi takes its own, looks names up without regard to case,
+and searches PATH for `omp.exe`, then `omp.cmd`. The usual places become
+`%LOCALAPPDATA%\omp`, `%USERPROFILE%\.bun\bin` and `%APPDATA%\npm`; the home folder is
+`USERPROFILE`. The omp-missing message gives the install line for the system it is on. macOS
+keeps the login shell.
+
+### 3.3 Processes
+
+One function makes every child process, and on Windows gives it no console window (the standard
+library's `creation_flags`; no new crate). A forced stop on Windows ends the process and what it
+started (`taskkill /T /F`). The MCP check resolves its command against PATH the way §3.2 does.
+
+### 3.4 Files
+
+Fixed only where W27.0 sees a failure: a rename or delete that collides is tried again for a
+moment before it is reported. `market.rs:291` asks whether the entry leads elsewhere
+(`canonicalize`, as `made.rs` does) instead of whether it is a symlink. A `.gitattributes` keeps
+the repository's text files LF. The four `\n` readers of §2.5 take `\r\n`.
+
+### 3.5 The window
+
+The page learns its system once at start (`platform()` from the OS plugin) and writes it on
+`<html>`; styles key off that. On Windows: decorum's bar takes clicks on its buttons only; no
+room on the left; the header and the toasts keep clear of the buttons' width on the right. On
+macOS nothing moves.
+
+### 3.6 Keys
+
+The five hints go through `kbds()` and `UKbd`, as every other hint does. The three handlers take
+Ctrl or ⌘. Chords stay the same letters with Ctrl; only those W27.0 finds taken are changed, and
+then on Windows only.
+
+### 3.7 Words
+
+One helper names the file manager ("Reveal in Finder", "Show in File Explorer"). The other three
+texts are reworded so they are true on both ("your system", "this computer").
+
+### 3.8 Tests and CI
+
+A `windows-latest` job beside the macOS one: the TypeScript tests, `cargo test`, the e2e host's
+build, and one test that installs omp with its script and starts a real session through the host
+as far as the bridge's greeting. That needs no model or login, and covers §3.2, §3.3 and the
+bridge loading. The tests of §2.8 are made to run there (the fake omp started through `bun`; the
+`/bin/sh` ones kept to unix). The e2e host gets its token another way. The perf harness stays
+macOS'.
+
+### 3.9 What shows, and on which level
+
+W27 adds nothing new to see. The omp-missing message is "needs the user" and stays in the
+sidebar where it is; everything else is the same thing in Windows' spelling.
+
+## 4. Decisions (proposed 10 December 2026; not yet agreed)
+
+| # | Question | Proposed |
+|---|---|---|
+| W27.D1 | Where it is run. I have no Windows; reading and CI can't show a window | CI's Windows runner for everything that can be tested, and a Windows computer or VM of the user's for what must be seen (W27.0 a, and the walk in W27.4): the user installs the build and I say what to look at, or gives me a way in. The other ways: CI only, with the runner starting the app and uploading screenshots (untried; slow; no hands); CrossOver on this Mac, which is Wine and not Windows, and isn't counted |
+| W27.D2 | Who pushes for CI. The Windows job is the only compiler for Windows code (§2.8), and it runs on a push | I commit and push W27's work to a branch of its own, so each phase is checked on Windows before it is called done. The other way: the user pushes, and each check waits for that |
+| W27.D3 | Which Windows | 10 and 11, x64. Windows on Arm runs the x64 build; no Arm build |
+| W27.D4 | The title bar | decorum's buttons over the app's own header, as on macOS: one surface, no bar above it. The other way: Windows' native title bar, which needs no room kept and no CSS, and puts a strip above the app |
+| W27.D5 | Paths | §3.1: kept as they come, read by helpers. The other way: every path turned to `/` where it enters the page, which is one place less to think about and many doors to find |
+| W27.D6 | Which omp | `omp.exe` first, `omp.cmd` accepted. The other way: `.exe` only, and an npm install has to be picked by hand in Settings |
+| W27.D7 | A forced stop | `taskkill /T /F`. The other ways: a job object, which also ends the children if ompi itself dies, and needs `windows-sys` as a direct dependency; or as now |
+| W27.D8 | A crashed web view | The heartbeat's question after 10 s, as for a frozen page. The other way: WebView2's own `ProcessFailed` event, through a new direct dependency |
+| W27.D9 | Shortcuts | The same letters with Ctrl; changed only where Windows or WebView2 takes one. The other way: a Windows set designed apart |
+| W27.D10 | Linux | Not in W27. The release builds an AppImage nobody has run either; it gets what comes free (the window buttons' CSS is the same fault there) |
+| W27.D11 | Developing on Windows | The tests and the e2e host run there. The perf harness and `test:record` don't; README says so |
+| W27.D12 | The installer isn't signed | Not in W27: SmartScreen will warn, and a certificate is bought, not built. Noted in the backlog and in README |
+
+## 5. Phases
+
+| Phase | Work | Check |
+|---|---|---|
+| W27.0 | Probe, nothing fixed. (a) On Windows, the published alpha.2: the installer, the window and its buttons, whether omp is found; then with `OMPI_OMP_PATH` set so a session can start: a turn, and the paths as they arrive (the log, and omp's frames), `@` files, the git panel, an artifact and its reveal, Creator Mode's link, a drop, each shortcut, a notification, print, the frozen-page question. (b) CI: the Windows job added as it is, to list what doesn't compile and which tests fail; whether the runner can start the app and send back a screenshot. (c) `paths.ts`'s tests written for both spellings | §6: a table of §2 with "seen" beside "read"; §2.9 answered; the decisions confirmed or changed |
+| W27.1 | Starting (§3.2, §3.3, the buttons of §3.5): omp found, sessions start, no console windows, the forced stop, the MCP check | CI's real-omp test passes on Windows; on Windows the build opens, closes by its button and holds a session |
+| W27.2 | Paths (§3.1): the helpers, the 19 files, Rust's three, the bridge's three, a project's identity, what may be revealed | The helpers' tests, both spellings, on macOS; on Windows: names, `~`, `@` files, git, review, artifacts |
+| W27.3 | The window, keys and words (§3.5–§3.7) | Screenshots on Windows; the same on macOS before and after, unchanged |
+| W27.4 | Files (§3.4) and whatever W27.0 found besides; the tests made to run on Windows; README (installing on Windows, the log's place, developing); the backlog | The Windows job green and required; the full checks on macOS; a walk through W27.0 (a) again on the new build |
+
+Each phase ends with typecheck, eslint, `bun test ./app ./test`, the contract tests, `cargo test`
+with clippy when Rust changed, and the Windows job.
+
+**Not in W27:** Linux (D10); an Arm build (D3); signing (D12); an MSI, winget or scoop; the perf
+harness on Windows (D11); omp inside WSL with ompi outside it; what omp itself does differently
+on Windows, which is omp's.
+
+## 6. Findings
+
+None yet. W27.0 fills this.

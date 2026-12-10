@@ -14,7 +14,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing in progress | |
+| W27 | A Windows compatibility pass: ompi on Windows 10 and 11 does what it does on macOS. Planned, not started; its decisions wait for the user. (W27 first named a larger artifacts system with tabs in an artifact; that is now an exploration, `sidenotes/artifact-tabs.md`) | [plans/W27-windows.md](plans/W27-windows.md) |
 
 ## Next
 
@@ -26,7 +26,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item |
 |---|---|
-| W27 | A Windows compatibility pass. (W27 first named a larger artifacts system with tabs in an artifact; that is now an exploration, `sidenotes/artifact-tabs.md`) |
+| — | Nothing waiting |
 
 ## Done
 
