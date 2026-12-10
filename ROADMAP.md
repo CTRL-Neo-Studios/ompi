@@ -20,13 +20,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W26 | An error-handling pass. ompi is built as if each step works. Every failure ends somewhere on purpose: shown where "What earns space" puts it, or in a log. After any failure a session is usable or says why not; nothing loops or freezes without the app noticing. Tested by making a fake host fail at every call. The W24 freeze came from one of these (`plans/W24-creator-mode.md` §6) | [plans/W26-error-handling.md](plans/W26-error-handling.md) |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W26 | An error-handling pass. List the ways ompi's work can fail partway: omp's process ends during a request, frames from a process that has stopped, a restart racing a request, IPC and bridge timeouts, and the 39 places a `.catch` drops an error. For each one, decide what the user sees, at the level "What earns space" gives it, and test it by making a fake host fail at that point. The W24 freeze came from one of these, a request sent while no process was running (`plans/W24-creator-mode.md` §6) |
+| W27 | A larger artifacts system, starting from tabs in a document: Claude's artifacts (spreadsheets, Markdown documents and the rest) have tabs as Google Docs does, each a separate page of one document. The user explains and expands it when it comes up; not planned before that |
 
 ## Done
 
