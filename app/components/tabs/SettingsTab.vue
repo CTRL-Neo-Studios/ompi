@@ -78,6 +78,7 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'about', row: 'omp-binary', label: 'omp to run', words: 'binary path bun homebrew npm install which version OMPI_OMP_PATH' },
   { section: 'about', row: 'omp-version', label: 'omp version', words: 'about update' },
   { section: 'about', row: 'omp-data', label: 'Data folder', words: 'agent sessions store' },
+  { section: 'about', row: 'ompi-log', label: 'Log', words: 'log logs error crash report details diagnostics bug' },
 ])
 const query = ref('')
 const results = computed(() => {

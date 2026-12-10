@@ -1,6 +1,6 @@
 # W26 — An error-handling pass — plan
 
-Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0 done (§6); W26.1 next.
+Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0 done (§6); W26.1 built, its native checks to run (§6.4).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space",
 which puts failures on the first level: "Needs the user: approvals, questions, failures. In the
 conversation, at once."
@@ -249,3 +249,29 @@ app and are run in W26.1 with the nets they test.
 - **W26.2 adds**: a message sent to a stopped session starts it again, as Restart does, and one
   that still can't go leaves the conversation; ompi checks the bridge loaded before it sends
   any `/ompi` prompt, and says so when it didn't.
+
+### 6.4 The nets (W26.1)
+
+Built:
+
+- **The page** (`app/plugins/errors.client.ts`): Vue's error hook, `error` and
+  `unhandledrejection`. Each goes to the log (`page_error`); a message not seen before in the
+  run is a toast that stays, "Something in ompi went wrong", with Copy details and Reload. The
+  page beats every 2 s (`heartbeat`).
+- **The log** (`src-tauri/src/nets.rs`, `lib.rs`): the log plugin in every build, to the
+  terminal and `ompi.log` in the app's log folder, at most 2 MB. Settings › About › Log has Show
+  log and Copy details (ompi's version, the system, the log's last 200 lines;
+  `app/utils/details.ts`).
+- **The heartbeat**: no beat for 10 s while the window is in front and not minimised, and the
+  host asks in a sheet, "ompi's window has stopped responding. Reload it? Your sessions keep
+  running.", Reload or Wait. The clock starts again when the window comes to the front, since
+  WebKit may slow the timers of a window behind others; Wait asks again after another 10 s.
+- **A crashed web view** is reloaded by the host; a second crash within 30 s is asked about
+  instead, so a page that keeps crashing doesn't reload in a loop.
+- **Panics** go to the log. A reader of omp's output that panics stops omp and marks the
+  session ended with "ompi stopped reading omp's output: …" (Rust test
+  `a_reader_that_panics_ends_its_session_with_the_reason`). Each pass of the idle reaper runs as
+  its own task, so one that panics is logged and the next still runs.
+
+The native checks (a crashed web view, a frozen page and its reload, an uncaught error reaching
+the toast and the log) are still to run.

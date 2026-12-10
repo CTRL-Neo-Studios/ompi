@@ -422,6 +422,13 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             Ok(Value::String(p.to_string_lossy().into_owned()))
         }
         "e2e_save_path" => Ok(Value::String(s.workspace.join("saved-plan.md").to_string_lossy().into_owned())),
+        // The harness has no window to watch and no log file: page errors go to its terminal.
+        "heartbeat" => Ok(Value::Null),
+        "page_error" => {
+            eprintln!("page error: {}", arg::<String>(&args, "message")?);
+            Ok(Value::Null)
+        }
+        "ompi_log" => Err("the e2e host keeps no log".into()),
         other => Err(format!("e2e host: unknown command {other}")),
     }
 }

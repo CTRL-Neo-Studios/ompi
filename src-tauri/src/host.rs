@@ -221,7 +221,22 @@ impl Host {
 
         let (ready_tx, ready_rx) = oneshot::channel();
         tokio::spawn(write_loop(stdin, rx));
-        tokio::spawn(self.clone().read_loop(events.clone(), handle, stdout, ready_tx));
+        // A reader that panics reads nothing more, and `on_exit` never runs: omp is stopped and
+        // its session marked ended with the reason, instead of every request waiting out 60 s.
+        let reader = tokio::spawn(self.clone().read_loop(events.clone(), handle, stdout, ready_tx));
+        let host = self.clone();
+        let ev = events.clone();
+        tokio::spawn(async move {
+            let Err(e) = reader.await else { return };
+            log::error!("omp[{handle}] reader failed: {e}");
+            if let Some(p) = host.procs.lock().get_mut(&handle) {
+                p.stderr.push_back(format!("ompi stopped reading omp's output: {e}\n"));
+            }
+            if let Some(c) = host.children.lock().get_mut(&handle) {
+                let _ = c.start_kill();
+            }
+            host.on_exit(&*ev, handle).await;
+        });
         tokio::spawn(self.clone().stderr_loop(handle, stderr, stderr_tx));
 
         let ready = match tokio::time::timeout(STARTUP_TIMEOUT, ready_rx).await {
