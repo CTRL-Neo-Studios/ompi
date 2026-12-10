@@ -396,6 +396,15 @@ watch(
           icon="i-lucide-plug-zap"
           :description="`Loading ${session.loadingPlugin.value}: this session starts again…`"
         />
+        <UAlert
+          v-if="session.stale.value"
+          color="warning"
+          variant="subtle"
+          icon="i-lucide-refresh-cw-off"
+          title="This conversation may be out of date"
+          :description="session.stale.value"
+          :actions="[{ label: 'Try again', icon: 'i-lucide-rotate-ccw', color: 'neutral', variant: 'outline', onClick: () => background(() => session.refresh(), m => toast.add({ title: 'Still couldn\'t bring it up to date', description: m, color: 'error' })) }]"
+        />
         <div
           v-for="(lines, k) in session.widgets.value"
           :key="k"

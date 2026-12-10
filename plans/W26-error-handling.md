@@ -1,6 +1,6 @@
 # W26 — An error-handling pass — plan
 
-Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0 and W26.1 done (§6); W26.2 next.
+Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0–W26.2 done (§6); W26.3 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space",
 which puts failures on the first level: "Needs the user: approvals, questions, failures. In the
 conversation, at once."
@@ -199,14 +199,15 @@ which is omp's to say and ompi shows.
 
 ### 6.1 The sweep (W26.0 a)
 
-`OMPI_SWEEP=1 bun test app/composables/useSession.test.ts`. A session's life makes 40 calls to
-the host; 160 runs (40 × 4 ways) take about a second. 47 broke a rule, from three causes:
+`bun test app/composables/useSession.test.ts` (run apart with `OMPI_SWEEP=1` until W26.2 turned
+it on for good). A session's life makes 40 calls to the host; 160 runs (40 × 4 ways) take about
+a second. 47 broke a rule, from three causes:
 
 | Cause | Runs | What the user sees |
 |---|---|---|
 | A message sent to a session that isn't running | 40 (every failure that ends a start) | The message shows in the conversation as sent, and stays; it is also back in the composer, and a toast says "This session isn't running." `prompt` shows it before `need()` throws, outside the catch that takes it back. Seen in the harness too (§6.2) |
-| The sync that closes a turn fails | 1 (`get_entries` timing out at the turn's end) | The session says Working until it is stopped; a rename and a plugin load wait behind it, and the plugin then loads in the middle of the stop. Likely cause, to confirm in W26.2: the failed sync ends the effects after it, the `synced` that closes the turn among them, and `syncChain.then(fn, () => undefined)` skips the next sync after a failed one |
-| The agents subscription fails at start | 6 (`set_subagent_subscription`, `get_subagents`, refused or timed out, at each of the three starts) | Nothing. The Agents view stays empty |
+| The sync that closes a turn fails | 1 (`get_entries` timing out at the turn's end) | The session says Working while the sync waits, since frames are applied in order behind it: up to 60 s in the app. What W26.2 found under it: the sync after a failed one was skipped (`syncChain.then(fn, () => undefined)` runs the second function, not `fn`, when the one before failed), and the failure was a toast while the conversation stayed out of date |
+| The agents subscription fails at start | 6 (`set_subagent_subscription`, `get_subagents`, refused or timed out, at each of the three starts) | Nothing, and rightly: agents still show, from the task tool's own updates; only their live progress is missing. A fallback, so W26.2 sends it to the log |
 
 No run left the session unusable (rule 1) or still calling the host (rule 4).
 
@@ -255,7 +256,7 @@ app and are run in W26.1 with the nets they test.
 Built:
 
 - **The page** (`app/plugins/errors.client.ts`): Vue's error hook, `error` and
-  `unhandledrejection`. Each goes to the log (`page_error`); a message not seen before in the
+  `unhandledrejection`. Each goes to the log (`log_error`); a message not seen before in the
   run is a toast that stays, "Something in ompi went wrong", with Copy details and Reload. The
   page beats every 2 s (`heartbeat`).
 - **The log** (`src-tauri/src/nets.rs`, `lib.rs`): the log plugin in every build, to the
@@ -283,3 +284,30 @@ Checked in the native app on 9 December 2026 (`tauri dev` under its own identifi
 | The web view's process killed | Logged, reloaded by itself at once in a new process |
 
 Not checked natively: Settings › About › Log, and Copy details.
+
+### 6.5 Sessions (W26.2)
+
+- **A message to a stopped session** starts it again first, as Restart does. One that still
+  can't go is refused before it shows, so nothing stays in the conversation as sent.
+- **The bridge is looked for first.** A start asks omp for its commands, and sends `hello` only
+  when `/ompi` is among them. Without it the start fails at once: "ompi's extension didn't load
+  into omp, so ompi can't work with this session.", with omp's load error under it.
+- **A conversation that couldn't be brought up to date** (a sync, a reload, a state refresh,
+  or frames that couldn't be applied) says so in it, above the composer: "This conversation may
+  be out of date", the reason, and Try again. It goes when one succeeds. Before, it was a toast
+  that went away. A failed sync no longer skips the next one.
+- **Fallbacks go to the log** (`logError`, the same command the page's uncaught errors use,
+  now `log_error`): the agents subscription, and stopping the turn a plan proposal ends.
+- **The sweep is on in the suite**, with a second life: a resumed session in plan mode, a turn
+  that proposes a plan, and its approval with compaction. Both lives pass every rule.
+  Calls whose failure has a fallback are named in the test (`QUIET`) and only need the log:
+  the agents subscription, the file's newest page (omp's full reply follows), and the abort.
+  The quiet rule now waits for answers still out (a timeout's) before it counts calls, so a
+  late answer isn't taken for a loop.
+
+Checked again in the harness: omp killed, then a message sent restarts it and the command runs;
+the bridge kept from loading fails the start in half a second with the load error, and nothing
+reaches the model.
+
+Seen there and not part of W26: a slash command the bridge answers (`/forget-approvals`) stays
+in the conversation as a message being sent after it has run, in a running session too.

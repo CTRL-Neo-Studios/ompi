@@ -3,7 +3,7 @@
 // not seen before in this run is also said once, as it needs the user. And the heartbeat the host
 // watches to notice a frozen page (W26.D4).
 import { invoke } from '@tauri-apps/api/core'
-import { errorText } from '~/utils/background'
+import { errorText, logError } from '~/utils/background'
 import { copyDetails } from '~/utils/details'
 
 /** Not failures: the browser reporting a layout loop that settled by itself. */
@@ -18,7 +18,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     const text = errorText(e)
     if (BENIGN.test(text)) return
     const details = `${where}: ${text}${e instanceof Error && e.stack ? `\n${e.stack}` : ''}`
-    void invoke('page_error', { message: details }).catch(() => undefined)
+    logError(details)
     if (said.has(text)) return
     said.add(text)
     toast.add({

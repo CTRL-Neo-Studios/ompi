@@ -14,7 +14,7 @@ import { host } from '~/utils/omp/host'
 import { Accounts, KeyProviders, LoginProviders } from '~/utils/omp/accounts'
 import type { Account, KeyProvider, LoginProvider } from '~/utils/omp/accounts'
 import type { HostApi, Policy } from '~/utils/omp/host'
-import { errorText } from '~/utils/background'
+import { errorText, logError } from '~/utils/background'
 import { perfEnabled, perfSpan } from '~/utils/perf'
 import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
@@ -208,6 +208,13 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** How far `start` has got, for the loading view: omp's process, the session's entries, then
    *  what it can do (the bridge, the slash commands). */
   const startStage = ref<'process' | 'session' | 'tools'>('process')
+  /** Why the conversation shown may be out of date: a sync, a reload or a state refresh failed.
+   *  Shown in it with Try again until one succeeds (plans/W26-error-handling.md §3.1).
+   *  ponytail: one mark for the three; any success clears it. */
+  const stale = ref<string>()
+  const markStale = (e: unknown) => {
+    stale.value = errorText(e)
+  }
 
   /** Apply an event and return the effects it asks for. */
   function dispatch(e: SessionEvent): Effect[] {
@@ -237,7 +244,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   let walking: Promise<void> | undefined
 
   function reloadEntries(): Promise<void> {
-    return loadHistory(async () => need())
+    return loadHistory(async () => need()).then(() => {
+      stale.value = undefined
+    })
   }
 
   /** Load the history: a resumed session from its file, newest page first (see `loadPaged`),
@@ -315,7 +324,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  fetch from the same cursor and append the same entries twice. */
   let syncChain: Promise<void> = Promise.resolve()
   function syncEntries(): Promise<void> {
-    syncChain = syncChain.then(async () => {
+    syncChain = syncChain.catch(() => undefined).then(async () => {
       const last = entries.value.at(-1)?.id
       if (!last) return reloadEntries()
       try {
@@ -324,11 +333,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         const fresh = parse(page.entries).filter(e => !known.has(e.id))
         if (fresh.length) entries.value = [...entries.value, ...fresh]
         leafId.value = page.leafId
+        stale.value = undefined
       }
       catch {
         await reloadEntries()
       }
-    }, () => undefined)
+    })
     return syncChain
   }
 
@@ -375,7 +385,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  process runs (a frame left over from one that stopped): the next start fetches the state. */
   function refreshSoon(): void {
     if (handle.value === undefined) return
-    refreshState().catch((e: unknown) => notify('error', errorText(e)))
+    refreshState().catch(markStale)
   }
 
   // ── Frames ─────────────────────────────────────────────────────────────────────────────
@@ -393,7 +403,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     queued.push({ raw, at: Date.now() })
     scheduled ??= nextFrame().then(() => {
       scheduled = undefined
-      frameChain = frameChain.then(flush).catch((e: unknown) => notify('error', errorText(e)))
+      frameChain = frameChain.then(flush).catch(markStale)
       return frameChain
     })
     return scheduled
@@ -423,7 +433,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         // From the update to the DOM patch it causes.
         if (perfEnabled()) void perfSpan('flush', () => nextTick())
       }
-      if (effects.length) await runEffects(effects).catch((e: unknown) => notify('error', errorText(e)))
+      // A sync or reload that failed leaves the turn's live text up, and the conversation marked.
+      if (effects.length) await runEffects(effects).catch(markStale)
     }
   }
 
@@ -440,7 +451,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           refreshSoon()
           break
         case 'abort':
-          void abort().catch(() => undefined)
+          void abort().catch((e: unknown) => logError(`Couldn't stop the turn a plan proposal ends: ${errorText(e)}`))
           break
         case 'bridge-reply':
           bridge.onNotify(eff.message)
@@ -540,8 +551,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           : { type: 'subagent_lifecycle', payload: { ...a, status: a.status === 'running' ? 'started' : a.status } })
       }
     }
-    catch {
-      // No subagent bus.
+    catch (e) {
+      // An omp without the subagent bus says so; agents then show from the task tool's updates.
+      // A failure is the same fallback, so it goes to the log only.
+      if (!/Unknown command/.test(errorText(e))) logError(`Agents won't show live: ${errorText(e)}`)
     }
   }
 
@@ -554,6 +567,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
     if (!message.trim() && !images?.length) return
+    // Before the message shows: one that can't go must not stay in the conversation as sent.
+    const h = need()
     // From idle, show the message straight away; a steer is shown where omp injects it.
     const steer = streaming.value
     if (!steer) dispatch({ type: 'prompted', text: message, images })
@@ -563,7 +578,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       const names = [...edited]
       await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
     }
-    await api.request(need(), {
+    await api.request(h, {
       type: 'prompt',
       message,
       ...(images?.length ? { images } : {}),
@@ -751,6 +766,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   async function runStart(): Promise<void> {
     dispatch({ type: 'starting' })
+    stale.value = undefined
     titleAsked = false
     const file = sessionFile.value
     let h: number | undefined
@@ -781,10 +797,14 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         await api.attach(own, raw => void enqueue(raw))
         if (!visible) await api.setVisible(own, false)
         startStage.value = 'session'
-        // None of these needs another's answer, so they share the round trips.
-        const [hello, commands, status] = await Promise.all([
-          bridge.call('hello', {}, Hello),
-          api.request(own, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) })),
+        // None of these needs another's answer, so they share the round trips. The bridge
+        // answers `/ompi` prompts; without it omp would send them to the model as the user's
+        // message (plans/W26-error-handling.md §6.2), so it is looked for first.
+        const [[commands, hello], status] = await Promise.all([
+          api.request(own, { type: 'get_available_commands' }, z.object({ commands: z.array(SlashCommand) })).then(async (c) => {
+            if (!c.commands.some(x => x.name === 'ompi')) throw new Error(bridgeMissing())
+            return [c, await bridge.call('hello', {}, Hello)] as const
+          }),
           api.status(own),
           history.then(() => {
             startStage.value = 'tools'
@@ -840,6 +860,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     }
   }
 
+  /** Why a start found no bridge: its load error, when omp reported one. */
+  function bridgeMissing(): string {
+    const why = core.value.pluginErrors.filter(e => e.includes('ompi-bridge'))
+    return `ompi's extension didn't load into omp, so ompi can't work with this session.${why.length ? `\n\n${why.join('\n')}` : ''}`
+  }
+
   /** What the user does while the session starts waits for it, and fails with its error. */
   async function ready(): Promise<void> {
     if (!startPromise) return
@@ -856,6 +882,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     handle,
     phase,
     startStage,
+    stale,
+    /** Try again after the conversation couldn't be brought up to date. */
+    async refresh(): Promise<void> {
+      await reloadEntries()
+      await refreshState()
+    },
     exit,
     sessionFile,
     state,
@@ -952,7 +984,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         dispatch({ type: 'exited', exit: s.exit === 'stopped while idle' ? undefined : (s.exit ?? undefined) })
       }
     },
-    prompt: afterStart(prompt),
+    /** Send a message. A session that isn't running starts again first, as Restart does. */
+    async prompt(message: string, images?: ImageBlock[]): Promise<void> {
+      if (handle.value === undefined && !startPromise) await start()
+      await ready()
+      return prompt(message, images)
+    },
     async followUp(message: string): Promise<void> {
       await ready()
       await api.request(need(), { type: 'follow_up', message })

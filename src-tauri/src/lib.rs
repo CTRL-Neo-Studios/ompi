@@ -106,7 +106,7 @@ pub fn run() {
         .manage(nets::Alive::default())
         .invoke_handler(tauri::generate_handler![
             nets::heartbeat,
-            nets::page_error,
+            nets::log_error,
             nets::ompi_log,
             commands::omp_info,
             commands::omp_blob,

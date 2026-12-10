@@ -37,9 +37,9 @@ pub fn heartbeat(alive: tauri::State<'_, Alive>) {
     alive.0.lock().last = Some(Instant::now());
 }
 
-/// An error the page caught nowhere else, for the log.
+/// An error the page writes to the log: one the user needn't see, or one nothing caught.
 #[tauri::command]
-pub fn page_error(message: String) {
+pub fn log_error(message: String) {
     let cut = message.char_indices().nth(8000).map_or(message.as_str(), |(i, _)| &message[..i]);
     log::error!(target: "page", "{cut}");
 }
