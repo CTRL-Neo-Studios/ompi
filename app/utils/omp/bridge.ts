@@ -3,6 +3,7 @@
 // message is `ompi:<JSON {req, ok, ...}>`. Slash commands never reach the session file.
 import type { z } from 'zod'
 import { textToBase64url } from '../base64'
+import { fit } from './fit'
 import { BridgeReply } from './schema'
 
 const TIMEOUT_MS = 30_000
@@ -26,7 +27,7 @@ export function createBridge(sendPrompt: (message: string) => Promise<unknown>, 
       try {
         const r = await reply
         if (!r.ok) throw new Error(r.error ?? `${op} failed`)
-        return schema.parse(r)
+        return fit(schema, r, `the ${op} request`)
       }
       finally {
         clearTimeout(timer)

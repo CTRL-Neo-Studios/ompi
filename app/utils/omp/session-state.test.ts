@@ -82,6 +82,16 @@ describe('session reducer', () => {
     expect(r.state.commandOutput.map(o => o.text)).toEqual(['compacted'])
   })
 
+  test('a frame of a kind ompi knows that doesn\'t fit is logged each time and said once; an unknown kind is neither (plans/W26 D8)', () => {
+    const r = run(frames([
+      { type: 'message_update' },
+      { type: 'message_update', messageId: 3 },
+      { type: 'brand_new_event', x: 1 },
+    ]))
+    expect(r.state.notices.map(n => [n.level, n.text])).toEqual([['warning', 'omp sent something ompi couldn\'t read (message_update). ompi may need an update.']])
+    expect(r.effects.filter(e => e.type === 'log')).toHaveLength(2)
+  })
+
   test('a move syncs the row omp saved and drops omp\'s report of it; a refusal stays', () => {
     const r = run(frames([
       { type: 'message_end', message: { role: 'custom', customType: 'session-move', content: 'moved', display: true, details: { fromCwd: '/p', cwd: '/w' } } },

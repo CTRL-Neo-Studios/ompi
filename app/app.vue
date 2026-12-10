@@ -35,8 +35,7 @@ watch(
 
 // App-level shortcuts are all modifier chords, so they must also fire while the composer has focus.
 // A failing handler shows a toast instead of an unhandled rejection.
-const toast = useToast()
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 const always = (handler: () => unknown) => ({ handler: () => background(handler, report), usingInput: true })
 
 // Without a tab strip (UI-OVERHAUL D1) the tab chords act on views: ⌘T opens the new-session

@@ -77,7 +77,8 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('model_change'), model: z.string() }),
   z.object({ ...base, type: z.literal('thinking_level_change'), thinkingLevel: z.string().nullable().optional() }),
   z.object({ ...base, type: z.literal('mode_change'), mode: z.string(), data: z.object({ planFilePath: z.string().optional() }).partial().optional().catch(undefined) }),
-  z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0) }),
+  // `firstKeptEntryId`: the first entry the model still sees as it is; empty when omp kept none.
+  z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0), firstKeptEntryId: z.string().catch('') }),
   z.object({ ...base, type: z.literal('branch_summary'), summary: z.string().catch('') }),
   z.object({ ...base, type: z.literal('label'), targetId: z.string(), label: z.string().optional() }),
   // The session's folder moved, by `/wt` or `/move` (plans/W16-worktrees.md §6).

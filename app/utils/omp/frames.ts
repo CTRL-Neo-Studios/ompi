@@ -1,5 +1,6 @@
 // Discriminated parse of the stdout frames ompi acts on. Frames that fail to parse or that
-// ompi doesn't route on come back as `{ type: "ignored" }`.
+// ompi doesn't route on come back as `{ type: "ignored" }`; a kind ompi knows that didn't fit
+// carries `unread`, to be logged and said (plans/W26-error-handling.md W26.D8).
 import { z } from 'zod'
 import { AgentProgress } from './agents'
 import { Dialog, Message, SlashCommand, ToolResult } from './schema'
@@ -59,7 +60,7 @@ export type Frame
   = | z.infer<typeof events>
     | ({ type: 'dialog' } & Dialog)
     | ({ type: 'ui' } & z.infer<typeof ui>)
-    | { type: 'ignored' }
+    | { type: 'ignored', unread?: { type: string, issues: string } }
 
 export function parseFrame(raw: unknown): Frame {
   if (raw && typeof raw === 'object' && 'type' in raw && raw.type === 'extension_ui_request') {
@@ -69,5 +70,8 @@ export function parseFrame(raw: unknown): Frame {
     return u.success ? { type: 'ui', ...u.data } : { type: 'ignored' }
   }
   const e = events.safeParse(raw)
-  return e.success ? e.data : { type: 'ignored' }
+  if (e.success) return e.data
+  // A type that matched one of the union's (the issue isn't the union's own) didn't fit it.
+  const type = raw && typeof raw === 'object' && 'type' in raw && typeof raw.type === 'string' ? raw.type : undefined
+  return type && e.error.issues[0]?.code !== 'invalid_union' ? { type: 'ignored', unread: { type, issues: e.error.message } } : { type: 'ignored' }
 }

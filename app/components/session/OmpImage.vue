@@ -4,17 +4,24 @@
 // whose bytes the host reads from omp's blob store.
 import type { ImageBlock } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
+import { errorText } from '~/utils/background'
 
 const props = defineProps<{ image: Pick<ImageBlock, 'data' | 'mimeType'>, alt?: string }>()
 
 const REF = /^blob:sha256:([a-f0-9]{64})$/i
 const src = ref<string>()
+/** Why the picture's bytes couldn't be read; shown where it would be (plans/W26 §3.1). */
+const failed = ref<string>()
 watchEffect(async () => {
   const { data, mimeType } = props.image
   const hash = REF.exec(data)?.[1]
+  failed.value = undefined
   if (!hash) return (src.value = `data:${mimeType};base64,${data}`)
   src.value = undefined
-  const base64 = await blob(hash).catch(() => undefined)
+  const base64 = await blob(hash).catch((e: unknown) => {
+    if (props.image.data === data) failed.value = errorText(e)
+    return undefined
+  })
   if (base64 && props.image.data === data) src.value = `data:${mimeType};base64,${base64}`
 })
 </script>
@@ -45,4 +52,15 @@ function blob(hash: string): Promise<string> {
     tabindex="0"
     @keydown.enter.prevent="($event.target as HTMLElement).click()"
   />
+  <p
+    v-else-if="failed"
+    class="flex items-center gap-1.5 text-xs text-dimmed"
+    :title="failed"
+  >
+    <UIcon
+      name="i-lucide-image-off"
+      class="size-4 shrink-0"
+    />
+    Couldn't load this picture
+  </p>
 </template>

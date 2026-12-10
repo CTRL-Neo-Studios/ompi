@@ -160,7 +160,7 @@ async function send(mode: 'send' | 'followUp') {
   }
   catch (e) {
     text.value = raw
-    toast.add({ title: 'Couldn\'t send', description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t send', description: errorText(e), color: 'error' })
   }
 }
 

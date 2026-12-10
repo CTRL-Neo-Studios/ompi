@@ -20,6 +20,7 @@ const emit = defineEmits<{
 }>()
 const overlay = useOverlay()
 const toast = useToast()
+const report = useReport()
 
 /** Where to look: pi's catalog, a marketplace by name, or adding one. The menu takes no empty
  *  value, and a marketplace's name has no spaces, so the two others are names it can't have. */
@@ -157,7 +158,7 @@ const entries = computed(() => {
   return (market.value?.plugins ?? []).filter(p => (category.value === ALL || p.category === category.value) && (!q || `${p.name} ${p.displayName ?? ''} ${p.description ?? ''}`.toLowerCase().includes(q)))
 })
 const date = (s?: string) => (s ? new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '')
-const open = (url?: string) => url && openUrl(url).catch(() => undefined)
+const open = (url?: string) => url && openUrl(url).catch(report('open the page'))
 </script>
 
 <template>

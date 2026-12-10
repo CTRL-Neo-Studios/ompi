@@ -10,6 +10,7 @@ mod host_tests;
 mod made;
 mod market;
 mod memory;
+mod nets;
 mod noproject;
 mod omp;
 mod ompcfg;
@@ -71,6 +72,7 @@ pub(crate) fn page_url(token: &str) -> String {
 }
 
 pub fn run() {
+    nets::log_panics();
     let host = Arc::new(Host::default());
     let pages = Arc::new(pages::Pages::default());
     let served = pages.clone();
@@ -101,7 +103,12 @@ pub fn run() {
         .manage(pages.clone())
         .manage(commands::Runs::default())
         .manage(commands::Watching::default())
+        .manage(nets::Alive::default())
         .invoke_handler(tauri::generate_handler![
+            nets::heartbeat,
+            nets::log_error,
+            nets::ompi_log,
+            nets::store_unreadable,
             commands::omp_info,
             commands::omp_blob,
             commands::omp_redetect,
@@ -185,19 +192,30 @@ pub fn run() {
     // a network call, and maybe a toast, into perf runs.
     #[cfg(not(debug_assertions))]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    // A page that eats all memory gets the web view's process killed, and WebKit reloads the
-    // app; the stage isn't saved, so the page doesn't come back. This names it.
+    // The web view's process ended (a page that ate all memory, or killed): the page is reloaded,
+    // without what was open on the stage.
     #[cfg(target_os = "macos")]
-    let builder = builder.on_web_content_process_terminate(move |_| {
+    let builder = builder.on_web_content_process_terminate(move |webview| {
         let last = pages.last().unwrap_or_else(|| "none".into());
         log::error!("the web view's process ended; last artifact page served: {last}");
-        eprintln!("ompi: the web view's process ended; last artifact page served: {last}");
+        nets::crashed(webview.app_handle());
     });
     let app = builder
         .setup(move |app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
-            }
+            // In every build: a built app has no terminal, and the log is what "Copy details"
+            // sends along (plans/W26-error-handling.md W26.D3).
+            app.handle().plugin(
+                tauri_plugin_log::Builder::default()
+                    .clear_targets()
+                    .targets([
+                        tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                        tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir { file_name: Some(nets::LOG_NAME.into()) }),
+                    ])
+                    .max_file_size(nets::LOG_MAX_BYTES)
+                    .level(log::LevelFilter::Info)
+                    .build(),
+            )?;
+            nets::watch(app.handle().clone());
             if let Ok(data) = app.path().app_data_dir() {
                 overlays::sweep_stale_runs(&data);
                 noproject::sweep_empty(&data);
@@ -213,13 +231,18 @@ pub fn run() {
                     Err(e) => log::error!("omp discovery failed: {e}"),
                 }
             });
+            // One pass per minute, each its own task: a pass that panics is logged, and the next
+            // one still runs.
             let reaper_host = host.clone();
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_secs(60));
                 loop {
                     tick.tick().await;
-                    reaper_host.reap_idle(&handle).await;
+                    let (host, handle) = (reaper_host.clone(), handle.clone());
+                    if let Err(e) = tauri::async_runtime::spawn(async move { host.reap_idle(&handle).await }).await {
+                        log::error!("the idle reaper failed: {e}");
+                    }
                 }
             });
 

@@ -1,6 +1,6 @@
 # W26 — An error-handling pass — plan
 
-Written 9 December 2026. Status: planned; decisions proposed (§4), nothing built.
+Written 9 December 2026. Status: done, 9 December 2026 (§6). Decisions agreed as proposed.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space",
 which puts failures on the first level: "Needs the user: approvals, questions, failures. In the
 conversation, at once."
@@ -60,9 +60,10 @@ again by hand). Nothing here was run; W26.0 runs it.
 
 The roadmap's count of 39 was one pattern; these are all of them.
 
-- **The two startup loads have no catch** (`useTabs.ts`, `useWorkspaces.ts`). If `tabs.json`
-  or `workspaces.json` can't be read, no tab is ever shown, nothing is saved for the rest of
-  the run, and the sidebar says it is loading for good. No message.
+- **The two startup loads have no catch** (`useTabs.ts`, `useWorkspaces.ts`). If the store
+  itself fails, no tab is ever shown, nothing is saved for the rest of the run, and the sidebar
+  says it is loading for good. A broken or unreadable `tabs.json` doesn't do this: the store
+  starts empty instead, and the file is saved over (§6.2).
 - **Frames are dropped silently in four places**: a line from omp that isn't JSON, one that
   isn't UTF-8, a frame of a known kind that doesn't fit its schema, and a session file entry
   that doesn't. Unknown kinds are meant to be ignored; a known kind that stopped fitting is
@@ -139,11 +140,12 @@ after any of them:
 4. **Quiet afterwards.** Once the failure is handled the session makes no more calls by
    itself. This is the rule the W24 freeze broke.
 
-**The sweep.** The fake host learns to fail the n-th call, in four ways: refuse at once, never
-answer, answer after the process has ended, and end the process. A script plays a session's
-life (start, a prompt, a turn with tools, a plan approved, a plugin loaded, a rename, stop,
-restart). The sweep runs the script once per call and per way of failing and checks the four
-rules each time. What breaks a rule is fixed; the sweep stays as the test. (D6)
+**The sweep.** The fake host learns to fail the n-th call, in four ways: refuse at once, time
+out (every host call has a bound, §6.1), answer and then end the process, and end the process
+before answering. A script plays a session's life (start, a prompt and its turn, a rename, a
+plugin loaded, stop, restart). The sweep runs the script once per call and per way of failing
+and checks the four rules each time. What breaks a rule is fixed; the sweep stays as the test.
+(D6) Plan approval and tools in the turn join the script in W26.2.
 
 A few cases are also run for real in the harness (W26.0), since a fake can only fail the way
 it was told to.
@@ -161,7 +163,7 @@ it was told to.
 The 14 that hide something and the 3 that leave state wrong are each put right by §3.1's rule;
 the 17 uncaught ones get a catch that follows it. The 41 dropped rightly stay as they are.
 
-## 4. Decisions (proposed)
+## 4. Decisions (agreed 9 December 2026, as proposed)
 
 | # | Question | Proposed |
 |---|---|---|
@@ -195,4 +197,188 @@ which is omp's to say and ompi shows.
 
 ## 6. Findings
 
-None yet.
+### 6.1 The sweep (W26.0 a)
+
+`bun test app/composables/useSession.test.ts` (run apart with `OMPI_SWEEP=1` until W26.2 turned
+it on for good). A session's life makes 40 calls to the host; 160 runs (40 × 4 ways) take about
+a second. 47 broke a rule, from three causes:
+
+| Cause | Runs | What the user sees |
+|---|---|---|
+| A message sent to a session that isn't running | 40 (every failure that ends a start) | The message shows in the conversation as sent, and stays; it is also back in the composer, and a toast says "This session isn't running." `prompt` shows it before `need()` throws, outside the catch that takes it back. Seen in the harness too (§6.2) |
+| The sync that closes a turn fails | 1 (`get_entries` timing out at the turn's end) | The session says Working while the sync waits, since frames are applied in order behind it: up to 60 s in the app. What W26.2 found under it: the sync after a failed one was skipped (`syncChain.then(fn, () => undefined)` runs the second function, not `fn`, when the one before failed), and the failure was a toast while the conversation stayed out of date |
+| The agents subscription fails at start | 6 (`set_subagent_subscription`, `get_subagents`, refused or timed out, at each of the three starts) | Nothing, and rightly: agents still show, from the task tool's own updates; only their live progress is missing. A fallback, so W26.2 sends it to the log |
+
+No run left the session unusable (rule 1) or still calling the host (rule 4).
+
+Every host call is bounded on the Rust side: a request and a start 60 s, a close about 7 s,
+the rest answer at once (stdin writes are queued, never awaited). A call can only go
+unanswered for good when the page loses its channel to the host, which the heartbeat (§3.2)
+covers. The sweep's "never answers" became "times out".
+
+### 6.2 Real cases (W26.0 b)
+
+Run in the harness (real omp 19.4.9, headless Chromium), 9 December 2026.
+
+| Case | What the user sees | Verdict |
+|---|---|---|
+| omp killed while starting | "omp stopped", "omp exited before it was ready", Restart | Explained; the signal isn't named |
+| omp killed at idle | "omp stopped", "omp exited (signal: 9 (SIGKILL))", Restart | Explained |
+| A message sent after either | §6.1's first cause | Broken |
+| The bridge kept from loading | No notice. ompi's hello, `/ompi eyJ…`, reaches the model as the user's message, and the model starts a turn reasoning about the base64 (stopped after 15 s). omp sends a slash command it doesn't know on to the model (`agent-session.ts`, about line 10081–10111) | Broken: a turn paid for on a cloud model, and a junk message written into the session |
+| `tabs.json` unreadable | Home, no tabs; the file is saved over at once with the empty state. No message | Data lost silently |
+| `workspaces.json` unreadable | "No projects yet"; saved over at the next change. No message | Data lost silently |
+| A page frozen for 12 s | Sessions keep running (the same omp process) | Fine |
+| The page reloaded | Sessions are reattached (the same omp process) | A reload is safe, as D4 needs |
+
+The store plugin (`tauri-plugin-store` 2.5.1, `StoreBuilder::build`) ignores a read or parse
+error and starts empty, so `load()` doesn't fail on a broken file; the e2e store does the same.
+D7 matters more than the inventory said: today the file is lost, not just unread.
+
+Not run, and why: a kill in the middle of a turn (it would load the 9.6 GB local model again;
+the sweep's last two ways cover ompi's side, and Rust answers waiting requests at once); the
+web view's process killed, a frozen WKWebView reloaded, and a Rust panic, which need the native
+app and are run in W26.1 with the nets they test.
+
+### 6.3 The decisions, after W26.0
+
+- **D6** holds: the sweep found two causes the reading missed, in a second.
+- **D4** holds on the page's side: a reload keeps sessions. Whether WKWebView's `reload()` gets
+  through to a hung content process is tested natively in W26.1; if it doesn't, the host ends
+  that process and the crash path reloads it.
+- **D2**: not tested; these runs didn't watch for uncaught errors.
+- **W26.2 adds**: a message sent to a stopped session starts it again, as Restart does, and one
+  that still can't go leaves the conversation; ompi checks the bridge loaded before it sends
+  any `/ompi` prompt, and says so when it didn't.
+
+### 6.4 The nets (W26.1)
+
+Built:
+
+- **The page** (`app/plugins/errors.client.ts`): Vue's error hook, `error` and
+  `unhandledrejection`. Each goes to the log (`log_error`); a message not seen before in the
+  run is a toast that stays, "Something in ompi went wrong", with Copy details and Reload. The
+  page beats every 2 s (`heartbeat`).
+- **The log** (`src-tauri/src/nets.rs`, `lib.rs`): the log plugin in every build, to the
+  terminal and `ompi.log` in the app's log folder, at most 2 MB. Settings › About › Log has Show
+  log and Copy details (ompi's version, the system, the log's last 200 lines;
+  `app/utils/details.ts`).
+- **The heartbeat**: no beat for 10 s while the window is in front and not minimised, and the
+  host asks in a sheet, "ompi's window has stopped responding. Reload it? Your sessions keep
+  running.", Reload or Wait. The clock starts again when the window comes to the front, since
+  WebKit may slow the timers of a window behind others; Wait asks again after another 10 s.
+- **A crashed web view** is reloaded by the host; a second crash within 30 s is asked about
+  instead, so a page that keeps crashing doesn't reload in a loop.
+- **Panics** go to the log. A reader of omp's output that panics stops omp and marks the
+  session ended with "ompi stopped reading omp's output: …" (Rust test
+  `a_reader_that_panics_ends_its_session_with_the_reason`). Each pass of the idle reaper runs as
+  its own task, so one that panics is logged and the next still runs.
+
+Checked in the native app on 9 December 2026 (`tauri dev` under its own identifier,
+`dev.ompi.w26`, with omp on the e2e agent folder), each with a throwaway plugin since deleted:
+
+| Case | What happened |
+|---|---|
+| A script error and a promise nobody waited on | Two toasts, "Something in ompi went wrong", each with Copy details and Reload; both in `ompi.log` with where they came from |
+| A page frozen in an endless loop | 10 s later the log has "the page hasn't answered for 10 s" and the sheet asks, Wait or Reload. Reload brought the page back, in the same web view process: WKWebView's `reload()` gets through a hung page, so no process has to be ended (D4) |
+| The web view's process killed | Logged, reloaded by itself at once in a new process |
+
+Not checked natively: Settings › About › Log, and Copy details.
+
+### 6.5 Sessions (W26.2)
+
+- **A message to a stopped session** starts it again first, as Restart does. One that still
+  can't go is refused before it shows, so nothing stays in the conversation as sent.
+- **The bridge is looked for first.** A start asks omp for its commands, and sends `hello` only
+  when `/ompi` is among them. Without it the start fails at once: "ompi's extension didn't load
+  into omp, so ompi can't work with this session.", with omp's load error under it.
+- **A conversation that couldn't be brought up to date** (a sync, a reload, a state refresh,
+  or frames that couldn't be applied) says so in it, above the composer: "This conversation may
+  be out of date", the reason, and Try again. It goes when one succeeds. Before, it was a toast
+  that went away. A failed sync no longer skips the next one.
+- **Fallbacks go to the log** (`logError`, the same command the page's uncaught errors use,
+  now `log_error`): the agents subscription, and stopping the turn a plan proposal ends.
+- **The sweep is on in the suite**, with a second life: a resumed session in plan mode, a turn
+  that proposes a plan, and its approval with compaction. Both lives pass every rule.
+  Calls whose failure has a fallback are named in the test (`QUIET`) and only need the log:
+  the agents subscription, the file's newest page (omp's full reply follows), and the abort.
+  The quiet rule now waits for answers still out (a timeout's) before it counts calls, so a
+  late answer isn't taken for a loop.
+
+Checked again in the harness: omp killed, then a message sent restarts it and the command runs;
+the bridge kept from loading fails the start in half a second with the load error, and nothing
+reaches the model.
+
+Seen there and not part of W26: a slash command the bridge answers (`/forget-approvals`) stays
+in the conversation as a message being sent after it has run, in a running session too.
+
+### 6.6 Reporting and stores (W26.3)
+
+- **One way to report**: `useReport()(what)` gives the toast "Couldn't <what>" with the reason
+  under it ("That didn't work" when the action has no better name); it replaced the 14 copies.
+  The error's text is always `errorText`: 11 inline `instanceof` and 8 bare `String(e)` are gone
+  (the perf probe and the Shiki worker keep theirs).
+- **Answers that don't fit** (`app/utils/omp/fit.ts`): a request's reply, a bridge reply, a page
+  of the session file, the session's stats and the usage dialog read through `fit`, which says
+  "omp answered <request> in a form ompi doesn't know. ompi or omp may need an update." and puts
+  Zod's issues and the answer in the log. A frame of a kind ompi knows that doesn't fit is
+  logged each time and said once per session (D8); entries left out of a file are logged once.
+- **Stores** (`app/utils/store.ts`, `store_unreadable` in `nets.rs`): every store opens through
+  `openStore`. A file that is there but can't be read is never saved over in that run, and is
+  said once ("Couldn't read your open tabs", the file and the error). A failed save goes to the
+  log; two in a row are said. Saves no longer throw. Modes that couldn't be read refuse to be
+  saved, saying why, instead of writing an empty list over them.
+- **The startup loads** of tabs and projects catch what fails: the app opens with the tabs it
+  could read or an empty one, and the sidebar lists omp's sessions either way.
+
+What each of the 34 does now:
+
+| Site | Now |
+|---|---|
+| A picture whose bytes don't load (`OmpImage`) | "Couldn't load this picture" where it would be |
+| A link or Show in Finder that doesn't open (`BrowserTabView`, `PluginInstallDialog`, `PluginsFind`, `PluginsSection`) | Toast |
+| Stop on a branch summary (`TreePanel`) | Toast |
+| The memory status (`MemorySection`) | Log |
+| A plugin change a session didn't take (`usePluginChanges`) | Toast with how many of the open sessions |
+| The plugins' views list (`usePluginViews`) | Log |
+| The settings load (`useSettings`) | Log; an unreadable file is said by the store |
+| The no-project folder (`useWorkspaces`) | Log |
+| Older pages of a session that don't load (`walkBack`) | Says why in the conversation, with Try again, instead of "too large" |
+| Stopping the turn a plan proposal ends; the artifacts setting; a session's mode record | Log |
+| Modes that couldn't be read (`useModes`) | Never saved over; a save says why |
+| A title request that fails | "titling" clears; log |
+| A failed way back after a failed plan approval | Plan mode is shown as it is and the overlay set to match; the error says plan mode is off |
+| The two startup loads | Caught; the app opens (above) |
+| Six `void persist()` | The tabs' save never rejects; the projects' goes to the log; saves themselves through the store |
+| Two `void stop()`, a hidden or ownerless session's stop or close, `setVisible` | Log |
+| The theme saved from the palette | Log |
+| The notifier's listener and its notifications | Log ("notifications are off" when it can't listen) |
+| The download poll in Settings › Memory (three calls) | The size read is inside the try: the poll ends with its error shown in the download line |
+
+Also: a sign-in answer that fails can be sent again, with a toast; text typed into an artifact
+stays waiting when its write fails. Left as they are: the plugin restart's wait for a turn to
+end has no limit (the wait shows as restarting, and Stop ends the turn), and the transcript's
+`jumping` mark (low risk, as the inventory said).
+
+Tests: the store (`app/utils/store.test.ts`: an unreadable file is never saved over and is said
+once; one failed save is logged, a second said), the unread frame (`session-state.test.ts`), and
+the Rust check of a store file (`nets.rs`).
+
+### 6.7 The walk (W26.4)
+
+In the native app (`tauri dev` as `dev.ompi.w26`, omp on the e2e agent folder), 9 December 2026,
+with a throwaway plugin since deleted:
+
+| Case | What happened |
+|---|---|
+| `tabs.json` holding broken JSON | A toast that stays: "Couldn't read your open tabs", "ompi started without them, and leaves the file as it is until it starts again", the path and the parse error; the line in `ompi.log`. The file was byte for byte the same after the app had opened a session tab, which saves the tabs |
+| Settings › About | The Log row, with Show log and Copy details |
+| Copy details | Its function, run by the plugin: ompi's version, the web view's agent, the error given, and the log's last lines with the log's path, on the clipboard |
+| "This conversation may be out of date" | Set by hand on a new session: the alert above the composer with the reason and Try again |
+
+Not repeated here, already run: omp killed while starting and at idle, and the bridge kept from
+loading (in the harness, W26.0 and W26.2); a frozen page and a crashed web view (natively,
+W26.1); a reader that panics (its Rust test). Not run in the built app: a real sync failing
+into the alert, its Try again, and a click on Copy details; they are in the backlog (§10).
+
+README, "How it works", says where failures show and where the log is.

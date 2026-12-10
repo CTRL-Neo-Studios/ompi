@@ -4,8 +4,8 @@
 // (src-tauri/src/pages.rs). The page asks through messages, known by the frame's window: keep a
 // state (here, per plugin), fill the composer, call its plugin's extension; the extension's
 // messages come back. Errors the page throws show under it.
-import { load } from '@tauri-apps/plugin-store'
 import { openUrl } from '@tauri-apps/plugin-opener'
+import { openStore } from '~/utils/store'
 import { ask } from '@tauri-apps/plugin-dialog'
 import type { OpenableView } from '~/composables/usePluginViews'
 import type { Session } from '~/composables/useSession'
@@ -15,8 +15,7 @@ import type { ViewTheme } from '~/utils/omp/plugins'
 
 const props = defineProps<{ session: Session, view: OpenableView }>()
 const ui = useUi()
-const toast = useToast()
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 
 const frame = useTemplateRef<HTMLIFrameElement>('frame')
 const url = ref<string>()
@@ -66,7 +65,7 @@ watch(() => props.view.key, async () => {
   error.value = undefined
   pageErrors.value = []
   try {
-    const store = await load(STATE, { autoSave: false, defaults: {} })
+    const store = await openStore(STATE)
     url.value = await host.pluginViewPage(props.view.dir, props.view.id, (await store.get(stateKey())) ?? null, theme())
   }
   catch (e) {
@@ -75,7 +74,7 @@ watch(() => props.view.key, async () => {
 }, { immediate: true })
 
 async function save(state: unknown): Promise<void> {
-  const store = await load(STATE, { autoSave: false, defaults: {} })
+  const store = await openStore(STATE)
   await store.set(stateKey(), state)
   await store.save()
 }

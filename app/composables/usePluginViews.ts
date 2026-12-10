@@ -3,6 +3,7 @@
 // once, and again after each change to the plugins (`usePluginChanges().generation`).
 import { ref, watch } from 'vue'
 import { host } from '~/utils/omp/host'
+import { errorText, logError } from '~/utils/background'
 
 export interface OpenableView {
   /** `<plugin>/<id>`: how a view is asked for and keyed. */
@@ -19,7 +20,7 @@ const views = ref<OpenableView[]>([])
 let watching = false
 
 async function load(): Promise<void> {
-  const list = await host.pluginList().catch(() => undefined)
+  const list = await host.pluginList().catch((e: unknown) => logError(`Couldn't list the plugins' views: ${errorText(e)}`))
   if (!list) return
   views.value = list.npm.filter(p => p.enabled).flatMap(p => (p.views ?? []).map(v => ({
     key: `${p.name}/${v.id}`,

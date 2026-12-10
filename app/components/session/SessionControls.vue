@@ -3,6 +3,7 @@
 // the thinking slider and fast mode inside, as in omp), extension status, and on the right the
 // access level, always visible. Full access shows in the warning colour.
 import type { Session } from '~/composables/useSession'
+import { errorText } from '~/utils/background'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ attach: [] }>()
@@ -31,7 +32,7 @@ async function run(what: string, fn: () => Promise<void>) {
     await fn()
   }
   catch (e) {
-    toast.add({ title: `Couldn't ${what}`, description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
   }
 }
 

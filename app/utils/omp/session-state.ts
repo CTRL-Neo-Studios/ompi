@@ -79,6 +79,8 @@ export interface SessionCore {
   /** Plugin failures since the process started (`extension_error`), as `path: error`
    *  (plans/W24-creator-mode.md §3.3). */
   pluginErrors: string[]
+  /** Kinds of frame omp sent that ompi knows but couldn't read, each said once (W26.D8). */
+  unread: string[]
   seq: number
 }
 
@@ -104,7 +106,8 @@ export type SessionEvent
     /** A prompt was sent from idle; `undefined` text clears it (the send failed). */
     | { type: 'prompted', text?: string, images?: ImageBlock[] }
     /** ompi sent `/rename` to title the session. */
-    | { type: 'titling' }
+    /** ompi asked omp for a title (`on`), or the request failed. */
+    | { type: 'titling', on: boolean }
 
 export type Effect
   /** Fetch new entries (awaited before the next effect). */
@@ -122,6 +125,8 @@ export type Effect
     | { type: 'view', plugin: string, data?: unknown, open?: string }
     /** Look for a plan proposed on the active path (needs the synced entries). */
     | { type: 'find-plan' }
+    /** Write this to ompi's log. */
+    | { type: 'log', text: string }
     /** Dispatch this event once the effects before it are done. */
     | { type: 'then', event: SessionEvent }
 
@@ -161,6 +166,7 @@ export function initialCore(): SessionCore {
     commandOutput: [],
     titling: false,
     pluginErrors: [],
+    unread: [],
     commands: [],
     compacting: false,
     planning: false,
@@ -197,7 +203,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'synced':
       return step({ ...s, live: emptyLive(), pendingPrompt: undefined })
     case 'titling':
-      return step({ ...s, titling: true })
+      return step({ ...s, titling: e.on })
     case 'prompted':
       return step({ ...s, pendingPrompt: e.text === undefined ? undefined : { text: e.text, images: e.images ?? [] } })
     case 'answered':
@@ -305,6 +311,13 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return step({ ...s, retry: `Retrying (${f.attempt}/${f.maxAttempts}) in ${Math.round(f.delayMs / 1000)} s: ${f.errorMessage}` })
     case 'auto_retry_end':
       return step({ ...s, retry: undefined })
+    // A kind ompi knows that didn't fit: omp changed it (plans/W26-error-handling.md W26.D8).
+    case 'ignored':
+      if (!f.unread) return step(s)
+      return step(
+        s.unread.includes(f.unread.type) ? s : { ...notice(s, 'warning', `omp sent something ompi couldn't read (${f.unread.type}). ompi may need an update.`), unread: [...s.unread, f.unread.type] },
+        { type: 'log', text: `omp's ${f.unread.type} frame didn't fit: ${f.unread.issues}` },
+      )
     default:
       return step(s)
   }

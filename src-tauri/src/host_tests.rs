@@ -162,6 +162,22 @@ async fn reports_a_crash_mid_turn() {
 }
 
 #[tokio::test]
+async fn a_reader_that_panics_ends_its_session_with_the_reason() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let h = host.open(seen.clone(), fake("recordings/omp-19.4.4-turn.jsonl")).await.expect("session opens");
+    // The reader sends frames to the page's channel; one that panics stands for any bug in it.
+    host.attach(h, Channel::new(|_| panic!("simulated reader bug"))).unwrap();
+    let _ = host.request(h, r#"{"type":"prompt","message":"Reply with exactly these words and nothing else: hello from omp"}"#.into()).await;
+
+    until("the exit status", || seen.phases().last() == Some(&Phase::Exited)).await;
+    let exit = host.status(h).unwrap().exit.expect("exit message");
+    assert!(exit.contains("ompi stopped reading omp's output") && exit.contains("simulated reader bug"), "{exit}");
+    assert!(host.request(h, r#"{"type":"get_state"}"#.into()).await.is_err(), "an ended session takes no requests");
+    host.close(h).await;
+}
+
+#[tokio::test]
 async fn reassembles_chunked_frames() {
     let host = Arc::new(Host::default());
     let seen = Arc::new(Seen::default());

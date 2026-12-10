@@ -3,7 +3,7 @@
 The order of work, and the only place it is kept. "Continue" means the top of **Next**.
 
 - **Backlog:** everything not built, unordered, without IDs: `sidenotes/missing-features.md`.
-- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`.
+- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`, `sidenotes/artifact-tabs.md`.
 - **Item:** a piece of work agreed on. It gets the next `W` number when it is agreed, including
   requests that arrive mid-stream; the number is never reused or changed.
 - **Parts of an item** carry its ID: `W5.1` is its first phase, `W5.D2` its second decision.
@@ -20,13 +20,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W26 | An error-handling pass. ompi is built as if each step works. Every failure ends somewhere on purpose: shown where "What earns space" puts it, or in a log. After any failure a session is usable or says why not; nothing loops or freezes without the app noticing. Tested by making a fake host fail at every call. The W24 freeze came from one of these (`plans/W24-creator-mode.md` §6) | [plans/W26-error-handling.md](plans/W26-error-handling.md) |
+| — | Nothing queued | |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W27 | A larger artifacts system, starting from tabs in a document: Claude's artifacts (spreadsheets, Markdown documents and the rest) have tabs as Google Docs does, each a separate page of one document. The user explains and expands it when it comes up; not planned before that |
+| W27 | A Windows compatibility pass. (W27 first named a larger artifacts system with tabs in an artifact; that is now an exploration, `sidenotes/artifact-tabs.md`) |
 
 ## Done
 
@@ -57,6 +57,8 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W23 | Conversations without a project: "No project" on Home, the palette, ⌘⇧N. omp runs in an empty folder ompi makes for each, on "Ask first", memory off; the empty state and the header's "No project" say what that means, with Move to a project… and Give it a folder…. They group under "No project" in the sidebar; Delete removes the folder too (counting what omp wrote there), Delete all… clears them | [plans/W23-no-project.md](plans/W23-no-project.md) |
 | W24 | Creator Mode: a third mode beside Build and Plan (and Make a plugin… in Settings › Plugins and the palette). omp reads ompi's guide and its own docs, writes an ordinary omp plugin in ompi's made-plugins folder and offers it; the card says what it adds and what turning it on means. Turn it on links it, the session starts again when the turn ends, and omp is told whether it loaded and tries it. A plugin can bring views: pages in sidebar tabs that can reach only their own extension. Made plugins say so in Settings › Plugins, with Change it… and Remove with their files; any plugin that fails to load says so in the conversation | [plans/W24-creator-mode.md](plans/W24-creator-mode.md) |
 | W25 | Another optimization pass, measured first. A long conversation keeps only the turns near the view in the page, loading them a few per frame and leaving measured space for the rest, so scrolling holds 60 fps at 200 and 1,000 turns (frames of up to 3.3 s before) and the page stays under 3k elements. Closed conversations are let go of: memory no longer grows with every one opened. What is left is in the backlog | [plans/W25-performance.md](plans/W25-performance.md) |
+| W26 | An error-handling pass. Every failure ends somewhere on purpose: what leaves a conversation stopped or out of date says so in it, with Restart or Try again; what answers a click is a toast; the rest goes to a log in every build (Settings › About › Log, Copy details). A message to a stopped session starts it again; a missing bridge fails the start at once instead of reaching the model; a frozen window is offered a reload, a crashed one reloads; a store that can't be read is never saved over. A sweep fails each of a session's calls four ways and holds it to four rules, in the suite. What is left is in the backlog | [plans/W26-error-handling.md](plans/W26-error-handling.md) |
+| W28 | Where a compaction cuts: a "Kept from here" row sits above the first message the model still sees as it is, and the compaction's own row points to it. Only the newest compaction's cut shows; one that kept nothing has none | `app/utils/omp/transcript.ts` |
 
 ## Before the roadmap
 

@@ -8,6 +8,7 @@ import type { BrowserShot } from '~/utils/omp/insights'
 
 defineProps<{ tab: BrowserTab, shot?: BrowserShot }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
+const report = useReport()
 </script>
 
 <template>
@@ -31,7 +32,7 @@ const emit = defineEmits<{ reveal: [entryId: string] }>()
         variant="ghost"
         aria-label="Open in your browser"
         title="Open in your browser"
-        @click="openUrl(tab.url).catch(() => undefined)"
+        @click="openUrl(tab.url).catch(report('open the page'))"
       />
     </div>
     <div class="shot">

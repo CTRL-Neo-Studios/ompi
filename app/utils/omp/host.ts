@@ -3,6 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
+import { fit } from './fit'
 import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
 import type { CommentEvent } from './comments'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
@@ -200,9 +201,10 @@ export const host = {
   /** Request/response: Rust assigns the id. Resolves with `data`, throws omp's error. */
   async request<T = unknown>(handle: number, command: object, schema?: z.ZodType<T>, opts: RequestOptions = {}): Promise<T> {
     const raw: unknown = await invoke('session_request', { handle, command: JSON.stringify(command), timeoutMs: opts.timeoutMs })
-    const r = Response.parse(raw)
+    const what = String((command as { type?: unknown }).type)
+    const r = fit(Response, raw, what)
     if (!r.success) throw new Error(r.error ?? `${r.command} failed`)
-    return schema ? schema.parse(r.data) : (r.data as T)
+    return schema ? fit(schema, r.data, what) : (r.data as T)
   },
 
   async attach(handle: number, onFrame: (raw: unknown) => void): Promise<void> {

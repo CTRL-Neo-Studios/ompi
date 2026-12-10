@@ -2,7 +2,7 @@
 // Settings › Memory (plans/W9-memory.md §3.2): whether omp remembers from one session to the
 // next, and how. The values are omp's own (`omp config`), so omp in the terminal shares them;
 // running sessions get each change through the bridge, since omp doesn't reread its config.
-import { errorText } from '~/utils/background'
+import { errorText, logError } from '~/utils/background'
 import { configArg } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
 import type { OmpConfigEntry } from '~/utils/omp/types'
@@ -62,7 +62,12 @@ async function set(values: Record<string, unknown>): Promise<void> {
 const status = ref<{ model?: string, cacheDirs: string[] }>()
 async function refresh(): Promise<void> {
   const s = live()
-  status.value = s ? await s.memoryStatus().catch(() => undefined) : undefined
+  status.value = s
+    ? await s.memoryStatus().catch((e: unknown) => {
+        logError(`Couldn't read the memory status: ${errorText(e)}`)
+        return undefined
+      })
+    : undefined
   void watchDownload()
 }
 onMounted(refresh)
@@ -77,12 +82,14 @@ async function watchDownload(): Promise<void> {
   const s = live()
   const dirs = status.value?.cacheDirs ?? []
   if (!meaning.value || !s || !dirs.length) return
-  const bytes = await host.dirBytes(dirs)
-  if (bytes >= READY_BYTES) {
-    download.value = { bytes, done: true }
-    return
-  }
+  // Inside the try too: a failed size read must not end the poll unsaid.
+  let bytes = 0
   try {
+    bytes = await host.dirBytes(dirs)
+    if (bytes >= READY_BYTES) {
+      download.value = { bytes, done: true }
+      return
+    }
     const w = await s.warmMemory()
     download.value = { bytes, done: w.done, error: w.error }
     if (!w.done) timer = setTimeout(() => void watchDownload(), 1000)

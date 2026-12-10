@@ -1,10 +1,11 @@
 // Custom modes and which mode each session uses, kept in ompi's store (`modes.json`).
-import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
 import { computed, ref } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import type { Mode } from '~/utils/modes'
 import { BUILD, allModes, cleanMode } from '~/utils/modes'
+import { errorText, logError } from '~/utils/background'
+import { openStore } from '~/utils/store'
 
 export interface Modes {
   custom: Ref<Mode[]>
@@ -25,20 +26,26 @@ export function useModes(): Modes {
   const custom = ref<Mode[]>([])
   let activeByFile: Record<string, string> = {}
   let store: Store | undefined
+  /** Why the modes couldn't be read; until they are, saving would write an empty list over them. */
+  let unread: string | undefined
   const all = computed(() => allModes(custom.value))
 
   async function persist(): Promise<void> {
-    store ??= await load('modes.json', { autoSave: false, defaults: {} })
+    if (unread) throw new Error(`Your modes couldn't be read, so ompi leaves them as they are: ${unread}`)
+    store ??= await openStore('modes.json')
     await store.set('custom', custom.value)
     await store.set('activeByFile', activeByFile)
     await store.save()
   }
 
   const ready = (async () => {
-    store = await load('modes.json', { autoSave: false, defaults: {} })
+    store = await openStore('modes.json')
     custom.value = (await store.get<Mode[]>('custom')) ?? []
     activeByFile = (await store.get<Record<string, string>>('activeByFile')) ?? {}
-  })().catch(() => undefined)
+  })().catch((e: unknown) => {
+    unread = errorText(e)
+    logError(`Couldn't read the modes: ${unread}`)
+  })
 
   shared = {
     custom,

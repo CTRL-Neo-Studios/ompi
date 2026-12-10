@@ -7,6 +7,7 @@
 // for spend.
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
+import { fit } from '~/utils/omp/fit'
 import { History, UsageReport, heatmap, historyRange, modelShares, quotaWindows, usageSummary } from '~/utils/omp/usage'
 import type { HeatCell, HistoryDay, QuotaWindow } from '~/utils/omp/usage'
 
@@ -25,12 +26,12 @@ async function load(force = false) {
   const range = historyRange(new Date())
   const jobs: Promise<unknown>[] = [
     host.ompHistory(range.daysFrom, range.modelsFrom).then((h) => {
-      history.value = { at: Date.now(), data: History.parse(h) }
+      history.value = { at: Date.now(), data: fit(History, h, 'the request for usage history') }
     }),
   ]
   if (force || !quotas.value || Date.now() - quotas.value.at > 5 * 60_000) {
     jobs.push(host.ompUsage().then((u) => {
-      quotas.value = { at: Date.now(), windows: quotaWindows(UsageReport.parse(u)) }
+      quotas.value = { at: Date.now(), windows: quotaWindows(fit(UsageReport, u, 'the request for usage limits')) }
     }))
   }
   const failed = (await Promise.allSettled(jobs)).filter((r): r is PromiseRejectedResult => r.status === 'rejected')

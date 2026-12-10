@@ -5,7 +5,7 @@
 // project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
 import type { CommandPaletteItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
-import { background } from '~/utils/background'
+import { background, errorText } from '~/utils/background'
 import { distinctSessions, shortAgo, tildePath } from '~/utils/sessions'
 
 const props = defineProps<{ showLeft: boolean, showRight: boolean, hasDetails: boolean }>()
@@ -14,7 +14,7 @@ const ws = useWorkspaces()
 const ui = useUi()
 const toast = useToast()
 const overlay = useOverlay()
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 
 const view = computed(() => tabs.active.value)
 const session = computed(() => tabs.activeSession.value)
@@ -85,7 +85,7 @@ async function rename() {
     else if (meta.value) await tabs.renameSession(meta.value, name)
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t rename the session', description: String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t rename the session', description: errorText(e), color: 'error' })
   }
 }
 

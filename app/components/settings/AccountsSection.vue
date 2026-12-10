@@ -9,7 +9,7 @@ import { createSession } from '~/composables/useSession'
 import { accountGroups } from '~/utils/omp/accounts'
 import type { Account, KeyProvider, LoginProvider } from '~/utils/omp/accounts'
 import { host } from '~/utils/omp/host'
-import { errorText } from '~/utils/background'
+import { errorText, logError } from '~/utils/background'
 import type { SelectMenuItem } from '@nuxt/ui'
 
 const toast = useToast()
@@ -129,11 +129,11 @@ async function load() {
   }
 }
 onMounted(load)
-onBeforeUnmount(() => void helper.value?.stop())
+onBeforeUnmount(() => void helper.value?.stop().catch((e: unknown) => logError(`Couldn't stop the sign-in helper: ${errorText(e)}`)))
 
 // The user asked to sign in, so the page omp names opens at once, as in omp's terminal; the
-// button stays for a second try.
-watch(() => page.value?.url, url => url && void openUrl(url).catch(() => undefined))
+// button stays for a second try, so a failure here goes to the log.
+watch(() => page.value?.url, url => url && void openUrl(url).catch((e: unknown) => logError(`Couldn't open the sign-in page: ${errorText(e)}`)))
 
 async function signIn(id: string) {
   const s = helper.value
@@ -160,8 +160,15 @@ async function sendAnswer() {
   const d = asked.value
   if (!d || !helper.value || !answer.value.trim()) return
   sent.value = true
-  await helper.value.answer(d, { value: answer.value.trim() })
-  answer.value = ''
+  try {
+    await helper.value.answer(d, { value: answer.value.trim() })
+    answer.value = ''
+  }
+  catch (e) {
+    // Not sent: the answer can go again.
+    sent.value = false
+    toast.add({ title: 'Couldn\'t send your answer', description: errorText(e), color: 'error' })
+  }
 }
 
 /** omp has no way to stop a sign-in, so cancelling stops the helper and starts a fresh one. */

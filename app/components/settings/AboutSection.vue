@@ -2,8 +2,10 @@
 // Settings › About: ompi's version, and which omp it runs. Several can be installed at once (bun,
 // Homebrew, npm, a local build); the choice here is kept by ompi and used for new sessions.
 import { getVersion } from '@tauri-apps/api/app'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { UpdatePhase } from '~/composables/useUpdater'
-import { errorText } from '~/utils/background'
+import { background, errorText } from '~/utils/background'
+import { copyDetails, logFile } from '~/utils/details'
 import { host } from '~/utils/omp/host'
 import type { OmpCandidate } from '~/utils/omp/types'
 import { UPDATE_CHANNELS, updateChannel } from '~/utils/settings'
@@ -15,6 +17,19 @@ const version = ref<string>()
 onMounted(async () => {
   version.value = await getVersion().catch(() => undefined)
 })
+
+// ompi's log (plans/W26-error-handling.md W26.D3): kept on this computer, a few MB at most.
+const logPath = ref<string>()
+onMounted(async () => {
+  logPath.value = (await logFile().catch(() => undefined))?.path
+})
+const report = useReport()
+function copy() {
+  background(async () => {
+    await copyDetails()
+    toast.add({ title: 'Details copied', description: 'ompi\'s version and the last lines of its log.', icon: 'i-lucide-clipboard-check' })
+  }, report('copy the details'))
+}
 
 const updater = useUpdater()
 const updateNote = computed(() => {
@@ -198,6 +213,28 @@ async function choose(v: string) {
           >{{ ws.omp.value.agentDir }}</span>
         </SettingRow>
       </template>
+      <SettingRow
+        v-if="logPath"
+        id="ompi-log"
+        label="Log"
+        description="What ompi notes as it runs, kept on this computer. Copy details puts its last lines on the clipboard with ompi's version, for a report."
+      >
+        <UButton
+          label="Show log"
+          size="sm"
+          color="neutral"
+          variant="ghost"
+          @click="background(() => revealItemInDir(logPath!), report('show the log'))"
+        />
+        <UButton
+          label="Copy details"
+          icon="i-lucide-clipboard"
+          size="sm"
+          color="neutral"
+          variant="outline"
+          @click="copy"
+        />
+      </SettingRow>
     </div>
   </SettingsSection>
 </template>

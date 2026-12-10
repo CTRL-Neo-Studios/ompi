@@ -14,8 +14,7 @@ import type { Dialog } from '~/utils/omp/schema'
 
 const props = defineProps<{ session: Session, dialog: Extract<Dialog, { method: 'select' }> }>()
 const changes = usePluginChanges()
-const toast = useToast()
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 
 /** The folder the bridge put in the question's title. */
 const folder = computed(() => {

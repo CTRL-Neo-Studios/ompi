@@ -15,8 +15,7 @@ import { vMenu } from '~/utils/menus'
 defineProps<{ tab: Tab }>()
 const tabs = useTabs()
 const ws = useWorkspaces()
-const toast = useToast()
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 const now = useNow({ interval: 60_000 })
 
 const greeting = computed(() => {
@@ -61,7 +60,7 @@ async function send() {
     text.value = ''
   }
   catch (e) {
-    report(String(e))
+    report(e)
   }
   finally {
     sending.value = false

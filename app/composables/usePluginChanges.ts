@@ -4,6 +4,7 @@
 // starts again, which waits for the user's word (W21.D5).
 import { ref } from 'vue'
 import type { Session } from '~/composables/useSession'
+import { errorText } from '~/utils/background'
 
 /** A change to a plugin that runs code was made while sessions were open. */
 const restartWanted = ref(false)
@@ -28,14 +29,17 @@ function whenIdle(s: Session): Promise<void> {
 
 export function usePluginChanges() {
   const tabs = useTabs()
+  const report = useReport()
 
   /** A plugin changed: open sessions load its skills and commands again; `code` says it also
-   *  has extensions, tools or hooks, which they keep until they restart. */
+   *  has extensions, tools or hooks, which they keep until they restart. A session that didn't
+   *  take the change is said (plans/W26-error-handling.md §3.6). */
   async function changed(code: boolean): Promise<void> {
     const open = tabs.running()
     if (code && open.length) restartWanted.value = true
-    await Promise.all(open.map(s => s.reloadPlugins().catch(() => undefined)))
+    const failed = (await Promise.allSettled(open.map(s => s.reloadPlugins()))).filter((r): r is PromiseRejectedResult => r.status === 'rejected')
     generation.value++
+    if (failed.length) report('load the change into every open session')(new Error(`${failed.length} of ${open.length} didn't take it: ${errorText(failed[0]!.reason)}`))
   }
 
   /** Restart every open session: idle ones now, busy ones when their turn ends. Each starts

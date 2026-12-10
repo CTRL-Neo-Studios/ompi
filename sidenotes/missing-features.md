@@ -448,3 +448,16 @@ From `plans/W25-performance.md` §6.7, 9 December 2026: built app, WKWebView.
 | `code-5000` | 41 fps, p95 47 ms: laying out the growing `pre`. | — |
 | Typing at 200 turns | Key p95 19 ms against 16. | — |
 | Idle CPU in front | 5–7 % of a core for all four processes: the caret's blink, and omp's own 0.7 %. | — |
+
+## 10. Errors, left by W26
+
+From `plans/W26-error-handling.md` §6, 9 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| A slash command the bridge answers stays as a message being sent | `/forget-approvals` ran and said so, and its bubble stayed, in a running session too (W26.2, in the harness) | How `prompt_result` is counted against `bridgeResults` in `session-state.ts` |
+| The "omp stopped" alert sits under the header | Its title is cut off at the top of the conversation (W26.0 screenshots) | `SessionTab.vue`'s `mt-(--ui-header-height)` |
+| A turn with no word from omp for minutes | Not told apart from a model thinking or a tool running (W26.D9) | A line by the composer after some minutes of silence |
+| Errors from Rust are strings | Nothing acts on them but one regex for "no model" (W26.D10) | Error codes, once something needs them |
+| The plugin restart waits for a turn to end with no limit | It shows as restarting; Stop ends the turn | A limit, or "restart when this turn ends" as a line by the composer |
+| Not run in the built app | A real sync failing into "This conversation may be out of date" (the alert was shown by hand in W26.4), its Try again, and a click on Copy details (its function was run) | A sync made to fail in the built app |

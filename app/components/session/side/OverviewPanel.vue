@@ -4,6 +4,7 @@
 // context is shows as a percentage and a bar (Minimal) or a large figure over a grid of 100 dots,
 // one per percent (Default); what fills it opens on a click, and hovering a row picks out its share.
 import type { Session } from '~/composables/useSession'
+import { errorText } from '~/utils/background'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import type { GitStatus } from '~/utils/omp/git'
@@ -87,7 +88,7 @@ async function compact() {
     await props.session.prompt(note ? `/compact ${note}` : '/compact')
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t compact', description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t compact', description: errorText(e), color: 'error' })
   }
 }
 </script>
