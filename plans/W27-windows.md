@@ -1,8 +1,8 @@
 # W27 — A Windows compatibility pass — plan
 
-Written 10 December 2026. Status: W27.0's CI half done (§6.1–6.4), the user's walk on Windows
-under way (§6.5); W27.1 done in code and CI, its walk on Windows waiting (§6.6). Decisions agreed
-as proposed, 10 December 2026 (§4); D4 kept, as §6.3 says.
+Written 10 December 2026. Status: W27.0–W27.4 built (§6.5–6.8): W27.1 on macOS and CI, W27.2–W27.4
+on the user's Windows PC, checked on macOS after (§6.8). Left: the walk on Windows of §6.7's last
+paragraph. Decisions agreed as proposed, 10 December 2026 (§4); D4 kept, as §6.3 says.
 Direction: interface first, commands second (`AGENTS.md`).
 The user's words: "Windows Compatibility pass".
 
@@ -460,3 +460,14 @@ Done on the user's Windows PC, as the user asked; the macOS agent's W27.2 share 
 Not seen in the window, and left for the next walk: the strip and buttons, a dropped file, the
 chords WebView2 or Windows take (§2.9), Creator Mode's link without Developer Mode, printing,
 notifications' name, drops at 125 % and 150 %, what the installer shows.
+
+### 6.8 macOS after W27.2–W27.4 (10 December 2026)
+
+On macOS at `2a712a8`: typecheck, eslint, `bun test ./app ./test` 385 pass, the contract tests
+16 pass, `cargo test --features e2e` 86 pass, clippy only the two warnings from before W26.
+In the browser harness (Chromium, a Mac's user agent): the project named `workspace`, the
+header's 68 px left of the traffic lights with the sidebar closed, as before. One thing had
+moved: the sidebar's chords (New session, Search, Home, Settings) were drawn as `UKbd` boxes
+where they had been quiet text in the rows' number column. They are text again, from the same
+shortcut table: `⌘N` on macOS, `Ctrl+N` elsewhere, as the composer's placeholder already
+writes them.
