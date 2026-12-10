@@ -143,8 +143,11 @@ jobs:
           name: windows-probe
           path: probe
 
-      # The branch's build, for the walk on a Windows PC: one file, nothing to install.
+      # The branch's build, for the walk on a Windows PC: nothing to install. The bridge goes
+      # with it: a debug build loads `resources/ompi-bridge.ts` from beside the exe.
       - uses: actions/upload-artifact@v4
         with:
           name: ompi-windows-debug
-          path: src-tauri/target/debug/ompi.exe
+          path: |
+            src-tauri/target/debug/ompi.exe
+            src-tauri/target/debug/resources/ompi-bridge.ts
