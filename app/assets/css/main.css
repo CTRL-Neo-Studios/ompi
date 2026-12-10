@@ -433,7 +433,8 @@ html[data-os="windows"] {
   .traffic-room { display: none; }
   .shell { padding-top: 32px; }
   div[data-tauri-decorum-tb] div[data-tauri-drag-region] { pointer-events: auto; }
-  [data-slot="viewport"] { margin-top: 32px; }
+  /* The toasts' list only (an `ol`); menus and the palette have a `viewport` slot too. */
+  ol[data-slot="viewport"] { margin-top: 32px; }
 }
 
 /* ── Technical ───────────────────────────────────────────────────────────────────────────────
