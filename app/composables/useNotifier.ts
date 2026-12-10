@@ -1,5 +1,6 @@
 // System notifications for sessions the user isn't looking at (`utils/notify.ts` decides when).
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification'
+import { errorText, logError } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import type { HostStatus } from '~/utils/omp/types'
 import { notificationFor } from '~/utils/notify'
@@ -32,6 +33,6 @@ export function useNotifier(): void {
       titleOf: file => (file ? ws.sessionByFile(file)?.title ?? undefined : undefined),
     })
     if (!note) return
-    void permission().then(ok => ok && sendNotification(note))
-  })
+    void permission().then(ok => ok && sendNotification(note)).catch((e: unknown) => logError(`Couldn't send a notification: ${errorText(e)}`))
+  }).catch((e: unknown) => logError(`Couldn't listen for session status, so notifications are off: ${errorText(e)}`))
 }

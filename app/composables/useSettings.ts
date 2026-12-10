@@ -1,11 +1,12 @@
 // ompi's own settings (`settings.json`, see utils/settings.ts). Appearance is applied to
 // the document as soon as it is known: the theme through Nuxt's color mode, the accent as Nuxt UI's
 // primary color, and the preset as `data-preset` on <html> for the stylesheet to key off.
-import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
 import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
+import { errorText, logError } from '~/utils/background'
 import { DEFAULT_SETTINGS, parseSettings } from '~/utils/settings'
+import { openStore } from '~/utils/store'
 import type { Settings } from '~/utils/settings'
 
 export interface SettingsApi {
@@ -31,15 +32,17 @@ export function useSettings(): SettingsApi {
   const settings = ref<Settings>(cached)
   let store: Store | undefined
 
+  // A store that can't be read is said by `openStore`; one that can't be opened shows the
+  // defaults, and goes to the log.
   const ready = (async () => {
-    const s = await load('settings.json', { autoSave: false, defaults: {} })
+    const s = await openStore('settings.json')
     store = s
     settings.value = parseSettings(Object.fromEntries(await Promise.all(Object.keys(DEFAULT_SETTINGS).map(async k => [k, await s.get(k)] as const))))
-  })().catch(() => undefined)
+  })().catch((e: unknown) => logError(`Couldn't read the settings: ${errorText(e)}`))
 
   async function update<K extends keyof Settings>(section: K, patch: Partial<Settings[K]>): Promise<void> {
     settings.value = parseSettings({ ...settings.value, [section]: { ...settings.value[section], ...patch } })
-    store ??= await load('settings.json', { autoSave: false, defaults: {} })
+    store ??= await openStore('settings.json')
     await store.set(section, settings.value[section])
     await store.save()
   }
@@ -57,7 +60,7 @@ export function useSettings(): SettingsApi {
   // The palette's light/dark actions change color mode directly: keep the setting in step.
   watch(() => colorMode.preference, (theme) => {
     if (theme !== settings.value.appearance.theme && (theme === 'system' || theme === 'light' || theme === 'dark')) {
-      void update('appearance', { theme })
+      void update('appearance', { theme }).catch((e: unknown) => logError(`Couldn't save the theme: ${errorText(e)}`))
     }
   })
 

@@ -1,10 +1,12 @@
 // Errors nobody caught (plans/W26-error-handling.md §3.2, W26.D2): thrown in a view or a watcher,
 // a promise that failed with nobody waiting on it, a script error. Each goes to ompi's log; one
-// not seen before in this run is also said once, as it needs the user. And the heartbeat the host
-// watches to notice a frozen page (W26.D4).
+// not seen before in this run is also said once, as it needs the user. Trouble with ompi's own
+// stores is said here too (W26.D7). And the heartbeat the host watches to notice a frozen page
+// (W26.D4).
 import { invoke } from '@tauri-apps/api/core'
 import { errorText, logError } from '~/utils/background'
 import { copyDetails } from '~/utils/details'
+import { storeTrouble } from '~/utils/store'
 
 /** Not failures: the browser reporting a layout loop that settled by itself. */
 const BENIGN = /^ResizeObserver loop/
@@ -37,4 +39,9 @@ export default defineNuxtPlugin((nuxtApp) => {
   window.addEventListener('error', ev => caught(ev.error ?? ev.message, 'Script error'))
   window.addEventListener('unhandledrejection', ev => caught(ev.reason, 'Nobody waited on this'))
   setInterval(() => void invoke('heartbeat').catch(() => undefined), 2000)
+  let told = 0
+  watch(storeTrouble, (list) => {
+    for (const t of list.slice(told)) toast.add({ title: t.title, description: t.text, color: 'warning', duration: 0 })
+    told = list.length
+  }, { immediate: true })
 })

@@ -23,7 +23,7 @@ const logPath = ref<string>()
 onMounted(async () => {
   logPath.value = (await logFile().catch(() => undefined))?.path
 })
-const report = (what: string) => (m: string) => toast.add({ title: `Couldn't ${what}`, description: m, color: 'error' })
+const report = useReport()
 function copy() {
   background(async () => {
     await copyDetails()

@@ -37,7 +37,7 @@ async function loadMarkets(): Promise<void> {
 onMounted(() => Promise.all([load(), loadMarkets()]))
 /** Made in Creator Mode: the host names its folder, found by its real path. */
 const isMade = (p: NpmPlugin) => !!p.madeIn
-const report = (title: string) => (e: unknown) => toast.add({ title, description: errorText(e), color: 'error' })
+const report = useReport()
 const empty = computed(() => !!list.value && !list.value.npm.length && !list.value.marketplace.length)
 /** A marketplace plugin's catalog entry, for its description. */
 function entryOf(id: string) {
@@ -220,7 +220,7 @@ async function remove(p: NpmPlugin, files = false): Promise<void> {
   if (!next) return
   list.value = next
   open.value = undefined
-  if (files && p.madeIn) await host.madeRemove(p.madeIn).catch(report(`Couldn't delete ${p.name}'s files`))
+  if (files && p.madeIn) await host.madeRemove(p.madeIn).catch(report(`delete ${p.name}'s files`))
   await changed(runsCode(p.manifest))
 }
 
@@ -272,7 +272,7 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
         color="neutral"
         variant="ghost"
         title="Ask omp for a plugin, in Creator Mode"
-        @click="newCreatorConversation().catch(report('Couldn\'t start Creator Mode'))"
+        @click="newCreatorConversation().catch(report('start Creator Mode'))"
       />
       <UButton
         label="Check"
@@ -586,7 +586,7 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
                     size="sm"
                     color="neutral"
                     variant="ghost"
-                    @click="revealItemInDir(p.path).catch(() => undefined)"
+                    @click="revealItemInDir(p.path).catch(report('show it in Finder'))"
                   />
                   <UButton
                     label="Remove…"
@@ -604,7 +604,7 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
                     icon="i-lucide-wand-sparkles"
                     size="sm"
                     variant="soft"
-                    @click="newCreatorConversation(`Change the plugin in ${p.madeIn}: `).catch(report('Couldn\'t start Creator Mode'))"
+                    @click="newCreatorConversation(`Change the plugin in ${p.madeIn}: `).catch(report('start Creator Mode'))"
                   />
                   <UButton
                     v-else

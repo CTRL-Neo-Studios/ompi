@@ -17,8 +17,7 @@ import { readTable } from '~/utils/omp/table'
 const props = defineProps<{ session: Session }>()
 /** Open an artifact on the stage (`ArtifactStage`). */
 const emit = defineEmits<{ open: [artifact: { name: string, path: string }] }>()
-const toast = useToast()
-const report = (description: string) => toast.add({ title: 'Artifacts', description, color: 'error' })
+const report = useReport()()
 
 const list = ref<Artifact[]>([])
 const history = ref<ArtifactHistory[]>([])

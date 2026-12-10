@@ -108,6 +108,7 @@ pub fn run() {
             nets::heartbeat,
             nets::log_error,
             nets::ompi_log,
+            nets::store_unreadable,
             commands::omp_info,
             commands::omp_blob,
             commands::omp_redetect,

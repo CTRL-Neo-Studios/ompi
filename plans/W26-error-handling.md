@@ -1,6 +1,6 @@
 # W26 — An error-handling pass — plan
 
-Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0–W26.2 done (§6); W26.3 next.
+Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0–W26.3 done (§6); W26.4 next.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space",
 which puts failures on the first level: "Needs the user: approvals, questions, failures. In the
 conversation, at once."
@@ -311,3 +311,55 @@ reaches the model.
 
 Seen there and not part of W26: a slash command the bridge answers (`/forget-approvals`) stays
 in the conversation as a message being sent after it has run, in a running session too.
+
+### 6.6 Reporting and stores (W26.3)
+
+- **One way to report**: `useReport()(what)` gives the toast "Couldn't <what>" with the reason
+  under it ("That didn't work" when the action has no better name); it replaced the 14 copies.
+  The error's text is always `errorText`: 11 inline `instanceof` and 8 bare `String(e)` are gone
+  (the perf probe and the Shiki worker keep theirs).
+- **Answers that don't fit** (`app/utils/omp/fit.ts`): a request's reply, a bridge reply, a page
+  of the session file, the session's stats and the usage dialog read through `fit`, which says
+  "omp answered <request> in a form ompi doesn't know. ompi or omp may need an update." and puts
+  Zod's issues and the answer in the log. A frame of a kind ompi knows that doesn't fit is
+  logged each time and said once per session (D8); entries left out of a file are logged once.
+- **Stores** (`app/utils/store.ts`, `store_unreadable` in `nets.rs`): every store opens through
+  `openStore`. A file that is there but can't be read is never saved over in that run, and is
+  said once ("Couldn't read your open tabs", the file and the error). A failed save goes to the
+  log; two in a row are said. Saves no longer throw. Modes that couldn't be read refuse to be
+  saved, saying why, instead of writing an empty list over them.
+- **The startup loads** of tabs and projects catch what fails: the app opens with the tabs it
+  could read or an empty one, and the sidebar lists omp's sessions either way.
+
+What each of the 34 does now:
+
+| Site | Now |
+|---|---|
+| A picture whose bytes don't load (`OmpImage`) | "Couldn't load this picture" where it would be |
+| A link or Show in Finder that doesn't open (`BrowserTabView`, `PluginInstallDialog`, `PluginsFind`, `PluginsSection`) | Toast |
+| Stop on a branch summary (`TreePanel`) | Toast |
+| The memory status (`MemorySection`) | Log |
+| A plugin change a session didn't take (`usePluginChanges`) | Toast with how many of the open sessions |
+| The plugins' views list (`usePluginViews`) | Log |
+| The settings load (`useSettings`) | Log; an unreadable file is said by the store |
+| The no-project folder (`useWorkspaces`) | Log |
+| Older pages of a session that don't load (`walkBack`) | Says why in the conversation, with Try again, instead of "too large" |
+| Stopping the turn a plan proposal ends; the artifacts setting; a session's mode record | Log |
+| Modes that couldn't be read (`useModes`) | Never saved over; a save says why |
+| A title request that fails | "titling" clears; log |
+| A failed way back after a failed plan approval | Plan mode is shown as it is and the overlay set to match; the error says plan mode is off |
+| The two startup loads | Caught; the app opens (above) |
+| Six `void persist()` | The tabs' save never rejects; the projects' goes to the log; saves themselves through the store |
+| Two `void stop()`, a hidden or ownerless session's stop or close, `setVisible` | Log |
+| The theme saved from the palette | Log |
+| The notifier's listener and its notifications | Log ("notifications are off" when it can't listen) |
+| The download poll in Settings › Memory (three calls) | The size read is inside the try: the poll ends with its error shown in the download line |
+
+Also: a sign-in answer that fails can be sent again, with a toast; text typed into an artifact
+stays waiting when its write fails. Left as they are: the plugin restart's wait for a turn to
+end has no limit (the wait shows as restarting, and Stop ends the turn), and the transcript's
+`jumping` mark (low risk, as the inventory said).
+
+Tests: the store (`app/utils/store.test.ts`: an unreadable file is never saved over and is said
+once; one failed save is logged, a second said), the unread frame (`session-state.test.ts`), and
+the Rust check of a store file (`nets.rs`).

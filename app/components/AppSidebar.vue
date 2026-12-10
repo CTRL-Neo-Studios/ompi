@@ -13,7 +13,7 @@ import type { SessionMeta } from '~/utils/omp/types'
 import { UDropdownMenu, UTooltip } from '#components'
 import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
-import { background } from '~/utils/background'
+import { background, errorText } from '~/utils/background'
 import { nestSessions, shortAgo } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
@@ -24,7 +24,7 @@ const ui = useUi()
 const { settings } = useSettings()
 const drop = useDropRouter()
 const toast = useToast()
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 
 const SHOWN_PER_WORKSPACE = 8
 /** Rows each "Show more" adds: a project with thousands of sessions mounted at once froze the
@@ -107,7 +107,7 @@ async function rename(s: SessionMeta) {
     await tabs.renameSession(s, name)
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t rename the session', description: String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t rename the session', description: errorText(e), color: 'error' })
   }
 }
 
@@ -133,7 +133,7 @@ async function doDelete() {
     await ws.deleteSession(s.file)
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t delete the session', description: String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t delete the session', description: errorText(e), color: 'error' })
   }
 }
 

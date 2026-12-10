@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { save } from '@tauri-apps/plugin-dialog'
+import { errorText } from '~/utils/background'
 import { invoke } from '@tauri-apps/api/core'
 import type { ApproveMode, Session } from '~/composables/useSession'
 
@@ -21,7 +22,7 @@ watch(
       plan.value = await props.session.readPendingPlan()
     }
     catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
+      error.value = errorText(e)
     }
   },
   { immediate: true },
@@ -33,7 +34,7 @@ async function run(what: string, fn: () => Promise<void>) {
     await fn()
   }
   catch (e) {
-    toast.add({ title: `Couldn't ${what}`, description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
   }
   finally {
     working.value = false

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
+import { errorText } from '~/utils/background'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { UDropdownMenu, UTooltip } from '#components'
 import LabelModal from '~/components/LabelModal.vue'
@@ -62,7 +63,7 @@ async function forgetMemory(id: string): Promise<void> {
     forgotten.value = new Set([...forgotten.value, id])
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t forget it', description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t forget it', description: errorText(e), color: 'error' })
   }
 }
 
@@ -83,7 +84,7 @@ async function run(what: string, fn: () => Promise<void>) {
     await fn()
   }
   catch (e) {
-    toast.add({ title: `Couldn't ${what}`, description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
   }
 }
 

@@ -29,7 +29,7 @@ const props = defineProps<{ session: Session, name: string, path: string, active
 /** `needs`: something here waits on the user, which marks the artifact's tab. */
 const emit = defineEmits<{ needs: [on: boolean] }>()
 const toast = useToast()
-const report = (description: string) => toast.add({ title: 'Artifact', description, color: 'error' })
+const report = useReport()()
 
 const kind = computed(() => kindOf(props.name))
 const versions = ref<ArtifactVersion[]>([])
@@ -181,7 +181,12 @@ function flush(): Promise<void> {
       draft = undefined
       if (!run || Date.now() - lastSave > RUN_GAP) run = Date.now()
       lastSave = Date.now()
-      if (await host.artifactWrite(file, name, text, base, run)) {
+      // A write that fails leaves this text waiting, unless newer text was typed since.
+      const wrote = await host.artifactWrite(file, name, text, base, run).catch((e: unknown) => {
+        draft ??= text
+        throw e
+      })
+      if (wrote) {
         base = text
         props.session.noteEdited(name)
       }
@@ -195,7 +200,7 @@ function flush(): Promise<void> {
     await loadVersions()
     if (kept) keptAt.value = versions.value.findLastIndex(v => v.tool === 'user')
   }).catch((e: unknown) => {
-    report(errorText(e))
+    report(e)
   })
   return saving
 }
@@ -252,7 +257,7 @@ watch([showChanges, index], async ([on, i]) => {
     if (showChanges.value && index.value === i && c.kind === 'text') previousText.value = c.text
   }
   catch (e) {
-    report(errorText(e))
+    report(e)
   }
 })
 
@@ -948,7 +953,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         @select="showThread"
         @send="sendComments"
         @review="askForComments"
-        @comment-selection="docEditor?.commentOnSelection() || report('Select the words to comment on first.')"
+        @comment-selection="docEditor?.commentOnSelection() || toast.add({ title: 'Select the words to comment on first.', icon: 'i-lucide-text-select' })"
       />
     </div>
     <ImageView

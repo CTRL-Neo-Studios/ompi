@@ -3,14 +3,14 @@
 // model, rules), searchable and sortable, so forty read as easily as four. A row opens its
 // settings in place. Not virtualized: a few hundred rows render fine.
 import type { Workspace } from '~/composables/useWorkspaces'
-import { background } from '~/utils/background'
+import { background, errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import type { Scope } from '~/utils/omp/types'
 import { tildePath } from '~/utils/sessions'
 
 const ws = useWorkspaces()
 const toast = useToast()
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 
 const query = ref('')
 const sort = ref<'recent' | 'name'>('recent')
@@ -42,7 +42,7 @@ async function removeRule(w: Workspace, tool: string) {
     await host.setWorkspaceRules(w.id, rules)
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t update the rule', description: String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t update the rule', description: errorText(e), color: 'error' })
   }
 }
 </script>

@@ -429,6 +429,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             Ok(Value::Null)
         }
         "ompi_log" => Err("the e2e host keeps no log".into()),
+        // Its stores live in the page's localStorage.
+        "store_unreadable" => Ok(Value::Null),
         other => Err(format!("e2e host: unknown command {other}")),
     }
 }

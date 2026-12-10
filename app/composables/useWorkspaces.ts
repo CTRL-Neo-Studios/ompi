@@ -1,11 +1,12 @@
 // Workspaces (folders ompi runs sessions in) and the session index read from omp's store.
 // Workspaces are the union of project folders found in the store and folders the user added.
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
 import { computed, ref, shallowRef } from 'vue'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
+import { errorText, logError } from '~/utils/background'
 import { host } from '~/utils/omp/host'
+import { openStore } from '~/utils/store'
 import { mergeSessions } from '~/utils/sessions'
 import type { OmpInfo, Scope, SessionMeta } from '~/utils/omp/types'
 
@@ -116,7 +117,7 @@ export function useWorkspaces(): Workspaces {
     const fresh = list.filter(s => s.checkout && (links.value[s.cwd]?.checkout !== s.checkout || links.value[s.cwd]?.branch !== (s.branch ?? null)))
     if (!fresh.length) return
     links.value = { ...links.value, ...Object.fromEntries(fresh.map(s => [s.cwd, { checkout: s.checkout!, branch: s.branch ?? null }])) }
-    void persist()
+    void persist().catch((e: unknown) => logError(`Couldn't save the projects: ${errorText(e)}`))
   }
   const loading = ref(true)
   let store: Store | undefined
@@ -152,7 +153,7 @@ export function useWorkspaces(): Workspaces {
   const hiddenWorkspaces = computed(() => all.value.filter(w => hidden.value.includes(w.path)))
 
   async function persist(): Promise<void> {
-    store ??= await load('workspaces.json', { autoSave: false, defaults: {} })
+    store ??= await openStore('workspaces.json')
     await store.set('added', added.value)
     await store.set('prefs', prefs.value)
     await store.set('hidden', hidden.value)
@@ -170,7 +171,7 @@ export function useWorkspaces(): Workspaces {
       learn(sessions.value)
     }
     catch (e) {
-      ompError.value = e instanceof Error ? e.message : String(e)
+      ompError.value = errorText(e)
     }
     finally {
       loading.value = false
@@ -229,18 +230,28 @@ export function useWorkspaces(): Workspaces {
     isNoProject,
   }
 
+  // Whatever fails, the sidebar lists what it can: the store's projects, then omp's sessions
+  // (plans/W26-error-handling.md §3.5).
   void (async () => {
-    store = await load('workspaces.json', { autoSave: false, defaults: {} })
-    noProjectRoot.value = await host.noProjectRoot().catch(() => undefined)
-    added.value = (await store.get<string[]>('added')) ?? []
-    prefs.value = (await store.get<Record<string, WorkspacePrefs>>('prefs')) ?? {}
-    hidden.value = (await store.get<string[]>('hidden')) ?? []
-    links.value = (await store.get<Record<string, Link>>('links')) ?? {}
+    try {
+      store = await openStore('workspaces.json')
+      added.value = (await store.get<string[]>('added')) ?? []
+      prefs.value = (await store.get<Record<string, WorkspacePrefs>>('prefs')) ?? {}
+      hidden.value = (await store.get<string[]>('hidden')) ?? []
+      links.value = (await store.get<Record<string, Link>>('links')) ?? {}
+    }
+    catch (e) {
+      logError(`Couldn't restore the projects: ${errorText(e)}`)
+    }
+    noProjectRoot.value = await host.noProjectRoot().catch((e: unknown) => {
+      logError(`Couldn't find the folder for conversations without a project: ${errorText(e)}`)
+      return undefined
+    })
     // Listen before listing, so nothing written in between is missed; the list then merges in.
     await host.onSessions((c) => {
       sessions.value = mergeSessions(sessions.value, c)
       learn(c.upserted)
-    })
+    }).catch((e: unknown) => logError(`Couldn't listen for session changes: ${errorText(e)}`))
     await refresh()
   })()
   return shared

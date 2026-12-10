@@ -15,6 +15,7 @@ const props = defineProps<{
   entry?: MarketplaceEntry
 }>()
 const emit = defineEmits<{ close: [install: boolean] }>()
+const report = useReport()
 
 const info = ref<PackageInfo>()
 const infoError = ref<string>()
@@ -74,7 +75,7 @@ const from = computed(() => {
               size="xs"
               variant="link"
               class="p-0"
-              @click="openUrl(info.repository).catch(() => undefined)"
+              @click="openUrl(info.repository).catch(report('open the repository'))"
             />
           </p>
           <p

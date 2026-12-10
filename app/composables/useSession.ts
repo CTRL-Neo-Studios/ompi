@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, withFileFacts } from '~/utils/omp/agents'
 import type { AgentFileFacts } from '~/utils/omp/agents'
 import { createBridge } from '~/utils/omp/bridge'
+import { fit } from '~/utils/omp/fit'
 import { parseFrame } from '~/utils/omp/frames'
 import { Jobs, jobsOf } from '~/utils/omp/jobs'
 import { Inventory } from '~/utils/omp/inventory'
@@ -134,8 +135,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const sessionFile = ref(target.file)
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
-  /** Set when only the newest part of the history is loaded, because all of it is too large. */
-  const partial = ref<{ shown: number }>()
+  /** Set when only the newest part of the history is loaded: all of it is too large, or the
+   *  older pages couldn't be read (`error`). */
+  const partial = ref<{ shown: number, error?: string }>()
   const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false })
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
@@ -235,8 +237,18 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   // ── Entries and state ──────────────────────────────────────────────────────────────────
 
   const getEntries = (h: number, since?: string) => perfSpan('entries:ipc', () => api.request(h, { type: 'get_entries', ...(since ? { since } : {}) }, EntriesPage))
-  const parse = (raw: unknown[]) => perfSpan('entries:parse', () => parseEntries(raw))
-  const readPage = async (file: string, before?: number, maxBytes?: number) => SessionPage.parse(await perfSpan('entries:page', () => api.sessionPage(file, before, maxBytes)))
+  /** Entries of a kind ompi knows that didn't fit are left out; the first time, the log says how
+   *  many (plans/W26-error-handling.md §2.3). */
+  let droppedLogged = false
+  const parse = (raw: unknown[]) => perfSpan('entries:parse', () => {
+    const out = parseEntries(raw)
+    if (out.length < raw.length && !droppedLogged) {
+      droppedLogged = true
+      logError(`${raw.length - out.length} of ${raw.length} entries of ${sessionFile.value ?? 'a new session'} couldn't be read`)
+    }
+    return out
+  })
+  const readPage = async (file: string, before?: number, maxBytes?: number) => fit(SessionPage, await perfSpan('entries:page', () => api.sessionPage(file, before, maxBytes)), 'a read of the session file')
 
   /** Bumped by every reload: a history walk from an older one stops at its next page. */
   let loadGen = 0
@@ -292,8 +304,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (fresh.length) entries.value = [...entries.value, ...fresh]
     leafId.value = newer.leafId
     if (first.start > 0) {
-      walking = walkBack(file, gen, h, first).catch(() => {
-        if (gen === loadGen) partial.value = { shown: entries.value.length }
+      walking = walkBack(file, gen, h, first).catch((e: unknown) => {
+        if (gen === loadGen) partial.value = { shown: entries.value.length, error: errorText(e) }
       })
     }
   }
@@ -377,8 +389,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const h = handle.value
     if (h === undefined) return
     titleAsked = true
-    dispatch({ type: 'titling' })
-    api.request(h, { type: 'prompt', message: '/rename' }).catch(() => undefined)
+    dispatch({ type: 'titling', on: true })
+    // A title is a nicety: a failure is for the log, and its report is no longer waited for.
+    api.request(h, { type: 'prompt', message: '/rename' }).catch((e: unknown) => {
+      dispatch({ type: 'titling', on: false })
+      logError(`Couldn't ask omp for a title: ${errorText(e)}`)
+    })
   }
 
   /** From the frame queue: refresh without holding up the frames behind this one. Not while no
@@ -469,6 +485,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           if (plan) dispatch({ type: 'plan-proposed', plan })
           break
         }
+        case 'log':
+          logError(eff.text)
+          break
         case 'then':
           await runEffects(dispatch(eff.event))
           break
@@ -641,9 +660,15 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       }
     }
     catch (e) {
-      await bridge.call('plan.enter', { planFilePath: p.planFilePath }, PlanReply).catch(() => undefined)
-      await api.setScope(runKey, scope.value, true).catch(() => undefined)
-      throw e
+      // omp left plan mode when it approved: back into it, or, if that fails too, plan mode is
+      // shown off as it is, and the overlay unclamped to match (plans/W26 §3.6).
+      const back = await bridge.call('plan.enter', { planFilePath: p.planFilePath }, PlanReply).then(r => r.plan.enabled, (r: unknown) => {
+        logError(`Couldn't put plan mode back after a failed approval: ${errorText(r)}`)
+        return false
+      })
+      if (!back) applyPlanState({ enabled: false })
+      await api.setScope(runKey, scope.value, back).catch((r: unknown) => logError(`Couldn't set the overlay after a failed approval: ${errorText(r)}`))
+      throw back ? e : new Error(`${errorText(e)} Plan mode couldn't be put back, so it is off.`)
     }
     applyPlanState({ enabled: false })
     if (mode === 'new') {
@@ -1098,7 +1123,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await api.request(need(), { type: 'abort_branch_summary' })
     },
     /** Message, token and cost totals for this session (omp's `/session` numbers). */
-    stats: afterStart(async (): Promise<SessionStats> => SessionStats.parse(await api.request(need(), { type: 'get_session_stats' }))),
+    stats: afterStart(async (): Promise<SessionStats> => fit(SessionStats, await api.request(need(), { type: 'get_session_stats' }), 'get_session_stats')),
     /** Browser tabs omp manages for this session's process. */
     browserTabs: afterStart(async (): Promise<BrowserTab[]> => (await bridge.call('browser.tabs', {}, BrowserTabs)).tabs),
     /** Everything this session loads (context files, skills, rules, MCP servers, extensions…)

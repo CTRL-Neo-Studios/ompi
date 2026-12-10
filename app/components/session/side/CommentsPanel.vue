@@ -20,8 +20,7 @@ const active = defineModel<string>('active')
 /** A thread being written, on these words (empty: the whole document). */
 const pending = defineModel<Pick<Thread, 'quote' | 'prefix' | 'suffix'>>('pending')
 
-const toast = useToast()
-const report = (description: string) => toast.add({ title: 'Comments', description, color: 'error' })
+const report = useReport()()
 
 const draft = ref('')
 const reply = ref('')

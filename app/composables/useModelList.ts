@@ -4,6 +4,7 @@
 // which needs no process, searched in the palette. A strip of providers beside the list narrows
 // it to one of them; that view lists the provider's whole catalog, searched in the palette too.
 import type { Ref } from 'vue'
+import { errorText } from '~/utils/background'
 import type { Session } from '~/composables/useSession'
 import { host } from '~/utils/omp/host'
 import { Model } from '~/utils/omp/schema'
@@ -45,7 +46,7 @@ export function useModelList(session: Session, open: Ref<boolean>, onPick?: (sel
       }
     }
     catch (e) {
-      toast.add({ title: 'Couldn\'t load models', description: String(e), color: 'error' })
+      toast.add({ title: 'Couldn\'t load models', description: errorText(e), color: 'error' })
     }
     finally {
       if (mine === seq) loading.value = false
@@ -72,7 +73,7 @@ export function useModelList(session: Session, open: Ref<boolean>, onPick?: (sel
       else await session.setModel(provider, id)
     }
     catch (e) {
-      toast.add({ title: 'Couldn\'t switch model', description: String(e), color: 'error' })
+      toast.add({ title: 'Couldn\'t switch model', description: errorText(e), color: 'error' })
     }
   }
 

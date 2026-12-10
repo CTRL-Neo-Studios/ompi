@@ -26,8 +26,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   const tabs = useTabs()
   const ws = useWorkspaces()
   const u = useUi()
-  const toast = useToast()
-  const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+  const report = useReport()()
   const move = useMoveSession()
   const pluginViews = usePluginViews()
 

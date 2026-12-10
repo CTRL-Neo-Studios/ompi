@@ -2,6 +2,7 @@
 // A model chosen from omp's catalogue (`omp models --json`), searched by name, id or provider.
 // Empty means "omp's default". A value omp no longer lists is kept and shown as it is.
 import { host } from '~/utils/omp/host'
+import { errorText } from '~/utils/background'
 import { Model } from '~/utils/omp/schema'
 
 const props = withDefaults(defineProps<{ emptyLabel?: string, emptyDescription?: string }>(), {
@@ -25,7 +26,7 @@ async function load(): Promise<void> {
     })
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t load models', description: String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t load models', description: errorText(e), color: 'error' })
   }
   finally {
     loading.value = false

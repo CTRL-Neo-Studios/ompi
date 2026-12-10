@@ -8,7 +8,7 @@ import { todoSummary } from '~/utils/omp/todos'
 import { liveParts } from '~/utils/omp/live-line'
 import type { LiveKind } from '~/utils/omp/live-line'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { background } from '~/utils/background'
+import { background, errorText } from '~/utils/background'
 
 const props = defineProps<{ tab: Tab }>()
 const tabs = useTabs()
@@ -28,7 +28,7 @@ const resumePicker = ref(false)
 const noModel = computed(() => /^No default model selected|^No model available matching/m.test(session.value.exit.value ?? ''))
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
-const report = (message: string) => toast.add({ title: 'That didn\'t work', description: message, color: 'error' })
+const report = useReport()()
 const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () => tabs.activeId.value === props.tab.id && background(handler, report) })
 defineShortcuts(chordMap('Session', {
   model: ifActive(() => ui.modelPickerRequest.value++),
@@ -252,7 +252,7 @@ async function confirmRewind() {
     if (r.plan.draft && text) ui.composerInsert.value = { text, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
   }
   catch (e) {
-    report(e instanceof Error ? e.message : String(e))
+    report(errorText(e))
   }
 }
 const rewindText = computed(() => {
@@ -333,8 +333,16 @@ watch(
           v-if="session.partial.value && !empty && session.phase.value !== 'starting'"
           class="pt-(--ui-header-height) text-center text-xs text-dimmed"
         >
-          This session is too large to load in full. Showing the latest
-          <span class="num">{{ session.partial.value.shown.toLocaleString() }}</span> entries; omp still has all of it.
+          {{ session.partial.value.error ? `The older part of this session couldn't be loaded (${session.partial.value.error}).` : 'This session is too large to load in full.' }}
+          Showing the latest <span class="num">{{ session.partial.value.shown.toLocaleString() }}</span> entries; omp still has all of it.
+          <UButton
+            v-if="session.partial.value.error"
+            label="Try again"
+            size="xs"
+            variant="link"
+            class="p-0 align-baseline"
+            @click="background(() => session.refresh(), report)"
+          />
         </p>
         <!-- A resumed session shows its newest entries from the file while omp starts. -->
         <SessionLoading

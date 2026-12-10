@@ -4,6 +4,7 @@
 // accent. Pick a turn, then Switch here, Summarize and switch, or Label. A turn on the current
 // branch shows its place in the chat instead; rewinding is done from the message.
 import type { Session } from '~/composables/useSession'
+import { errorText } from '~/utils/background'
 import LabelModal from '~/components/LabelModal.vue'
 import { searchTree } from '~/utils/omp/insights'
 import type { TurnNode } from '~/utils/omp/sidebar'
@@ -12,6 +13,7 @@ import { turnOf, turnTree } from '~/utils/omp/sidebar'
 const props = defineProps<{ session: Session, pick?: { entryId: string, seq: number } }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
 const toast = useToast()
+const report = useReport()
 const overlay = useOverlay()
 
 const query = ref('')
@@ -34,7 +36,7 @@ async function run(what: string, fn: () => Promise<void>) {
     await fn()
   }
   catch (e) {
-    toast.add({ title: `Couldn't ${what}`, description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
   }
 }
 
@@ -57,7 +59,7 @@ watch(() => props.pick?.seq, () => {
 const switchHere = (t: TurnNode) => run('switch branch', () => props.session.continueFrom(t.id))
 /** Switch, carrying a summary of the branch being left (omp writes it with the session's model). */
 async function summarizeAndSwitch(t: TurnNode) {
-  const note = toast.add({ title: 'Summarising the current branch…', icon: 'i-mg-ring', color: 'neutral', duration: 0, actions: [{ label: 'Stop', onClick: () => void props.session.abortSummary().catch(() => undefined) }] })
+  const note = toast.add({ title: 'Summarising the current branch…', icon: 'i-mg-ring', color: 'neutral', duration: 0, actions: [{ label: 'Stop', onClick: () => void props.session.abortSummary().catch(report('stop the summary')) }] })
   try {
     await run('switch with a summary', () => props.session.continueFrom(t.id, {}))
   }

@@ -60,6 +60,26 @@ pub fn ompi_log(app: AppHandle) -> Result<LogFile, String> {
     Ok(LogFile { path: path.to_string_lossy().into_owned(), tail })
 }
 
+/// The error reading one of ompi's stores, when its file is there but can't be read: the store
+/// plugin would start it empty and its next save would write over the file (W26.D7).
+#[tauri::command]
+pub fn store_unreadable(app: AppHandle, name: String) -> Option<String> {
+    if name.contains(['/', '\\']) || name.starts_with('.') {
+        return Some(format!("{name} isn't a store's name"));
+    }
+    unreadable(&app.path().app_data_dir().ok()?.join(&name))
+}
+
+/// Why the JSON file at `path` can't be read; none when it reads or isn't there.
+fn unreadable(path: &std::path::Path) -> Option<String> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return Some(format!("{}: {e}", path.display())),
+    };
+    serde_json::from_slice::<serde_json::Value>(&bytes).err().map(|e| format!("{}: {e}", path.display()))
+}
+
 /// Panics go to the log as well as stderr; a built app has no terminal.
 pub fn log_panics() {
     let before = std::panic::take_hook();
@@ -144,4 +164,20 @@ fn with_beat<R: Runtime, T>(app: &AppHandle<R>, f: impl FnOnce(&mut Beat) -> T) 
     let alive = app.state::<Alive>();
     let mut b = alive.0.lock();
     f(&mut b)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_store_file_reads_or_says_why() {
+        let dir = std::env::temp_dir().join(format!("ompi-nets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (good, bad) = (dir.join("good.json"), dir.join("bad.json"));
+        std::fs::write(&good, r#"{"tabs":[]}"#).unwrap();
+        std::fs::write(&bad, "{broken").unwrap();
+        assert_eq!(super::unreadable(&good), None);
+        assert_eq!(super::unreadable(&dir.join("missing.json")), None, "a store not written yet is fine");
+        assert!(super::unreadable(&bad).is_some_and(|e| e.contains("bad.json")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

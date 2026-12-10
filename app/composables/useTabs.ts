@@ -3,11 +3,12 @@
 // and drafts, up to RECENT_VIEWS. A kind is an entry in the registry below. Session views own a
 // live `Session` (kept here, not in components, so switching never restarts omp). The names
 // still say "tab" from before the overhaul.
-import { load } from '@tauri-apps/plugin-store'
 import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, EffectScope, Ref } from 'vue'
 import { computed, defineAsyncComponent, effectScope, markRaw, ref, shallowReactive, watch } from 'vue'
+import { errorText, logError } from '~/utils/background'
 import { host } from '~/utils/omp/host'
+import { openStore } from '~/utils/store'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
@@ -146,9 +147,9 @@ export function useTabs(): Tabs {
         watch(sess.scope, () => void persist())
         // Recorded by session file, so the session is back in its mode after a restart.
         watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
-          if (file) void modes.recordActive(file, id).catch(() => undefined)
+          if (file) void modes.recordActive(file, id).catch((e: unknown) => logError(`Couldn't record the mode of ${file}: ${errorText(e)}`))
         })
-        watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch(() => undefined))
+        watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch((e: unknown) => logError(`Couldn't tell a session the artifacts setting: ${errorText(e)}`)))
         // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
         watch([sess.sessionFile, () => sess.target.cwd], () => void persist())
         return sess
@@ -158,9 +159,14 @@ export function useTabs(): Tabs {
     return s
   }
 
-  async function persist(): Promise<void> {
+  /** Save the tabs. Every caller fires and forgets, so a failure goes to the log; the store says
+   *  repeated ones (`utils/store.ts`). */
+  function persist(): Promise<void> {
+    return save().catch((e: unknown) => logError(`Couldn't save the tabs: ${errorText(e)}`))
+  }
+  async function save(): Promise<void> {
     if (!restored) return
-    store ??= await load('tabs.json', { autoSave: false, defaults: {} })
+    store ??= await openStore('tabs.json')
     // A session tab is persisted by its file, so it resumes the same session after restart.
     const saved = recent.value.map((t) => {
       if (t.kind !== 'session') return t
@@ -191,7 +197,7 @@ export function useTabs(): Tabs {
           .then(stopBeyondCap)
           .catch(() => undefined)
       }
-      else if (!tab) void host.close(handle).catch(() => undefined)
+      else if (!tab) void host.close(handle).catch((e: unknown) => logError(`Couldn't stop a session no tab owns: ${errorText(e)}`))
     }
   }
 
@@ -206,7 +212,7 @@ export function useTabs(): Tabs {
     const tab = tabs.value.find(t => t.id === id)
     if (tab) void ensureSession(tab)?.ensureRunning().then(stopBeyondCap)
     // Only the shown session counts as in use; the host stops hidden ones once idle a while.
-    for (const [tid, s] of sessions) void s.setVisible(tid === id).catch(() => undefined)
+    for (const [tid, s] of sessions) void s.setVisible(tid === id).catch((e: unknown) => logError(`Couldn't tell the host which session is shown: ${errorText(e)}`))
     stopBeyondCap()
     void persist()
   }
@@ -219,7 +225,7 @@ export function useTabs(): Tabs {
     running.sort(([a], [b]) => (lastShown.get(b) ?? 0) - (lastShown.get(a) ?? 0))
     for (const [tid, s] of running.slice(LIVE_SESSIONS)) {
       const quiet = tid !== activeId.value && s.settled.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value
-      if (quiet) void s.stop().catch(() => undefined)
+      if (quiet) void s.stop().catch((e: unknown) => logError(`Couldn't stop a hidden session: ${errorText(e)}`))
     }
   }
 
@@ -235,7 +241,7 @@ export function useTabs(): Tabs {
       const s = drop(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
       order.value = order.value.filter(x => x !== id)
-      void s?.stop()
+      void s?.stop().catch((e: unknown) => logError(`Couldn't stop a closed view's session: ${errorText(e)}`))
     }
   }
 
@@ -252,7 +258,7 @@ export function useTabs(): Tabs {
     const id = crypto.randomUUID()
     const tab: Tab = { id, ...params }
     if (opts.replace) {
-      void drop(opts.replace)?.stop()
+      void drop(opts.replace)?.stop().catch((e: unknown) => logError(`Couldn't stop a replaced view's session: ${errorText(e)}`))
       tabs.value = tabs.value.map(t => (t.id === opts.replace ? tab : t))
       order.value = order.value.map(x => (x === opts.replace ? id : x))
     }
@@ -355,12 +361,22 @@ export function useTabs(): Tabs {
     },
   }
 
+  // Restore the saved tabs. Whatever fails, the app opens: with the tabs it could read, or an
+  // empty one (plans/W26-error-handling.md §3.5).
   void (async () => {
-    store = await load('tabs.json', { autoSave: false, defaults: {} })
-    await useModes().ready
     // Saved most recent first.
-    const saved = (await store.get<Tab[]>('tabs')) ?? []
-    accessByFile = (await store.get<Record<string, Scope>>('access')) ?? {}
+    let saved: Tab[] = []
+    let active: string | undefined
+    try {
+      store = await openStore('tabs.json')
+      await useModes().ready
+      saved = (await store.get<Tab[]>('tabs')) ?? []
+      accessByFile = (await store.get<Record<string, Scope>>('access')) ?? {}
+      active = await store.get<string>('active')
+    }
+    catch (e) {
+      logError(`Couldn't restore the tabs: ${errorText(e)}`)
+    }
     // Tabs opened while the store loaded (a sidebar click at startup) are kept, after the saved ones.
     const opened = tabs.value.filter(t => t.kind !== 'empty')
     // Tab lists saved before the overhaul can hold several Settings or New-session views.
@@ -368,9 +384,9 @@ export function useTabs(): Tabs {
     tabs.value = all.length ? all : [{ id: crypto.randomUUID(), kind: 'empty' }]
     order.value = tabs.value.map(t => t.id)
     restored = true
-    const want = opened.at(-1)?.id ?? await store.get<string>('active')
+    const want = opened.at(-1)?.id ?? active
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
-    await adoptLive()
+    await adoptLive().catch((e: unknown) => logError(`Couldn't reattach running sessions: ${errorText(e)}`))
   })()
   return shared
 }

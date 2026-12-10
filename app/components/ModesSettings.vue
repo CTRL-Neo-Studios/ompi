@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Custom modes: create, edit, delete. Build and Plan are built in and not listed here.
 import type { Mode } from '~/utils/modes'
+import { errorText } from '~/utils/background'
 
 const modes = useModes()
 const toast = useToast()
@@ -22,7 +23,7 @@ async function save() {
     draft.value = undefined
   }
   catch (e) {
-    toast.add({ title: 'Couldn\'t save the mode', description: e instanceof Error ? e.message : String(e), color: 'error' })
+    toast.add({ title: 'Couldn\'t save the mode', description: errorText(e), color: 'error' })
   }
 }
 
