@@ -17,6 +17,7 @@ import { background, errorText } from '~/utils/background'
 import { nestSessions, shortAgo } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
+import type { ShortcutId } from '~/utils/shortcuts'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -25,6 +26,9 @@ const { settings } = useSettings()
 const drop = useDropRouter()
 const toast = useToast()
 const report = useReport()()
+// A row's chord as quiet text where its counts and times go: `⌘N` on macOS, `Ctrl+N` elsewhere.
+const { getKbdKey, macOS } = useKbd()
+const hint = (id: ShortcutId) => kbds(id).map(k => (k.length === 1 ? k.toUpperCase() : getKbdKey(k))).join(macOS.value ? '' : '+')
 
 const SHOWN_PER_WORKSPACE = 8
 /** Rows each "Show more" adds: a project with thousands of sessions mounted at once froze the
@@ -241,12 +245,7 @@ onBeforeUnmount(() => unregister?.())
           class="size-4"
         />
         <span class="label">New session</span>
-        <small class="num"><UKbd
-          v-for="k in kbds('newSession')"
-          :key="k"
-          :value="k"
-          size="sm"
-        /></small>
+        <small class="num">{{ hint('newSession') }}</small>
       </button>
       <button
         type="button"
@@ -258,12 +257,7 @@ onBeforeUnmount(() => unregister?.())
           class="size-4"
         />
         <span class="label">Search</span>
-        <small class="num"><UKbd
-          v-for="k in kbds('palette')"
-          :key="k"
-          :value="k"
-          size="sm"
-        /></small>
+        <small class="num">{{ hint('palette') }}</small>
       </button>
       <button
         type="button"
@@ -276,12 +270,7 @@ onBeforeUnmount(() => unregister?.())
           class="size-4"
         />
         <span class="label">Home</span>
-        <small class="num"><UKbd
-          v-for="k in kbds('home')"
-          :key="k"
-          :value="k"
-          size="sm"
-        /></small>
+        <small class="num">{{ hint('home') }}</small>
       </button>
       <div class="h-3.5 shrink-0" />
 
@@ -514,12 +503,7 @@ onBeforeUnmount(() => unregister?.())
             class="size-4"
           />
           <span class="label">Settings</span>
-          <small class="num"><UKbd
-            v-for="k in kbds('settings')"
-            :key="k"
-            :value="k"
-            size="sm"
-          /></small>
+          <small class="num">{{ hint('settings') }}</small>
         </button>
       </div>
     </div>
