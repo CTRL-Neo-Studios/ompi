@@ -1,6 +1,6 @@
 # W26 — An error-handling pass — plan
 
-Written 9 December 2026. Status: decisions agreed as proposed (9 December 2026); W26.0–W26.3 done (§6); W26.4 next.
+Written 9 December 2026. Status: done, 9 December 2026 (§6). Decisions agreed as proposed.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space",
 which puts failures on the first level: "Needs the user: approvals, questions, failures. In the
 conversation, at once."
@@ -363,3 +363,22 @@ end has no limit (the wait shows as restarting, and Stop ends the turn), and the
 Tests: the store (`app/utils/store.test.ts`: an unreadable file is never saved over and is said
 once; one failed save is logged, a second said), the unread frame (`session-state.test.ts`), and
 the Rust check of a store file (`nets.rs`).
+
+### 6.7 The walk (W26.4)
+
+In the native app (`tauri dev` as `dev.ompi.w26`, omp on the e2e agent folder), 9 December 2026,
+with a throwaway plugin since deleted:
+
+| Case | What happened |
+|---|---|
+| `tabs.json` holding broken JSON | A toast that stays: "Couldn't read your open tabs", "ompi started without them, and leaves the file as it is until it starts again", the path and the parse error; the line in `ompi.log`. The file was byte for byte the same after the app had opened a session tab, which saves the tabs |
+| Settings › About | The Log row, with Show log and Copy details |
+| Copy details | Its function, run by the plugin: ompi's version, the web view's agent, the error given, and the log's last lines with the log's path, on the clipboard |
+| "This conversation may be out of date" | Set by hand on a new session: the alert above the composer with the reason and Try again |
+
+Not repeated here, already run: omp killed while starting and at idle, and the bridge kept from
+loading (in the harness, W26.0 and W26.2); a frozen page and a crashed web view (natively,
+W26.1); a reader that panics (its Rust test). Not run in the built app: a real sync failing
+into the alert, its Try again, and a click on Copy details; they are in the backlog (§10).
+
+README, "How it works", says where failures show and where the log is.
