@@ -1,6 +1,7 @@
 # W29 — One row per conversation, its versions, and an outline — plan
 
-Written 10 December 2026. Status: in progress; the decisions (§4) agreed as proposed, 11 December.
+Written 10 December 2026. Status: built, 11 December (W29.0–W29.4, §6); what wasn't seen is in the
+backlog (§13). The decisions (§4) agreed as proposed, 11 December.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user after the first Windows build, with three pictures: the sidebar nesting
 one conversation sixteen levels deep until it scrolls sideways ("when I click on a session, I'd

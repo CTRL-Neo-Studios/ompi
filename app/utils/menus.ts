@@ -1,4 +1,5 @@
-// Right-click menus (QoL1 P6). An element gets one with `v-menu="() => items"` (import `vMenu`);
+// Right-click menus (QoL1 P6). An element gets one with `v-menu="() => items"` (import `vMenu`),
+// or `v-menu="el => items"` to read what it holds;
 // the items are built only when it's right-clicked. One `UContextMenu` around the whole app shows
 // them (app.vue, `menuAt`), so a long transcript doesn't mount a menu per row. Where nothing under
 // the pointer has one, WebKit's own menu shows (inputs: cut, copy, paste, spelling).
@@ -9,7 +10,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { fileManager } from '~/utils/platform'
 
 export type MenuItems = ContextMenuItem[] | ContextMenuItem[][]
-type MenuOf = () => MenuItems
+type MenuOf = (el: Element) => MenuItems
 
 const menus = new WeakMap<Element, MenuOf>()
 
@@ -22,7 +23,7 @@ export const vMenu: Directive<Element, MenuOf> = {
  *  with nothing to copy) gives way to the element around it. */
 export function menuAt(target: EventTarget | null): MenuItems | undefined {
   for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
-    const items = menus.get(el)?.()
+    const items = menus.get(el)?.(el)
     if (items?.length) return items
   }
   return undefined

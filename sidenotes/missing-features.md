@@ -486,3 +486,12 @@ From `plans/W31-palettes.md` §6, 11 December 2026.
 | An accent of one's own has straight-mixed shades | Nuxt UI's lighter and darker steps of a palette's own accent are sRGB mixes toward white and black, not Tailwind's tuned ones | `SHADES` in `app/utils/palettes.ts` |
 | A plugin view's accent after a Tailwind accent changes | The view is sent the page's colours as `<html>` changes; a Tailwind accent's shades land in a `<style>` a moment later | `PluginViewStage.vue`'s watch, after the head's style |
 | Other apps' theme files | Only ompi's own palette file is read (W31.D10) | A reader per format beside `readPaletteFile` |
+| Not seen | When W31 was moved to Done, 11 December: the system switching light and dark while ompi is open (the browser host can't), and the built app (plan §6.3) | One look in the built app at dusk, or by switching the system's appearance |
+
+## 13. Conversations, left by W29
+
+From `plans/W29-conversations.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | When W29 was moved to Done: switching to another version's file in a running session (the e2e host has no model), the outline at 4,000 entries and the Steps filter's cost there; what `/resume` lists for this store; a fork whose parent file is gone (plan §6.1–6.2) | A real session with versions in two files; a long recorded conversation |

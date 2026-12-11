@@ -16,6 +16,8 @@ import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import { openArtifact, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
+import { revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string], view: [view: SideView] }>()
@@ -117,6 +119,19 @@ function close(name: string): void {
   }
   staged.value = staged.value.filter(t => t.name !== name)
 }
+/** Close every artifact and plugin view tab but `name`; omp's browser tabs stay (W20.D6). */
+function closeOthers(name: string): void {
+  for (const other of [...staged.value.map(t => t.name), ...viewTabs.value.map(v => VIEW_TAB + v.key)]) {
+    if (other !== name) close(other)
+  }
+}
+const tabMenu = (name: string, path?: string): MenuItems => [
+  [
+    { label: 'Close', icon: 'i-lucide-x', onSelect: () => close(name) },
+    { label: 'Close the others', icon: 'i-lucide-copy-x', disabled: staged.value.length + viewTabs.value.length < 2, onSelect: () => closeOthers(name) },
+  ],
+  ...(path ? [[revealItem(path)]] : []),
+]
 function step(by: number): void {
   const next = stepTab([...staged.value.map(t => t.name), ...browserTabs.value.map(t => browserKey(t.name)), ...viewTabs.value.map(v => VIEW_TAB + v.key)], shown.value, by)
   if (next) show(next)
@@ -208,6 +223,7 @@ defineShortcuts(chordMap('Sidebar', {
         <div
           v-for="a in staged"
           :key="a.name"
+          v-menu="() => tabMenu(a.name, a.path)"
           class="side-tab"
           :class="{ on: shown === a.name }"
           :title="needs.has(a.name) ? `${titleOf(a.name)} · waiting on you` : titleOf(a.name)"
@@ -269,6 +285,7 @@ defineShortcuts(chordMap('Sidebar', {
         <div
           v-for="v in viewTabs"
           :key="v.key"
+          v-menu="() => tabMenu(VIEW_TAB + v.key)"
           class="side-tab"
           :class="{ on: shown === VIEW_TAB + v.key }"
           :title="`${v.title} · ${v.plugin}`"

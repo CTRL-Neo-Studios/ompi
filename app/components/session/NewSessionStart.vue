@@ -6,6 +6,8 @@
 // are left to the composer's row just below, which already shows them.
 import type { Session } from '~/composables/useSession'
 import { baseName, tilde } from '~/utils/paths'
+import { revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 import { activityByDay, conversations, folds, shortAgo } from '~/utils/sessions'
 
 const props = defineProps<{ session: Session }>()
@@ -27,6 +29,10 @@ function open(file: string): void {
   const w = project.value
   tabs.openSession({ cwd: cwd.value, workspaceId: w?.id ?? workspaceId(cwd.value), file, extraDirs: w?.prefs.extraDirs })
 }
+const menuOf = (file: string): MenuItems => [
+  [{ label: 'Open', icon: 'i-lucide-arrow-up-right', onSelect: () => open(file) }],
+  [revealItem(file)],
+]
 
 // The field wakes with the page (Default and Technical).
 onMounted(() => useField().pulse())
@@ -81,6 +87,7 @@ onMounted(() => useField().pulse())
       <button
         v-for="n in recent"
         :key="n.meta.file"
+        v-menu="() => menuOf(n.meta.file)"
         type="button"
         class="cont"
         @click="open(n.meta.file)"

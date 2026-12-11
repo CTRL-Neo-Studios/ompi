@@ -4,6 +4,8 @@
 // picture's two versions; or why there is nothing to draw.
 import type { GitDiff, HunkAction } from '~/utils/omp/git'
 import { parseUnifiedDiff } from '~/utils/omp/git'
+import { copyItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 
 /** `mark`: lines of the new file to pick out and scroll to (a review's finding, plans/W17 §3.3). */
 const props = defineProps<{ diff: GitDiff, actions?: readonly HunkAction[], busy?: boolean, mark?: [number, number] }>()
@@ -33,6 +35,12 @@ const MARKER = /^(<{7}|={7}|>{7}|\|{7})( |$)/
 const marks = (n: number | undefined) => n !== undefined && !!props.mark && n >= props.mark[0] && n <= props.mark[1]
 const root = useTemplateRef<HTMLElement>('root')
 watch([() => props.diff, () => props.mark], () => nextTick(() => root.value?.querySelector('.line.mark')?.scrollIntoView({ block: 'center' })), { immediate: true })
+type Hunk = (typeof hunks.value)[number]
+const changedIn = (h: Hunk) => h.lines.filter(l => l.kind === 'add' || l.kind === 'del').length
+const hunkMenu = (h: Hunk, i: number): MenuItems => [
+  (props.actions ?? []).map(a => ({ ...ACTION[a], disabled: props.busy, onSelect: () => emit('hunk', a, i, changedIn(h)) })),
+  [copyItem('Copy this hunk', [h.header, ...h.lines.map(l => `${{ add: '+', del: '-', ctx: ' ', note: '\\ ' }[l.kind]}${l.text}`)].join('\n'))],
+]
 </script>
 
 <template>
@@ -50,6 +58,7 @@ watch([() => props.diff, () => props.mark], () => nextTick(() => root.value?.que
       <section
         v-for="(h, i) in hunks"
         :key="i"
+        v-menu="() => hunkMenu(h, i)"
       >
         <div class="hunk">
           <span class="min-w-0 truncate">{{ h.header }}</span>
@@ -64,7 +73,7 @@ watch([() => props.diff, () => props.mark], () => nextTick(() => root.value?.que
             variant="ghost"
             color="neutral"
             class="shrink-0 font-sans first-of-type:ms-auto"
-            @click="emit('hunk', a, i, h.lines.filter(l => l.kind === 'add' || l.kind === 'del').length)"
+            @click="emit('hunk', a, i, changedIn(h))"
           />
         </div>
         <div

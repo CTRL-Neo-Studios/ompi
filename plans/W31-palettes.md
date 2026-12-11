@@ -2,7 +2,8 @@
 
 Written 11 December 2026. Status: built 11 December (W31.0–W31.4), on the user's word "go with
 the proposed defaults, start building": D1–D4 agreed that day ("single flavour, accent as
-override, global"), D5–D11 taken as proposed. Findings in §6.
+override, global"), D5–D11 taken as proposed. Findings in §6. Done, 11 December; what wasn't seen
+is in the backlog (§12).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user: "I've always wanted to decouple color palettes and appearance presets.
 I like the catppuccino color palette. But I also like the Technical layout appearance. But I
