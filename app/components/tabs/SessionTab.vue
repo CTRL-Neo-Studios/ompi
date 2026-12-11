@@ -290,7 +290,7 @@ watch(
   <UDashboardPanel
     :id="`chat-${tab.id}`"
     class="relative min-h-0"
-    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden' }"
+    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
   >
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">

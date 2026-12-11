@@ -139,11 +139,10 @@ useEventListener(scroller, 'scroll', () => {
 // scrolled (QOL1-PATCH1 §3.8). Otherwise keep the block being read where it is: WebKit has no
 // CSS scroll anchoring. The anchor is the first step in view, noted at every scroll the user makes.
 let anchor: { el: Element, top: number } | undefined
-/** The first block whose bottom is below the view's top. */
-function blockInView(el: HTMLElement): HTMLElement | undefined {
+/** The first block whose bottom is below `viewTop` (default: the view's top). */
+function blockInView(el: HTMLElement, viewTop = el.getBoundingClientRect().top): HTMLElement | undefined {
   const blocks = root.value?.querySelectorAll<HTMLElement>(':scope > article')
   if (!blocks?.length) return undefined
-  const viewTop = el.getBoundingClientRect().top
   // Blocks are in order: a binary search.
   let lo = 0
   let hi = blocks.length - 1
@@ -163,9 +162,14 @@ function firstInView(el: HTMLElement): { block: HTMLElement, target: HTMLElement
   const step = [...block.querySelectorAll<HTMLElement>('.msg')].find(s => s.getBoundingClientRect().bottom > viewTop)
   return { block, target: step ?? block }
 }
-// Where the view is, for the outline's mark (plans/W29 §3.3): the entry of the block at the top,
-// read once a frame while the view moves, its own scrolls too. A prompt not yet saved or the turn
-// streaming has none: the mark stays where it was.
+// Where the view is, for the outline's mark (plans/W29 §3.3): the entry of the block at the
+// reading line, just under the header (the scroller's scroll padding), where a jump to an entry
+// puts it. Read once a frame while the view moves, its own scrolls too. A prompt not yet saved or
+// the turn streaming has none: the mark stays where it was.
+const readingLine = (el: HTMLElement) => el.getBoundingClientRect().top + (Number.parseFloat(getComputedStyle(el).scrollPaddingTop) || 0)
+const noteGroup = (id: string | undefined) => {
+  if (id) ui.inView.value = id.startsWith('ev-') ? id.slice(3) : id
+}
 let noting = false
 function noteInView() {
   if (noting) return
@@ -173,8 +177,7 @@ function noteInView() {
   requestAnimationFrame(() => {
     noting = false
     const el = scroller.value
-    const id = el && props.active ? blockInView(el)?.dataset.group : undefined
-    if (id) ui.inView.value = id.startsWith('ev-') ? id.slice(3) : id
+    noteGroup(el && props.active ? blockInView(el, readingLine(el))?.dataset.group : undefined)
   })
 }
 function noteAnchor(el: HTMLElement) {
@@ -413,9 +416,10 @@ watch(() => props.active, (on) => {
 }, { flush: 'post' })
 
 // Show in transcript (the sidebar's changed files, the browser's screenshot, the outline): mount
-// the block, then scroll to it; a step folded into a run of work (W18) has its block gone to. Blocks
-// it passes may change size on the way (late highlighting, blocks never mounted before filling
-// in), so it checks once the scroll has settled and goes again until the block is in the middle;
+// the block, then scroll it to the reading line, under the header, where the outline's mark reads
+// (§3.3); a step folded into a run of work (W18) has its block gone to. Blocks it passes may change
+// size on the way (late highlighting, blocks never mounted before filling in), so it checks once
+// the scroll has settled and goes again until the block is there, or the view can't go further;
 // the band is tended once it has landed. The outline's Rewind to here asks for the rewind's
 // preview as it goes.
 watch(() => ui.revealRequest.value, async (r) => {
@@ -430,13 +434,14 @@ watch(() => ui.revealRequest.value, async (r) => {
   if (!target) return
   jumping = true
   for (let tries = 0; tries < 4; tries++) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
     await new Promise(resolve => setTimeout(resolve, 600))
-    const t = target.getBoundingClientRect()
-    const v = el.getBoundingClientRect()
-    if (Math.abs(t.top + t.height / 2 - (v.top + v.height / 2)) <= 48) break
+    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+    if (atEnd || Math.abs(target.getBoundingClientRect().top - readingLine(el)) <= 24) break
   }
   jumping = false
+  // The turn gone to is the one marked, also when the view ends before it reaches the line.
+  noteGroup(groups.value[i]!.id)
   schedule()
 })
 </script>
