@@ -7,6 +7,8 @@
 // changed by asking omp again (Make a plugin…, Change it…).
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { errorText } from '~/utils/background'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 import { host } from '~/utils/omp/host'
 import { featuresOn, pluginParts, runsCode, settingArg, splitName } from '~/utils/omp/plugins'
 import type { DoctorCheck, Marketplace, MarketplacePlugin, NpmPlugin, PluginFeatures, PluginList, PluginSetting, PluginSettings, PluginUpdate } from '~/utils/omp/plugins'
@@ -244,6 +246,29 @@ const problems = computed(() => checks.value?.filter(c => c.status !== 'ok') ?? 
 /** A check about the plugins folder, not one plugin. */
 const general = computed(() => problems.value.filter(c => !c.name.startsWith('plugin:')))
 const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${name}`)
+
+const npmMenu = (p: NpmPlugin): MenuItems => [
+  [
+    { label: open.value === p.name ? 'Close' : 'Open', onSelect: () => toggle(p) },
+    ...busy.value[p.name] ? [] : [{ label: p.enabled ? 'Turn off' : 'Turn on', onSelect: () => setEnabled(p, !p.enabled) }],
+    isMade(p)
+      ? { label: 'Change it…', icon: 'i-lucide-wand-sparkles', onSelect: () => newCreatorConversation(`Change the plugin in ${p.madeIn}: `) }
+      : { label: 'Upgrade', icon: 'i-lucide-arrow-up-circle', disabled: !!busy.value[p.name], onSelect: () => upgrade(p) },
+    { label: 'Remove…', icon: 'i-lucide-trash-2', disabled: !!busy.value[p.name], onSelect: () => {
+      if (open.value !== p.name) void toggle(p)
+      confirming.value = true
+    } },
+  ],
+  [revealItem(p.path), copyItem('Copy name', p.name)],
+]
+const marketMenu = (m: MarketplacePlugin): MenuItems => [
+  [
+    ...updateOf(m.id) ? [{ label: 'Upgrade', onSelect: () => upgradeMarketplace(m) }] : [],
+    ...busy.value[m.id] ? [] : [{ label: m.entries[0]?.enabled !== false ? 'Turn off' : 'Turn on', onSelect: () => setMarketplaceEnabled(m, m.entries[0]?.enabled === false) }],
+    { label: 'Remove…', icon: 'i-lucide-trash-2', disabled: !!busy.value[m.id], onSelect: () => (removingId.value = m.id) },
+  ],
+  [copyItem('Copy name', m.id)],
+]
 </script>
 
 <template>
@@ -367,6 +392,7 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
         >
           <div class="flex items-center">
             <button
+              v-menu="() => npmMenu(p)"
               type="button"
               class="plug"
               :aria-expanded="open === p.name"
@@ -581,12 +607,12 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
                 </template>
                 <template v-else>
                   <UButton
-                    label="Show in Finder"
+                    :label="`Show in ${fileManager}`"
                     icon="i-lucide-folder-open"
                     size="sm"
                     color="neutral"
                     variant="ghost"
-                    @click="revealItemInDir(p.path).catch(report('show it in Finder'))"
+                    @click="revealItemInDir(p.path).catch(report(`show it in ${fileManager}`))"
                   />
                   <UButton
                     label="Remove…"
@@ -628,7 +654,10 @@ const checkOf = (name: string) => problems.value.find(c => c.name === `plugin:${
           :key="m.id"
         >
           <div class="flex items-center">
-            <div class="plug">
+            <div
+              v-menu="() => marketMenu(m)"
+              class="plug"
+            >
               <UIcon
                 name="i-lucide-store"
                 class="size-4 shrink-0 text-dimmed"

@@ -5,7 +5,7 @@ import type { Ref } from 'vue'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md). */
-export type SideView = 'overview' | 'artifacts' | 'tree' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact' | 'plugin-view'
+export type SideView = 'overview' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact' | 'plugin-view'
 /** Settings' sections (`SettingsTab`). */
 export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 
@@ -19,8 +19,9 @@ export interface UiState {
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
-   *  the tree entry to pick out, or the artifact to open; `lines`, the lines of the file Git
-   *  shows to pick out (a review's finding); `quiet`, open an artifact's tab without showing it. */
+   *  the entry whose turn the outline picks out, or the artifact to open; `lines`, the lines of
+   *  the file Git shows to pick out (a review's finding); `quiet`, open an artifact's tab without
+   *  showing it. */
   viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], quiet?: boolean, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
@@ -29,8 +30,15 @@ export interface UiState {
   /** Text to place in the active composer (e.g. a slash command with a hint to fill in), in
    *  place of its draft, or after it with `append` (a quote to ask about). */
   composerInsert: Ref<{ text: string, append?: boolean, seq: number } | undefined>
-  /** Set to scroll the active session's transcript to an entry (`revealEntry`). */
-  revealRequest: Ref<{ entryId: string, seq: number } | undefined>
+  /** Set to scroll the active session's transcript to an entry (`revealEntry`), then open its
+   *  editor or ask to rewind to it. */
+  revealRequest: Ref<{ entryId: string, action?: RevealAction, seq: number } | undefined>
+  /** The entry at the top of the active session's transcript, as it scrolls (Transcript): the
+   *  outline marks its turn. */
+  inView: Ref<string | undefined>
+  /** The palette lists the active session's prompts alone (Go to message, plans/W29 §3.4) until
+   *  it closes. */
+  paletteMessages: Ref<boolean>
   /** The artifact on the stage takes the whole width, the conversation hidden behind it
    *  (plans/W14-artifacts.md §3.6). */
   stageWide: Ref<boolean>
@@ -47,6 +55,8 @@ export function useUi(): UiState {
     modelPickerRequest: ref(0),
     composerInsert: ref(),
     revealRequest: ref(),
+    inView: ref(),
+    paletteMessages: ref(false),
     stageWide: ref(false),
     settingsSection: ref('appearance'),
   }
@@ -56,7 +66,7 @@ export function useUi(): UiState {
 /** The last view request a panel acted on, so one that mounts later doesn't replay it. */
 export const viewHandled = { seq: 0 }
 
-/** Open the right sidebar on a view: `tree` with an entry picks out that turn, `artifact` takes
+/** Open the right sidebar on a view: `outline` with an entry picks out that turn, `artifact` takes
  *  an artifact's name in `local/artifacts/` and opens its tab. `quiet` opens that tab behind the
  *  one shown, and leaves the sidebar as it is. */
 export function openView(view: SideView, arg?: string, lines?: [number, number], quiet = false): void {
@@ -65,9 +75,16 @@ export function openView(view: SideView, arg?: string, lines?: [number, number],
   u.viewRequest.value = { view, arg, lines, quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
 }
 
+/** What a jump to an entry does once there: open the message's editor (MessageItem), or ask to
+ *  rewind to it (the transcript's preview). */
+export type RevealAction = 'edit' | 'rewind'
+
 /** Scroll the active session's transcript to an entry. The transcript mounts only its newest
  *  blocks, so it handles this itself: it mounts the block first, then scrolls. */
-export function revealEntry(entryId: string): void {
+export function revealEntry(entryId: string, action?: RevealAction): void {
   const u = useUi()
-  u.revealRequest.value = { entryId, seq: (u.revealRequest.value?.seq ?? 0) + 1 }
+  u.revealRequest.value = { entryId, action, seq: (u.revealRequest.value?.seq ?? 0) + 1 }
 }
+
+/** The last edit request a message acted on, so one mounting later doesn't replay it. */
+export const editHandled = { seq: 0 }

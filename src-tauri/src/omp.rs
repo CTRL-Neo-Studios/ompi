@@ -1,7 +1,8 @@
 //! Locate the user's omp install and the environment to run it in.
-//! Apps launched from Finder get launchd's minimal PATH, so both come from a login shell.
-//! Which omp: `OMPI_OMP_PATH` if set, else the one chosen in Settings (`choice`), else the first
-//! on the login shell's PATH. Several can be installed at once (bun, Homebrew, npm, a build).
+//! Apps launched from Finder get launchd's minimal PATH, so both come from a login shell; on
+//! Windows from the process itself (`login_env`). Which omp: `OMPI_OMP_PATH` if set, else the
+//! one chosen in Settings (`choice`), else the first on PATH, else (Windows) the usual places.
+//! Several can be installed at once (bun, Homebrew, npm, a build).
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -93,14 +94,37 @@ pub struct Candidate {
 /// Places omp is often installed besides PATH, relative to the home folder or absolute.
 const USUAL: &[&str] = &["~/.bun/bin/omp", "~/.local/bin/omp", "/opt/homebrew/bin/omp", "/usr/local/bin/omp", "~/.npm-global/bin/omp", "~/.cargo/bin/omp"];
 
+/// The usual places on this system. On Windows: omp's installer, bun, npm.
+fn usual(env: &HashMap<String, String>) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let at = |var: &str, rel: &str| env.get(var).map(|base| Path::new(base).join(rel));
+        return [at("LOCALAPPDATA", r"omp\omp.exe"), at("USERPROFILE", r".bun\bin\omp.exe"), at("APPDATA", r"npm\omp.cmd")].into_iter().flatten().collect();
+    }
+    let home = home(env);
+    USUAL.iter().map(|u| PathBuf::from(u.replacen('~', &home, 1))).collect()
+}
+
+/// The user's home folder: `HOME`, which Windows doesn't set, else `USERPROFILE`.
+pub(crate) fn home(env: &HashMap<String, String>) -> String {
+    env.get("HOME").or_else(|| env.get("USERPROFILE")).cloned().unwrap_or_default()
+}
+
+/// The file names a program goes by: on Windows `omp.exe`, or `omp.cmd` from npm.
+fn exe_names(bin: &str) -> Vec<String> {
+    if cfg!(windows) { vec![format!("{bin}.exe"), format!("{bin}.cmd")] } else { vec![bin.to_string()] }
+}
+
 /// Every omp found: each `omp` on the login shell's PATH, in order, then the usual places. Two
 /// paths to the same file (a symlink) count once, under the first.
 pub async fn candidates() -> Vec<Candidate> {
     let env = login_env().await.unwrap_or_else(|_| std::env::vars().collect());
-    let home = env.get("HOME").cloned().unwrap_or_default();
-    let mut paths: Vec<PathBuf> = env.get("PATH").map(|p| std::env::split_paths(p).map(|d| d.join("omp")).filter(|p| p.is_file()).collect()).unwrap_or_default();
+    let home = home(&env);
+    let mut paths: Vec<PathBuf> = env
+        .get("PATH")
+        .map(|p| std::env::split_paths(p).flat_map(|d| exe_names("omp").into_iter().map(move |n| d.join(n))).filter(|p| p.is_file()).collect())
+        .unwrap_or_default();
     let first = paths.first().cloned();
-    paths.extend(USUAL.iter().map(|u| PathBuf::from(u.replacen('~', &home, 1))).filter(|p| p.is_file()));
+    paths.extend(usual(&env).into_iter().filter(|p| p.is_file()));
     let mut seen = std::collections::HashSet::new();
     paths.retain(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())));
     let mut out = Vec::new();
@@ -114,7 +138,8 @@ pub async fn candidates() -> Vec<Candidate> {
 /// A short name for where an omp came from, by its path and what it links to.
 fn source_of(path: &Path, home: &str) -> String {
     let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let both = format!("{}|{}", path.display(), real.display());
+    // Windows spells the folders with `\`; the markers below are written with `/`.
+    let both = format!("{}|{}", path.display(), real.display()).replace('\\', "/");
     let known = [("/.bun/", "bun"), ("/Cellar/", "Homebrew"), ("/homebrew/", "Homebrew"), ("/node_modules/", "npm"), ("/.npm", "npm"), ("/.cargo/", "Cargo")];
     if let Some((_, name)) = known.iter().find(|(k, _)| both.contains(k)) {
         return (*name).to_string();
@@ -145,12 +170,19 @@ async fn discover() -> Result<Omp, String> {
         log::warn!("login shell environment unavailable ({e}); using the process environment");
         std::env::vars().collect()
     });
+    // On Windows omp's installer adds its folder to the user's PATH, which a running ompi
+    // doesn't see until it is started again: its usual places come after PATH there.
     let (path, picked_by) = env
         .get("OMPI_OMP_PATH")
         .map(|p| (PathBuf::from(p), "env"))
         .or_else(|| choice().map(|p| (p, "chosen")))
         .or_else(|| which("omp", env.get("PATH")?).map(|p| (p, "path")))
-        .ok_or("omp not found on PATH. Install it from https://omp.sh, or set OMPI_OMP_PATH.")?;
+        .or_else(|| usual(&env).into_iter().find(|p| cfg!(windows) && p.is_file()).map(|p| (p, "path")))
+        .ok_or(if cfg!(windows) {
+            "omp not found. Install it in PowerShell with `irm https://omp.sh/install.ps1 | iex` (https://omp.sh), or set OMPI_OMP_PATH."
+        } else {
+            "omp not found on PATH. Install it from https://omp.sh, or set OMPI_OMP_PATH."
+        })?;
     let version_out = run(&path, &["--version"], &env).await?;
     let version = version_out.trim().trim_start_matches("omp/").to_string();
     let agent_dir = run(&path, &["config", "path"], &env).await?.trim().to_string();
@@ -163,8 +195,14 @@ async fn discover() -> Result<Omp, String> {
 }
 
 async fn login_env() -> Result<HashMap<String, String>, String> {
+    // Windows has no login shell to ask, and needs none: a program started from the Start menu
+    // gets the user's environment. Its names are case-insensitive (`Path`); they are kept in
+    // capitals, as this file looks them up, which Windows reads the same.
+    if cfg!(windows) {
+        return Ok(std::env::vars().map(|(k, v)| (k.to_uppercase(), v)).collect());
+    }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let child = tokio::process::Command::new(&shell)
+    let child = command(&shell)
         .args(["-l", "-i", "-c", &format!("printf '{MARKER}\\0'; env -0")])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
@@ -183,8 +221,53 @@ async fn login_env() -> Result<HashMap<String, String>, String> {
     if env.contains_key("PATH") { Ok(env) } else { Err("login shell environment has no PATH".into()) }
 }
 
+/// The first `bin` on `path`, by the names it goes by here.
 fn which(bin: &str, path: &str) -> Option<PathBuf> {
-    std::env::split_paths(path).map(|d| d.join(bin)).find(|p| p.is_file())
+    std::env::split_paths(path).find_map(|d| exe_names(bin).into_iter().map(|n| d.join(n)).find(|p| p.is_file()))
+}
+
+/// `bin` as it is started here: on Windows a bare name is looked up on the environment's PATH
+/// as `.exe`, then `.cmd` (`npx` is `npx.cmd`), which the standard library's lookup leaves out.
+/// Elsewhere, and when not found, as given.
+pub(crate) fn resolve(bin: &str, env: &HashMap<String, String>) -> PathBuf {
+    let bare = Path::new(bin).extension().is_none() && !bin.contains(['/', '\\']);
+    if cfg!(windows) && bare {
+        if let Some(p) = env.get("PATH").and_then(|path| which(bin, path)) {
+            return p;
+        }
+    }
+    PathBuf::from(bin)
+}
+
+/// Windows' `CREATE_NO_WINDOW`.
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;
+
+/// A child process as ompi starts every one: on Windows without a console window, which each
+/// child of a built app would otherwise open.
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    cmd.creation_flags(NO_WINDOW);
+    cmd
+}
+
+/// On Windows, end process `pid` and what it started: ending a process there leaves its
+/// children running, and an npm install's omp is `cmd.exe` running omp. Elsewhere nothing.
+pub(crate) async fn end_tree(pid: Option<u32>) {
+    #[cfg(windows)]
+    if let Some(pid) = pid {
+        let _ = command("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status().await;
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
+/// Stop a child, and on Windows what it started.
+pub(crate) async fn kill(child: &mut tokio::process::Child) {
+    end_tree(child.id()).await;
+    let _ = child.start_kill();
 }
 
 /// What one omp run printed and whether it exited 0.
@@ -201,7 +284,7 @@ pub(crate) struct Ran {
 pub(crate) async fn exec(bin: &Path, args: &[&str], env: &HashMap<String, String>, cwd: Option<&Path>, input: Option<&str>) -> Result<Ran, String> {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
-    let mut cmd = tokio::process::Command::new(bin);
+    let mut cmd = command(bin);
     cmd.args(args)
         .env_clear()
         .envs(env)
@@ -244,21 +327,43 @@ fn parse_version(v: &str) -> Option<[u32; 3]> {
 mod tests {
     use super::*;
 
+    /// omp is `omp.exe` from its installer and bun, `omp.cmd` from npm; the first folder on PATH
+    /// that has either wins, and in one folder the `.exe` does.
+    #[cfg(windows)]
+    #[test]
+    fn windows_finds_omp_as_exe_or_cmd() {
+        let d = std::env::temp_dir().join(format!("ompi-which-{}", std::process::id()));
+        let (npm, bun) = (d.join("npm"), d.join("bun"));
+        for (dir, name) in [(&npm, "omp.cmd"), (&bun, "omp.exe"), (&bun, "omp.cmd")] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let path = |dirs: &[&PathBuf]| std::env::join_paths(dirs).unwrap().into_string().unwrap();
+        assert_eq!(which("omp", &path(&[&npm, &bun])), Some(npm.join("omp.cmd")));
+        assert_eq!(which("omp", &path(&[&bun])), Some(bun.join("omp.exe")));
+        let env = HashMap::from([("PATH".to_string(), path(&[&npm]))]);
+        assert_eq!(resolve("omp", &env), npm.join("omp.cmd"));
+        assert_eq!(resolve("node", &env), PathBuf::from("node"), "not found: as given");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[tokio::test]
     async fn input_reaches_stdin_and_ends() {
-        let ran = exec(Path::new("/bin/cat"), &[], &HashMap::new(), None, Some("sk-secret")).await.unwrap();
+        // Something that copies stdin to stdout: `findstr` matching every line on Windows.
+        let (bin, args): (&str, &[&str]) = if cfg!(windows) { ("findstr", &["^"]) } else { ("/bin/cat", &[]) };
+        let ran = exec(Path::new(bin), args, &HashMap::new(), None, Some("sk-secret")).await.unwrap();
         assert!(ran.ok);
-        assert_eq!(ran.stdout, "sk-secret");
+        assert_eq!(ran.stdout.trim_end(), "sk-secret");
     }
 
     #[test]
     fn sources_are_named_by_where_omp_lives() {
         let d = std::env::temp_dir().join(format!("ompi-src-{}", std::process::id()));
         for (rel, want) in [(".bun/bin/omp", "bun"), ("opt/homebrew/bin/omp", "Homebrew"), ("tools/bin/omp", "~/tools/bin")] {
-            let p = d.join(rel);
+            let p = rel.split('/').fold(d.clone(), |p, part| p.join(part));
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, "").unwrap();
-            assert_eq!(source_of(&p, &d.to_string_lossy()), want, "{rel}");
+            assert_eq!(source_of(&p, &d.to_string_lossy()), want.replace('/', std::path::MAIN_SEPARATOR_STR), "{rel}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }

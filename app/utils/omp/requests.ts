@@ -92,11 +92,13 @@ export interface ApprovalView {
 const ASKS: Record<string, string> = { bash: 'Run this command?', eval: 'Run this code?', write: 'Write this file?', edit: 'Change this file?', browser: 'Use the browser?' }
 /** What a grant covers, as its menu item starts. */
 const COVERS: Record<NonNullable<Choice['grant']>['covers'], string> = { folder: 'This folder', file: 'This file', target: 'This one' }
-/** A folder by its last two names (`…/workspace/notes`): a menu line cut from the end would keep
- *  only the part every folder shares. The card's detail has the whole path. */
+/** A folder by its last two names (`…/workspace/notes`), with the separator the path uses: a
+ *  menu line cut from the end would keep only the part every folder shares. The card's detail
+ *  has the whole path. */
 const folderEnd = (path: string): string => {
-  const parts = path.split('/').filter(Boolean)
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : path
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  const sep = path.includes('\\') ? '\\' : '/'
+  return parts.length > 2 ? `…${sep}${parts.slice(-2).join(sep)}` : path
 }
 
 /** `subject` is the call's one-line subject (command or path), when the call is known. */

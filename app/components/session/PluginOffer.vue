@@ -8,6 +8,7 @@ import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { OFFER_NOT_NOW, OFFER_ON, OFFER_PREFIX } from '~/utils/omp/plugins'
+import { revealItem, vMenu } from '~/utils/menus'
 import type { MadePlugin } from '~/utils/omp/plugins'
 import { choose } from '~/utils/omp/requests'
 import type { Dialog } from '~/utils/omp/schema'
@@ -74,7 +75,7 @@ defineExpose({ notNow })
 </script>
 
 <template>
-  <div>
+  <div v-menu="() => [[...made && !busy ? [{ label: 'Turn it on', onSelect: turnOn }] : [], { label: 'Not now', onSelect: notNow }], ...made ? [[revealItem(`${made.path}/package.json`)]] : []]">
     <div class="flex items-center gap-2 font-medium text-highlighted">
       <UIcon
         name="i-lucide-puzzle"

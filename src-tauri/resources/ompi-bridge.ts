@@ -11,6 +11,7 @@
 // which ones exist so ompi can hide features whose functions disappeared in a newer omp.
 
 import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
+import { homedir } from 'node:os'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 
@@ -378,8 +379,8 @@ function callPaths(input: Record<string, unknown>, cwd: string): string[] {
   for (const p of raw) {
     if (typeof p !== 'string' || p === '' || /^[a-z][\w+.-]*:\/\//i.test(p)) continue
     const bare = p.replace(/:\d+(?:-\d+)?$/, '')
-    const home = process.env.HOME ?? ''
-    const expanded = bare === '~' ? home : bare.startsWith('~/') ? home + bare.slice(1) : bare
+    const home = homedir()
+    const expanded = bare === '~' ? home : /^~[/\\]/.test(bare) ? home + bare.slice(1) : bare
     out.push(pathResolve(cwd, expanded))
   }
   return out
@@ -912,7 +913,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
       if (!fuzzyFind) throw new Error('this omp version can\'t search files for ompi')
       const cwd = gitCwd(ctx)
       const query = typeof a.query === 'string' ? a.query : ''
-      const slash = query.lastIndexOf('/')
+      const slash = Math.max(query.lastIndexOf('/'), query.lastIndexOf('\\'))
       const inside = slash > 0 && (await stat(pathResolve(cwd, query.slice(0, slash))).then(s => s.isDirectory(), () => false))
       const base = inside ? query.slice(0, slash + 1) : ''
       const found = await fuzzyFind({ query: inside ? query.slice(slash + 1) : query, path: pathResolve(cwd, base), hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 })
@@ -949,7 +950,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
       if (at === 0) throw new Error('the main checkout can\'t be removed')
       const cwd = real(gitCwd(ctx))
       const there = real(list[at]!.path)
-      if (cwd === there || cwd.startsWith(`${there}/`)) throw new Error('this session works there')
+      // On Windows one folder has many spellings (git lists `C:/…`, case varies): compare them
+      // folded, in case `real` couldn't resolve one.
+      const fold = (p: string) => process.platform === 'win32' ? p.toLowerCase().replace(/\//g, '\\') : p
+      if (inside(fold(cwd), fold(there))) throw new Error('this session works there')
       // omp's binding removes a worktree whose only changes are new files without asking (§6).
       if (a.force !== true && await worktreeChanges(list[at]!.path) !== 0) throw new Error('it has uncommitted changes')
       if (!(await repo.worktreeRemove(list[at]!.path, true))) throw new Error('git couldn\'t remove it')

@@ -8,6 +8,7 @@ import { errorText } from '~/utils/background'
 import { DEFAULT_THINKING_LEVELS, ROLE_THINKING_LEVELS, presetsOf, roleRows, splitSelector, stringRecord, withRole } from '~/utils/omp/config'
 import type { ModelPreset } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
+import { copyItem, vMenu } from '~/utils/menus'
 import type { OmpConfigEntry } from '~/utils/omp/types'
 
 const toast = useToast()
@@ -193,6 +194,7 @@ const short = (selector: string) => selector.split('/').slice(1).join('/') || se
           <div
             v-for="(p, name) in presets"
             :key="name"
+            v-menu="() => [[{ label: 'Apply', disabled: !!saving, onSelect: () => apply(String(name), p) }, { label: 'Delete', disabled: !!saving, onSelect: () => remove(String(name)) }], [copyItem('Copy name', String(name))]]"
             class="flex items-center gap-4 py-3"
           >
             <div class="min-w-0 flex-1">

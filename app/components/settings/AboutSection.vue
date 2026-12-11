@@ -173,7 +173,7 @@ async function choose(v: string) {
         label="omp to run"
         :description="ws.omp.value?.pickedBy === 'env'
           ? 'Set by OMPI_OMP_PATH, which overrides this choice while it is set.'
-          : 'If several are installed (bun, Homebrew, npm), pick one. New sessions use it.'"
+          : 'If several are installed (bun, Homebrew, npm, the installer), pick one. New sessions use it.'"
       >
         <USelect
           :model-value="selected"

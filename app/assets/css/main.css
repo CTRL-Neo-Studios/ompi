@@ -1,5 +1,7 @@
-/* Every palette variable is kept, since the accent picker can choose any of them at runtime. */
-@import "tailwindcss" theme(static);
+/* Only the palette variables the styles use are kept: the editor's stylesheet below imports
+   Tailwind again, which undoes `theme(static)`. An accent's shades come from Nuxt UI at runtime,
+   and the picker's swatches from `tailwindcss/colors`. */
+@import "tailwindcss";
 @import "@nuxt/ui";
 @import "@type32/codemirror-rich-obsidian-editor/tailwind.css";
 
@@ -29,7 +31,9 @@
 
 /* The design's tokens (plans/mockups/ui-direction.html), mapped onto Nuxt UI's variables.
    `--ground` is the window behind the panel; `--ui-bg` is the panel. Hover and active fills are
-   translucent so they read the same on the ground and on the panel. */
+   translucent so they read the same on the ground and on the panel. These are the built-in Light
+   and Dark until the palette in use is put on <html> (W31, utils/palettes.ts, `useSettings`),
+   which sets every one of them. */
 :root, .light {
   --ground: #f2f2f1;
   --ui-bg: #ffffff;
@@ -94,34 +98,19 @@
   --ask-line: #54431f;
 }
 
-/* Default goes a shade deeper in the dark than Minimal. */
-html[data-preset="default"].dark {
-  --ground: #0d0d0f;
-  --ui-bg: #111113;
-  --ui-border: #ffffff12;
+/* Charts' and drawings' series (`useSvgPalette`): a palette may give its own. */
+:root {
+  --series-1: var(--color-blue-500);
+  --series-2: var(--color-emerald-500);
+  --series-3: var(--color-amber-500);
+  --series-4: var(--color-rose-500);
+  --series-5: var(--color-violet-500);
+  --series-6: var(--color-cyan-500);
 }
 
-/* Technical (plans/mockups/ui-direction.html, `?preset=technical`): one canvas, glass only on what is
-   active. `--glass`, `--edge` and `--shine` are its own; the rest map the mockup's tokens. */
-html[data-preset="technical"] {
-  --ground: #f1efec;
-  --glass: color-mix(in srgb, var(--ui-bg) 82%, transparent);
-  --edge: #00000018;
-  --shine: #ffffff;
-}
-html[data-preset="technical"].dark {
-  --ground: #0b0b0d;
-  --ui-bg: #17171a;
-  --ui-text-highlighted: #f4f4f6;
-  --ui-text: #e4e4e7;
-  --ui-text-muted: #a1a1aa;
-  --ui-text-dimmed: #71717a;
-  --ui-success: #86d695;
-  --ui-error: #ff8d76;
-  --glass: color-mix(in srgb, #1c1c20 80%, transparent);
-  --edge: #ffffff1c;
-  --shine: #ffffff2e;
-}
+/* Code is highlighted in the day palette's theme and the night palette's (`--shiki-dark`); at
+   night the second shows. */
+html[data-time="night"] .shiki span[style*="--shiki-dark:"] { color: var(--shiki-dark) !important; }
 
 /* What the blurs under the header and above the composer fade into: the surface they sit on. */
 :root { --blur-tint: var(--ui-bg); }
@@ -412,11 +401,29 @@ html:not([data-preset="minimal"]) .stream-caret {
    pack. */
 html[data-preset="minimal"] .deco { display: none; }
 
+/* decorum's bar lies over the page's top edge: clicks go through it to the page, except on the
+   window buttons it draws on Windows (plans/W27-windows.md §6.3). */
 div[data-tauri-decorum-tb] {
   pointer-events: none;
   div[data-tauri-drag-region] {
     pointer-events: none;
   }
+  .decorum-tb-btn {
+    pointer-events: auto;
+  }
+}
+
+/* Room for the window's controls. macOS: the traffic lights, at the sidebar's top and left of the
+   header when the sidebar is closed. Windows (`data-os`, plugins/os.client.ts): decorum's 32 px
+   bar with its three buttons on the right becomes a title strip above everything, dragged by
+   its empty part (plans/W27-windows.md §3.5). */
+html:not([data-os="windows"]) .traffic-pad { padding-left: 68px; }
+html[data-os="windows"] {
+  .traffic-room { display: none; }
+  .shell { padding-top: 32px; }
+  div[data-tauri-decorum-tb] div[data-tauri-drag-region] { pointer-events: auto; }
+  /* The toasts' list only (an `ol`); menus and the palette have a `viewport` slot too. */
+  ol[data-slot="viewport"] { margin-top: 32px; }
 }
 
 /* ── Technical ───────────────────────────────────────────────────────────────────────────────

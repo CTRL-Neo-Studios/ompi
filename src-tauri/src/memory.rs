@@ -21,9 +21,9 @@ pub struct Memory {
 }
 
 /// omp reports the file with the home folder as `~`.
-fn expand(path: &str) -> PathBuf {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+fn expand(path: &str, home: &str) -> PathBuf {
+    match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        Some(rest) if !home.is_empty() => PathBuf::from(home).join(rest),
         _ => PathBuf::from(path),
     }
 }
@@ -31,7 +31,7 @@ fn expand(path: &str) -> PathBuf {
 /// Every memory in force, newest first: kept ones not yet summarised, and the summaries. Ones
 /// that were retired, or summarised into another, are left out.
 pub fn list(db: &str) -> Result<Vec<Memory>, String> {
-    let path = expand(db);
+    let path = expand(db, &crate::omp::home(&std::env::vars().collect()));
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -94,5 +94,13 @@ mod tests {
         assert_eq!(got[2].session, None);
         assert!(list("/no/such/memory.db").unwrap().is_empty());
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn expands_the_home_folder_spelled_either_way() {
+        assert_eq!(expand("~/.omp/memory.db", "/Users/a"), PathBuf::from("/Users/a").join(".omp/memory.db"));
+        assert_eq!(expand("~\\.omp\\memory.db", "C:\\Users\\a"), PathBuf::from("C:\\Users\\a").join(".omp\\memory.db"));
+        assert_eq!(expand("~/x", ""), PathBuf::from("~/x"));
+        assert_eq!(expand("/abs/x", "/Users/a"), PathBuf::from("/abs/x"));
     }
 }

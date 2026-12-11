@@ -3,6 +3,7 @@
 // title, and which tool calls made or changed one. Versions come from Rust (`artifact_history`).
 import type { AgentStep } from './agents'
 import type { Item, ToolView } from './transcript'
+import { join } from '../paths'
 
 export type ArtifactKind = 'page' | 'document' | 'image' | 'table' | 'code'
 
@@ -22,8 +23,8 @@ export const KIND_LABEL: Record<ArtifactKind, string> = { page: 'Page', document
 export const KIND_ICON: Record<ArtifactKind, string> = { page: 'i-lucide-app-window', document: 'i-lucide-file-text', image: 'i-lucide-image', table: 'i-lucide-table', code: 'i-lucide-file-code' }
 
 /** Where an artifact is on disk: the session's folder is its file without `.jsonl` (omp's
- *  layout), its artifacts in `local/artifacts`. */
-export const artifactPath = (sessionFile: string, name: string): string => `${sessionFile.replace(/\.jsonl$/, '')}/local/artifacts/${name}`
+ *  layout), its artifacts in `local/artifacts`, joined with the separator the file uses. */
+export const artifactPath = (sessionFile: string, name: string): string => ['local', 'artifacts', name].reduce(join, sessionFile.replace(/\.jsonl$/, ''))
 
 /** A file name made readable: `theme-token-map.html` → "Theme token map", `REST_vs_GraphQL.md`
  *  → "REST vs GraphQL", `pomodoroTimer.html` → "Pomodoro timer". A word with two capitals or more

@@ -9,6 +9,7 @@ import { liveParts } from '~/utils/omp/live-line'
 import type { LiveKind } from '~/utils/omp/live-line'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background, errorText } from '~/utils/background'
+import { baseName } from '~/utils/paths'
 
 const props = defineProps<{ tab: Tab }>()
 const tabs = useTabs()
@@ -71,7 +72,7 @@ async function onTuiCommand(name: string, args: string) {
     case 'tree':
     case 'branch':
     case 'rewind':
-      openView('tree')
+      openView('outline')
       return
     case 'extensions':
     case 'status':
@@ -198,7 +199,7 @@ const lead = computed(() => {
     case 'agents': return crew.value && { text: `${crew.value.lead.id}: ${crew.value.doing}` }
     case 'todo': return { text: todoSummary(session.value.todos.value).current }
     case 'jobs': return work.value && { text: work.value.doing, title: work.value.title, time: work.value.time }
-    case 'changes': return { text: turnChanged.value.map(f => f.path.split('/').pop()).join(', ') }
+    case 'changes': return { text: turnChanged.value.map(f => baseName(f.path)).join(', ') }
     default: return undefined
   }
 })
@@ -289,7 +290,7 @@ watch(
   <UDashboardPanel
     :id="`chat-${tab.id}`"
     class="relative min-h-0"
-    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden' }"
+    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
   >
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">

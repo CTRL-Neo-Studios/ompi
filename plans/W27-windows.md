@@ -1,6 +1,8 @@
 # W27 — A Windows compatibility pass — plan
 
-Written 10 December 2026. Status: plan only, nothing started; decisions proposed, not agreed (§4).
+Written 10 December 2026. Status: W27.0–W27.4 built (§6.5–6.8): W27.1 on macOS and CI, W27.2–W27.4
+on the user's Windows PC, checked on macOS after (§6.8). Left: the walk on Windows of §6.7's last
+paragraph. Decisions agreed as proposed, 10 December 2026 (§4); D4 kept, as §6.3 says.
 Direction: interface first, commands second (`AGENTS.md`).
 The user's words: "Windows Compatibility pass".
 
@@ -234,14 +236,14 @@ macOS'.
 W27 adds nothing new to see. The omp-missing message is "needs the user" and stays in the
 sidebar where it is; everything else is the same thing in Windows' spelling.
 
-## 4. Decisions (proposed 10 December 2026; not yet agreed)
+## 4. Decisions (agreed 10 December 2026, as proposed: the user's Windows PC; pushes to `w27`)
 
 | # | Question | Proposed |
 |---|---|---|
 | W27.D1 | Where it is run. I have no Windows; reading and CI can't show a window | CI's Windows runner for everything that can be tested, and a Windows computer or VM of the user's for what must be seen (W27.0 a, and the walk in W27.4): the user installs the build and I say what to look at, or gives me a way in. The other ways: CI only, with the runner starting the app and uploading screenshots (untried; slow; no hands); CrossOver on this Mac, which is Wine and not Windows, and isn't counted |
 | W27.D2 | Who pushes for CI. The Windows job is the only compiler for Windows code (§2.8), and it runs on a push | I commit and push W27's work to a branch of its own, so each phase is checked on Windows before it is called done. The other way: the user pushes, and each check waits for that |
 | W27.D3 | Which Windows | 10 and 11, x64. Windows on Arm runs the x64 build; no Arm build |
-| W27.D4 | The title bar | decorum's buttons over the app's own header, as on macOS: one surface, no bar above it. The other way: Windows' native title bar, which needs no room kept and no CSS, and puts a strip above the app |
+| W27.D4 | The title bar | decorum's buttons over the app's own header, as on macOS: one surface, no bar above it. The other way: Windows' native title bar, which needs no room kept and no CSS, and puts a strip above the app. **Changed by the user on 10 December 2026:** on Windows, a 32 px strip above the app under decorum's buttons (the buttons covered the panel's border and the header's right end); on macOS, no strip, as before |
 | W27.D5 | Paths | §3.1: kept as they come, read by helpers. The other way: every path turned to `/` where it enters the page, which is one place less to think about and many doors to find |
 | W27.D6 | Which omp | `omp.exe` first, `omp.cmd` accepted. The other way: `.exe` only, and an npm install has to be picked by hand in Settings |
 | W27.D7 | A forced stop | `taskkill /T /F`. The other ways: a job object, which also ends the children if ompi itself dies, and needs `windows-sys` as a direct dependency; or as now |
@@ -255,9 +257,9 @@ sidebar where it is; everything else is the same thing in Windows' spelling.
 
 | Phase | Work | Check |
 |---|---|---|
-| W27.0 | Probe, nothing fixed. (a) On Windows, the published alpha.2: the installer, the window and its buttons, whether omp is found; then with `OMPI_OMP_PATH` set so a session can start: a turn, and the paths as they arrive (the log, and omp's frames), `@` files, the git panel, an artifact and its reveal, Creator Mode's link, a drop, each shortcut, a notification, print, the frozen-page question. (b) CI: the Windows job added as it is, to list what doesn't compile and which tests fail; whether the runner can start the app and send back a screenshot. (c) `paths.ts`'s tests written for both spellings | §6: a table of §2 with "seen" beside "read"; §2.9 answered; the decisions confirmed or changed |
+| W27.0 | Probe, nothing fixed. (a) On Windows, the published alpha.2: the installer, the window and its buttons, whether omp is found; then with `OMPI_OMP_PATH` set so a session can start: a turn, and the paths as they arrive (the log, and omp's frames), `@` files, the git panel, an artifact and its reveal, Creator Mode's link, a drop, each shortcut, a notification, print, the frozen-page question. (b) CI: the Windows job added as it is, to list what doesn't compile and which tests fail; whether the runner can start the app and send back a screenshot | §6: a table of §2 with "seen" beside "read"; §2.9 answered; the decisions confirmed or changed |
 | W27.1 | Starting (§3.2, §3.3, the buttons of §3.5): omp found, sessions start, no console windows, the forced stop, the MCP check | CI's real-omp test passes on Windows; on Windows the build opens, closes by its button and holds a session |
-| W27.2 | Paths (§3.1): the helpers, the 19 files, Rust's three, the bridge's three, a project's identity, what may be revealed | The helpers' tests, both spellings, on macOS; on Windows: names, `~`, `@` files, git, review, artifacts |
+| W27.2 | Paths (§3.1): the helpers and their tests for both spellings (moved here from W27.0, which first had to see what arrives), the 19 files, Rust's three, the bridge's three, a project's identity, what may be revealed | The helpers' tests, both spellings, on macOS; on Windows: names, `~`, `@` files, git, review, artifacts |
 | W27.3 | The window, keys and words (§3.5–§3.7) | Screenshots on Windows; the same on macOS before and after, unchanged |
 | W27.4 | Files (§3.4) and whatever W27.0 found besides; the tests made to run on Windows; README (installing on Windows, the log's place, developing); the backlog | The Windows job green and required; the full checks on macOS; a walk through W27.0 (a) again on the new build |
 
@@ -270,4 +272,202 @@ on Windows, which is omp's.
 
 ## 6. Findings
 
-None yet. W27.0 fills this.
+### 6.1 The probe in CI (W27.0 b, 10 December 2026)
+
+A `windows` job beside the macOS one in `.github/workflows/ci.yml`, on `windows-latest`
+(Windows Server 2025, a 1024×768 screen), runs on pushes to `w27` and keeps what it sees in the
+`windows-probe` artifact; no step fails the run yet. Runs 48481541299 and 48483138623.
+`test/windows-probe.ts` drives a real omp with the bridge; `test/windows-probe.ps1` starts the
+debug app twice, takes pictures, and clicks where a close button would be. To get there, two
+changes that aren't Windows fixes: `Cargo.lock` recorded alpha.2 (CI's `--locked` had refused
+it since the bump, which is why CI was red on `main` and `dev`), and `made.rs`'s link test makes a
+directory link on Windows so `cargo test` compiles.
+
+| What | Seen |
+|---|---|
+| Building | The app, `cargo test` and the e2e host all compile. The crash-reload code (`nets::crashed`, `CRASH_AGAIN`, `Pages::last`) is unused there, as §2.6 read |
+| TypeScript tests | 374 pass, 5 fail: all of `test/fake-omp.test.ts`, which starts the fake omp by its `#!` line |
+| Rust tests | 61 pass, 19 fail. 15 host tests: the fake omp by its `#!` line ("%1 is not a valid Win32 application"). `omp.rs`: `/bin/cat`; a bun install labelled `~\.bun/bin` instead of "bun". `made.rs`: a made plugin's files listed as `skills\flip\SKILL.md`. `sessions.rs`: the test writes a Windows path into JSON unescaped (the test's fault) |
+| omp's installer | `%LOCALAPPDATA%\omp\omp.exe`; `omp config path` answers `C:\Users\runneradmin\.omp\agent` |
+| omp with no model | Doesn't start: "No default model selected. Use /login, set an API key…" on stderr, exit 1. A made-up key and `--offline` were enough for the probe |
+| The bridge given as `-e D:\a\…\ompi-bridge.ts` | Loads; `hello` answers version 20 with every capability |
+| Contract tests | 12 pass, 4 fail. Memory's cache folders come with `\` (the test splits at `/`). Commit: the runner has no git identity (not Windows'). Worktrees: the main checkout counts 3 changes where macOS counts 0 [not understood], and paths come long where the test has the short form (§6.2). `/move`: EBUSY removing a folder omp still stands in (§2.5) |
+| The app, omp on PATH only (as omp's installer leaves it) | Opens. The sidebar: "omp isn't available. omp not found on PATH…". The log: "login shell environment unavailable (/bin/zsh: The system cannot find the path specified.)", then "omp not found on PATH" |
+| The app, `OMPI_OMP_PATH` set | omp is found; no error |
+| The window | No title bar and no buttons (§6.3). A click where the close button would be does nothing. Opened larger than the screen, its right end off it. `⌘N`, `⌘K`, `⌘T`, `⌘,` in the sidebar |
+| Processes left after ompi is killed | None; no session was started, so this is still open |
+
+### 6.2 How paths arrive
+
+- **Absolute paths are Windows' own and come in the spelling they were reached by.** The
+  session's file and folder carried `C:\Users\RUNNER~1\AppData\Local\Temp\…`, the short (8.3)
+  form `%TEMP%` has when the user's name is long; git's root and its worktrees came long
+  (`C:\Users\runneradmin\…`). One folder, two spellings in one session. The case was the
+  folder's own; nothing came with `/`.
+- **Paths relative to a folder come with `/`:** `files.find` (`m/docs/guide.md`), git's status
+  and diffs.
+- In bun, `HOME` is unset and `os.homedir()` answers; `Path` and `PATH` both read.
+
+So D5 holds, and §3.1's helpers take both separators. Their "same folder" can't turn a short
+name into a long one by its text; where that matters (a project's identity), Rust names the
+folder (`canonicalize`, which answers the long form). In practice short names come from `%TEMP%`.
+
+### 6.3 The window's buttons
+
+On Windows decorum removes the title bar and then draws its buttons with a script that needs
+the global Tauri API (`controls.js`: "Tauri API not found. Exiting."). ompi has
+`withGlobalTauri: false`, so Windows gets no buttons at all: the window can be closed by Alt+F4
+or the taskbar only. §2.2's CSS never comes into play.
+
+D4 holds (buttons over ompi's own header, one surface), and decorum stays its means: W27.1
+turns on `withGlobalTauri`, keeps §2.2's `pointer-events` rule to macOS, and checks by a CI
+picture that the buttons are drawn and close the window. Turning it on costs little: the main
+page already has the raw IPC (`window.__TAURI_INTERNALS__`) whatever the setting, and artifact
+and plugin pages, their own origins, have neither today (`test/perf/results/*/artifact-pages`);
+W27.1 checks they still have neither with the setting on. If decorum's script still draws nothing
+(it waits for `DOMContentLoaded` from a script run at page load, which may come after it), ompi
+draws the three buttons itself with `@tauri-apps/api/window`, on Windows only.
+
+### 6.4 What CI showed of the runner
+
+The runner has a desktop: the app starts, and its window can be moved and pictured. Whether a
+click reaches the page is still unknown, since there was no button to click. W27.1–W27.3 are
+checked by pictures from CI as well as on the user's PC.
+
+### 6.5 The walk on Windows (W27.0 a)
+
+**Step 1: which build, and the bridge's path (10 December 2026, on the user's PC).**
+
+- `Downloads\ompi-windows-debug.zip` holds one file, `ompi.exe` (34,935,296 bytes, 13:08); the
+  same `ompi.exe` sits unzipped in `Downloads` with no `resources\` folder beside it. No other
+  ompi install was found under `%LOCALAPPDATA%`, `%LOCALAPPDATA%\Programs` or
+  `%ProgramFiles%`. The data folder in use is `%APPDATA%\dev.ctrlneo.ompi` (the identifier
+  without `.app`), so the build run was the debug exe, not alpha.2.
+- No `--mode rpc-ui` omp was running when checked; the running `omp.exe` processes were the
+  user's own TUI sessions.
+- `%LOCALAPPDATA%\dev.ctrlneo.ompi\logs\ompi.log` has 8 lines, 15:17:02 to 15:19:01, each
+  `[page][ERROR] Agents won't show live: session process exited before replying` or `… session
+  process is gone`. It doesn't name the bridge.
+- Run by hand in an empty folder, `omp --mode rpc-ui -e
+  C:\Users\wilso\Downloads\resources\ompi-bridge.ts` (the path `bridge_path` resolves for that
+  exe) prints `Failed to load extension ~/Downloads/resources/ompi-bridge.ts: Failed to load
+  extension: Cannot find module 'C:\Users\wilso\Downloads\resources\ompi-bridge.ts?mti…`, then
+  `ready`: the user's error, word for word.
+
+Issue 2's plugin error is the missing file: that build shipped without the bridge. Nothing in
+the host or the bridge is at fault, so step 2 has nothing to fix. A build from "ci: Ship the
+bridge beside the Windows debug build" on, unzipped whole, is what the next walk runs.
+
+**Step 3: the Untitled sessions.** Of the 142 files in `%USERPROFILE%\.omp\agent\sessions\`,
+80 have no user message: a title record with `"title":""`, the session header, `model_change`
+and `thinking_level_change`, nothing more (28 in NeoGameLib, 12 in UT180-MidTermProject, 9 in
+UT180-Assignment4). Those that say which omp wrote them say 18.12.3 or 18.14.1, from October and
+November, before ompi ran on this PC: omp writes one each time it starts, used or not. Every
+file with a user message reaches it within the first 64 lines, so each of those has a name.
+ompi listed the empty ones as "Untitled". Opening one appends `session_activation` entries
+(two at 15:17:02 and 15:17:06 in one of Assignment4's), so it moves to the top as "now" or
+"1h". `sessions::list` and the watcher no longer list a session with neither title nor prompt;
+it shows once something is asked in it.
+Empty sessions are deleted once untouched for a day, unless Settings › Appearance › Sidebar ›
+Delete empty sessions is off (on by default). The age keeps one open and not yet used safe.
+
+**A row that went after a failed open.** omp was run by hand on a copy of an empty session,
+with `--resume` and a missing `-e` file: it said `Failed to load extension … Cannot find
+module`, still reached `ready`, and left the file in place with one `session_activation`
+appended. Nothing deletes it. The entry moved the file's time to now, so the row left its place
+in the project's list (under "Show 26 more") for the top, which reads as gone. Empty sessions
+aren't listed now, so it can't happen to them.
+
+**Step 4: how paths arrive.** A real omp 19.4.11 with the bridge, in a temporary git repository
+with a linked worktree, one turn (read, edit, bash) and the bridge's ops, 10 December 2026:
+
+| Where | Example as it arrived |
+|---|---|
+| The session's file (`get_state`) | `C:\Users\wilso\AppData\Local\Temp\ompi-contract-sessions-Mc6s4b\2026-12-10T17-26-34-561Z_….jsonl` |
+| A tool call's arguments (`read`, `edit`) | As the model wrote them: `src/a.txt`, and `[src/a.txt#B686]` in `edit`'s input |
+| A tool result's path (`read`'s `meta.source`, `edit`'s `details.path`) | `C:\Users\wilso\AppData\Local\Temp\ompi-contract-cwd-mx7ztL\src\a.txt` |
+| bash's next folder | `[next call: cwd → C:\Users\wilso\AppData\Local\Temp\ompi-contract-cwd-mx7ztL]` |
+| `@` (`files.find`) | `src/deep`, `src/deep/b.txt`: relative, `/` |
+| The Git view (`git.status`) | `root`: `C:\Users\…\ompi-contract-cwd-mx7ztL`; files `src/deep/b.txt` |
+| A diff (`git.diff`) | `a/src/deep/b.txt`; a CRLF file's lines came without `\r` (git's `core.autocrlf` is on here) |
+| Worktrees (`git.worktrees`) | The main checkout `C:\Users\…\ompi-contract-cwd-mx7ztL`; a linked one `C:/Users/wilso/AppData/Local/Temp/w27-wt-41504`, git's own spelling |
+| Memory (`memory.status`) | Off on this PC; its cache folders came as `C:\Users\wilso\.omp\cache\fastembed` |
+| A dropped file | Not seen: it needs the window. Tauri gives a dropped file's path as Windows spells it (`C:\…`) [INFERENCE] |
+
+So the page meets three spellings of one folder: omp's `C:\…`, git's `C:/…` for linked
+worktrees, and `/`-relative paths below either. §3.1's helpers read all three.
+
+### 6.6 Starting (W27.1, 10 December 2026)
+
+- **Finding omp** (`omp.rs`): on Windows the environment is the process' own, its names in
+  capitals (`Path` is read as `PATH`); PATH is searched for `omp.exe`, then `omp.cmd`; after PATH,
+  omp's installer's folder, bun's and npm's, so an omp installed while ompi runs is found by
+  "Check again" without a restart. The home folder is `USERPROFILE` when `HOME` is unset. The
+  missing-omp text gives the PowerShell install line. macOS: unchanged.
+- **Child processes:** all five places start them through `omp::command`, which on Windows
+  sets `CREATE_NO_WINDOW`. A forced stop (`omp::kill`, `omp::end_tree`) runs
+  `taskkill /T /F` first on Windows, so what omp started ends too.
+- **Settings › MCP's check:** a bare command is looked up as `.exe`, then `.cmd`
+  (`omp::resolve`: `npx` is `npx.cmd`), and runs in the home folder.
+- **The buttons:** `withGlobalTauri: true`; the `pointer-events` rule on decorum's bar gives
+  its buttons clicks back (`.decorum-tb-btn`). CI's first picture showed the three buttons
+  drawn and the click reaching close, refused: decorum calls `minimize`, `toggleMaximize` and
+  `close`, which the capability didn't allow. With `core:window:allow-minimize`,
+  `allow-toggle-maximize` and `allow-close` added, the window closes by its button. Hovering
+  maximize opens Windows 11's snap layouts. The global API reaches the main page only: Tauri
+  adds its scripts, the global one with them, to the main frame (`for_main_frame_only`,
+  `tauri-2.13.0/src/manager/webview.rs`), so artifact and plugin pages still have neither.
+- **Tests:** `windows_finds_omp_as_exe_or_cmd` (Windows only); `a_real_omp_starts_a_session_with_the_bridge`
+  (opt-in, `OMPI_REAL_OMP=1`): omp found as the app finds it, a session started as the app
+  starts one, the bridge's `/ompi` command there.
+
+| Check | Result |
+|---|---|
+| macOS: `cargo test --features e2e`, clippy | 83 pass; clippy only the two warnings from before W26 |
+| macOS: the real-omp test | Passes |
+| Windows CI, run 48487436869 | The real-omp test passes (omp from PATH, the bridge loaded); the app finds omp from PATH; it closes by its close button, both launches |
+| Not yet seen | Console windows and the forced stop in a real session; an npm (`omp.cmd`) install; "Check again" finding a fresh install. They wait for the walk on Windows |
+
+The buttons sit over the header's right end (the details button, the token count) and the
+toasts; W27.3 keeps room for them.
+
+### 6.7 Paths, the window, keys, words and files (W27.2–W27.4, 10 December 2026)
+
+Done on the user's Windows PC, as the user asked; the macOS agent's W27.2 share was not started.
+
+- **Paths in the page:** `app/utils/paths.ts` (`baseName`, `parentOf`, `isAbsolute`,
+  `sameFolder`, `inside`, `join`, `tilde`), tested with both spellings. The files of §2.3 read
+  paths through it. A project's id and grouping use `sameFolder`, which leaves a path without a
+  drive letter as it was, so ids stored on macOS hold. The home folder is Tauri's `homeDir()`.
+  `%TEMP%` is hidden like `/tmp`.
+- **Rust:** an `edit` result's `\artifacts\<name>` is matched; memory expands `~\` with
+  `USERPROFILE`; a linked plugin is told by whether its own entry leads elsewhere (a junction
+  counts); a `/wt` session's checkout is named with `\`; made-plugin files are listed with `/`;
+  omp's source (bun, npm, …) is read from `\` paths; the e2e host's token no longer reads
+  `/dev/urandom`; a reader failure is said ahead of omp's stderr.
+- **The bridge:** `~` from `os.homedir()`, `~\` too; an `@` query splits at either separator;
+  "this session works there" compares folded spellings.
+- **The window (D4 as changed):** a 32 px strip on Windows only; no traffic-light room there.
+- **Keys:** the sidebar's and the composer's hints go through `kbds()`; the composer's lists
+  and the questions card take Ctrl as ⌘ is taken on macOS.
+- **Words:** "Show in File Explorer" on Windows (`fileManager`); "your system", "this
+  computer", "the installer".
+- **Files:** `.gitattributes` keeps text LF; the memory transcript and diffs read `\r\n`
+  (`hunkPatch` keeps its `\r`, which `git apply` needs). Renames and deletes are unchanged:
+  none was seen to collide (§3.4).
+- **Tests:** all pass on Windows; CI's Windows job now fails the run on them.
+
+Not seen in the window, and left for the next walk: the strip and buttons, a dropped file, the
+chords WebView2 or Windows take (§2.9), Creator Mode's link without Developer Mode, printing,
+notifications' name, drops at 125 % and 150 %, what the installer shows.
+
+### 6.8 macOS after W27.2–W27.4 (10 December 2026)
+
+On macOS at `2a712a8`: typecheck, eslint, `bun test ./app ./test` 385 pass, the contract tests
+16 pass, `cargo test --features e2e` 86 pass, clippy only the two warnings from before W26.
+In the browser harness (Chromium, a Mac's user agent): the project named `workspace`, the
+header's 68 px left of the traffic lights with the sidebar closed, as before. One thing had
+moved: the sidebar's chords (New session, Search, Home, Settings) were drawn as `UKbd` boxes
+where they had been quiet text in the rows' number column. They are text again, from the same
+shortcut table: `⌘N` on macOS, `Ctrl+N` elsewhere, as the composer's placeholder already
+writes them.

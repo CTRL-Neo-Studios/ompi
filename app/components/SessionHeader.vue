@@ -6,7 +6,10 @@
 import type { CommandPaletteItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
 import { background, errorText } from '~/utils/background'
-import { distinctSessions, shortAgo, tildePath } from '~/utils/sessions'
+import { baseName, tilde } from '~/utils/paths'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
+import { conversationOf, conversations, shortAgo } from '~/utils/sessions'
 
 const props = defineProps<{ showLeft: boolean, showRight: boolean, hasDetails: boolean }>()
 const tabs = useTabs()
@@ -32,7 +35,7 @@ const projectGroups = computed(() => [
     id: 'projects',
     items: ws.workspaces.value.map(w => ({
       label: w.name,
-      suffix: tildePath(w.path, ws.omp.value?.agentDir),
+      suffix: tilde(w.path, ws.home.value),
       icon: 'i-lucide-folder',
       active: w.id === project.value?.id,
       // Switching goes to the project's latest session, or starts one if it has none.
@@ -61,10 +64,10 @@ const sessionsOpen = ref(false)
 const sessionItems = computed<CommandPaletteItem[]>(() => {
   const w = project.value
   if (!w) return []
-  return distinctSessions(w.sessions).map(({ meta: s, label, copies }) => ({
+  return conversations(w.sessions).map(({ meta: s, label, copies, versions }) => ({
     label: label ?? 'Untitled',
     suffix: shortAgo(s.lastActivityMs),
-    active: s.file === file.value || copies.some(c => c.file === file.value),
+    active: [s, ...copies, ...versions].some(c => c.file === file.value),
     onSelect: () => {
       sessionsOpen.value = false
       tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, extraDirs: w.prefs.extraDirs })
@@ -87,6 +90,26 @@ async function rename() {
   catch (e) {
     toast.add({ title: 'Couldn\'t rename the session', description: errorText(e), color: 'error' })
   }
+}
+
+// The crumbs' right-click menus.
+function projectMenu(): MenuItems {
+  const w = project.value
+  const path = w?.path ?? session.value?.target.cwd
+  if (!path) return []
+  return [
+    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }] : []),
+    revealItem(path),
+    copyItem('Copy path', path),
+  ]
+}
+function titleMenu(): MenuItems {
+  const versions = file.value && project.value ? conversationOf(project.value.sessions, file.value)?.versions.length : 0
+  return [
+    ...(canRename.value ? [{ label: 'Rename…', icon: 'i-lucide-pencil', onSelect: rename }] : []),
+    copyItem('Copy title', title.value),
+    ...(versions ? [{ label: 'Show versions', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') }] : []),
+  ]
 }
 
 // Tokens in context and the session's cost so far, refreshed whenever a turn ends.
@@ -120,7 +143,7 @@ const readout = computed(() => {
   <header
     data-tauri-drag-region
     class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm transition-[padding] duration-200 ease-out"
-    :class="{ 'pl-[68px]': !props.showLeft }"
+    :class="{ 'traffic-pad': !props.showLeft }"
   >
     <!-- The transcript scrolls under the header and dissolves into a blur that grows upward. -->
     <ProgressiveBlur
@@ -171,12 +194,13 @@ const readout = computed(() => {
         :content="{ align: 'start', sideOffset: 6 }"
       >
         <button
+          v-menu="projectMenu"
           type="button"
           class="-ms-1 rounded-md px-1.5 py-0.5 text-muted hover:bg-elevated hover:text-highlighted"
           :class="{ 'bg-elevated text-highlighted': projectsOpen }"
           :title="session.target.cwd"
         >
-          {{ project?.name ?? session.target.cwd.split('/').at(-1) }}
+          {{ project?.name ?? baseName(session.target.cwd) }}
         </button>
         <template #content>
           <UCommandPalette
@@ -193,6 +217,7 @@ const readout = computed(() => {
       >/</span>
 
       <div
+        v-menu="titleMenu"
         class="title-group"
         :class="{ open: sessionsOpen }"
       >

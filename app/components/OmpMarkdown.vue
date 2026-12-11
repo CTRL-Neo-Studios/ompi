@@ -9,7 +9,7 @@ import { createMarkdownParser } from 'comark'
 import { caret, fade } from 'comark/effects'
 import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/utils/markdown-blocks'
 import { perfTracer } from '~/utils/perf'
-import { shikiPlugin, startShiki } from '~/utils/shiki-worker'
+import { codeThemes, shikiPlugin, startShiki } from '~/utils/shiki-worker'
 import type { Pace } from '~/utils/markdown-blocks'
 import OmpCode from '~/components/OmpCode.vue'
 import OmpPre from '~/components/OmpPre.vue'
@@ -197,7 +197,8 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- The highlighted render is a new root (its key), so Suspense keeps the plain one on screen
-       until the highlighted parse resolves; plain and highlighted `pre` share font and padding. -->
+       until the highlighted parse resolves; plain and highlighted `pre` share font and padding.
+       New code themes (W31) are a new key too, so what is on screen is highlighted again. -->
   <Suspense suspensible>
     <div
       v-if="streaming"
@@ -218,7 +219,7 @@ onBeforeUnmount(() => {
     <Markdown
       v-else
       ref="whole"
-      :key="highlight ? 'highlighted' : 'plain'"
+      :key="highlight ? `hl:${codeThemes?.light}:${codeThemes?.dark}` : 'plain'"
       v-bind="$attrs"
       :value="value"
       :plugins="highlight ? plugins : plainPlugins"

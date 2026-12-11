@@ -4,16 +4,21 @@
 // live without costing omp (W20.0 (b)), so the picture is as old as omp's last look.
 import { openUrl } from '@tauri-apps/plugin-opener'
 import type { BrowserTab } from '~/composables/useSession'
+import { copyItem, vMenu } from '~/utils/menus'
 import type { BrowserShot } from '~/utils/omp/insights'
 
 defineProps<{ tab: BrowserTab, shot?: BrowserShot }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
 const report = useReport()
+const open = (url: string) => openUrl(url).catch(report('open the page'))
 </script>
 
 <template>
   <div class="side-pane">
-    <div class="flex items-start gap-2">
+    <div
+      v-menu="() => tab.url ? [[{ label: 'Open in your browser', icon: 'i-lucide-external-link', onSelect: () => open(tab.url) }], [copyItem('Copy address', tab.url)]] : []"
+      class="flex items-start gap-2"
+    >
       <div class="min-w-0 flex-1">
         <h2 class="truncate text-sm font-medium text-highlighted">
           {{ tab.title || tab.name }}
@@ -32,10 +37,13 @@ const report = useReport()
         variant="ghost"
         aria-label="Open in your browser"
         title="Open in your browser"
-        @click="openUrl(tab.url).catch(report('open the page'))"
+        @click="open(tab.url)"
       />
     </div>
-    <div class="shot">
+    <div
+      v-menu="() => shot ? [{ label: 'Show where it was taken', onSelect: () => emit('reveal', shot!.entryId) }] : []"
+      class="shot"
+    >
       <OmpImage
         v-if="shot"
         :image="shot.image"

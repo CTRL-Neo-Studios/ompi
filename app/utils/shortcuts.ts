@@ -27,6 +27,7 @@ export const SHORTCUTS = {
   sidebar: { chord: 'meta_b', label: 'Show or hide sessions', group: 'App' },
   details: { chord: 'meta_\\', label: 'Show or hide details', group: 'App' },
   settings: { chord: 'meta_,', label: 'Settings', group: 'App' },
+  goToMessage: { chord: 'meta_g', label: 'Go to a message in this session', group: 'App' },
   model: { chord: 'meta_m', label: 'Change model', group: 'Session' },
   plan: { chord: 'meta_shift_p', label: 'Plan mode', group: 'Session' },
   // ⌥ with a bracket can't be bound: `defineShortcuts` matches ⌥ chords by key code, and a

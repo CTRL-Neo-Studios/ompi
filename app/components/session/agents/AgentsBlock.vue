@@ -5,6 +5,7 @@
 // track to its receiver's at the moment it was sent.
 import type { Agent, AgentMail } from '~/utils/omp/agents'
 import { clockText, doingOf, isActive, runOf, workedMs } from '~/utils/omp/agents'
+import { copyItem, vMenu } from '~/utils/menus'
 import type { ToolView } from '~/utils/omp/transcript'
 
 const props = defineProps<{ call: ToolView, streaming?: boolean }>()
@@ -96,6 +97,7 @@ const arrows = computed(() => {
       <button
         v-for="(a, i) in run.agents"
         :key="a.id"
+        v-menu="() => [[{ label: `Show ${a.id}`, onSelect: () => show(a) }], [copyItem('Copy ID', a.id)]]"
         type="button"
         class="ag"
         :class="{ done: !isActive(a), on: session?.agentPick.value === a.id }"

@@ -5,6 +5,7 @@
 import type { useArtifactComments } from '~/composables/useArtifactComments'
 import { background } from '~/utils/background'
 import { locate } from '~/utils/omp/comments'
+import { copyItem, vMenu } from '~/utils/menus'
 import type { Thread } from '~/utils/omp/comments'
 
 const props = defineProps<{
@@ -139,6 +140,7 @@ const submitKey = (fn: () => void) => (e: KeyboardEvent) => {
       <article
         v-for="t in open"
         :key="t.id"
+        v-menu="() => [[{ label: 'Resolve', onSelect: () => run(() => comments.resolve(t.id)) }, { label: 'Delete', color: 'error' as const, onSelect: () => run(() => comments.remove(t.id)) }], ...t.quote ? [[copyItem('Copy quote', t.quote)]] : []]"
         class="cursor-pointer rounded-md border p-2 text-xs"
         :class="t.id === active ? 'border-warning/60 bg-elevated' : 'border-default'"
         @click="emit('select', t.id); active = t.id"
@@ -248,6 +250,7 @@ const submitKey = (fn: () => void) => (e: KeyboardEvent) => {
           <article
             v-for="t in resolved"
             :key="t.id"
+            v-menu="() => [{ label: 'Reopen', onSelect: () => run(() => comments.reopen(t.id)) }]"
             class="rounded-md border border-default p-2 text-xs opacity-70"
           >
             <p class="mb-1 line-clamp-2 italic text-muted">

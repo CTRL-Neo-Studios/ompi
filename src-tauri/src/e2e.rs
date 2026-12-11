@@ -17,7 +17,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -131,7 +130,7 @@ pub async fn serve(opts: Options) -> Result<(), String> {
 
     let listener = TcpListener::bind(("127.0.0.1", opts.port)).await.map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let token = token()?;
+    let token = token();
     // The launcher waits for this line.
     println!("OMPI_E2E port={port} token={token} workspace={}", server.workspace.display());
 
@@ -167,10 +166,12 @@ pub async fn serve(opts: Options) -> Result<(), String> {
     }
 }
 
-fn token() -> Result<String, String> {
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).map_err(|e| format!("token: {e}"))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+/// 16 random bytes as hex. tungstenite's WebSocket key draws them from an OS-seeded CSPRNG.
+fn token() -> String {
+    use base64::Engine;
+    let key = tokio_tungstenite::tungstenite::handshake::client::generate_key();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(key).expect("tungstenite's key is base64");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Answer one HTTP request for an artifact page: `GET /<token>`, then close.
@@ -342,7 +343,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "session_live" => to_value(commands::live_sessions(host)),
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
-            let all = commands::session_list().await?;
+            // Never deletes: the store may be the user's own.
+            let all = commands::session_list(false).await?;
             to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace) || crate::noproject::contains(&s.data, &m.cwd)).collect::<Vec<_>>())
         }
         "session_open" => {
@@ -398,6 +400,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             Ok(Value::Null)
         }
         "session_delete" => to_value(commands::session_delete(arg(&args, "file")?).await?),
+        "session_versions" => to_value(commands::session_versions(arg(&args, "file")?, arg(&args, "others")?).await?),
         "plan_read" => to_value(commands::plan_read(arg(&args, "file")?, arg(&args, "slug")?).await?),
         "omp_blob" => to_value(commands::omp_blob(arg(&args, "hash")?).await?),
         "session_page" => {
@@ -406,6 +409,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             serde_json::from_str(&page).map_err(|e| e.to_string())
         }
         "plan_save" => to_value(commands::plan_save(arg(&args, "path")?, arg(&args, "content")?).await?),
+        "palette_read" => to_value(commands::palette_read(arg(&args, "path")?).await?),
+        "palette_write" => to_value(commands::palette_write(arg(&args, "path")?, arg(&args, "content")?).await?),
         "scope_set" => {
             let scope: Scope = arg(&args, "scope")?;
             to_value(commands::set_scope(&s.data, &s.runs, arg(&args, "runKey")?, scope, arg(&args, "planning")?)?)
@@ -415,13 +420,17 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             to_value(commands::set_workspace_rules(&s.data, &arg::<String>(&args, "workspaceId")?, &rules)?)
         }
         // Stand-ins for native dialogs: the folder picker gets the e2e workspace, a file picker
-        // its notes.txt, a save dialog a fresh path inside it.
+        // its notes.txt, a save dialog the file name it suggests (or saved-plan.md) inside it.
         "e2e_pick" => {
             let directory: bool = arg::<Option<bool>>(&args, "directory")?.unwrap_or(false);
             let p = if directory { s.workspace.clone() } else { s.workspace.join("notes.txt") };
             Ok(Value::String(p.to_string_lossy().into_owned()))
         }
-        "e2e_save_path" => Ok(Value::String(s.workspace.join("saved-plan.md").to_string_lossy().into_owned())),
+        "e2e_save_path" => {
+            let name = arg::<Option<String>>(&args, "name")?.unwrap_or_else(|| "saved-plan.md".into());
+            let name = Path::new(&name).file_name().ok_or("no file name")?.to_owned();
+            Ok(Value::String(s.workspace.join(name).to_string_lossy().into_owned()))
+        }
         // The harness has no window to watch and no log file: page errors go to its terminal.
         "heartbeat" => Ok(Value::Null),
         "log_error" => {

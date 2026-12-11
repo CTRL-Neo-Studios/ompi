@@ -9,7 +9,7 @@ import type { MenuItems } from '~/utils/menus'
 const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
-const { groups } = useActions()
+const { groups, messages } = useActions()
 useSettings()
 useNotifier()
 const updater = useUpdater()
@@ -37,6 +37,8 @@ watch(
 // A failing handler shows a toast instead of an unhandled rejection.
 const report = useReport()()
 const always = (handler: () => unknown) => ({ handler: () => background(handler, report), usingInput: true })
+// Go to message's palette lists the prompts until it closes; it opens next on everything.
+watch(ui.paletteOpen, open => open || (ui.paletteMessages.value = false))
 
 // Without a tab strip (UI-OVERHAUL D1) the tab chords act on views: ⌘T opens the new-session
 // view, ⌘W closes the current view, ⌘1–9 and Ctrl-Tab go back through recent views.
@@ -49,6 +51,12 @@ const recentView = (i: number) => always(() => {
 defineShortcuts({
   ...chordMap('App', {
     palette: always(() => (ui.paletteOpen.value = !ui.paletteOpen.value)),
+    // Go to message (plans/W29 §3.4): the palette on the session's prompts alone.
+    goToMessage: always(() => {
+      if (!tabs.activeSession.value) return
+      ui.paletteMessages.value = true
+      ui.paletteOpen.value = true
+    }),
     home: always(() => tabs.open({ kind: 'empty' })),
     closeView: always(() => tabs.activeId.value && tabs.close(tabs.activeId.value)),
     reopenView: always(() => tabs.reopenClosed()),
@@ -181,8 +189,22 @@ function selectionMenu(target: EventTarget | null): MenuItems | undefined {
   ]
 }
 function onContextMenu(e: MouseEvent): void {
-  menuItems.value = wrapItems(selectionMenu(e.target) ?? menuAt(e.target) ?? [])
+  const target = overlayTarget ?? e.target
+  overlayTarget = null
+  menuItems.value = wrapItems(selectionMenu(target) ?? menuAt(target) ?? [])
 }
+// Dialogs and popovers are portaled out of `.shell`, where the menu host listens. A right-click
+// on something there that has a menu is handed to the shell at the same point, with what was
+// clicked, so their rows get menus as everything else does (W29.D9).
+const shell = ref<HTMLElement>()
+let overlayTarget: EventTarget | null = null
+useEventListener(document, 'contextmenu', (e: MouseEvent) => {
+  if (!shell.value || shell.value.contains(e.target as Node) || !(selectionMenu(e.target) ?? menuAt(e.target))) return
+  e.preventDefault()
+  e.stopPropagation()
+  overlayTarget = e.target
+  shell.value.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, button: 2 }))
+}, { capture: true })
 </script>
 
 <template>
@@ -200,6 +222,7 @@ function onContextMenu(e: MouseEvent): void {
         :disabled="!menuItems.length"
       >
         <div
+          ref="shell"
           class="shell"
           :class="{ 'no-left': !showLeft, 'no-right': !showRight, 'stage-wide': stageWide, resizing }"
           :style="panelPx ? { '--right': `${panelPx}px`, '--right-inner': `${panelPx}px` } : undefined"
@@ -283,9 +306,9 @@ function onContextMenu(e: MouseEvent): void {
       <UsageDialog />
       <UDashboardSearch
         v-model:open="ui.paletteOpen.value"
-        :groups="groups"
-        :color-mode="true"
-        placeholder="Search actions, sessions, commands…"
+        :groups="ui.paletteMessages.value ? messages : groups"
+        :color-mode="!ui.paletteMessages.value"
+        :placeholder="ui.paletteMessages.value ? 'Go to a message in this session…' : 'Search actions, sessions, commands…'"
         shortcut=""
       />
     </UDashboardGroup>

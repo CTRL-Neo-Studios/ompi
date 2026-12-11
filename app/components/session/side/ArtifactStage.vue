@@ -547,7 +547,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
     ...(isSvg.value && image.value ? [{ label: 'Save as PNG', icon: 'i-lucide-image-down', children: [1, 2, 4].map(scale => ({ label: `${scale}×`, onSelect: () => background(() => savePng(scale), report) })) }] : []),
   ],
   [
-    { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(props.path), report) },
+    { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(props.path), report) },
     { label: 'Open in default app', icon: 'i-lucide-external-link', onSelect: () => background(() => openPath(props.path), report) },
     { label: 'Reload', icon: 'i-lucide-refresh-cw', onSelect: reload },
   ],
@@ -982,7 +982,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         v-else-if="content.kind === 'binary'"
         class="text-sm text-muted"
       >
-        A binary file. Reveal it in Finder or open it in its app.
+        A binary file. Reveal it in {{ fileManager }} or open it in its app.
       </p>
       <template v-else>
         <OmpMarkdown

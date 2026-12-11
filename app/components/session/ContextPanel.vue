@@ -26,7 +26,7 @@ type View = Exclude<SideView, 'artifact' | 'plugin-view'>
 const VIEWS: { value: View, label: string, icon: string }[] = [
   { value: 'overview', label: 'Session', icon: 'i-lucide-activity' },
   { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-shapes' },
-  { value: 'tree', label: 'Tree', icon: 'i-lucide-git-branch' },
+  { value: 'outline', label: 'Outline', icon: 'i-lucide-list-tree' },
   { value: 'browser', label: 'Browser', icon: 'i-lucide-globe' },
   { value: 'loaded', label: 'Loaded', icon: 'i-lucide-layers' },
   { value: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit' },
@@ -134,7 +134,7 @@ function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quie
   }
   // A browser row names its tab: show that tab while omp has it.
   if (v === 'browser' && arg && browserTabs.value.some(t => t.name === arg)) return show(browserKey(arg))
-  if (v === 'tree' && arg) pick.value = { entryId: arg, seq }
+  if (v === 'outline' && arg) pick.value = { entryId: arg, seq }
   if (v === 'git' && arg) gitPick.value = { path: arg, lines, seq }
   view.value = v
   shown.value = undefined
@@ -383,15 +383,14 @@ defineShortcuts(chordMap('Sidebar', {
         />
       </div>
       <div
-        v-if="visited.has('tree')"
-        v-show="view === 'tree'"
+        v-if="visited.has('outline')"
+        v-show="view === 'outline'"
         v-fade-edges
         class="body"
       >
-        <TreePanel
+        <OutlinePanel
           :session="session"
           :pick="pick"
-          @reveal="emit('reveal', $event)"
         />
       </div>
       <div

@@ -8,6 +8,8 @@
 // read as a column of chevrons. The body keeps to its end while streaming unless scrolled up, and
 // is a short window on the newest lines then, so folding it moves the page little; opened by
 // hand, or with `stayOpen`, it is full height. Its edges fade where there is more to scroll.
+import { copyItem, vMenu } from '~/utils/menus'
+
 const props = defineProps<{ text: string, streaming?: boolean, stayOpen?: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
 
@@ -63,6 +65,7 @@ watch(() => props.text, () => {
     @update:open="setOpen"
   >
     <button
+      v-menu="() => [[{ label: open ? 'Fold' : 'Open', onSelect: () => setOpen(!open) }], [copyItem('Copy thought', text)]]"
       type="button"
       class="group flex w-full min-w-0 items-center gap-1.5 rounded-sm text-sm text-muted outline-primary/25 transition-colors hover:text-default focus-visible:outline-3"
     >

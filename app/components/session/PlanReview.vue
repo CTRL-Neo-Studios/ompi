@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { save } from '@tauri-apps/plugin-dialog'
 import { errorText } from '~/utils/background'
+import { copyItem, vMenu } from '~/utils/menus'
 import { invoke } from '@tauri-apps/api/core'
 import type { ApproveMode, Session } from '~/composables/useSession'
 
@@ -79,6 +80,7 @@ async function saveAs() {
     />
     <div
       v-else-if="plan"
+      v-menu="() => working ? [copyItem('Copy plan', plan!)] : [[{ label: 'Approve', onSelect: () => approve('here') }, { label: 'Approve in a new session', icon: 'i-lucide-square-plus', onSelect: () => approve('new') }, { label: 'Approve and compact', icon: 'i-lucide-shrink', onSelect: () => approve('compact') }, { label: 'Revise', onSelect: refine }, { label: 'Save plan…', onSelect: saveAs }], [copyItem('Copy plan', plan!)]]"
       class="max-h-[40vh] overflow-y-auto rounded-lg border border-default px-3 py-2 text-sm"
     >
       <OmpMarkdown :value="plan" />

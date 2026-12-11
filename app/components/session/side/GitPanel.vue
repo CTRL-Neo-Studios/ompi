@@ -11,7 +11,7 @@ import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { discardQuestion, fileNote, hunkPatch, removeWorktreeQuestion, standing } from '~/utils/omp/git'
 import type { GitDiff, GitFile, GitStatus, HunkAction, Worktree } from '~/utils/omp/git'
-import { tildePath } from '~/utils/sessions'
+import { baseName, inside, join, sameFolder, tilde } from '~/utils/paths'
 
 const props = defineProps<{ session: Session, pick?: { path: string, lines?: [number, number], seq: number } }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
@@ -170,14 +170,18 @@ async function commit(): Promise<void> {
 }
 const commitLabel = computed(() => (amend.value ? 'Amend' : repo.value?.staged.length ? 'Commit' : 'Commit all'))
 
-/** Files this session's tools changed, by path in the repository, with the message that did. */
+/** Files this session's tools changed, by path in the repository (`sameFolder` key: omp spells
+ *  them as Windows does, git with `/`), with the message that did. */
 const mine = computed(() => {
   const root = repo.value?.root
   const out = new Map<string, string>()
-  if (root) for (const c of props.session.changes.value) if (c.path.startsWith(`${root}/`)) out.set(c.path.slice(root.length + 1), c.entryId)
+  if (root) for (const c of props.session.changes.value) {
+    const rel = inside(root, c.path)
+    if (rel) out.set(sameFolder(rel), c.entryId)
+  }
   return out
 })
-const ompWork = computed(() => !!repo.value && [...repo.value.staged, ...repo.value.unstaged].some(f => mine.value.has(f.path)))
+const ompWork = computed(() => !!repo.value && [...repo.value.staged, ...repo.value.unstaged].some(f => mine.value.has(sameFolder(f.path))))
 
 // Show in Git (Session › Changes) names a file by its absolute path: its diff opens once the
 // lists are in, unstaged first.
@@ -191,11 +195,11 @@ watch([() => props.pick?.seq, repo], () => {
   const r = repo.value
   if (!p || !r || p.seq === picked) return
   picked = p.seq
-  const rel = p.path.startsWith(`${r.root}/`) ? p.path.slice(r.root.length + 1) : p.path
-  const un = r.unstaged.find(f => f.path === rel)
-  const f = un ?? r.staged.find(f => f.path === rel)
-  pickNote.value = f ? '' : `${name(rel)} has no change git sees: it is committed, or as it was.`
-  marked.value = p.lines ? { path: rel, lines: p.lines } : undefined
+  const rel = inside(r.root, p.path) || p.path
+  const un = r.unstaged.find(f => sameFolder(f.path) === sameFolder(rel))
+  const f = un ?? r.staged.find(f => sameFolder(f.path) === sameFolder(rel))
+  pickNote.value = f ? '' : `${baseName(rel)} has no change git sees: it is committed, or as it was.`
+  marked.value = p.lines ? { path: f?.path ?? rel, lines: p.lines } : undefined
   if (f) void show(f, !un)
 }, { immediate: true })
 
@@ -228,7 +232,7 @@ async function review(): Promise<void> {
     toast.add({ title: 'Couldn\'t ask omp to review', description: errorText(e), color: 'error' })
   }
 }
-const absolute = (f: GitFile) => `${repo.value!.root}/${f.path}`
+const absolute = (f: GitFile) => join(repo.value!.root, f.path)
 const menuOf = (f: GitFile, staged: boolean): MenuItems => [
   staged
     ? [{ label: 'Unstage', icon: 'i-lucide-minus', onSelect: () => void unstage(f) }]
@@ -236,11 +240,11 @@ const menuOf = (f: GitFile, staged: boolean): MenuItems => [
         { label: 'Stage', icon: 'i-lucide-plus', onSelect: () => void stage(f) },
         ...(f.kind === 'conflicted' ? [] : [{ label: 'Throw away the changes…', icon: 'i-lucide-undo-2', color: 'error' as const, onSelect: () => void discard(f) }]),
       ],
-  ...(mine.value.has(f.path) ? [[{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', mine.value.get(f.path)!) }]] : []),
+  ...(mine.value.has(sameFolder(f.path)) ? [[{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', mine.value.get(sameFolder(f.path))!) }]] : []),
   [...(f.kind === 'deleted' ? [] : [revealItem(absolute(f))]), copyItem('Copy path', f.path)],
 ]
-const name = (p: string) => p.slice(p.lastIndexOf('/') + 1)
-const dir = (p: string) => p.slice(0, p.lastIndexOf('/') + 1)
+const name = baseName
+const dir = (p: string) => /^.*[\\/]/.exec(p)?.[0] ?? ''
 const sections = computed(() => (repo.value
   ? [
       { title: 'Staged', staged: true, files: repo.value.staged },
@@ -254,8 +258,10 @@ const ws = useWorkspaces()
 const tabs = useTabs()
 const worktrees = ref<Worktree[]>([])
 const here = computed(() => props.session.target.cwd)
-const short = (path: string) => tildePath(path, ws.omp.value?.agentDir)
-const sessionsIn = (path: string) => ws.sessions.value.filter(s => s.cwd === path).length
+/** One folder however git and omp spell it. */
+const isHere = (path: string) => sameFolder(path) === sameFolder(here.value)
+const short = (path: string) => tilde(path, ws.home.value)
+const sessionsIn = (path: string) => ws.sessions.value.filter(s => sameFolder(s.cwd) === sameFolder(path)).length
 function openThere(w: Worktree): void {
   const p = ws.byPath(w.path) ?? ws.byPath(here.value)
   if (p) tabs.openSession({ cwd: w.path, workspaceId: p.id, model: p.prefs.model, extraDirs: p.prefs.extraDirs })
@@ -270,7 +276,7 @@ async function removeWorktree(w: Worktree): Promise<void> {
 }
 const worktreeMenu = (w: Worktree): MenuItems => [
   [{ label: 'Open a session there', icon: 'i-lucide-message-square-plus', onSelect: () => openThere(w) }, revealItem(w.path), copyItem('Copy path', w.path)],
-  ...(w.main || w.path === here.value ? [] : [[{ label: 'Remove…', icon: 'i-lucide-trash', color: 'error' as const, onSelect: () => void removeWorktree(w) }]]),
+  ...(w.main || isHere(w.path) ? [] : [[{ label: 'Remove…', icon: 'i-lucide-trash', color: 'error' as const, onSelect: () => void removeWorktree(w) }]]),
 ]
 </script>
 
@@ -587,7 +593,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
             :key="w.path"
             v-menu="() => worktreeMenu(w)"
             class="row"
-            :class="{ on: w.path === here }"
+            :class="{ on: isHere(w.path) }"
           >
             <div
               class="pick flex-col items-start! gap-0!"
@@ -600,9 +606,9 @@ const worktreeMenu = (w: Worktree): MenuItems => [
                 />
                 <span class="truncate">{{ w.branch ?? `detached at ${w.head?.slice(0, 7) ?? '…'}` }}</span>
                 <span
-                  v-if="w.main || w.path === here"
+                  v-if="w.main || isHere(w.path)"
                   class="shrink-0 text-xs text-muted"
-                >{{ w.path === here ? 'this session' : 'main checkout' }}</span>
+                >{{ isHere(w.path) ? 'this session' : 'main checkout' }}</span>
                 <span
                   v-if="w.changed"
                   class="num ms-auto shrink-0 text-xs text-muted"

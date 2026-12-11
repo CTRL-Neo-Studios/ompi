@@ -4,6 +4,7 @@
 // saved and keeps the rest of the file. "Test" connects the way a session would and lists the
 // server's tools. Header and environment values can be secrets: they show only in the editor.
 import { errorText } from '~/utils/background'
+import { copyItem, vMenu } from '~/utils/menus'
 import { mcpForm, mcpFromForm, mcpKind, mcpSummary } from '~/utils/omp/config'
 import type { McpForm } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
@@ -193,6 +194,7 @@ const took = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)
       >
         <div class="flex items-center">
           <button
+            v-menu="() => r.key === NEW ? [] : [[{ label: editingKey === r.key ? 'Close' : 'Edit', onSelect: () => toggle(r.key) }, { label: 'Test', onSelect: () => test(r.key) }], [copyItem('Copy name', r.name), ...mcpSummary(r.server) ? [copyItem('Copy command', mcpSummary(r.server))] : []]]"
             type="button"
             class="srv"
             :aria-expanded="editingKey === r.key"

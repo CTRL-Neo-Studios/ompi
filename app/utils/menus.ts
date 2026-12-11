@@ -6,6 +6,7 @@ import type { ContextMenuItem } from '@nuxt/ui'
 import type { Directive } from 'vue'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { fileManager } from '~/utils/platform'
 
 export type MenuItems = ContextMenuItem[] | ContextMenuItem[][]
 type MenuOf = () => MenuItems
@@ -29,4 +30,4 @@ export function menuAt(target: EventTarget | null): MenuItems | undefined {
 
 // Items most menus share. A failure is reported by the menu host, which wraps every `onSelect`.
 export const copyItem = (label: string, text: string): ContextMenuItem => ({ label, icon: 'i-lucide-copy', onSelect: () => writeText(text) })
-export const revealItem = (path: string): ContextMenuItem => ({ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => revealItemInDir(path) })
+export const revealItem = (path: string): ContextMenuItem => ({ label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => revealItemInDir(path) })

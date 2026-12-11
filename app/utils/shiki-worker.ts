@@ -5,9 +5,16 @@
 // to the worker (`workers/shiki.ts`), which runs the same highlighter, and come back highlighted.
 // Until then the code shows plain, as it already did until a block came near the viewport.
 import type { ComarkPlugin, Node } from 'comark'
+import { shallowRef } from 'vue'
+import type { CodeTheme } from './palettes'
 import { perfEnabled } from './perf'
 
-export interface ShikiRequest { id: number, nodes: Node[] }
+/** The code themes of the day palette (`light`) and the night palette (`dark`), when they aren't
+ *  Shiki's default pair (W31 §3.6). Code is highlighted in both; the stylesheet shows the night's
+ *  at night (`html[data-time]`). Changing them re-highlights what is on screen (`OmpMarkdown`). */
+export const codeThemes = shallowRef<{ light: CodeTheme, dark: CodeTheme }>()
+
+export interface ShikiRequest { id: number, nodes: Node[], themes?: { light: CodeTheme, dark: CodeTheme } }
 export type ShikiReply = { id: number, nodes: Node[], ms: number } | { id: number, error: string }
 export type Highlight = (nodes: Node[]) => Promise<Node[]>
 
@@ -40,7 +47,7 @@ export function viaWorker(worker: Worker): Highlight {
     const id = next++
     const request = Promise.withResolvers<Node[]>()
     pending.set(id, request)
-    worker.postMessage({ id, nodes } satisfies ShikiRequest)
+    worker.postMessage({ id, nodes, themes: codeThemes.value } satisfies ShikiRequest)
     return request.promise
   }
 }

@@ -123,7 +123,7 @@ watch([() => props.diff, () => props.mark], () => nextTick(() => root.value?.que
         Both sides changed these lines. Resolve them in your editor, or ask omp, then stage the file.
       </p>
       <div
-        v-for="(l, j) in diff.text.split('\n')"
+        v-for="(l, j) in diff.text.split(/\r?\n/)"
         :key="j"
         class="line"
         :class="{ marker: MARKER.test(l) }"
