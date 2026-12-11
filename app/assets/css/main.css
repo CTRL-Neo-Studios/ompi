@@ -1,5 +1,7 @@
-/* Every palette variable is kept, since the accent picker can choose any of them at runtime. */
-@import "tailwindcss" theme(static);
+/* Only the palette variables the styles use are kept: the editor's stylesheet below imports
+   Tailwind again, which undoes `theme(static)`. An accent's shades come from Nuxt UI at runtime,
+   and the picker's swatches from `tailwindcss/colors`. */
+@import "tailwindcss";
 @import "@nuxt/ui";
 @import "@type32/codemirror-rich-obsidian-editor/tailwind.css";
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Settings › Appearance: preset, theme and accent, the sidebar, the transcript, artifacts
 // (`useSettings`).
+import colors from 'tailwindcss/colors'
 import { errorText } from '~/utils/background'
 import { ACCENTS, FOLDS, PRESETS, SIDEBAR_PROJECTS, THEMES } from '~/utils/settings'
 import type { Accent, Fold, Preset, Theme } from '~/utils/settings'
@@ -11,8 +12,9 @@ const save = (p: Promise<void>) => p.catch((e: unknown) => toast.add({ title: 'C
 const appearance = computed(() => settings.value.appearance)
 const transcript = computed(() => settings.value.transcript)
 
-/** The 500 shade of each accent, for the swatches. */
-const swatch = (a: Accent) => (a === 'mono' ? 'var(--ui-text-highlighted)' : `var(--color-${a}-500)`)
+/** The 500 shade of each accent, for the swatches: from Tailwind's palette itself, as Nuxt UI
+ *  takes an accent's shades. The stylesheet keeps only the palettes it uses. */
+const swatch = (a: Accent) => (a === 'mono' ? 'var(--ui-text-highlighted)' : colors[a][500])
 const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUpperCase() + a.slice(1))
 </script>
 
