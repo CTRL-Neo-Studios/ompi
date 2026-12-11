@@ -400,6 +400,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             Ok(Value::Null)
         }
         "session_delete" => to_value(commands::session_delete(arg(&args, "file")?).await?),
+        "session_versions" => to_value(commands::session_versions(arg(&args, "file")?, arg(&args, "others")?).await?),
         "plan_read" => to_value(commands::plan_read(arg(&args, "file")?, arg(&args, "slug")?).await?),
         "omp_blob" => to_value(commands::omp_blob(arg(&args, "hash")?).await?),
         "session_page" => {

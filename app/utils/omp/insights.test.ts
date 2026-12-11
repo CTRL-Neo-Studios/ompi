@@ -1,8 +1,8 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { browserActivity, changedFiles, searchTree } from './insights'
+import { browserActivity, changedFiles, searchEntries } from './insights'
 import { parseEntries } from './schema'
-import { buildTree } from './transcript'
+import { activePath, buildTree } from './transcript'
 
 let n = 0
 const msg = (role: string, content: unknown, extra: object = {}) => ({
@@ -98,17 +98,18 @@ describe('browserActivity', () => {
   })
 })
 
-describe('searchTree', () => {
-  test('finds messages on every branch and labelled entries', () => {
+describe('searchEntries', () => {
+  test('finds messages of the conversation shown and labelled entries, not the branch left', () => {
     n = 0
     const entries = parseEntries([
       msg('user', 'How do hash maps work?'),
       msg('assistant', [{ type: 'text', text: 'A HASH map buckets keys.' }]),
-      { ...msg('user', 'Something else'), parentId: 'e1' },
+      { ...msg('user', 'Something else about hashes'), parentId: 'e1' },
+      { ...msg('user', 'Go on'), parentId: 'e2' },
     ])
-    const tree = buildTree(entries)
-    expect(searchTree(tree, new Map(), 'hash').map(h => [h.entryId, h.role])).toEqual([['e1', 'user'], ['e2', 'assistant']])
-    expect(searchTree(tree, new Map([['e3', 'detour']]), 'DETOUR')).toEqual([{ entryId: 'e3', role: 'user', snippet: 'Label: detour' }])
-    expect(searchTree(tree, new Map(), '  ')).toEqual([])
+    const path = activePath(buildTree(entries), 'e4')
+    expect(searchEntries(path, new Map(), 'hash').map(h => [h.entryId, h.role])).toEqual([['e1', 'user'], ['e2', 'assistant']])
+    expect(searchEntries(path, new Map([['e4', 'detour']]), 'DETOUR')).toEqual([{ entryId: 'e4', role: 'user', snippet: 'Label: detour' }])
+    expect(searchEntries(path, new Map(), '  ')).toEqual([])
   })
 })

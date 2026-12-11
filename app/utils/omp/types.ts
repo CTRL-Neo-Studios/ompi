@@ -84,9 +84,30 @@ export interface SessionMeta {
   parentSession: string | null
   /** Set on a copy omp wrote because the session was open in another process. */
   continuationOf: string | null
+  /** What made this session from `parentSession`, when omp recorded it (`edit`, `fork`, …). */
+  forkTrigger?: string | null
+  /** The file's size in bytes. */
+  bytes?: number
   /** The main checkout when `cwd` is a git worktree (a `/wt` session), and its branch. */
   checkout?: string | null
   branch?: string | null
+}
+
+/** Where another file of a conversation leaves the one open (plans/W29-conversations.md §3.2). */
+export interface Version {
+  file: string
+  /** The last entry it shares with the open file; null when it went back to the start. */
+  branchAt: string | null
+  /** Its first entry of its own. */
+  first: string
+  /** Its first prompt of its own, one line. */
+  prompt: string | null
+  /** Prompts of its own. */
+  turns: number
+  /** Its last answer finished. */
+  answered: boolean
+  lastActivityMs: number
+  bytes: number
 }
 
 export interface SessionsChanged {

@@ -72,7 +72,7 @@ async function onTuiCommand(name: string, args: string) {
     case 'tree':
     case 'branch':
     case 'rewind':
-      openView('tree')
+      openView('outline')
       return
     case 'extensions':
     case 'status':

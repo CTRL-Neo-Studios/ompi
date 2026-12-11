@@ -1,6 +1,6 @@
 # W29 — One row per conversation, its versions, and an outline — plan
 
-Written 10 December 2026. Status: planned, not started; the decisions (§4) wait for the user.
+Written 10 December 2026. Status: in progress; the decisions (§4) agreed as proposed, 11 December.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user after the first Windows build, with three pictures: the sidebar nesting
 one conversation sixteen levels deep until it scrolls sideways ("when I click on a session, I'd
@@ -149,7 +149,7 @@ type; Enter goes there. ⌘G / Ctrl+G opens it.
 much room they take, and which hold an answer the conversation no longer has. It opens with
 only the ones stopped before answering chosen. Nothing is deleted without being asked.
 
-## 4. Decisions (proposed; they wait for the user)
+## 4. Decisions (agreed 11 December 2026: the defaults, as proposed, and D9)
 
 | # | Question | Proposed |
 |---|---|---|
@@ -161,6 +161,7 @@ only the ones stopped before answering chosen. Nothing is deleted without being 
 | W29.D6 | What an outline row tells | The prompt, when, and W18's strip. Left out: dsh's lanes of time by input, model and tools, which inform and don't act |
 | W29.D7 | Deleting versions | Asked for, never automatic, and opening with only the unanswered ones chosen. The other way: a setting that deletes those by itself after a day, as empty sessions are |
 | W29.D8 | The chord | ⌘G / Ctrl+G for Go to message, if W27's walk finds Windows leaves it free |
+| W29.D9 | Acting on things | Every new row, version and turn has its actions on a right-click menu as well as on screen (`v-menu`), as the user asked with the go-ahead: "make sure you use right click context menus" |
 
 ## 5. Phases
 
@@ -181,4 +182,47 @@ forks.
 
 ## 6. Findings
 
-None yet.
+### 6.1 The probe (W29.0, 11 December 2026)
+
+Against omp 19.4.11 with `test/omp-rpc.ts`, two turns in a fresh session:
+
+- RPC `fork` with an `entryId` (ompi's Fork from here) writes `"forkTrigger": "fork"` and
+  `parentSession` as the old file's path; without one (`/fork`), `forkTrigger: "fork"` and
+  `parentSession` as the old session's id. Neither writes `forkedAt` or `branchOf`.
+- `navigate_tree` (ompi's Edit and resend, Retry, Rewind) stays in the file, as documented.
+- `switch_session` with `sessionPath` moves a running process to another file of the
+  conversation; `get_state` then names it. That is how a version in another file opens.
+- So the user's 34 forks without `forkTrigger` came from an older omp, or from Tern; current
+  omp marks what it makes. D2 holds. `forkedAt` isn't needed: where a version leaves is found
+  by comparing entry ids, which a fork keeps (§2.2).
+- A `/fork` without an entry used to fold as a copy (its `parentSession` is an id); with
+  `forkTrigger: "fork"` it is now a conversation of its own, as D3 says.
+- Not probed: what `/resume` lists for this store, and opening a fork whose parent file is gone.
+  The fork holds its whole path (`createBranchedSession` copies it), so it needs nothing from the
+  parent [from omp's docs].
+
+### 6.2 Built (W29.1–W29.4, 11 December 2026)
+
+- **The host** reads `forkTrigger` and a file's size into the index, and answers
+  `session_versions(file, others)`: for each other file, the entry it shares last with the open
+  one, its first entry and prompt of its own, how many prompts it has of its own, and whether its
+  last answer finished. On the user's NeoGameLib folder (33 files) it takes 145 ms (release).
+- **The sidebar** lists `conversations()`: one row each, no indentation, opening the file last
+  active; a fork made on purpose has the fork mark and "Forked from …". Its menu: Show versions,
+  Delete earlier versions…, and Delete, which now removes every file of the conversation.
+- **The pager** counts the other files' versions after the file's own siblings; stepping to one
+  switches the running omp to that file (`switch_session`). The message's menus have Versions.
+- **The outline** (`OutlinePanel.vue`, `outline.ts`) replaces Tree: one row per turn, the W18
+  strip, marks, the turn in view followed, steps, versions one level in, filters, search over
+  the conversation, a menu on every row. Go to message is in the palette, ⌘G / Ctrl+G.
+- **Deleting versions** (`DeleteVersionsModal.vue`) opens with the unanswered files and those
+  with nothing of their own chosen; a file open in a tab can't be chosen.
+- **Menus in dialogs:** right-clicks in portaled overlays reach the menu host (app.vue), so
+  rows in a dialog have menus as everything else does.
+
+Seen in a browser against the e2e host, with a conversation of three files written by hand
+(one went back from a stopped answer, one from an answered one): one sidebar row; the pager
+reading 1/3 at the prompt; the outline's "3 versions" opening to both, with Switch; each row's
+right-click menu; the dialog choosing only the unanswered file and deleting it; ⌘G listing the
+prompts. Not seen: switching to another file in a running session (the e2e host has no model,
+so the session didn't start), the outline at 4,000 entries, the Steps filter's cost there.

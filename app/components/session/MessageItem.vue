@@ -7,15 +7,18 @@ import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
+import { textOf } from '~/utils/omp/transcript'
+import type { Version } from '~/utils/omp/types'
 import { typedCommand } from '~/utils/omp/slash'
 import { mentionChip } from '~/utils/omp/mentions'
 import { MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
+import { editHandled } from '~/composables/useUi'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
 import { tilde } from '~/utils/paths'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
-// each, on hover or focus: copy, edit, rewind to here, show in tree, and the time.
+// each, on hover or focus: copy, edit, rewind to here, show in outline, and the time.
 const props = defineProps<{
   session: Session
   item: Item
@@ -79,6 +82,15 @@ async function startEdit() {
   editor.value?.[0]?.textareaRef?.focus()
 }
 
+// The outline's Edit and resend: the transcript mounts this message, then it opens its editor.
+const ui = useUi()
+watch(() => ui.revealRequest.value, (r) => {
+  if (r?.action === 'edit' && r.seq > editHandled.seq && r.entryId === props.item.entryId && canEdit.value) {
+    editHandled.seq = r.seq
+    void startEdit()
+  }
+}, { immediate: true })
+
 async function run(what: string, fn: () => Promise<void>) {
   try {
     await fn()
@@ -134,6 +146,7 @@ const menu = computed<DropdownMenuItem[][]>(() => {
           }]
         : []),
     ],
+    ...(pages.value > 1 ? [[{ label: 'Versions', icon: 'i-lucide-layers', children: versionItems() }]] : []),
   ]
 })
 
@@ -146,17 +159,41 @@ const contextMenu = (): DropdownMenuItem[][] => {
       { label: 'Copy', icon: 'i-lucide-copy', onSelect: copy },
       ...(canEdit.value ? [{ label: item.kind === 'user' ? 'Edit and resend' : 'Edit', icon: 'i-lucide-pencil', onSelect: startEdit }] : []),
       ...(props.canRewind && !props.session.streaming.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
-      { label: 'Show in tree', icon: 'i-lucide-git-branch', onSelect: () => openView('tree', item.entryId) },
+      { label: 'Show in outline', icon: 'i-lucide-git-branch', onSelect: () => openView('outline', item.entryId) },
     ],
     ...menu.value,
   ]
 }
 
 const siblings = computed(() => (props.item.kind === 'event' ? undefined : props.item.siblings))
-const step = (d: -1 | 1) => {
+/** Versions in the conversation's other files at this prompt, oldest first (they arrive newest
+ *  first). Only a prompt has them. */
+const others = (): Version[] => (props.item.kind === 'user' ? props.session.versionsAt.value.get(props.item.entryId)?.toReversed() ?? [] : [])
+/** The pager's count: the in-file siblings, in file order, then the other files' versions. This
+ *  message keeps its in-file index. A number, so a new versions map re-renders no message. */
+const pages = computed(() => (siblings.value?.count ?? 0) + (props.item.kind === 'user' ? props.session.versionsAt.value.get(props.item.entryId)?.length ?? 0 : 0))
+/** Opens the `i`th version: an in-file sibling by switching branch, another file's by moving there. */
+const goTo = (i: number) => {
+  const ids = siblings.value?.ids ?? []
+  const id = ids[i]
+  if (id) return void run('switch version', () => props.session.switchBranch(id))
+  const v = others()[i - ids.length]
+  if (v) void run('switch version', () => props.session.switchTo(v.file))
+}
+const step = (d: -1 | 1) => goTo((siblings.value?.index ?? 0) + d)
+const firstLine = (text: string) => text.trim().split('\n')[0] || '(no text)'
+/** The Versions submenu, in the pager's order; the one shown is checked. */
+const versionItems = (): DropdownMenuItem[] => {
   const sib = siblings.value
-  const id = sib?.ids[sib.index + d]
-  if (id) void run('switch branch', () => props.session.switchBranch(id))
+  if (!sib) return []
+  const byId = props.session.tree.value.byId
+  return [
+    ...sib.ids.map((id, i) => {
+      const e = byId.get(id)
+      return { type: 'checkbox' as const, label: firstLine(e?.type === 'message' && 'content' in e.message ? textOf(e.message.content) : ''), checked: i === sib.index, disabled: i === sib.index, onSelect: () => goTo(i) }
+    }),
+    ...others().map((v, i) => ({ type: 'checkbox' as const, label: firstLine(v.prompt ?? ''), description: v.answered ? undefined : 'stopped before answering', checked: false, onSelect: () => goTo(sib.ids.length + i) })),
+  ]
 }
 
 // The row is invisible until hover or focus, so its tooltips and More menu (each a Reka popper
@@ -287,7 +324,7 @@ async function arm(e: Event) {
         @keydown.esc="editing = false"
       />
       <div class="flex items-center justify-end gap-2">
-        <span class="me-auto text-xs text-muted">{{ item.kind === "user" ? "Resending starts a new branch; the old answer stays in the tree." : "Later messages stay on the old branch." }}</span>
+        <span class="me-auto text-xs text-muted">{{ item.kind === "user" ? "Resending starts a new branch; the old answer stays in the outline." : "Later messages stay on the old branch." }}</span>
         <UButton
           label="Cancel"
           size="sm"
@@ -377,35 +414,35 @@ async function arm(e: Event) {
     <div
       v-if="!editing"
       class="acts"
-      :class="{ shown: (siblings?.count ?? 0) > 1 }"
+      :class="{ shown: pages > 1 }"
     >
-      <template v-if="siblings && siblings.count > 1">
+      <template v-if="siblings && pages > 1">
         <component
           :is="armed ? UTooltip : Bare"
-          text="Previous branch"
+          text="Previous version"
           :content="{ side: 'bottom' }"
         >
           <button
             type="button"
             class="act"
             :disabled="siblings.index === 0"
-            aria-label="Previous branch"
+            aria-label="Previous version"
             @click="step(-1)"
           >
             <UIcon name="i-lucide-chevron-left" />
           </button>
         </component>
-        <span class="num px-0.5">{{ siblings.index + 1 }}/{{ siblings.count }}</span>
+        <span class="num px-0.5">{{ siblings.index + 1 }}/{{ pages }}</span>
         <component
           :is="armed ? UTooltip : Bare"
-          text="Next branch"
+          text="Next version"
           :content="{ side: 'bottom' }"
         >
           <button
             type="button"
             class="act"
-            :disabled="siblings.index === siblings.count - 1"
-            aria-label="Next branch"
+            :disabled="siblings.index === pages - 1"
+            aria-label="Next version"
             @click="step(1)"
           >
             <UIcon name="i-lucide-chevron-right" />
@@ -458,14 +495,14 @@ async function arm(e: Event) {
       </component>
       <component
         :is="armed ? UTooltip : Bare"
-        text="Show in tree"
+        text="Show in outline"
         :content="{ side: 'bottom' }"
       >
         <button
           type="button"
           class="act"
-          aria-label="Show in tree"
-          @click="openView('tree', item.entryId)"
+          aria-label="Show in outline"
+          @click="openView('outline', item.entryId)"
         >
           <UIcon name="i-lucide-git-branch" />
         </button>

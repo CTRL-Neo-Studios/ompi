@@ -5,6 +5,7 @@ import type { Session } from '~/composables/useSession'
 import type { Agent } from '~/utils/omp/agents'
 import { clockText, doingOf, isActive, modelText, stepText, workedMs } from '~/utils/omp/agents'
 import { errorText } from '~/utils/background'
+import { copyItem, vMenu } from '~/utils/menus'
 
 const props = defineProps<{ session: Session }>()
 const toast = useToast()
@@ -44,6 +45,7 @@ async function stop(a: Agent) {
     >
       <button
         ref="rows"
+        v-menu="() => [[{ label: 'Open', onSelect: () => session.viewAgent(a.id) }, ...isActive(a) ? [{ label: 'Stop', onSelect: () => stop(a) }] : []], [copyItem('Copy ID', a.id)]]"
         type="button"
         class="arow"
         :data-agent="a.id"

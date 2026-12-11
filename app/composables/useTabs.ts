@@ -145,6 +145,7 @@ export function useTabs(): Tabs {
       s = scope.run(() => {
         const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
         watch(sess.scope, () => void persist())
+        watchVersions(sess)
         // Recorded by session file, so the session is back in its mode after a restart.
         watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
           if (file) void modes.recordActive(file, id).catch((e: unknown) => logError(`Couldn't record the mode of ${file}: ${errorText(e)}`))

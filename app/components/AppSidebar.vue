@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The left sidebar, directly on the window's ground (UI-OVERHAUL §3): New session, Search and
 // Home, then the most recently active projects (as many as Settings › Appearance › Sidebar says,
-// plus any with a session open; Home has the rest), each a folder of its sessions (copies of one
-// conversation folded into one row, forks nested under their parent), Settings at the foot. A
+// plus any with a session open; Home has the rest), each a folder of its conversations, one row
+// each however many files hold it, none indented (plans/W29 §3.1), Settings at the foot. A
 // session shows a spinner while it runs and a dot while it waits for the user.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
@@ -11,10 +11,11 @@ import type { Workspace } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import type { SessionMeta } from '~/utils/omp/types'
 import { UDropdownMenu, UTooltip } from '#components'
+import DeleteVersionsModal from '~/components/DeleteVersionsModal.vue'
 import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
 import { background, errorText } from '~/utils/background'
-import { nestSessions, shortAgo } from '~/utils/sessions'
+import { conversations, shortAgo, sizeText } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 import type { ShortcutId } from '~/utils/shortcuts'
@@ -61,9 +62,8 @@ function open(s: SessionMeta, w: Workspace) {
 interface Row {
   meta: SessionMeta
   label: string | null
-  depth: number
-  /** A fork (nested under its parent) or a copy (listed under the session it copies). */
-  kind: 'root' | 'fork' | 'copy'
+  /** Its conversation; absent on a copy listed under it. */
+  node?: SessionNode
   /** How many other files hold this conversation; 0 on copy rows. */
   copies: number
   active: boolean
@@ -84,7 +84,7 @@ const listed = computed(() => {
 })
 const projects = computed(() =>
   listed.value.map((w) => {
-    const roots = nestSessions(w.sessions)
+    const roots = conversations(w.sessions)
     const limit = limits.value[w.id] ?? SHOWN_PER_WORKSPACE
     const shown = roots.slice(0, limit)
     const state = (files: SessionMeta[]) => {
@@ -93,13 +93,15 @@ const projects = computed(() =>
       const agents = Math.max(0, ...viewIds.map(v => tabs.statusOf(v).agents))
       return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming || agents > 0, waiting: !!st?.needsInput, agents }
     }
-    // A row stands for every copy of its conversation: it is current while any of them is open.
-    const flatten = (n: SessionNode, depth: number): Row[] => [
-      { meta: n.meta, label: n.label, depth, kind: depth ? 'fork' : 'root', copies: n.copies.length, ...state(showCopies.value[n.meta.file] ? [n.meta] : [n.meta, ...n.copies]) },
-      ...(showCopies.value[n.meta.file] ? n.copies.map(c => ({ meta: c, label: c.title, depth: depth + 1, kind: 'copy' as const, copies: 0, ...state([c]) })) : []),
-      ...n.children.flatMap(c => flatten(c, depth + 1)),
-    ]
-    return { w, rows: shown.flatMap(n => flatten(n, 0)), more: roots.length - limit, limit, fewer: limit > SHOWN_PER_WORKSPACE && roots.length > SHOWN_PER_WORKSPACE }
+    // A row stands for every file of its conversation: it is current while any of them is open.
+    const rows = (n: SessionNode): Row[] => {
+      const listCopies = showCopies.value[n.meta.file]
+      return [
+        { meta: n.meta, label: n.label, node: n, copies: n.copies.length, ...state([n.meta, ...(listCopies ? [] : n.copies), ...n.versions]) },
+        ...(listCopies ? n.copies.map(c => ({ meta: c, label: c.title, copies: 0, ...state([c]) })) : []),
+      ]
+    }
+    return { w, rows: shown.flatMap(rows), more: roots.length - limit, limit, fewer: limit > SHOWN_PER_WORKSPACE && roots.length > SHOWN_PER_WORKSPACE }
   }),
 )
 
@@ -115,34 +117,48 @@ async function rename(s: SessionMeta) {
   }
 }
 
-const confirmDelete = ref<SessionMeta>()
+/** The row asked to be deleted: a conversation goes with every file, a copy row alone. */
+const confirmDelete = ref<Row>()
+const deleteList = computed(() => {
+  const r = confirmDelete.value
+  return r ? [r.meta, ...(r.node ? [...r.node.copies, ...r.node.versions] : [])] : []
+})
 /** Files omp left in the folder of a conversation without a project, said before it goes. */
 const deleteFiles = ref(0)
-watch(confirmDelete, async (s) => {
+watch(confirmDelete, async (r) => {
   deleteFiles.value = 0
-  if (s && ws.isNoProject(s.cwd)) deleteFiles.value = await host.noProjectFiles(s.cwd).catch(() => 0)
+  if (r && ws.isNoProject(r.meta.cwd)) deleteFiles.value = await host.noProjectFiles(r.meta.cwd).catch(() => 0)
 })
 const deleteText = computed(() => {
+  const r = confirmDelete.value
+  const c = r?.node?.copies.length ?? 0
+  const v = r?.node?.versions.length ?? 0
+  const others = [c && (c === 1 ? 'copy' : `${c} copies`), v && (v === 1 ? 'earlier version' : `${v} earlier versions`)].filter(Boolean).join(' and ')
+  const what = others ? `The conversation and its ${others}, ${sizeText(deleteList.value.reduce((t, s) => t + (s.bytes ?? 0), 0))},` : 'The conversation,'
   const n = deleteFiles.value
-  if (!confirmDelete.value || !ws.isNoProject(confirmDelete.value.cwd)) return 'The session file and its artifacts are removed from omp\'s session store. This can\'t be undone.'
-  return `The conversation, its artifacts and its folder are deleted${n ? `, with ${n === 1 ? 'the file' : `the ${n} files`} omp wrote there` : ''}. This can't be undone.`
+  if (r && ws.isNoProject(r.meta.cwd)) return `${what} its artifacts and its folder are deleted${n ? `, with ${n === 1 ? 'the file' : `the ${n} files`} omp wrote there` : ''}. This can't be undone.`
+  if (!others) return 'The session file and its artifacts are removed from omp\'s session store. This can\'t be undone.'
+  return `${what} are removed from omp's session store with their artifacts. This can't be undone.`
 })
 async function doDelete() {
-  const s = confirmDelete.value
+  const files = deleteList.value
   confirmDelete.value = undefined
-  if (!s) return
-  const viewId = openFiles.value.get(s.file)
   try {
-    if (viewId) await tabs.close(viewId)
-    await ws.deleteSession(s.file)
+    for (const s of files) {
+      const viewId = openFiles.value.get(s.file)
+      if (viewId) await tabs.close(viewId)
+      await ws.deleteSession(s.file)
+    }
   }
   catch (e) {
     toast.add({ title: 'Couldn\'t delete the session', description: errorText(e), color: 'error' })
   }
 }
 
-function sessionActions(r: Row): DropdownMenuItem[][] {
+function sessionActions(r: Row, w: Workspace): DropdownMenuItem[][] {
   const s = r.meta
+  const n = r.node
+  const from = n?.forkedFrom
   const viewId = openFiles.value.get(s.file)
   const live = viewId ? tabs.sessionOf(viewId) : undefined
   return [
@@ -156,6 +172,17 @@ function sessionActions(r: Row): DropdownMenuItem[][] {
             onSelect: () => (showCopies.value[s.file] = !showCopies.value[s.file]),
           }]
         : []),
+      ...(n?.versions.length
+        ? [{
+            label: 'Show versions',
+            icon: 'i-lucide-list-tree',
+            onSelect: () => {
+              open(s, w)
+              openView('outline')
+            },
+          }]
+        : []),
+      ...(from ? [{ label: `Forked from ${from.label ?? 'Untitled'}`, icon: 'i-lucide-git-fork', onSelect: () => open(from.meta, w) }] : []),
     ],
     // ponytail: only an open session moves; a closed one would need opening first.
     ...(live
@@ -164,7 +191,10 @@ function sessionActions(r: Row): DropdownMenuItem[][] {
           { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(live) },
         ]]
       : []),
-    [{ label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = s) }],
+    [
+      ...(n?.versions.length ? [{ label: 'Delete earlier versions…', icon: 'i-lucide-history', color: 'error' as const, onSelect: () => void overlay.create(DeleteVersionsModal, { destroyOnClose: true }).open({ file: s.file, versions: n.versions }) }] : []),
+      { label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = r) },
+    ],
   ]
 }
 const move = useMoveSession()
@@ -297,7 +327,7 @@ onBeforeUnmount(() => unregister?.())
 
       <div
         v-fade-edges
-        class="-mx-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2"
+        class="-mx-2 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-2"
       >
         <div
           v-if="ws.loading.value && !ws.sessions.value.length"
@@ -360,7 +390,7 @@ onBeforeUnmount(() => unregister?.())
             <div
               v-for="r in p.rows"
               :key="r.meta.file"
-              v-menu="() => sessionActions(r)"
+              v-menu="() => sessionActions(r, p.w)"
               class="row group"
               @pointerenter="arm(r.meta.file)"
               @focusin="arm(r.meta.file, $event)"
@@ -368,14 +398,14 @@ onBeforeUnmount(() => unregister?.())
               <button
                 type="button"
                 class="item"
-                :class="{ 'on': r.active, 'text-dimmed': !r.label || r.kind === 'copy' }"
-                :style="{ paddingLeft: `${31 + r.depth * 14}px` }"
+                :class="{ 'on': r.active, 'text-dimmed': !r.label || !r.node }"
+                style="padding-left: 31px"
                 :aria-current="r.active ? 'page' : undefined"
                 @click="open(r.meta, p.w)"
               >
                 <UIcon
-                  v-if="r.kind !== 'root'"
-                  :name="r.kind === 'copy' ? 'i-lucide-copy' : 'i-lucide-git-fork'"
+                  v-if="!r.node || r.node.forkedFrom"
+                  :name="r.node ? 'i-lucide-git-fork' : 'i-lucide-copy'"
                   class="-ms-5 size-3.5 text-dimmed"
                 />
                 <span
@@ -417,7 +447,7 @@ onBeforeUnmount(() => unregister?.())
               </button>
               <component
                 :is="armed.has(r.meta.file) ? UDropdownMenu : Bare"
-                :items="armed.has(r.meta.file) ? sessionActions(r) : undefined"
+                :items="armed.has(r.meta.file) ? sessionActions(r, p.w) : undefined"
                 :content="{ align: 'end' }"
               >
                 <button
@@ -510,7 +540,7 @@ onBeforeUnmount(() => unregister?.())
 
     <UModal
       :open="!!confirmDelete"
-      title="Delete session"
+      :title="deleteList.length > 1 ? 'Delete conversation' : 'Delete session'"
       :description="deleteText"
       :ui="{ footer: 'flex-row-reverse justify-start' }"
       :close="false"

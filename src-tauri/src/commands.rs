@@ -613,6 +613,13 @@ pub async fn session_close(host: State<'_, Arc<Host>>, handle: u64) -> Res<()> {
     Ok(())
 }
 
+/// How the conversation's other files leave `file` (plans/W29-conversations.md §3.2).
+#[tauri::command]
+pub async fn session_versions(file: String, others: Vec<String>) -> Res<Vec<sessions::Version>> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || sessions::versions(&agent, &file, &others)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn session_delete(file: String) -> Res<()> {
     let agent = omp::get().await?.info.agent_dir.clone();

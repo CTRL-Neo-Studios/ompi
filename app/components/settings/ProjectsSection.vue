@@ -5,6 +5,7 @@
 import type { Workspace } from '~/composables/useWorkspaces'
 import { background, errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { Scope } from '~/utils/omp/types'
 import { tilde } from '~/utils/paths'
 
@@ -93,6 +94,7 @@ async function removeRule(w: Workspace, tool: string) {
         :key="w.id"
       >
         <button
+          v-menu="() => [[{ label: openId === w.id ? 'Close' : 'Open', onSelect: () => (openId = openId === w.id ? undefined : w.id) }, { label: 'Hide from the sidebar', icon: 'i-lucide-eye-off', onSelect: () => ws.hideFolder(w.path) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
           type="button"
           class="proj"
           :aria-expanded="openId === w.id"
@@ -201,6 +203,7 @@ async function removeRule(w: Workspace, tool: string) {
         <div
           v-for="w in ws.hiddenWorkspaces.value"
           :key="w.id"
+          v-menu="() => [[{ label: 'Show in sidebar', onSelect: () => ws.showFolder(w.path) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
           class="flex items-center gap-3 py-2"
         >
           <span class="min-w-0 flex-1">

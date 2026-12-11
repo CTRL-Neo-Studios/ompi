@@ -1,7 +1,7 @@
 // bun test app/utils
 import { expect, test } from 'bun:test'
 import type { SessionMeta } from './omp/types'
-import { ACTIVITY_DAYS, activityByDay, distinctSessions, mergeSessions, nestSessions, projectFacts, shortAgo } from './sessions'
+import { ACTIVITY_DAYS, activityByDay, conversationOf, conversations, mergeSessions, projectFacts, shortAgo } from './sessions'
 
 const meta = (file: string, lastActivityMs: number, parentSession: string | null = null, title: string | null = null, extra: Partial<SessionMeta> = {}): SessionMeta =>
   ({ file, id: file, cwd: '/p', title, created: '', modifiedMs: lastActivityMs, lastActivityMs, lastPrompt: null, parentSession, continuationOf: null, ...extra })
@@ -18,50 +18,51 @@ test('opening a session touches its file but does not move it', () => {
   expect(mergeSessions([meta('b', 5)], { upserted: [touched], removed: [] }).map(s => s.file)).toEqual(['b', 'a'])
 })
 
-test('forks nest under their parent; an active fork lifts its parent', () => {
-  const tree = nestSessions([meta('/s/a', 5), meta('/s/b', 4), meta('/s/a1', 2, '/s/a'), meta('/s/b1', 9, '/s/b'), meta('/s/b1x', 7, '/s/b1'), meta('/s/orphan', 6, '/s/gone')])
-  expect(tree.map(n => n.meta.file)).toEqual(['/s/b', '/s/orphan', '/s/a'])
-  expect(tree[0]!.latestMs).toBe(9)
-  expect(tree[0]!.children[0]!.children.map(n => n.meta.file)).toEqual(['/s/b1x'])
-  expect(tree[2]!.children.map(n => n.meta.file)).toEqual(['/s/a1'])
+test('a conversation that went back sixteen times is one row, opening its newest file', () => {
+  // The user's NeoGameLib chain (plans/W29 §2.1): each file a fork of the one before, with no
+  // `forkTrigger`, written by an omp that didn't record it.
+  const chain = Array.from({ length: 17 }, (_, i) => meta(`C:\\s\\f${i}.jsonl`, i, i ? `C:\\s\\f${i - 1}.jsonl` : null, 'NeoGameLib'))
+  const rows = conversations([...chain, meta('C:\\s\\other.jsonl', 5, null, 'Other')])
+  expect(rows.map(n => n.meta.file)).toEqual(['C:\\s\\f16.jsonl', 'C:\\s\\other.jsonl'])
+  expect(rows[0]!.versions).toHaveLength(16)
+  expect(rows[0]!.copies).toEqual([])
 })
 
-test('copies of one conversation fold into one row showing the newest; forks of any copy stay children', () => {
-  const original = meta('/s/a.jsonl', 5, null, 'Plan the API', { id: 'id-a', created: '2026-12-01' })
-  // A chain: b copies a, c copies b. c has the newest turn.
-  const b = meta('/s/b.jsonl', 5, 'id-a', 'Plan the API', { id: 'id-b', created: '2026-12-02', continuationOf: 'id-a' })
-  const c = meta('/s/c.jsonl', 8, 'id-b', 'Plan the API', { id: 'id-c', created: '2026-12-03' })
-  const fork = meta('/s/f.jsonl', 3, '/s/b.jsonl', 'Plan the API', { lastPrompt: 'Try GraphQL instead' })
-  const tree = nestSessions([original, b, c, fork, meta('/s/other.jsonl', 1)])
-  expect(tree.map(n => n.meta.file)).toEqual(['/s/c.jsonl', '/s/other.jsonl'])
-  expect(tree[0]!.copies.map(s => s.file)).toEqual(['/s/b.jsonl', '/s/a.jsonl'])
-  expect(tree[0]!.children.map(n => [n.meta.file, n.label])).toEqual([['/s/f.jsonl', 'Try GraphQL instead']])
+test('a fork names its origin however the path is spelled', () => {
+  const rows = conversations([meta('C:\\s\\a.jsonl', 1), meta('C:\\s\\b.jsonl', 2, 'c:/s/a.jsonl')])
+  expect(rows.map(n => [n.meta.file, n.versions.map(v => v.file)])).toEqual([['C:\\s\\b.jsonl', ['C:\\s\\a.jsonl']]])
+})
+
+test('a fork made on purpose is a conversation of its own, forked from the other', () => {
+  const a = meta('/s/a.jsonl', 5, null, 'Plan the API')
+  const retry = meta('/s/r.jsonl', 6, '/s/a.jsonl', 'Plan the API', { forkTrigger: 'retry' })
+  const fork = meta('/s/f.jsonl', 3, '/s/a.jsonl', 'Plan the API', { forkTrigger: 'fork', lastPrompt: 'Try GraphQL instead' })
+  const rows = conversations([a, retry, fork])
+  expect(rows.map(n => [n.meta.file, n.label])).toEqual([['/s/r.jsonl', 'Plan the API'], ['/s/f.jsonl', 'Try GraphQL instead']])
+  expect(rows[1]!.forkedFrom).toBe(rows[0])
+})
+
+test('copies fold too, and stay told apart from versions', () => {
+  const original = meta('/s/a.jsonl', 5, null, 'T', { id: 'id-a', created: '2026-12-01' })
+  const copy = meta('/s/b.jsonl', 5, 'id-a', 'T', { id: 'id-b', created: '2026-12-02', continuationOf: 'id-a' })
+  const back = meta('/s/c.jsonl', 8, '/s/b.jsonl', 'T', { id: 'id-c' })
+  const [row] = conversations([original, copy, back])
+  expect(row!.meta.file).toBe('/s/c.jsonl')
+  expect(row!.copies.map(s => s.file)).toEqual(['/s/b.jsonl'])
+  expect(row!.versions.map(s => s.file)).toEqual(['/s/a.jsonl'])
+  expect(conversationOf([original, copy, back], '/s/a.jsonl')?.meta.file).toBe('/s/c.jsonl')
 })
 
 test('copies with the same history show the newest file, which omp resumes', () => {
   const a = meta('/s/a.jsonl', 5, null, 'T', { id: 'id-a', created: '2026-12-01' })
   const b = meta('/s/b.jsonl', 5, 'id-a', 'T', { id: 'id-b', created: '2026-12-02' })
-  expect(nestSessions([a, b])[0]!.meta.file).toBe('/s/b.jsonl')
+  expect(conversations([a, b])[0]!.meta.file).toBe('/s/b.jsonl')
 })
 
-test('flat lists show each conversation once, forks included', () => {
-  const a = meta('/s/a.jsonl', 5, null, 'T', { id: 'id-a' })
-  const b = meta('/s/b.jsonl', 6, 'id-a', 'T', { id: 'id-b' })
-  const f = meta('/s/f.jsonl', 9, '/s/a.jsonl', 'F')
-  expect(distinctSessions([a, b, f]).map(n => n.meta.file)).toEqual(['/s/f.jsonl', '/s/b.jsonl'])
-})
-
-test('a fork with its own title keeps it', () => {
-  const tree = nestSessions([meta('/s/a', 5, null, 'Parent'), meta('/s/f', 3, '/s/a', 'Own name', { lastPrompt: 'later ask' })])
-  expect(tree[0]!.children[0]!.label).toBe('Own name')
-})
-
-test('a parent cycle does not hide sessions', () => {
-  const tree = nestSessions([meta('/s/a', 1, '/s/b'), meta('/s/b', 2, '/s/a')])
-  const all = (ns: ReturnType<typeof nestSessions>): string[] => ns.flatMap(n => [n.meta.file, ...all(n.children)])
-  expect(all(tree).sort()).toEqual(['/s/a', '/s/b'])
-  const copies = nestSessions([meta('/s/a', 1, 'b', null, { id: 'a' }), meta('/s/b', 2, 'a', null, { id: 'b' })])
-  expect(copies.flatMap(n => [n.meta.file, ...n.copies.map(c => c.file)]).sort()).toEqual(['/s/a', '/s/b'])
+test('an origin that is gone, or a cycle, hides no session', () => {
+  expect(conversations([meta('/s/orphan', 6, '/s/gone')]).map(n => n.meta.file)).toEqual(['/s/orphan'])
+  const rows = conversations([meta('/s/a', 1, '/s/b'), meta('/s/b', 2, '/s/a')])
+  expect(rows.flatMap(n => [n.meta.file, ...n.versions.map(v => v.file)]).sort()).toEqual(['/s/a', '/s/b'])
 })
 
 test('shortAgo rounds down to the largest whole unit', () => {

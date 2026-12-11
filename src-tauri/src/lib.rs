@@ -140,6 +140,7 @@ pub fn run() {
             commands::session_refresh_file,
             commands::session_close,
             commands::session_delete,
+            commands::session_versions,
             commands::plan_read,
             commands::session_page,
             commands::plan_save,

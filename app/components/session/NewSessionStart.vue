@@ -6,7 +6,7 @@
 // are left to the composer's row just below, which already shows them.
 import type { Session } from '~/composables/useSession'
 import { baseName, tilde } from '~/utils/paths'
-import { activityByDay, distinctSessions, isCopy, shortAgo } from '~/utils/sessions'
+import { activityByDay, conversations, folds, shortAgo } from '~/utils/sessions'
 
 const props = defineProps<{ session: Session }>()
 const tabs = useTabs()
@@ -19,9 +19,9 @@ const sessions = computed(() => project.value?.sessions ?? [])
 // Read once: the page is a moment, and a strip redrawn every minute would be motion for nothing.
 const now = Date.now()
 const days = computed(() => activityByDay(sessions.value, now))
-const count = computed(() => sessions.value.filter(s => !isCopy(s)).length)
+const count = computed(() => sessions.value.filter(s => !folds(s)).length)
 const last = computed(() => sessions.value[0]?.lastActivityMs)
-const recent = computed(() => distinctSessions(sessions.value).slice(0, 3))
+const recent = computed(() => conversations(sessions.value).slice(0, 3))
 
 function open(file: string): void {
   const w = project.value

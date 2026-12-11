@@ -10,7 +10,7 @@ import { UDropdownMenu } from '#components'
 import { Bare } from '~/utils/bare'
 import { background } from '~/utils/background'
 import { tilde } from '~/utils/paths'
-import { distinctSessions, projectFacts, shortAgo } from '~/utils/sessions'
+import { conversations, projectFacts, shortAgo } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 
 defineProps<{ tab: Tab }>()
@@ -23,7 +23,7 @@ const greeting = computed(() => {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
-const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
+const recent = computed(() => conversations(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
 
 // The project: the one picked here, else the most recently used.
 const ADD = '·add'

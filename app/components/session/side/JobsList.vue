@@ -7,6 +7,9 @@ import type { Job } from '~/utils/omp/jobs'
 import { jobGlyph, jobMs, jobTitle } from '~/utils/omp/jobs'
 import { clockText } from '~/utils/omp/agents'
 import { errorText } from '~/utils/background'
+import { copyItem, vMenu } from '~/utils/menus'
+
+const copy = (j: Job) => (j.label ? [copyItem('Copy command', j.label)] : [])
 
 const props = defineProps<{ session: Session }>()
 const toast = useToast()
@@ -35,6 +38,7 @@ async function stop(j: Job) {
     <div
       v-for="j in session.jobs.value.running"
       :key="j.id"
+      v-menu="() => [[{ label: 'Stop', icon: 'i-lucide-square', onSelect: () => stop(j) }], copy(j)]"
       class="jrow"
     >
       <AgentGlyph :status="jobGlyph(j)" />
@@ -66,6 +70,7 @@ async function stop(j: Job) {
     <div
       v-for="j in session.jobs.value.recent"
       :key="j.id"
+      v-menu="() => copy(j)"
       class="jrow"
     >
       <AgentGlyph :status="jobGlyph(j)" />

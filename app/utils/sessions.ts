@@ -1,5 +1,6 @@
-// The session index as the sidebar shows it: kept current from the folder watcher, with copies
-// of one conversation folded into one row and forks nested under the session they came from.
+// The session index as the sidebar shows it: kept current from the folder watcher, with every
+// file of one conversation folded into one row (plans/W29-conversations.md §3.1).
+import { sameFolder } from './paths'
 import type { SessionMeta, SessionsChanged } from './omp/types'
 
 /** Apply a watcher report to the index; most recently active first. */
@@ -8,108 +9,90 @@ export function mergeSessions(list: readonly SessionMeta[], change: SessionsChan
   return [...list.filter(s => !gone.has(s.file)), ...change.upserted].sort((a, b) => b.lastActivityMs - a.lastActivityMs)
 }
 
+/** One conversation, however many files hold it. */
 export interface SessionNode {
-  /** The copy shown and opened: the one where the conversation went on last. */
+  /** The file shown and opened: the one where the conversation went on last. */
   meta: SessionMeta
-  /** Other files holding the same conversation, most recently active first. */
+  /** Files omp copied it into when it was open in two places, most recently active first. */
   copies: SessionMeta[]
-  /** What the row says: the title, or for a fork titled like its parent, its last prompt. */
+  /** Files it went back from (an edit, a retry, a rewind made a new file), most recently active
+   *  first. Their turns are versions at the message where it went back. */
+  versions: SessionMeta[]
+  /** What the row says: the title, or for a fork titled like its origin, its last prompt. */
   label: string | null
-  /** Forks of this session, most recently active first. */
-  children: SessionNode[]
-  /** Newest activity anywhere in this subtree, so an active fork lifts its parent. */
+  /** A conversation forked from another on purpose: that one. */
+  forkedFrom?: SessionNode
   latestMs: number
 }
+
+/** omp's words for a fork made on purpose (`forkTrigger`). The others (`rewind`, `edit`,
+ *  `retry`), and a fork that doesn't say, went back in the conversation (W29.D2). */
+const DELIBERATE: Record<string, true> = { fork: true, btw: true, tan: true, transfer: true, collab: true, task: true, linked: true }
+export const isDeliberate = (s: SessionMeta): boolean => !!s.forkTrigger && DELIBERATE[s.forkTrigger] === true
 
 /** A copy names the session it continues by id; a fork names its parent's file. omp writes a
  *  copy when it resumes a file another process holds (`continuationOf`); older omp versions and
  *  `/fork` without an entry left only `parentSession` set to an id. Either way it starts with
  *  the parent's whole history, so it is the same conversation, not a branch. */
 export function isCopy(s: SessionMeta): boolean {
-  return !!s.continuationOf || (!!s.parentSession && !/[\\/]/.test(s.parentSession) && !s.parentSession.endsWith('.jsonl'))
+  return !!s.continuationOf || (!!s.parentSession && !/[\\/]/.test(s.parentSession) && !s.parentSession.endsWith('.jsonl') && !isDeliberate(s))
 }
 
-/** Copies fold into one node; forks nest under the node holding their parent file. A session
- *  whose parent is not in `list` (deleted, or another project) is a root. */
-export function nestSessions(list: readonly SessionMeta[]): SessionNode[] {
-  const byFile = new Map(list.map(s => [s.file, s]))
-  const byId = new Map(list.map(s => [s.id, s]))
+/** The file folds into another's row: a copy, or a fork that went back. */
+export const folds = (s: SessionMeta): boolean => isCopy(s) || (!!s.parentSession && !isDeliberate(s))
 
-  // Each copy joins the group of the session it continues, following chains of copies.
-  const groupOf = new Map<string, string>()
-  const rootFile = (s: SessionMeta): string => {
-    const seen = new Set<string>()
+/** Every conversation once, most recently active first. A file joins the conversation of the one
+ *  it copies or went back from, following chains; a fork made on purpose, or one whose origin
+ *  is not in `list` (deleted, or another project), starts its own. */
+export function conversations(list: readonly SessionMeta[]): SessionNode[] {
+  const byFile = new Map(list.map(s => [sameFolder(s.file), s]))
+  const byId = new Map(list.map(s => [s.id, s]))
+  const originOf = (s: SessionMeta): SessionMeta | undefined => {
+    const p = s.continuationOf ?? s.parentSession
+    return p ? byFile.get(sameFolder(p)) ?? byId.get(p) : undefined
+  }
+  const rootOf = (s: SessionMeta): SessionMeta => {
+    // A cycle (corrupt headers) ends the walk where it closes.
+    const seen = new Set<SessionMeta>()
     let cur = s
-    while (isCopy(cur) && !seen.has(cur.file)) {
-      seen.add(cur.file)
-      const up = byId.get(cur.continuationOf ?? cur.parentSession ?? '')
+    while (folds(cur) && !seen.has(cur)) {
+      seen.add(cur)
+      const up = originOf(cur)
       if (!up) break
       cur = up
     }
-    return cur.file
+    return cur
   }
-  const groups = new Map<string, SessionMeta[]>()
+  const groups = new Map<SessionMeta, SessionMeta[]>()
   for (const s of list) {
-    const g = rootFile(s)
-    groupOf.set(s.file, g)
-    groups.set(g, [...(groups.get(g) ?? []), s])
+    const r = rootOf(s)
+    groups.set(r, [...(groups.get(r) ?? []), s])
   }
-
-  const nodes = new Map<string, SessionNode>()
-  for (const [g, members] of groups) {
-    const sorted = [...members].sort(newestFirst)
-    nodes.set(g, { meta: sorted[0]!, copies: sorted.slice(1), label: sorted[0]!.title, children: [], latestMs: sorted[0]!.lastActivityMs })
+  const nodes = new Map<SessionMeta, SessionNode>()
+  for (const [r, members] of groups) {
+    const [meta, ...rest] = [...members].sort(newestFirst)
+    nodes.set(r, { meta: meta!, copies: rest.filter(isCopy), versions: rest.filter(s => !isCopy(s)), label: meta!.title, latestMs: meta!.lastActivityMs })
   }
-
-  // A fork's parent is a file: the node of whichever group holds it.
-  const parentOf = (n: SessionNode): SessionNode | undefined => {
-    const origin = byFile.get(groupOf.get(n.meta.file) ?? '') ?? n.meta
-    const p = !isCopy(origin) && origin.parentSession ? groupOf.get(origin.parentSession) : undefined
-    return p ? nodes.get(p) : undefined
+  for (const [r, node] of nodes) {
+    const origin = isDeliberate(r) ? originOf(r) : undefined
+    const from = origin && nodes.get(rootOf(origin))
+    if (!from || from === node) continue
+    node.forkedFrom = from
+    if (node.meta.lastPrompt && node.label === from.meta.title) node.label = node.meta.lastPrompt
   }
-  const roots: SessionNode[] = []
-  for (const node of nodes.values()) {
-    const parent = parentOf(node)
-    // A cycle (corrupt headers) would hide both sessions: treat the later one as a root.
-    if (parent && parent !== node && !descends(parent, node, parentOf)) {
-      parent.children.push(node)
-      if (node.meta.lastPrompt && node.label === parent.meta.title) node.label = node.meta.lastPrompt
-    }
-    else {
-      roots.push(node)
-    }
-  }
-  const settle = (n: SessionNode): number => {
-    for (const c of n.children) n.latestMs = Math.max(n.latestMs, settle(c))
-    n.children.sort(byLatest)
-    return n.latestMs
-  }
-  roots.forEach(settle)
-  return roots.sort(byLatest)
+  return [...nodes.values()].sort((a, b) => b.latestMs - a.latestMs)
 }
 
-/** Every conversation once (copies folded, forks included), most recently active first: for
- *  flat lists such as the palette and the header's session menu. */
-export function distinctSessions(list: readonly SessionMeta[]): SessionNode[] {
-  const all = (ns: SessionNode[]): SessionNode[] => ns.flatMap(n => [n, ...all(n.children)])
-  return all(nestSessions(list)).sort((a, b) => b.meta.lastActivityMs - a.meta.lastActivityMs)
+/** The conversation `file` belongs to. */
+export function conversationOf(list: readonly SessionMeta[], file: string): SessionNode | undefined {
+  const key = sameFolder(file)
+  return conversations(list).find(n => [n.meta, ...n.copies, ...n.versions].some(s => sameFolder(s.file) === key))
 }
 
 /** Most recent activity first; between equal histories, the newest file, which is where omp
  *  itself resumes a copied session. */
 const newestFirst = (a: SessionMeta, b: SessionMeta) =>
   b.lastActivityMs - a.lastActivityMs || b.created.localeCompare(a.created) || b.modifiedMs - a.modifiedMs
-const byLatest = (a: SessionNode, b: SessionNode) => b.latestMs - a.latestMs
-
-function descends(node: SessionNode, ancestor: SessionNode, parentOf: (n: SessionNode) => SessionNode | undefined): boolean {
-  const seen = new Set<SessionNode>()
-  for (let p: SessionNode | undefined = node; p; p = parentOf(p)) {
-    if (p === ancestor) return true
-    if (seen.has(p)) return false
-    seen.add(p)
-  }
-  return false
-}
 
 /** How long ago `ms` was, in the sidebar's short form: `now`, `5m`, `2h`, `3d`, `6w`, `1y`. */
 export function shortAgo(ms: number, now = Date.now()): string {
@@ -130,7 +113,7 @@ const DAY_MS = 86_400_000
 
 /** Sessions active each day of the last `days`, oldest first, the last entry today (local
  *  time). A session counts on the day it was created and on the day it was last active; omp's
- *  index records nothing of the days between. Copies of a conversation count once. */
+ *  index records nothing of the days between. A conversation counts once, however many files hold it. */
 export function activityByDay(list: readonly SessionMeta[], now = Date.now(), days = ACTIVITY_DAYS): number[] {
   const out: number[] = Array.from({ length: days }, () => 0)
   const today = new Date(now).setHours(0, 0, 0, 0)
@@ -141,7 +124,7 @@ export function activityByDay(list: readonly SessionMeta[], now = Date.now(), da
     return ago >= 0 && ago < days ? days - 1 - ago : -1
   }
   for (const s of list) {
-    if (isCopy(s)) continue
+    if (folds(s)) continue
     const a = slot(Date.parse(s.created))
     const b = slot(s.lastActivityMs)
     if (a >= 0) out[a]!++
@@ -151,7 +134,7 @@ export function activityByDay(list: readonly SessionMeta[], now = Date.now(), da
 }
 
 export interface ProjectFacts {
-  /** Conversations, copies folded into one. */
+  /** Conversations, each counted once however many files hold it. */
   sessions: number
   lastActivityMs: number
   /** `activityByDay`'s twelve weeks, oldest first. */
@@ -159,8 +142,8 @@ export interface ProjectFacts {
 }
 
 /** What a project's card shows, for every project at once: one pass over the session list, by
- *  `projectOf` (a worktree's sessions count with its checkout's). Forks count as conversations
- *  of their own; copies don't. */
+ *  `projectOf` (a worktree's sessions count with its checkout's). Forks made on purpose count as conversations
+ *  of their own; the files a conversation went back from or was copied into don't. */
 export function projectFacts(list: readonly SessionMeta[], now = Date.now(), projectOf = (cwd: string) => cwd): Map<string, ProjectFacts> {
   const byCwd = new Map<string, SessionMeta[]>()
   for (const s of list) {
@@ -171,10 +154,13 @@ export function projectFacts(list: readonly SessionMeta[], now = Date.now(), pro
   const out = new Map<string, ProjectFacts>()
   for (const [cwd, l] of byCwd) {
     out.set(cwd, {
-      sessions: l.filter(s => !isCopy(s)).length,
+      sessions: l.filter(s => !folds(s)).length,
       lastActivityMs: Math.max(...l.map(s => s.lastActivityMs)),
       days: activityByDay(l, now),
     })
   }
   return out
 }
+
+/** A session file's size, as a deletion dialog says it. */
+export const sizeText = (n: number): string => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`)

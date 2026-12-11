@@ -3,6 +3,7 @@
 // it was kept, and Edit and Forget. omp's summaries can be retired, not edited.
 import type { MemoryRow } from '~/utils/omp/types'
 import { turnText } from '~/utils/omp/memory'
+import { copyItem, vMenu } from '~/utils/menus'
 
 const props = defineProps<{ row: MemoryRow, open: boolean, editing?: { text: string }, busy: boolean, source: string, when: string }>()
 const emit = defineEmits<{ toggle: [], edit: [], cancel: [], save: [text: string], forget: [] }>()
@@ -13,7 +14,10 @@ const text = computed(() => turnText(props.row.content))
 </script>
 
 <template>
-  <div class="mem">
+  <div
+    v-menu="() => [[...summary || busy ? [] : [{ label: 'Edit', onSelect: () => { if (!open) emit('toggle'); emit('edit') } }], ...busy ? [] : [{ label: summary ? 'Retire' : 'Forget', color: 'error' as const, onSelect: () => emit('forget') }]], [copyItem('Copy text', text)]]"
+    class="mem"
+  >
     <button
       type="button"
       class="text-start"

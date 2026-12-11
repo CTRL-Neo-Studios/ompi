@@ -18,6 +18,7 @@ import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from '~/uti
 import type { FileHit } from '~/utils/omp/mentions'
 import { baseName, inside, join, parentOf, sameFolder } from '~/utils/paths'
 import { imageBlock } from '~/utils/omp/schema'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { ImageBlock } from '~/utils/omp/schema'
 
 const ComposerEditor = defineAsyncComponent(() => import('./ComposerEditor.vue'))
@@ -370,6 +371,7 @@ const placeholder = computed(() =>
       <div
         v-for="q in queued"
         :key="q.queue + q.m"
+        v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => session.removeQueued(q.m, q.queue) }], [copyItem('Copy text', q.m)]]"
         class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
       >
         <UIcon
@@ -395,6 +397,7 @@ const placeholder = computed(() =>
       <UBadge
         v-for="f in files"
         :key="f"
+        v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => (files = files.filter(x => x !== f)) }], [revealItem(f), copyItem('Copy path', f)]]"
         :label="baseName(f)"
         :title="f"
         icon="i-lucide-paperclip"
@@ -416,6 +419,7 @@ const placeholder = computed(() =>
       <div
         v-for="(img, i) in images"
         :key="i"
+        v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => (images = images.filter((_, j) => j !== i)) }]"
         class="relative"
       >
         <img

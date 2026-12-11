@@ -120,6 +120,7 @@ function scrolledTo(el: HTMLElement, y: number) {
 
 useEventListener(scroller, 'scroll', () => {
   const el = scroller.value!
+  noteInView()
   if (Math.abs(el.scrollTop - ownTop) < 1) return
   ownTop = -1
   const away = el.scrollHeight - el.scrollTop - el.clientHeight
@@ -138,13 +139,12 @@ useEventListener(scroller, 'scroll', () => {
 // scrolled (QOL1-PATCH1 §3.8). Otherwise keep the block being read where it is: WebKit has no
 // CSS scroll anchoring. The anchor is the first step in view, noted at every scroll the user makes.
 let anchor: { el: Element, top: number } | undefined
-/** The first block in view and, inside it, the first step in view: a reply can be taller than the
- *  view, and something growing inside it above the step being read must still be compensated. */
-function firstInView(el: HTMLElement): { block: HTMLElement, target: HTMLElement } | undefined {
+/** The first block whose bottom is below the view's top. */
+function blockInView(el: HTMLElement): HTMLElement | undefined {
   const blocks = root.value?.querySelectorAll<HTMLElement>(':scope > article')
   if (!blocks?.length) return undefined
   const viewTop = el.getBoundingClientRect().top
-  // Blocks are in order: the first whose bottom is below the view's top.
+  // Blocks are in order: a binary search.
   let lo = 0
   let hi = blocks.length - 1
   while (lo < hi) {
@@ -152,9 +152,30 @@ function firstInView(el: HTMLElement): { block: HTMLElement, target: HTMLElement
     if (blocks[mid]!.getBoundingClientRect().bottom > viewTop) hi = mid
     else lo = mid + 1
   }
-  const block = blocks[lo]!
+  return blocks[lo]
+}
+/** The first block in view and, inside it, the first step in view: a reply can be taller than the
+ *  view, and something growing inside it above the step being read must still be compensated. */
+function firstInView(el: HTMLElement): { block: HTMLElement, target: HTMLElement } | undefined {
+  const block = blockInView(el)
+  if (!block) return undefined
+  const viewTop = el.getBoundingClientRect().top
   const step = [...block.querySelectorAll<HTMLElement>('.msg')].find(s => s.getBoundingClientRect().bottom > viewTop)
   return { block, target: step ?? block }
+}
+// Where the view is, for the outline's mark (plans/W29 §3.3): the entry of the block at the top,
+// read once a frame while the view moves, its own scrolls too. A prompt not yet saved or the turn
+// streaming has none: the mark stays where it was.
+let noting = false
+function noteInView() {
+  if (noting) return
+  noting = true
+  requestAnimationFrame(() => {
+    noting = false
+    const el = scroller.value
+    const id = el && props.active ? blockInView(el)?.dataset.group : undefined
+    if (id) ui.inView.value = id.startsWith('ev-') ? id.slice(3) : id
+  })
 }
 function noteAnchor(el: HTMLElement) {
   const t = firstInView(el)?.target
@@ -200,6 +221,7 @@ onMounted(() => {
   if (scroller.value?.clientHeight) toEnd()
   else requestAnimationFrame(toEnd)
   schedule()
+  noteInView()
 })
 
 /** The blocks of groups mounted now, in order: `groups[start]` first. */
@@ -377,6 +399,7 @@ watch(() => props.active, (on) => {
   place = t ? { el: t, offset: t.getBoundingClientRect().top - el.getBoundingClientRect().top } : { end: true }
 })
 watch(() => props.active, (on) => {
+  noteInView()
   const el = scroller.value
   const p = place
   if (!on || !el || !p) return
@@ -389,18 +412,21 @@ watch(() => props.active, (on) => {
   noteAnchor(el)
 }, { flush: 'post' })
 
-// Show in transcript (the sidebar's changed files, the browser's screenshot): mount the block,
-// then scroll to it. Blocks it passes may change size on the way (late highlighting, blocks
-// never mounted before filling in), so it checks once the scroll has settled and goes again until
-// the block is in the middle; the band is tended once it has landed.
+// Show in transcript (the sidebar's changed files, the browser's screenshot, the outline): mount
+// the block, then scroll to it; a step folded into a run of work (W18) has its block gone to. Blocks
+// it passes may change size on the way (late highlighting, blocks never mounted before filling
+// in), so it checks once the scroll has settled and goes again until the block is in the middle;
+// the band is tended once it has landed. The outline's Rewind to here asks for the rewind's
+// preview as it goes.
 watch(() => ui.revealRequest.value, async (r) => {
   const el = scroller.value
   if (!r || !props.active || !el) return
   const i = groups.value.findIndex(g => g.steps.some(s => s.entryId === r.entryId))
   if (i < 0) return
+  if (r.action === 'rewind') emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
   await extendTo(i)
   await nextTick()
-  const target = document.getElementById(`entry-${r.entryId}`)
+  const target = document.getElementById(`entry-${r.entryId}`) ?? root.value?.querySelector<HTMLElement>(`:scope > article[data-group="${CSS.escape(groups.value[i]!.id)}"]`)
   if (!target) return
   jumping = true
   for (let tries = 0; tries < 4; tries++) {

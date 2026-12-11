@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import { fit } from './fit'
-import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged } from './types'
+import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged, Version } from './types'
 import type { CommentEvent } from './comments'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
@@ -187,6 +187,8 @@ export const host = {
   setVisible: (handle: number, visible: boolean) => invoke('session_visible', { handle, visible }),
   refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
   deleteSession: (file: string) => invoke('session_delete', { file }),
+  /** How `others`, the rest of `file`'s conversation, leave it (plans/W29 §3.2). */
+  sessionVersions: (file: string, others: string[]) => invoke<Version[]>('session_versions', { file, others }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),
   /** Complete entry lines of a session file read backwards from byte `before` (default: its end),
    *  up to `maxBytes` (default 4 MiB, at least one line). `start` is where the first returned

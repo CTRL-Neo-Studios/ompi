@@ -1110,7 +1110,7 @@ async function sweep(): Promise<void> {
     await sleep(1500)
     detail[`${name}Longest`] = round(Math.max(0, ...frames.slice(from)))
   }
-  for (const v of ['overview', 'artifacts', 'tree', 'loaded', 'memory', 'git'] as const) await time(v, () => openView(v))
+  for (const v of ['overview', 'artifacts', 'outline', 'loaded', 'memory', 'git'] as const) await time(v, () => openView(v))
   detail.nodesViews = nodes()
   ui.sidePanelOpen.value = false
   await sleep(500)

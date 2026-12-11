@@ -29,6 +29,11 @@ pub struct SessionMeta {
     /// The session this file continues: omp moved the conversation here because the original
     /// file was open in another process. Same history, same title; a copy, not a branch.
     pub continuation_of: Option<String>,
+    /// What made this session from `parent_session`, when omp recorded it: `rewind`, `edit`,
+    /// `retry` (going back in a conversation) or `fork`, `btw`, `task`, … (on purpose).
+    pub fork_trigger: Option<String>,
+    /// The file's size, for saying what deleting it frees.
+    pub bytes: u64,
     /// The main checkout when `cwd` is a linked git worktree (a `/wt` session), and the
     /// worktree's branch: the sidebar lists the session under that project (plans/W16 §3.1).
     pub checkout: Option<String>,
@@ -47,6 +52,7 @@ struct Record {
     timestamp: Option<String>,
     parent_session: Option<String>,
     continuation_of: Option<String>,
+    fork_trigger: Option<String>,
 }
 
 pub fn root(agent_dir: &str) -> PathBuf {
@@ -133,9 +139,10 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
     if rec.kind != "session" {
         return None;
     }
-    let modified_ms = std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
+    let stat = std::fs::metadata(path).ok();
+    let modified_ms = stat
+        .as_ref()
+        .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as u64);
     let title = title.or(rec.title.filter(|t| !t.trim().is_empty())).or_else(|| first_prompt(lines));
@@ -155,9 +162,116 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
         last_prompt: tail.prompt,
         parent_session: rec.parent_session,
         continuation_of: rec.continuation_of,
+        fork_trigger: rec.fork_trigger,
+        bytes: stat.map_or(0, |m| m.len()),
         checkout,
         branch,
     })
+}
+
+/// Where another file of a conversation leaves the one open (plans/W29-conversations.md §3.2).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Version {
+    pub file: String,
+    /// The last entry it shares with the open file; `None` when it went back to the start.
+    pub branch_at: Option<String>,
+    /// Its first entry of its own.
+    pub first: String,
+    /// Its first prompt of its own, one line.
+    pub prompt: Option<String>,
+    /// Prompts of its own.
+    pub turns: usize,
+    /// Its last answer finished (not stopped, not failed).
+    pub answered: bool,
+    pub last_activity_ms: u64,
+    pub bytes: u64,
+}
+
+/// One entry of a session file, as much as a version needs.
+struct Step {
+    id: String,
+    parent: Option<String>,
+    role: Option<String>,
+    stop: Option<String>,
+    /// The line itself, kept for user messages only (their text names the version).
+    line: Option<String>,
+}
+
+fn steps(path: &Path) -> Vec<Step> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Raw {
+        #[serde(rename = "type")]
+        kind: String,
+        id: Option<String>,
+        parent_id: Option<String>,
+        message: Option<Msg>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Msg {
+        role: String,
+        stop_reason: Option<String>,
+    }
+    let Ok(f) = File::open(path) else { return Vec::new() };
+    BufReader::new(f)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| {
+            let r: Raw = serde_json::from_str(&line).ok()?;
+            if r.kind == "session" || r.kind == "title" {
+                return None;
+            }
+            let (role, stop) = r.message.map_or((None, None), |m| (Some(m.role), m.stop_reason));
+            let line = (r.kind == "message" && role.as_deref() == Some("user")).then_some(line);
+            Some(Step { id: r.id?, parent: r.parent_id, role, stop, line })
+        })
+        .collect()
+}
+
+/// How each of `others` leaves `file`: from its newest entry back to the start, its entries the
+/// open file doesn't have. A file with nothing of its own (an ancestor the open one holds whole)
+/// has none. Several files can leave from the same place the same way; the page groups them.
+// ponytail: reads every file whole on each call (the user's longest conversation is 17 files,
+// 42 MB); cache by length and time, as `list` does, if opening one feels slow.
+pub fn versions(agent_dir: &str, file: &str, others: &[String]) -> Result<Vec<Version>, String> {
+    let open: HashSet<String> = steps(&owned_session_file(agent_dir, file)?).into_iter().map(|s| s.id).collect();
+    let mut out = Vec::new();
+    for other in others {
+        let Ok(path) = owned_session_file(agent_dir, other) else { continue };
+        let all = steps(&path);
+        let at: std::collections::HashMap<&str, &Step> = all.iter().map(|s| (s.id.as_str(), s)).collect();
+        // Its conversation as it stands: the newest entry and its ancestors, oldest first.
+        let mut path_back = Vec::new();
+        let mut cur = all.last();
+        while let Some(s) = cur {
+            if path_back.len() > all.len() {
+                break;
+            }
+            path_back.push(s);
+            cur = s.parent.as_deref().and_then(|p| at.get(p).copied());
+        }
+        path_back.reverse();
+        let Some(start) = path_back.iter().position(|s| !open.contains(&s.id)) else { continue };
+        let own = &path_back[start..];
+        if !own.iter().any(|s| s.role.is_some()) {
+            continue;
+        }
+        let meta = read_meta(&path);
+        out.push(Version {
+            file: other.clone(),
+            branch_at: own[0].parent.clone(),
+            first: own[0].id.clone(),
+            prompt: own.iter().find_map(|s| s.line.as_deref().and_then(|l| user_prompt(l.as_bytes()))),
+            turns: own.iter().filter(|s| s.line.is_some()).count(),
+            answered: own.iter().rev().find(|s| s.role.as_deref() == Some("assistant")).is_some_and(|s| !matches!(s.stop.as_deref(), Some("aborted" | "error"))),
+            last_activity_ms: meta.as_ref().map_or(0, |m| m.last_activity_ms),
+            bytes: meta.map_or(0, |m| m.bytes),
+        });
+    }
+    out.sort_by_key(|v| std::cmp::Reverse(v.last_activity_ms));
+    Ok(out)
 }
 
 /// The main checkout and branch of a linked git worktree: its `.git` is a file naming
@@ -700,6 +814,31 @@ mod tests {
         assert!(empty.exists());
         assert_eq!(delete_empty(&agent, Duration::ZERO), 1);
         assert!(!empty.exists() && used.exists());
+    }
+
+    #[test]
+    fn a_version_is_what_another_file_has_past_where_it_left() {
+        let (d, agent) = store();
+        let f = |n: &str| d.path.join(format!("sessions/-proj/{n}.jsonl"));
+        let head = |id: &str| format!(r#"{{"type":"session","id":"{id}","timestamp":"t","cwd":"/p"}}"#);
+        let user = |id: &str, parent: &str, text: &str| format!(r#"{{"type":"message","id":"{id}","parentId":{parent},"message":{{"role":"user","content":"{text}"}}}}"#);
+        let answer = |id: &str, parent: &str, stop: &str| format!(r#"{{"type":"message","id":"{id}","parentId":"{parent}","message":{{"role":"assistant","content":[],"stopReason":"{stop}"}}}}"#);
+        // The old file: its last prompt's answer was stopped. The new one asked it again.
+        let base = [user("a", "null", "first"), answer("b", "a", "stop")];
+        let old = [&head("o")[..], &base[0], &base[1], &user("c", r#""b""#, "second"), &answer("d", "c", "aborted")];
+        let new = [&head("n")[..], &base[0], &base[1], &user("c2", r#""b""#, "second   again"), &answer("d2", "c2", "stop")];
+        // A file the new one holds whole has nothing of its own.
+        let prefix = [&head("p")[..], &base[0], &base[1]];
+        write(&f("old"), &old);
+        write(&f("new"), &new);
+        write(&f("prefix"), &prefix);
+        let name = |n: &str| f(n).to_string_lossy().into_owned();
+        let got = versions(&agent, &name("new"), &[name("old"), name("prefix")]).unwrap();
+        assert_eq!(got.len(), 1);
+        let v = &got[0];
+        assert_eq!((v.branch_at.as_deref(), v.first.as_str(), v.prompt.as_deref(), v.turns, v.answered), (Some("b"), "c", Some("second"), 1, false));
+        let back = versions(&agent, &name("old"), &[name("new")]).unwrap();
+        assert_eq!((back[0].first.as_str(), back[0].prompt.as_deref(), back[0].answered), ("c2", Some("second again"), true));
     }
 
     #[test]

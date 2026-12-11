@@ -12,6 +12,8 @@ import { host } from '~/utils/omp/host'
 import { errorText } from '~/utils/background'
 import { isAbsolute, tilde } from '~/utils/paths'
 import { fileManager } from '~/utils/platform'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 
 const props = defineProps<{ session: Session }>()
 const toast = useToast()
@@ -80,6 +82,18 @@ async function reveal(i: InventoryItem) {
     toast.add({ title: 'Couldn\'t show the file', description: errorText(e), color: 'error' })
   }
 }
+
+const menuOf = (i: InventoryItem): MenuItems => [
+  [
+    ...switchable(i) && !writing.value ? [{ label: i.state === 'active' ? 'Switch off' : 'Switch on', onSelect: () => setOn(i, i.state !== 'active') }] : [],
+    ...i.source.provider === 'omp-plugins' ? [{ label: 'Plugin settings', icon: 'i-lucide-package', onSelect: () => openSettings('plugins') }] : [],
+  ],
+  [
+    ...isAbsolute(i.path) ? [revealItem(i.path)] : [],
+    copyItem('Copy name', itemName(i)),
+    ...i.path ? [copyItem('Copy path', i.path)] : [],
+  ],
+]
 </script>
 
 <template>
@@ -149,6 +163,7 @@ async function reveal(i: InventoryItem) {
             :key="`${i.id}:${i.path}`"
           >
             <div
+              v-menu="() => menuOf(i)"
               class="irow"
               :class="{ off: i.state !== 'active', open: open === `${i.id}:${i.path}` }"
             >
