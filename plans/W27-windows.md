@@ -1,8 +1,9 @@
 # W27 — A Windows compatibility pass — plan
 
-Written 10 December 2026. Status: W27.0–W27.4 built (§6.5–6.8): W27.1 on macOS and CI, W27.2–W27.4
-on the user's Windows PC, checked on macOS after (§6.8). Left: the walk on Windows of §6.7's last
-paragraph. Decisions agreed as proposed, 10 December 2026 (§4); D4 kept, as §6.3 says.
+Written 10 December 2026. Status: done, 11 December 2026, as the user called it (§6.5–6.8): W27.1
+on macOS and CI, W27.2–W27.4 on the user's Windows PC, checked on macOS after (§6.8). The walk of
+§6.7's last paragraph wasn't made; it is in the backlog (§11). Decisions agreed as proposed,
+10 December 2026 (§4); D4 kept, as §6.3 says.
 Direction: interface first, commands second (`AGENTS.md`).
 The user's words: "Windows Compatibility pass".
 

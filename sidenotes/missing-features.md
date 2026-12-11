@@ -475,6 +475,7 @@ From `plans/W27-windows.md` §6.7, 10 December 2026.
 | Worktree links by exact text | `useWorkspaces`' links match a session's folder as spelled | The same, with `sameFolder` |
 | The perf harness and `test:record` | macOS only (W27.D11) | `test/perf/run.ts`, the `test:record` script's `sed` |
 | Linux | Built, never run (W27.D10) | The AppImage, then the window's buttons |
+| Not seen in the window | When W27 was called done, 11 December: the title strip and buttons on the user's PC, a dropped file (and at 125 % and 150 %), the chords WebView2 or Windows take, Creator Mode's link without Developer Mode, printing, notifications' name, what the installer shows (plan §6.7) | One walk on a build unzipped whole |
 
 ## 12. Palettes, left by W31
 
