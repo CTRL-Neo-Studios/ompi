@@ -32,7 +32,8 @@ const blocks = computed(() => {
   const out: { text: string, error?: boolean }[] = []
   // A trailing newline isn't a line of its own.
   const trim = (t: string) => t.replace(/\n+$/, '')
-  if (v.command?.includes('\n')) out.push({ text: `$ ${v.command}` })
+  // A row that says what the call was for keeps its command for here.
+  if (v.command && (v.sentence || v.command.includes('\n'))) out.push({ text: `$ ${v.command}` })
   if (v.content) out.push({ text: trim(v.content) })
   if (v.output && !v.diff) out.push({ text: trim(v.output), error: failed.value })
   if (v.rawArgs) out.push({ text: JSON.stringify(v.rawArgs, null, 2) })
@@ -111,7 +112,7 @@ function contextMenu(): MenuItems {
       :type="link ? 'button' : undefined"
       class="tool-row group"
       :class="{ link }"
-      :title="isBrowser ? 'Show the browser' : artifact ? 'Open it' : undefined"
+      :title="isBrowser ? 'Show the browser' : artifact ? 'Open it' : view.sentence && view.subject !== view.sentence ? view.subject : undefined"
       :aria-expanded="hasBody ? shown !== 'folded' : undefined"
       @click="onRow"
     >
@@ -120,16 +121,27 @@ function contextMenu(): MenuItems {
         class="spin"
         aria-hidden="true"
       />
-      <span class="shrink-0">{{ view.verb }}</span>
+      <UIcon
+        v-else
+        :name="view.icon"
+        class="ico"
+      />
       <span
-        v-if="view.subject"
-        class="subject"
-        :class="{ art: artifact }"
-      >{{ view.subject.split('\n')[0] }}</span>
-      <span
-        v-if="view.after"
-        class="shrink-0"
-      >{{ view.after }}</span>
+        v-if="view.sentence"
+        class="truncate"
+      >{{ view.sentence }}</span>
+      <template v-else>
+        <span class="shrink-0">{{ view.verb }}</span>
+        <span
+          v-if="view.subject"
+          class="subject"
+          :class="{ art: artifact }"
+        >{{ view.subject.split('\n')[0] }}</span>
+        <span
+          v-if="view.after"
+          class="shrink-0"
+        >{{ view.after }}</span>
+      </template>
       <span
         v-if="view.added !== undefined"
         class="num shrink-0"
@@ -232,12 +244,15 @@ function contextMenu(): MenuItems {
 .tool-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   padding: 2px 0;
   text-align: left;
   color: var(--ui-text-muted);
 }
+/* The icon's column, 15 px wide as a thought's: the spinner keeps to it while the call runs. */
+.tool-row .ico { flex: none; width: 15px; height: 15px; color: var(--ui-text-dimmed); }
+.tool-row > .spin { margin: 0 1.5px; }
 .tool-row .subject {
   min-width: 0;
   overflow: hidden;

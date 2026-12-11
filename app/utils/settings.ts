@@ -28,13 +28,29 @@ export type TailwindAccent = typeof TAILWIND_ACCENTS[number]
 export const ACCENTS = ['palette', 'mono', ...TAILWIND_ACCENTS] as const
 export type Accent = typeof ACCENTS[number]
 
-/** How much of a tool call's diff or output, or of a model's thinking, shows before you open it. */
+/** How much of a tool call's diff or output shows before you open it. */
 export const FOLDS = [
   { value: 'folded', label: 'Folded', description: 'Just the line that says what it was' },
   { value: 'preview', label: 'Preview', description: 'The first few lines, the rest a click away' },
   { value: 'expanded', label: 'Expanded', description: 'All of it' },
 ] as const
 export type Fold = typeof FOLDS[number]['value']
+
+/** How much of a thought shows before you open it: the same three, as a thought's row reads
+ *  them (plans/W32-work-rows.md W32.D6). */
+export const THOUGHT_LINES: readonly { value: Fold, label: string, description: string }[] = [
+  { value: 'folded', label: 'One line', description: 'Its first line, the rest a click away' },
+  { value: 'preview', label: 'A few lines', description: 'Its first three lines' },
+  { value: 'expanded', label: 'All', description: 'All of it' },
+]
+
+/** What a run of work shows while its turn goes on (plans/W32-work-rows.md W32.D3). */
+export const WORKING = [
+  { value: 'segments', label: 'Segments', description: 'Each thought on a line with what it led to; the newest part open' },
+  { value: 'thoughts', label: 'Thoughts', description: 'Thoughts only, one line each; calls show once you open the run' },
+  { value: 'steps', label: 'Steps', description: 'The last three steps, with every call' },
+] as const
+export type Working = typeof WORKING[number]['value']
 
 /** Release channels on the update site (README, "Release"). `auto` follows the channel of the
  *  version installed: `0.1.0-alpha.2` is on alpha, `0.2.0` on stable. */
@@ -59,10 +75,14 @@ export interface Settings {
   transcript: {
     /** Diffs and output under tool calls. In Preview, output stays folded unless the call failed. */
     tools: Fold
-    /** The model's thinking. */
+    /** The model's thinking: how many of a thought's lines its row shows. */
     thinking: Fold
     /** Runs of thinking and tool calls fold under one head (plans/W18-fold.md). */
     work: boolean
+    /** What a run shows while its turn goes on. */
+    working: Working
+    /** A hairline down a run's rows with a dot for each thought (W32.D5). */
+    rail: boolean
   }
   notifications: {
     /** A session that isn't in front asks a question or wants an approval. */
@@ -97,7 +117,7 @@ export const SIDEBAR_PROJECTS = { min: 3, max: 50 } as const
 
 export const DEFAULT_SETTINGS: Settings = {
   appearance: { layout: 'default', mode: 'system', day: 'light', night: 'deeper-dark', accent: 'palette' },
-  transcript: { tools: 'preview', thinking: 'folded', work: true },
+  transcript: { tools: 'preview', thinking: 'folded', work: true, working: 'segments', rail: false },
   notifications: { needsInput: true, finished: false },
   artifacts: { make: true },
   sidebar: { projects: 12, deleteEmpty: true },
@@ -135,6 +155,8 @@ const Schema = z.object({
     tools: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.tools),
     thinking: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.thinking),
     work: field(z.boolean(), d.transcript.work),
+    working: field(z.enum(WORKING.map(w => w.value) as [Working, ...Working[]]), d.transcript.working),
+    rail: field(z.boolean(), d.transcript.rail),
   }).catch(d.transcript),
   notifications: z.object({
     needsInput: field(z.boolean(), d.notifications.needsInput),

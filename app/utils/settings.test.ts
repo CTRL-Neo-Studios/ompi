@@ -11,9 +11,9 @@ describe('parseSettings', () => {
   })
 
   test('a bad value falls back alone; good ones are kept', () => {
-    expect(parseSettings({ appearance: { layout: 'retro', mode: 'night', day: 'latte', night: '', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open' }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true }, updates: { channel: 'nightly' } })).toEqual({
+    expect(parseSettings({ appearance: { layout: 'retro', mode: 'night', day: 'latte', night: '', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open', working: 'timeline', rail: true }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true }, updates: { channel: 'nightly' } })).toEqual({
       appearance: { layout: 'default', mode: 'night', day: 'latte', night: 'deeper-dark', accent: 'violet' },
-      transcript: { tools: 'expanded', thinking: 'folded', work: true },
+      transcript: { tools: 'expanded', thinking: 'folded', work: true, working: 'segments', rail: true },
       notifications: { needsInput: true, finished: true },
       artifacts: { make: true },
       sidebar: { projects: 12, deleteEmpty: true },

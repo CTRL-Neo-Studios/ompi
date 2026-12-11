@@ -9,7 +9,7 @@ import { vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { BUILT_IN, COLOUR_FIELDS, accentColour, isBuiltIn, paletteFile, readPaletteFile } from '~/utils/palettes'
 import type { Palette } from '~/utils/palettes'
-import { ACCENTS, FOLDS, LAYOUTS, MODES, SIDEBAR_PROJECTS } from '~/utils/settings'
+import { ACCENTS, FOLDS, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, WORKING } from '~/utils/settings'
 import type { Accent, Fold, Layout, DayNight } from '~/utils/settings'
 
 const { settings, update, night } = useSettings()
@@ -292,7 +292,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="fold-thinking"
         label="Thinking"
-        description="The model's reasoning before it answers. It opens while it streams either way."
+        description="A thought shows as its own words, dimmed: how many of its lines before a click opens the rest. While it streams it shows in full either way."
       >
         <div
           class="seg"
@@ -300,14 +300,14 @@ function menuOf(p: Palette): MenuItems {
           aria-label="Thinking"
         >
           <button
-            v-for="f in FOLDS"
+            v-for="f in THOUGHT_LINES"
             :key="f.value"
             type="button"
             role="radio"
             :title="f.description"
             :aria-checked="transcript.thinking === f.value"
             :class="{ on: transcript.thinking === f.value }"
-            @click="save(update('transcript', { thinking: f.value as Fold }))"
+            @click="save(update('transcript', { thinking: f.value }))"
           >
             {{ f.label }}
           </button>
@@ -322,6 +322,43 @@ function menuOf(p: Palette): MenuItems {
           :model-value="transcript.work"
           aria-label="Fold work"
           @update:model-value="v => save(update('transcript', { work: v }))"
+        />
+      </SettingRow>
+      <SettingRow
+        id="work-shape"
+        label="While omp works"
+        description="What a run shows before its turn is over. Segments: each thought on a line with what it led to, the newest part open. Thoughts: thoughts only. Steps: the last three steps with every call."
+      >
+        <div
+          class="seg"
+          role="radiogroup"
+          aria-label="While omp works"
+        >
+          <button
+            v-for="w in WORKING"
+            :key="w.value"
+            type="button"
+            role="radio"
+            :title="w.description"
+            :disabled="!transcript.work"
+            :aria-checked="transcript.working === w.value"
+            :class="{ on: transcript.working === w.value }"
+            @click="save(update('transcript', { working: w.value }))"
+          >
+            {{ w.label }}
+          </button>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="work-rail"
+        label="Rail"
+        description="A hairline down a run's rows, with a dot for each thought in place of its icon."
+      >
+        <USwitch
+          :model-value="transcript.rail"
+          :disabled="!transcript.work"
+          aria-label="Rail"
+          @update:model-value="v => save(update('transcript', { rail: v }))"
         />
       </SettingRow>
     </div>

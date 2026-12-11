@@ -495,3 +495,14 @@ From `plans/W29-conversations.md` §6, 11 December 2026.
 | What | Seen | Where to start |
 |---|---|---|
 | Not seen | When W29 was moved to Done: switching to another version's file in a running session (the e2e host has no model), the outline at 4,000 entries and the Steps filter's cost there; what `/resume` lists for this store; a fork whose parent file is gone (plan §6.1–6.2) | A real session with versions in two files; a long recorded conversation |
+
+## 14. A turn's work, left by W32
+
+From `plans/W32-work-rows.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | The built app; a remote model's long gaps between steps and a turn of dozens of parts; a subagent's thread; a thought streaming under Thinking › All (plan §6.4) | One long turn in the built app with a model that thinks between calls |
+| What intents cost | ompi now turns on `tools.intentTracing` for its sessions, over the user's own setting: each call carries a sentence, a few output tokens | A count over a long session; a setting, if it shows |
+| A step with two thoughts | It is one part under its first thought (`segments`) | Splitting steps by part, if models interleave thoughts and calls in one message often |
+| The contract test after `/move` | omp 19.5.1 writes a `mode_change` entry after the move's own; the test expects the move's to be last, and fails | `test/contract.test.ts`, "after /move…": find the move's entry instead of taking the last |

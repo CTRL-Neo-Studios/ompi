@@ -401,6 +401,34 @@ html:not([data-preset="minimal"]) .stream-caret {
    pack. */
 html[data-preset="minimal"] .deco { display: none; }
 
+/* A row of a turn's work (plans/W32-work-rows.md §3.2): an icon for its kind, a sentence on one
+   line, figures at its end. Here a thought's (`ThoughtFold`, `WorkLine`): its own words, italic
+   and dimmed, on one line, a few, or all. A call's row is ToolCard's. */
+.wrow { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 0; font-size: 13px; line-height: 20px; text-align: left; color: var(--ui-text-muted); }
+.wrow > .ico { display: grid; flex: none; place-items: center; width: 15px; height: 15px; color: var(--ui-text-dimmed); }
+.wrow > .ico > .iconify { width: 15px; height: 15px; }
+.wrow > .s { flex: 1 1 0; min-width: 0; }
+.wrow > .mini { display: flex; flex: none; gap: 3px; color: var(--ui-text-dimmed); }
+.wrow > .mini > * { width: 13px; height: 13px; }
+.thought-row > .s { font-style: italic; color: var(--ui-text-dimmed); }
+.thought-row.one > .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thought-row.few > .s { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.thought-row:is(.few, .all, .whole) { align-items: flex-start; }
+.thought-row:is(.few, .all, .whole) > .ico { margin-top: 2.5px; }
+.thought-row.live > .s, button.thought-row:hover > .s { color: var(--ui-text-muted); }
+button.thought-row:focus-visible, .thought-row > button.ico:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 4px; }
+
+/* A run's rows (`MessageGroup`), and its rail (Settings › Appearance › Rail, W32.D5): a hairline
+   down the icons' column, a dot for each thought in place of its icon, the one streaming larger
+   and in the accent. */
+.run { display: flex; flex-direction: column; align-items: stretch; gap: 6px; align-self: stretch; min-width: 0; }
+.run.rail { position: relative; }
+.run.rail::before { content: ''; position: absolute; left: 7px; top: 12px; bottom: 12px; width: 1px; background: var(--ui-border-accented); }
+.run.rail .thought-row { position: relative; }
+.run.rail .thought-row > .ico { opacity: 0; }
+.run.rail .thought-row::before { content: ''; position: absolute; left: 4px; top: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--ui-text-dimmed); box-shadow: 0 0 0 3px var(--ui-bg); }
+.run.rail .thought-row.live::before { left: 2.5px; top: 7.5px; width: 10px; height: 10px; background: var(--ui-primary); }
+
 /* decorum's bar lies over the page's top edge: clicks go through it to the page, except on the
    window buttons it draws on Windows (plans/W27-windows.md §6.3). */
 div[data-tauri-decorum-tb] {

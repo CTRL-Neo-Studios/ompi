@@ -57,6 +57,18 @@ describe('tool call views', () => {
     expect([edit.verb, edit.added, edit.removed]).toEqual(['Edited', 2, 1])
   })
 
+  test('a call that came with what it is for says that; a read or a search names its target (W32.D2)', () => {
+    const why = { intent: 'Drawing the panel\'s shadow apart from the panel' }
+    expect(toolCallView(call('edit', { input: '[icon.svg#1]' }, why))).toMatchObject({ sentence: why.intent, subject: 'icon.svg' })
+    expect(toolCallView(call('bash', { command: 'bun test' }, { intent: 'Running the tests', status: 'running' }))).toMatchObject({ sentence: 'Running the tests', command: 'bun test' })
+    for (const name of ['read', 'grep', 'find', 'web_search']) expect(toolCallView(call(name, { path: 'a.ts', pattern: 'x', query: 'q' }, why)).sentence).toBeUndefined()
+    expect(toolCallView(call('grep', { pattern: 'withGlobalTauri', path: 'src-tauri' })).subject).toBe('withGlobalTauri')
+    // Rows with a sentence of their own keep it: a to-do change, an artifact, a call with no intent.
+    expect(toolCallView(call('todo', { op: 'done', task: 'Read config' }, why)).sentence).toBeUndefined()
+    expect(toolCallView(call('write', { path: 'local://artifacts/notes.md', content: '#' }, why)).sentence).toBeUndefined()
+    expect(toolCallView(call('bash', { command: 'ls' }, { intent: '  ' })).sentence).toBeUndefined()
+  })
+
   test('a todo row says what changed, naming one task and counting several', () => {
     const row = (args: Record<string, unknown>, status: ToolView['status'] = 'done') => {
       const v = toolCallView(call('todo', args, { status }))

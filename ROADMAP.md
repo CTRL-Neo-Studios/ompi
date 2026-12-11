@@ -14,13 +14,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing in progress | |
+| W32 | A turn's work as rows that say what they are: one shape from a turn's first step to its last (it used to fold as if done between every two steps); a thought is its own words on one muted line, not "Thought"; a call says what it was for, in the sentence omp's tools send, which ompi now asks for; a thought and the calls it led to read as one part. Settings › Appearance has While omp works (Segments, Thoughts, Steps) and Rail. After Tern's way, asked for by the user on 11 December. Built 11 December; not yet seen in the built app | [plans/W32-work-rows.md](plans/W32-work-rows.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W33 | A fuller Git and GitHub integration, after W32: branches (make, switch, merge, delete), fetch, pull and push, the log with its branches and filters, and pull requests (list, open, review, merge), at the level of a JetBrains IDE's Git tool window, which the user pictured (Local and Remote branches beside the log). Today's Git view stages, commits and reviews (W10, W16, W17). Asked for by the user on 11 December; not planned yet | — |
 
 ## Later
 

@@ -28,6 +28,8 @@ const props = defineProps<{
   place?: StepPlace
   /** The whole reply's text, for the copy action on its last step. */
   replyText?: string
+  /** Its calls follow a thought in the step before (`TurnParts`' `under`). */
+  under?: boolean
 }>()
 const emit = defineEmits<{ rewind: [] }>()
 const toast = useToast()
@@ -393,7 +395,10 @@ async function arm(e: Event) {
     </template>
 
     <template v-else>
-      <TurnParts :parts="item.parts" />
+      <TurnParts
+        :parts="item.parts"
+        :under="under"
+      />
       <UAlert
         v-if="item.error"
         color="error"

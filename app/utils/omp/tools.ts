@@ -46,6 +46,10 @@ export interface ToolCallView {
   /** The row's sentence: `verb subject after`, e.g. "Edited app.vue" or "Opened x in the browser". */
   verb: string
   after?: string
+  /** What the call was for, in the words omp's tool sent with it ("Drawing the panel's shadow
+   *  apart from the panel"): the row says this instead of verb and subject, which stay its
+   *  tooltip (plans/W32-work-rows.md §3.2). */
+  sentence?: string
   /** The artifact a `write` or `edit` made or changed: the row names it by its title and opens
    *  it (plans/W19-artifact-fold.md §3.1). A failed call keeps its path. */
   artifact?: string
@@ -117,6 +121,10 @@ const VERBS: Record<string, [string, string, string?]> = {
   // Before its first update a wait doesn't say what it waits on: jobs, agents or messages.
   wait: ['Waiting', 'Waited'],
 }
+
+/** Tools whose row names what they read, looked for or opened: that is clearer than why. Any
+ *  other call that came with an intent says the intent (plans/W32-work-rows.md W32.D2). */
+const NAMES_TARGET = new Set(['read', 'grep', 'glob', 'find', 'web_search', 'browser', 'task', 'ask'])
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
@@ -260,13 +268,15 @@ export function toolCallView(call: ToolView): ToolCallView {
   }
   const artifacts = call.status === 'error' ? [] : artifactTargets(call)
   return {
+    sentence: own || started || artifacts.length || NAMES_TARGET.has(call.name) ? undefined : call.intent?.trim() || undefined,
     verb: own?.verb ?? started?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
     after: own ? own.after : started?.after ?? verbs?.[2],
     added: lines?.filter(l => l.kind === 'add').length,
     removed: lines?.filter(l => l.kind === 'del').length,
     icon: commit ? 'i-lucide-git-commit-horizontal' : artifacts[0] ? KIND_ICON[kindOf(artifacts[0])] : ICONS[call.name] ?? 'i-lucide-wrench',
     artifact: artifacts[0],
-    subject: own?.subject ?? (artifacts.length ? artifacts.map(titleOf).join(', ') : undefined) ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
+    // A search names what it looked for, not where.
+    subject: own?.subject ?? (artifacts.length ? artifacts.map(titleOf).join(', ') : undefined) ?? (call.name === 'grep' ? str(a.pattern) : undefined) ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
     content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content ?? comment?.content,
     diff: lines,

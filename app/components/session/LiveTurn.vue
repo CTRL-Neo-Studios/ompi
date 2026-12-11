@@ -10,6 +10,8 @@ const props = defineProps<{
   session: Session
   /** Technical's header, for a reply of its own (one that continues a reply goes under its header). */
   head?: boolean
+  /** Its calls follow a thought in the step before (`TurnParts`' `under`). */
+  under?: boolean
 }>()
 const parts = computed(() => props.session.live.value.messages.flatMap(m => m.parts))
 const status = computed(() => {
@@ -33,6 +35,7 @@ const status = computed(() => {
     </div>
     <TurnParts
       :parts="parts"
+      :under="under"
       streaming
     />
     <ThinkingIndicator

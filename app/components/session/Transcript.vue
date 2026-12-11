@@ -45,10 +45,14 @@ const BUDGET = 8
 // Groups keep their identity across a sync, so the blocks that didn't change don't re-render.
 const groups = computed<ItemGroup[]>(prev => groupItems(props.session.items.value, prev))
 const canRewind = computed(() => rewindable(props.session.tree.value, props.session.items.value))
-/** The streaming step continues the reply above it, unless a prompt came in between. */
+/** The turn goes on and continues the reply above it, unless a prompt came in between. Between
+ *  two steps nothing is live, and it still does: the reply's work stays "Working" and the
+ *  "Thinking" line stands in it (plans/W32-work-rows.md §3.1). */
+const continues = computed(() => props.session.streaming.value && !props.session.pendingPrompt.value && groups.value.at(-1)?.steps.at(-1)?.kind === 'assistant')
+/** The streaming step joins that reply. */
 const joins = computed(() => props.live && !props.session.pendingPrompt.value && groups.value.at(-1)?.steps.at(-1)?.kind === 'assistant')
-/** The turn has started and nothing has streamed yet. */
-const thinking = computed(() => props.session.streaming.value && !props.live)
+/** The turn has started and nothing of it shows yet. */
+const thinking = computed(() => props.session.streaming.value && !props.live && !continues.value)
 
 // The window, held by id since blocks are appended as turns end. Blocks from `loId` on are in
 // the document; of those, the band from `startId` to before `endId` is mounted, and the rest stand
@@ -489,6 +493,7 @@ watch(() => ui.revealRequest.value, async (r) => {
             :session="session"
             :group="b"
             :live="joins && b === groups.at(-1)"
+            :going="continues && b === groups.at(-1)"
             :cut-from="cutFrom"
             :rewindable="canRewind"
             @rewind="emit('rewind', $event)"
