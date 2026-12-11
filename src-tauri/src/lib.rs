@@ -144,6 +144,8 @@ pub fn run() {
             commands::plan_read,
             commands::session_page,
             commands::plan_save,
+            commands::palette_read,
+            commands::palette_write,
             commands::scope_set,
             commands::workspace_rules_set,
             commands::omp_config_list,

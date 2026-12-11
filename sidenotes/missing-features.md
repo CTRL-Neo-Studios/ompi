@@ -475,3 +475,13 @@ From `plans/W27-windows.md` §6.7, 10 December 2026.
 | Worktree links by exact text | `useWorkspaces`' links match a session's folder as spelled | The same, with `sameFolder` |
 | The perf harness and `test:record` | macOS only (W27.D11) | `test/perf/run.ts`, the `test:record` script's `sed` |
 | Linux | Built, never run (W27.D10) | The AppImage, then the window's buttons |
+
+## 12. Palettes, left by W31
+
+From `plans/W31-palettes.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| An accent of one's own has straight-mixed shades | Nuxt UI's lighter and darker steps of a palette's own accent are sRGB mixes toward white and black, not Tailwind's tuned ones | `SHADES` in `app/utils/palettes.ts` |
+| A plugin view's accent after a Tailwind accent changes | The view is sent the page's colours as `<html>` changes; a Tailwind accent's shades land in a `<style>` a moment later | `PluginViewStage.vue`'s watch, after the head's style |
+| Other apps' theme files | Only ompi's own palette file is read (W31.D10) | A reader per format beside `readPaletteFile` |

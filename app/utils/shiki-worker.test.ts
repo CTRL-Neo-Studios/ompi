@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import shiki from '@comark/plugin-shiki'
 import { createMarkdownParser } from 'comark'
 import type { ComarkParsePostState, Node } from 'comark'
-import { shikiPlugin, viaWorker } from './shiki-worker'
+import { codeThemes, shikiPlugin, viaWorker } from './shiki-worker'
 
 const SOURCE = `Inline \`const a = 1\`{lang="ts"} and a block:
 
@@ -40,6 +40,20 @@ describe('Shiki in a worker', () => {
     const [expected, received] = await Promise.all([inThread(SOURCE), viaThread(SOURCE)])
     expect(JSON.stringify(expected.nodes)).toContain('shiki')
     expect(received.nodes).toEqual(expected.nodes)
+  }, 30_000)
+
+  test('highlights in the day and night palettes\' code themes when they are given', async () => {
+    const parse = createMarkdownParser({ registerDefaultPlugins: false, plugins: [shikiPlugin(viaWorker(worker))] })
+    codeThemes.value = { light: 'catppuccin-latte', dark: 'catppuccin-mocha' }
+    try {
+      const html = JSON.stringify((await parse('```ts\nconst a = 1\n```')).nodes)
+      // Latte's mauve for `const` by day, Mocha's at night.
+      expect(html).toContain('#8839EF')
+      expect(html).toContain('--shiki-dark:#CBA6F7')
+    }
+    finally {
+      codeThemes.value = undefined
+    }
   }, 30_000)
 
   test('a source without code never leaves the thread; reused nodes are not sent again', async () => {

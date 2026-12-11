@@ -1,7 +1,8 @@
 # W31 — Palettes apart from layouts — plan
 
-Written 11 December 2026. Status: planned, not started. D1–D4 agreed by the user on 11 December
-("single flavour, accent as override, global"); D5–D11 are the defaults proposed with them.
+Written 11 December 2026. Status: built 11 December (W31.0–W31.4), on the user's word "go with
+the proposed defaults, start building": D1–D4 agreed that day ("single flavour, accent as
+override, global"), D5–D11 taken as proposed. Findings in §6.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user: "I've always wanted to decouple color palettes and appearance presets.
 I like the catppuccino color palette. But I also like the Technical layout appearance. But I
@@ -194,4 +195,54 @@ layout draws; the colours of an exported document.
 
 ## 6. Findings
 
-None yet.
+### 6.1 W31.0, looked at first (11 December)
+
+- **Pictures and values.** The three presets by day and by night were taken in the browser host
+  on a conversation with code, a table and its chart, a link and a quote, with every variable of
+  §2.2 read from the page. They are the check for W31.1 below.
+- **Code never followed the dark.** Shiki writes the dark theme's colours as `--shiki-dark` on
+  each token, and nothing in ompi read it: by night, code showed `material-theme-lighter`'s
+  colours on the dark panel. Fixed in W31.2: `html[data-time="night"]` shows the second theme.
+- **Colours outside the variables** stay where they are, each a layout's or nobody's: the shadows
+  under Technical's composer and dialogs (`#00000030`), Default's composer highlight
+  (`Composer.vue`), the thinking slider's four gradients (fixed hues, meant to read on any
+  palette), the chequered ground under an image and its "Dark ground" (`ImageView.vue`, the
+  image's, not the app's), and an exported document's page colours (`document-html.ts`).
+- **D5 confirmed, with one change.** Worked out from nine, today's colours come back within a
+  shade, not exactly. So a palette may give any worked-out colour itself (`EXTRAS` in
+  `utils/palettes.ts`); the five built-ins from the presets give theirs and come back exact. The
+  editor shows the nine only; a duplicate's own extras go once one of its nine is changed.
+- **Code themes cost.** A change of day or night palette re-highlights what is on screen
+  (`OmpMarkdown`'s key); switching between day and night is the stylesheet alone.
+
+### 6.2 What was built
+
+- `utils/palettes.ts`: the palette, the nine and what is worked out from them, the nine
+  built-ins, accents, the file format and its reading, contrast. `composables/usePalettes.ts`:
+  one's own, in `palettes.json` with a copy in localStorage, and the preview the editor drives.
+- `useSettings` puts the palette of the time on `<html>` as inline variables, sets Nuxt's colour
+  mode from whether it is dark, and `data-time`. The preset blocks left `main.css`.
+- Stored appearance is `{ layout, mode, day, night, accent }`; the old form is read as the
+  palettes that look the same (`fromPresets`, tested for every combination).
+- Settings › Appearance: Layout, Day or night, Palettes (tiles with sun and moon, a menu and a
+  right-click menu: use by day or night, edit, duplicate, export, delete with Undo; New palette,
+  Import…), Accent with "The palette's own" first. `PaletteEditor.vue` edits inline.
+- Catppuccin's flavours: ground is mantle, panel base, muted subtext0 (Latte: subtext1, as
+  subtext0 is 4.1:1 on its mantle), border surface0, accent mauve, and Catppuccin's own code themes
+  and chart colours.
+- Rust: `palette_read` (1 MB at most) and `palette_write` (an absolute `.json` path).
+- `useSvgPalette`'s series are `--series-1…6`; plugin views get the palette's colours on every
+  change, not only between light and dark; the dot field watches `<html>`'s style.
+
+### 6.3 Checked
+
+- In the browser host, all six preset and theme combinations before and after: every variable
+  the same, but Technical dark's inverted fills (`#ececea` → its own `#f4f4f6`) and code at night
+  (the fix above).
+- Technical with Latte by day and Mocha by night: the panel, chart, link, dot field and code in
+  each flavour; the palette's own accent (mauve) and an override (orange).
+- Duplicate, rename, a muted colour under 4.5:1 (two notes, saved anyway), use by night, edit while
+  in use (the window follows; Cancel puts it back), export, import of that file and of a bad one
+  ("“colors.panel” isn't a colour such as #1e1e2e."), delete while in use and Undo.
+- Not seen: the system switching between light and dark while ompi is open (the browser host
+  can't emulate it); the built app.

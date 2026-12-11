@@ -11,14 +11,14 @@ import { openView, useUi } from '~/composables/useUi'
 import { useWorkspaces, workspaceId } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import { enablePerf, perfSpan } from '~/utils/perf'
-import type { Preset } from '~/utils/settings'
+import type { Layout } from '~/utils/settings'
 import { STREAM_PAGE, pasteText, streamOf } from './streams'
 import type { Stream } from './streams'
 
 export interface RunConfig {
   name: string
   open?: { cwd: string, file?: string }
-  preset?: Preset
+  preset?: Layout
   off?: string[]
   /** The composer formats Markdown as it's typed (Settings › Composer). */
   markdown?: boolean
@@ -1215,7 +1215,7 @@ async function run(cfg: RunConfig) {
   await ready
   // Applied without saving, and put back after: a run must not change the user's settings.
   const { appearance, composer: composerSettings } = settings.value
-  if (cfg.preset) settings.value = { ...settings.value, appearance: { ...appearance, preset: cfg.preset } }
+  if (cfg.preset) settings.value = { ...settings.value, appearance: { ...appearance, layout: cfg.preset } }
   if (cfg.markdown !== undefined) settings.value = { ...settings.value, composer: { markdown: cfg.markdown } }
   off(cfg.off ?? [])
   current = cfg

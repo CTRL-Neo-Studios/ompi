@@ -686,3 +686,23 @@ pub async fn plan_save(path: String, content: String) -> Res<()> {
     }
     tokio::fs::write(&p, content).await.map_err(|e| format!("{path}: {e}"))
 }
+
+/// A palette file the user picked to import (plans/W31-palettes.md §3.5), read whole.
+#[tauri::command]
+pub async fn palette_read(path: String) -> Res<String> {
+    let len = tokio::fs::metadata(&path).await.map_err(|e| format!("{path}: {e}"))?.len();
+    if len > 1 << 20 {
+        return Err(format!("{path} is over 1 MB: not a palette"));
+    }
+    tokio::fs::read_to_string(&path).await.map_err(|e| format!("{path}: {e}"))
+}
+
+/// Write an exported palette to a path the user picked in the native save dialog.
+#[tauri::command]
+pub async fn palette_write(path: String, content: String) -> Res<()> {
+    let p = PathBuf::from(&path);
+    if !p.is_absolute() || p.extension().is_none_or(|e| e != "json") {
+        return Err(format!("{path} is not an absolute .json path"));
+    }
+    tokio::fs::write(&p, content).await.map_err(|e| format!("{path}: {e}"))
+}

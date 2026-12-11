@@ -42,8 +42,9 @@ const current = computed(() => SECTIONS.find(s => s.id === ui.settingsSection.va
 /** What search looks through: each setting's name and the words someone might type for it. */
 interface Entry { section: SettingsSection, row: string, label: string, words: string }
 const INDEX = computed<Entry[]>(() => [
-  { section: 'appearance', row: 'preset', label: 'Preset', words: 'minimal default technical decoration density' },
-  { section: 'appearance', row: 'theme', label: 'Theme', words: 'dark light system mode colour color' },
+  { section: 'appearance', row: 'layout', label: 'Layout', words: 'preset minimal default technical decoration density' },
+  { section: 'appearance', row: 'mode', label: 'Day or night', words: 'theme dark light system mode night day' },
+  { section: 'appearance', row: 'palettes', label: 'Palettes', words: 'palette colour color theme catppuccin latte frappe macchiato mocha import export custom dark light code' },
   { section: 'appearance', row: 'accent', label: 'Accent', words: 'colour color highlight' },
   { section: 'appearance', row: 'fold-tools', label: 'Tool calls', words: 'fold collapse expand diff output preview transcript' },
   { section: 'appearance', row: 'fold-thinking', label: 'Thinking', words: 'fold collapse expand reasoning thought preview transcript' },

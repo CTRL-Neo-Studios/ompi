@@ -42,7 +42,7 @@ function theme(): ViewTheme {
     scheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
   }
 }
-const colorMode = useColorMode()
+const palette = useSvgPalette()
 /** The frame has loaded its page: until then what the extension sends waits here. */
 const loaded = ref(false)
 const waiting: Record<string, unknown>[] = []
@@ -54,7 +54,8 @@ function onLoad(): void {
   loaded.value = true
   for (const m of waiting.splice(0)) post(m)
 }
-watch(() => colorMode.value, () => nextTick(() => post({ kind: 'theme', theme: theme() })))
+// Any change of palette, accent or light and dark, read once the page has it.
+watch(palette, () => nextTick(() => post({ kind: 'theme', theme: theme() })))
 
 /** What each plugin's views saved, kept by ompi (`ompi.save`). */
 const STATE = 'plugin-views.json'

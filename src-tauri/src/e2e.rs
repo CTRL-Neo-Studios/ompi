@@ -409,6 +409,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             serde_json::from_str(&page).map_err(|e| e.to_string())
         }
         "plan_save" => to_value(commands::plan_save(arg(&args, "path")?, arg(&args, "content")?).await?),
+        "palette_read" => to_value(commands::palette_read(arg(&args, "path")?).await?),
+        "palette_write" => to_value(commands::palette_write(arg(&args, "path")?, arg(&args, "content")?).await?),
         "scope_set" => {
             let scope: Scope = arg(&args, "scope")?;
             to_value(commands::set_scope(&s.data, &s.runs, arg(&args, "runKey")?, scope, arg(&args, "planning")?)?)
@@ -418,13 +420,17 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             to_value(commands::set_workspace_rules(&s.data, &arg::<String>(&args, "workspaceId")?, &rules)?)
         }
         // Stand-ins for native dialogs: the folder picker gets the e2e workspace, a file picker
-        // its notes.txt, a save dialog a fresh path inside it.
+        // its notes.txt, a save dialog the file name it suggests (or saved-plan.md) inside it.
         "e2e_pick" => {
             let directory: bool = arg::<Option<bool>>(&args, "directory")?.unwrap_or(false);
             let p = if directory { s.workspace.clone() } else { s.workspace.join("notes.txt") };
             Ok(Value::String(p.to_string_lossy().into_owned()))
         }
-        "e2e_save_path" => Ok(Value::String(s.workspace.join("saved-plan.md").to_string_lossy().into_owned())),
+        "e2e_save_path" => {
+            let name = arg::<Option<String>>(&args, "name")?.unwrap_or_else(|| "saved-plan.md".into());
+            let name = Path::new(&name).file_name().ok_or("no file name")?.to_owned();
+            Ok(Value::String(s.workspace.join(name).to_string_lossy().into_owned()))
+        }
         // The harness has no window to watch and no log file: page errors go to its terminal.
         "heartbeat" => Ok(Value::Null),
         "log_error" => {

@@ -1,21 +1,92 @@
 <script setup lang="ts">
-// Settings › Appearance: preset, theme and accent, the sidebar, the transcript, artifacts
-// (`useSettings`).
+// Settings › Appearance: layout, day or night, the palettes and the accent (plans/W31-palettes.md),
+// the sidebar, the transcript, artifacts (`useSettings`, `usePalettes`).
+import { invoke } from '@tauri-apps/api/core'
+import { open, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import colors from 'tailwindcss/colors'
 import { errorText } from '~/utils/background'
-import { ACCENTS, FOLDS, PRESETS, SIDEBAR_PROJECTS, THEMES } from '~/utils/settings'
-import type { Accent, Fold, Preset, Theme } from '~/utils/settings'
+import { vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
+import { BUILT_IN, COLOUR_FIELDS, accentColour, isBuiltIn, paletteFile, readPaletteFile } from '~/utils/palettes'
+import type { Palette } from '~/utils/palettes'
+import { ACCENTS, FOLDS, LAYOUTS, MODES, SIDEBAR_PROJECTS } from '~/utils/settings'
+import type { Accent, Fold, Layout, DayNight } from '~/utils/settings'
 
-const { settings, update } = useSettings()
+const { settings, update, night } = useSettings()
+const palettes = usePalettes()
 const toast = useToast()
 const save = (p: Promise<void>) => p.catch((e: unknown) => toast.add({ title: 'Couldn\'t save the setting', description: errorText(e), color: 'error' }))
 const appearance = computed(() => settings.value.appearance)
 const transcript = computed(() => settings.value.transcript)
 
-/** The 500 shade of each accent, for the swatches: from Tailwind's palette itself, as Nuxt UI
- *  takes an accent's shades. The stylesheet keeps only the palettes it uses. */
-const swatch = (a: Accent) => (a === 'mono' ? 'var(--ui-text-highlighted)' : colors[a][500])
-const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUpperCase() + a.slice(1))
+/** The palette in use now, as `useSettings` puts it on the page. */
+const inUse = computed(() => palettes.find(night.value ? appearance.value.night : appearance.value.day) ?? BUILT_IN[night.value ? 1 : 0]!)
+
+/** Each accent's swatch: Tailwind's 500 shade, as Nuxt UI takes an accent's shades (the
+ *  stylesheet keeps only the palettes it uses); the palette's own as it shows now. */
+const swatch = (a: Accent) => (a === 'palette' ? accentColour(inUse.value) : a === 'mono' ? 'var(--ui-text-highlighted)' : colors[a][500])
+const accentName = (a: Accent) => (a === 'palette' ? 'The palette\'s own' : a === 'mono' ? 'Black and white' : a[0]!.toUpperCase() + a.slice(1))
+
+/** A palette's nine colours, as its tile shows them. */
+const strip = (p: Palette) => COLOUR_FIELDS.map(f => (f.key === 'accent' ? accentColour(p) : p.colors[f.key]))
+const use = (when: 'day' | 'night', p: Palette) => save(update('appearance', { [when]: p.id }))
+
+/** The palette open in the editor: a stored one, or a new one not kept until saved. */
+const editing = ref<Palette>()
+const copyOf = (p: Palette, name: string): Palette => ({ ...structuredClone(toRaw(p)), id: crypto.randomUUID(), name })
+
+async function exportPalette(p: Palette) {
+  const path = await saveDialog({ title: 'Export palette', defaultPath: `${p.name.replace(/[^\w-]+/g, '-')}.json`, filters: [{ name: 'Palette', extensions: ['json'] }] })
+  if (!path) return
+  await invoke('palette_write', { path, content: paletteFile(p) })
+  toast.add({ title: 'Palette exported', description: path, icon: 'i-lucide-check' })
+}
+
+async function importPalettes() {
+  const paths = await open({ title: 'Import palettes', multiple: true, filters: [{ name: 'Palette', extensions: ['json'] }] })
+  const found: Palette[] = []
+  for (const path of paths ?? []) {
+    try {
+      found.push(...readPaletteFile(await invoke<string>('palette_read', { path })))
+    }
+    catch (e) {
+      toast.add({ title: `Couldn't import ${path.split(/[\\/]/).pop()}`, description: errorText(e), color: 'error' })
+    }
+  }
+  if (!found.length) return
+  await palettes.save(...found)
+  toast.add({ title: found.length === 1 ? `Imported ${found[0]!.name}` : `Imported ${found.length} palettes`, icon: 'i-lucide-check' })
+}
+
+/** Deleting one in use puts the built-in Light or Dark in its place; Undo puts it all back. */
+async function remove(p: Palette) {
+  const was = { day: appearance.value.day, night: appearance.value.night }
+  const instead = { ...was.day === p.id && { day: 'light' }, ...was.night === p.id && { night: 'dark' } }
+  if (Object.keys(instead).length) await update('appearance', instead)
+  await palettes.remove(p.id)
+  toast.add({
+    title: `Deleted ${p.name}`,
+    icon: 'i-lucide-trash-2',
+    actions: [{ label: 'Undo', onClick: () => void palettes.save(p).then(() => update('appearance', was)).catch((e: unknown) => toast.add({ title: 'Couldn\'t put it back', description: errorText(e), color: 'error' })) }],
+  })
+}
+
+const run = (what: string, f: () => Promise<void>) => () => f().catch((e: unknown) => toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' }))
+function menuOf(p: Palette): MenuItems {
+  const own = !isBuiltIn(p.id)
+  return [
+    [
+      { label: 'Use by day', icon: 'i-lucide-sun', disabled: appearance.value.day === p.id, onSelect: () => use('day', p) },
+      { label: 'Use by night', icon: 'i-lucide-moon', disabled: appearance.value.night === p.id, onSelect: () => use('night', p) },
+    ],
+    [
+      ...own ? [{ label: 'Edit', icon: 'i-lucide-pencil', onSelect: () => (editing.value = p) }] : [],
+      { label: 'Duplicate', icon: 'i-lucide-copy', onSelect: () => (editing.value = copyOf(p, `${p.name} copy`)) },
+      { label: 'Export…', icon: 'i-lucide-upload', onSelect: run('export the palette', () => exportPalette(p)) },
+    ],
+    ...own ? [[{ label: 'Delete', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: run('delete the palette', () => remove(p)) }]] : [],
+  ]
+}
 </script>
 
 <template>
@@ -25,63 +96,143 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
   >
     <div class="set-card">
       <SettingRow
-        id="preset"
-        label="Preset"
-        description="How much decoration the interface shows."
+        id="layout"
+        label="Layout"
+        description="How much decoration the interface shows. Any palette goes with any layout."
         stacked
       >
         <div
           class="grid w-full grid-cols-3 gap-2"
           role="radiogroup"
-          aria-label="Preset"
+          aria-label="Layout"
         >
           <button
-            v-for="p in PRESETS"
-            :key="p.value"
+            v-for="l in LAYOUTS"
+            :key="l.value"
             type="button"
             role="radio"
             class="tile"
-            :class="{ on: appearance.preset === p.value }"
-            :aria-checked="appearance.preset === p.value"
-            :disabled="p.parked && appearance.preset !== p.value"
-            @click="save(update('appearance', { preset: p.value as Preset }))"
+            :class="{ on: appearance.layout === l.value }"
+            :aria-checked="appearance.layout === l.value"
+            @click="save(update('appearance', { layout: l.value as Layout }))"
           >
-            <span class="text-sm font-medium text-highlighted">{{ p.label }}</span>
-            <span class="text-xs text-muted">{{ p.description }}</span>
+            <span class="text-sm font-medium text-highlighted">{{ l.label }}</span>
+            <span class="text-xs text-muted">{{ l.description }}</span>
           </button>
         </div>
       </SettingRow>
       <SettingRow
-        id="theme"
-        label="Theme"
-        description="Light, dark, or whichever your system is using."
+        id="mode"
+        label="Day or night"
+        description="The day's palette, the night's, or as your system is."
       >
         <div
           class="seg"
           role="radiogroup"
-          aria-label="Theme"
+          aria-label="Day or night"
         >
           <button
-            v-for="t in THEMES"
-            :key="t.value"
+            v-for="m in MODES"
+            :key="m.value"
             type="button"
             role="radio"
-            :aria-checked="appearance.theme === t.value"
-            :class="{ on: appearance.theme === t.value }"
-            @click="save(update('appearance', { theme: t.value as Theme }))"
+            :aria-checked="appearance.mode === m.value"
+            :class="{ on: appearance.mode === m.value }"
+            @click="save(update('appearance', { mode: m.value as DayNight }))"
           >
             <UIcon
-              :name="t.icon"
+              :name="m.icon"
               class="size-3.5"
             />
-            {{ t.label }}
+            {{ m.label }}
           </button>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="palettes"
+        label="Palettes"
+        description="The colours ompi is drawn in: one by day, one by night."
+        stacked
+      >
+        <div class="flex w-full flex-col gap-3">
+          <div class="grid grid-cols-3 gap-2">
+            <div
+              v-for="p in palettes.all.value"
+              :key="p.id"
+              v-menu="() => menuOf(p)"
+              class="pal"
+              :class="{ on: p.id === inUse.id }"
+              :data-palette="p.id"
+            >
+              <div class="flex items-center gap-0.5">
+                <div class="strip">
+                  <i
+                    v-for="(c, i) in strip(p)"
+                    :key="i"
+                    :style="{ background: c }"
+                  />
+                </div>
+                <UTooltip
+                  v-for="when in (['day', 'night'] as const)"
+                  :key="when"
+                  :text="appearance[when] === p.id ? `In use by ${when}` : `Use by ${when}`"
+                >
+                  <UButton
+                    :icon="when === 'day' ? 'i-lucide-sun' : 'i-lucide-moon'"
+                    size="xs"
+                    :color="appearance[when] === p.id ? 'primary' : 'neutral'"
+                    :variant="appearance[when] === p.id ? 'soft' : 'ghost'"
+                    :aria-label="`Use ${p.name} by ${when}`"
+                    :aria-pressed="appearance[when] === p.id"
+                    @click="use(when, p)"
+                  />
+                </UTooltip>
+                <UDropdownMenu :items="menuOf(p)">
+                  <UButton
+                    icon="i-lucide-ellipsis"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    :aria-label="`More for ${p.name}`"
+                  />
+                </UDropdownMenu>
+              </div>
+              <span class="truncate text-sm text-highlighted">{{ p.name }}</span>
+            </div>
+          </div>
+          <PaletteEditor
+            v-if="editing"
+            :key="editing.id"
+            :palette="editing"
+            @close="editing = undefined"
+          />
+          <div
+            v-else
+            class="flex gap-2"
+          >
+            <UButton
+              label="New palette"
+              icon="i-lucide-plus"
+              size="sm"
+              color="neutral"
+              variant="soft"
+              @click="editing = copyOf(inUse, 'New palette')"
+            />
+            <UButton
+              label="Import…"
+              icon="i-lucide-download"
+              size="sm"
+              color="neutral"
+              variant="ghost"
+              @click="run('import palettes', importPalettes)()"
+            />
+          </div>
         </div>
       </SettingRow>
       <SettingRow
         id="accent"
         label="Accent"
-        description="Marks status, the current item and slider heads."
+        description="Marks status, the current item and slider heads. The palette's own, or one in its place for every palette."
         stacked
       >
         <div class="flex flex-wrap gap-2">
@@ -92,13 +243,19 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
           >
             <button
               type="button"
-              class="size-6 rounded-full ring-offset-2 ring-offset-(--ui-bg)"
+              class="flex size-6 items-center justify-center rounded-full ring-offset-2 ring-offset-(--ui-bg)"
               :class="appearance.accent === a ? 'ring-2 ring-(--ui-border-inverted)' : ''"
               :style="{ background: swatch(a) }"
               :aria-label="`Accent: ${accentName(a)}`"
               :aria-pressed="appearance.accent === a"
               @click="save(update('appearance', { accent: a }))"
-            />
+            >
+              <UIcon
+                v-if="a === 'palette'"
+                name="i-lucide-palette"
+                class="size-3.5 text-(--ui-bg)"
+              />
+            </button>
           </UTooltip>
         </div>
       </SettingRow>
@@ -238,6 +395,11 @@ const accentName = (a: Accent) => (a === 'mono' ? 'Black and white' : a[0]!.toUp
 </template>
 
 <style scoped>
+.pal { display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 8px 10px; border-radius: 10px; background: var(--ui-bg); box-shadow: 0 0 0 1px var(--ui-border-muted); transition: box-shadow .15s ease-out; }
+.pal:hover { box-shadow: 0 0 0 1px var(--ui-border-accented); }
+.pal.on { box-shadow: 0 0 0 1.5px var(--ui-primary); }
+.strip { display: flex; flex: 1; height: 14px; margin-right: 4px; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--ui-border-muted); }
+.strip i { flex: 1; }
 .tile {
   display: flex;
   flex-direction: column;
