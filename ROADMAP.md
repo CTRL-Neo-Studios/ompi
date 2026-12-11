@@ -22,7 +22,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W31 | Palettes apart from layouts: a layout (Minimal, Default, Technical) owns no colour; a palette is one flavour of nine colours, chosen for day and for night; the accent overrides the palette's; palettes can be made, exported and imported; Catppuccin's four built in. Planned, not started; D1–D4 agreed 11 December, D5–D11 proposed | [plans/W31-palettes.md](plans/W31-palettes.md) |
 
 ## Later
 
