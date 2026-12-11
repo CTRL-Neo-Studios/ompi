@@ -20,7 +20,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | |
+| W29 | One row per conversation, its versions, and an outline: the sidebar stops nesting forks and opens a conversation where it was left off; other versions show at the message and can be opened or deleted; an outline lists a conversation's turns and goes to them. Planned, not started; its decisions wait for the user | [plans/W29-conversations.md](plans/W29-conversations.md) |
 
 ## Later
 
