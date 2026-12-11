@@ -1,0 +1,84 @@
+<!-- ompi's icon. The app's icon files are made from it: drawn at 1024 px into a PNG, then
+     `bun run tauri icon <that png>`.
+     omp's π in ten dots, as ompi lights dots (the thinking matrix, the context meter). Its
+     proportions are omp's: a bar of five, a short left leg, a long right one. The long leg ends in
+     the one dot of accent, as the caret marks where text is landing: the accent marks what is
+     live, and nothing else. Few dots, nearly touching, so it reads as a π from afar and at 16 px.
+     Three layers, lit from above: the ground, the panel raised off it, the dots raised off the
+     panel. The live dot is the one thing that gives light: it glows onto the panel under it.
+     The tile is macOS's: 824 px in 1024, the margin left empty. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b1b1c"/>
+      <stop offset="1" stop-color="#080808"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262627"/>
+      <stop offset="1" stop-color="#151516"/>
+    </linearGradient>
+    <!-- The panel's hairline, catching the light along its top edge. -->
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".22"/>
+      <stop offset=".35" stop-color="#fff" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".03"/>
+    </linearGradient>
+    <linearGradient id="dot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6f6f3"/>
+      <stop offset="1" stop-color="#bdbdb9"/>
+    </linearGradient>
+    <linearGradient id="live" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffa257"/>
+      <stop offset="1" stop-color="#ee5f08"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="624" cy="700" r="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f97316" stop-opacity=".5"/>
+      <stop offset=".4" stop-color="#f97316" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#f97316" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="on-panel">
+      <rect x="148" y="148" width="728" height="728" rx="138"/>
+    </clipPath>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+    <filter id="lift-dots" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="16" stdDeviation="13" flood-color="#000" flood-opacity=".6"/>
+    </filter>
+  </defs>
+
+  <!-- The ground. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ground)"/>
+
+  <!-- The panel, raised off the ground: its shadow, then the panel, then its hairline. The
+       shadow is its own shape: a filter on the panel itself draws bands across its gradient. -->
+  <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  <g clip-path="url(#tile)">
+    <rect x="148" y="170" width="728" height="728" rx="138" fill="#000" fill-opacity=".7" filter="url(#soft)"/>
+  </g>
+  <rect x="148" y="148" width="728" height="728" rx="138" fill="url(#panel)"/>
+  <rect x="149.500" y="149.500" width="725" height="725" rx="136.500" fill="none" stroke="url(#edge)" stroke-width="3"/>
+
+  <!-- The live dot's light on the panel. -->
+  <rect x="148" y="148" width="728" height="728" fill="url(#glow)" clip-path="url(#on-panel)"/>
+
+  <!-- π on a grid of 112 px, raised off the panel. -->
+  <g filter="url(#lift-dots)">
+    <g fill="url(#dot)">
+      <!-- The bar. -->
+      <circle cx="288" cy="344" r="52"/>
+      <circle cx="400" cy="344" r="52"/>
+      <circle cx="512" cy="344" r="52"/>
+      <circle cx="624" cy="344" r="52"/>
+      <circle cx="736" cy="344" r="52"/>
+      <!-- The short leg. -->
+      <circle cx="400" cy="456" r="52"/>
+      <circle cx="400" cy="568" r="52"/>
+      <!-- The long leg. -->
+      <circle cx="624" cy="456" r="52"/>
+      <circle cx="624" cy="568" r="52"/>
+    </g>
+    <!-- The live dot. -->
+    <circle cx="624" cy="680" r="52" fill="url(#live)"/>
+  </g>
+</svg>
