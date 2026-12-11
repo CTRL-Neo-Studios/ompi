@@ -8,6 +8,7 @@ import ConfirmModal from '~/components/ConfirmModal.vue'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { turnText } from '~/utils/omp/memory'
+import { copyItem, vMenu } from '~/utils/menus'
 import type { MemoryRow, SessionMeta } from '~/utils/omp/types'
 
 const props = defineProps<{ session: Session }>()
@@ -136,7 +137,7 @@ async function run(verb: 'stats' | 'diagnose', title: string): Promise<void> {
     const text = await props.session.memoryRun(verb)
     // omp's report opens with its own `# Mnemopi Memory Stats`, which the box already names; its
     // other headings read as bold lines at the panel's size.
-    const body = text.replace(/^#\s[^\n]*\n+/, '').replace(/^#{1,6}\s+(.+)$/gm, '**$1**')
+    const body = text.replace(/^#\s[^\r\n]*(?:\r?\n)+/, '').replace(/^#{1,6}\s+(.+)$/gm, '**$1**')
     report.value = { title, text: body || 'omp has no report for this kind of memory.' }
   }
   catch (e) {
@@ -281,6 +282,7 @@ const menu = computed((): DropdownMenuItem[][] => [[
             <div
               v-for="(h, i) in hits"
               :key="h.id ?? i"
+              v-menu="() => [[...h.id && h.source !== 'facts' && !busy ? [{ label: 'Forget', color: 'error' as const, onSelect: () => forget(h.id!) }] : []], [copyItem('Copy text', turnText(h.content))]]"
               class="mem"
             >
               <span class="line-clamp-4 whitespace-pre-line">{{ turnText(h.content) }}</span>
@@ -346,6 +348,7 @@ const menu = computed((): DropdownMenuItem[][] => [[
             >
               <button
                 v-if="g.meta"
+                v-menu="() => [{ label: 'Open', icon: 'i-lucide-arrow-up-right', onSelect: () => openSession(g.meta!) }]"
                 type="button"
                 class="side-note flex w-full min-w-0 items-center gap-1 hover:text-highlighted"
                 @click="openSession(g.meta)"

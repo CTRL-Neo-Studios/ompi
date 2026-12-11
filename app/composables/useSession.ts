@@ -25,13 +25,15 @@ import { GitDiff, GitStatus, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
+import { versionsAt } from '~/utils/omp/versions'
 import type { Item } from '~/utils/omp/transcript'
 import { browserActivity, changedFiles } from '~/utils/omp/insights'
 import { SessionStats } from '~/utils/omp/usage'
-import type { BridgeCapabilities, HostStatus, Scope } from '~/utils/omp/types'
+import type { BridgeCapabilities, HostStatus, Scope, Version } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
+import { join } from '~/utils/paths'
 
 export interface SessionTarget {
   cwd: string
@@ -195,6 +197,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   })
   const entryLabels = computed(() => labels(entries.value))
   const path = computed(() => activePath(tree.value, leafId.value))
+  /** The conversation's other files, as versions (plans/W29 §3.2); `useVersions` keeps them. */
+  const versions = shallowRef<Version[]>([])
   /** Files the agent changed on the current branch. */
   const changes = computed(() => changedFiles(path.value))
   /** Files the latest turn changed, from the last message the user sent (plans/W12 D2), and that
@@ -522,7 +526,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   function agentFile(id: string): string | undefined {
     const known = agents.value.find(a => a.id === id)?.sessionFile
     if (known) return known
-    return sessionFile.value && !/[\\/]/.test(id) ? `${sessionFile.value.replace(/\.jsonl$/, '')}/${id}.jsonl` : undefined
+    return sessionFile.value && !/[\\/]/.test(id) ? join(sessionFile.value.replace(/\.jsonl$/, ''), `${id}.jsonl`) : undefined
   }
 
   const AgentPage = z.object({ entries: z.array(z.unknown()), nextByte: z.number().catch(0), reset: z.boolean().catch(false) })
@@ -735,7 +739,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       // ponytail: omp reports a load failure on stderr, which the host reads apart from the
       // frames; a moment lets it arrive.
       await new Promise(r => setTimeout(r, 300))
-      const errors = core.value.pluginErrors.filter(e => e.includes(`/${name}/`))
+      const errors = core.value.pluginErrors.filter(e => e.replaceAll('\\', '/').includes(`/${name}/`))
       await bridge.call('creator.loaded', { name, errors }, z.object({}))
     }
     catch (e) {
@@ -922,6 +926,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     partial,
     items,
     entryLabels,
+    versions,
+    /** The versions at each prompt of the conversation shown, by its entry id. */
+    versionsAt: computed(() => versionsAt(path.value, versions.value)),
     changes,
     turnChanges,
     browser,
@@ -1170,6 +1177,15 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     async fork(entryId?: string): Promise<void> {
       await ready()
       notCancelled(await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) }, Switched), 'The fork')
+      await api.refreshFile(need())
+      await refreshState()
+      await reloadEntries()
+    },
+    /** Go on in another file of this conversation, at its newest end (plans/W29 §3.2). */
+    async switchTo(file: string): Promise<void> {
+      await ready()
+      await stopTurn()
+      notCancelled(await api.request(need(), { type: 'switch_session', sessionPath: file }, Switched), 'The switch')
       await api.refreshFile(need())
       await refreshState()
       await reloadEntries()

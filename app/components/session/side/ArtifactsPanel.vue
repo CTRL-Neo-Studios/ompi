@@ -3,7 +3,7 @@
 // files in `local://artifacts/`, with their versions) as a grid of tiles, each showing the start
 // of its artifact (plans/W19-artifact-fold.md §3.4), then, folded, every other file in the
 // session's folder: full tool output, plans, subagent transcripts, images. Read-only; text and
-// images open in place, anything can be revealed in Finder.
+// images open in place, anything can be revealed in the file manager.
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
@@ -89,7 +89,7 @@ const others = computed(() => list.value.filter(f => !artifactOfListing(f.name))
  *  they render only while their list is open, and only the newest OTHERS_SHOWN (plans/W13 O8). */
 const OTHERS_SHOWN = 200
 const othersOpen = ref(false)
-const reveal = (path: string): MenuItems => [[{ label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(path), report) }]]
+const reveal = (path: string): MenuItems => [[{ label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(path), report) }]]
 const folderOf = computed(() => (props.session.sessionFile.value ?? '').replace(/\.jsonl$/, ''))
 
 const open = ref(false)
@@ -195,7 +195,7 @@ function kind(name: string): string {
           class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
           @click="background(() => revealItemInDir(folderOf), report)"
         >
-          And {{ (others.length - OTHERS_SHOWN).toLocaleString() }} more: show the folder in Finder<UIcon
+          And {{ (others.length - OTHERS_SHOWN).toLocaleString() }} more: show the folder in {{ fileManager }}<UIcon
             name="i-lucide-chevron-right"
             class="size-3.5"
           />
@@ -254,7 +254,7 @@ function kind(name: string): string {
             v-else-if="shown.content.kind === 'binary'"
             class="text-sm text-muted"
           >
-            A binary file of {{ size(shown.content.size) }}. Reveal it in Finder to open it.
+            A binary file of {{ size(shown.content.size) }}. Reveal it in {{ fileManager }} to open it.
           </p>
         </template>
       </template>

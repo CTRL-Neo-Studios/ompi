@@ -7,7 +7,8 @@ const fake = join(import.meta.dir, 'fake-omp.ts')
 const scenarios = join(import.meta.dir, 'scenarios')
 
 async function play(scenario: string, input: object[], { close = true } = {}) {
-  const proc = Bun.spawn([fake, '--mode', 'rpc-ui'], {
+  // Through bun itself: Windows can't run the script by its `#!` line.
+  const proc = Bun.spawn([process.execPath, fake, '--mode', 'rpc-ui'], {
     env: { ...process.env, FAKE_OMP_SCENARIO: join(scenarios, scenario) },
     stdin: 'pipe',
     stdout: 'pipe',
@@ -42,8 +43,8 @@ describe('scenario helpers', () => {
 
 describe('fake omp', () => {
   test('answers discovery', async () => {
-    expect((await Bun.$`${fake} --version`.text()).trim()).toBe('omp/19.4.4')
-    expect((await Bun.$`${fake} config path`.text()).trim().length).toBeGreaterThan(0)
+    expect((await Bun.$`${process.execPath} ${fake} --version`.text()).trim()).toBe('omp/19.4.4')
+    expect((await Bun.$`${process.execPath} ${fake} config path`.text()).trim().length).toBeGreaterThan(0)
   })
 
   test('answers defaults with the caller\'s id and rejects unscripted commands', async () => {

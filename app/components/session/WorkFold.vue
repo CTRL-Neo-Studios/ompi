@@ -5,6 +5,7 @@
 import { clockText } from '~/utils/omp/agents'
 import type { Item } from '~/utils/omp/transcript'
 import { runSummary } from '~/utils/omp/work'
+import { vMenu } from '~/utils/menus'
 
 const props = defineProps<{ steps: Item[], working: boolean, open: boolean, folded: number }>()
 const emit = defineEmits<{ toggle: [] }>()
@@ -14,6 +15,7 @@ const head = computed(() => (props.working ? 'Working' : s.value.ms >= 1000 ? `W
 
 <template>
   <button
+    v-menu="() => [{ label: open ? 'Fold' : 'Open', onSelect: () => emit('toggle') }]"
     type="button"
     class="work"
     :aria-expanded="open"

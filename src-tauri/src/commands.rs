@@ -365,7 +365,7 @@ async fn omp_json(what: &str, args: &[&str], timeout_secs: u64) -> Res<serde_jso
     let omp = omp::get().await?;
     let out = tokio::time::timeout(
         Duration::from_secs(timeout_secs),
-        tokio::process::Command::new(&omp.info.path)
+        omp::command(&omp.info.path)
             .args(args)
             .env_clear()
             .envs(&omp.env)
@@ -454,10 +454,20 @@ pub async fn artifact_page(pages: State<'_, Arc<crate::pages::Pages>>, file: Str
     Ok(crate::page_url(&pages.register(&agent, &file, &name, index, hosts)?))
 }
 
+/// `delete_empty`: also delete the sessions nothing was asked in, untouched for a day
+/// (Settings › Appearance › Sidebar).
 #[tauri::command]
-pub async fn session_list() -> Res<Vec<sessions::SessionMeta>> {
+pub async fn session_list(delete_empty: bool) -> Res<Vec<sessions::SessionMeta>> {
     let agent = omp::get().await?.info.agent_dir.clone();
-    tokio::task::spawn_blocking(move || sessions::list(&agent)).await.map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        let all = sessions::list(&agent);
+        if delete_empty {
+            sessions::delete_empty(&agent, std::time::Duration::from_secs(24 * 60 * 60));
+        }
+        all
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -603,6 +613,13 @@ pub async fn session_close(host: State<'_, Arc<Host>>, handle: u64) -> Res<()> {
     Ok(())
 }
 
+/// How the conversation's other files leave `file` (plans/W29-conversations.md §3.2).
+#[tauri::command]
+pub async fn session_versions(file: String, others: Vec<String>) -> Res<Vec<sessions::Version>> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || sessions::versions(&agent, &file, &others)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn session_delete(file: String) -> Res<()> {
     let agent = omp::get().await?.info.agent_dir.clone();
@@ -666,6 +683,26 @@ pub async fn plan_save(path: String, content: String) -> Res<()> {
     let p = PathBuf::from(&path);
     if !p.is_absolute() || p.extension().is_none_or(|e| e != "md") {
         return Err(format!("{path} is not an absolute .md path"));
+    }
+    tokio::fs::write(&p, content).await.map_err(|e| format!("{path}: {e}"))
+}
+
+/// A palette file the user picked to import (plans/W31-palettes.md §3.5), read whole.
+#[tauri::command]
+pub async fn palette_read(path: String) -> Res<String> {
+    let len = tokio::fs::metadata(&path).await.map_err(|e| format!("{path}: {e}"))?.len();
+    if len > 1 << 20 {
+        return Err(format!("{path} is over 1 MB: not a palette"));
+    }
+    tokio::fs::read_to_string(&path).await.map_err(|e| format!("{path}: {e}"))
+}
+
+/// Write an exported palette to a path the user picked in the native save dialog.
+#[tauri::command]
+pub async fn palette_write(path: String, content: String) -> Res<()> {
+    let p = PathBuf::from(&path);
+    if !p.is_absolute() || p.extension().is_none_or(|e| e != "json") {
+        return Err(format!("{path} is not an absolute .json path"));
     }
     tokio::fs::write(&p, content).await.map_err(|e| format!("{path}: {e}"))
 }

@@ -461,3 +461,37 @@ From `plans/W26-error-handling.md` §6, 9 December 2026.
 | Errors from Rust are strings | Nothing acts on them but one regex for "no model" (W26.D10) | Error codes, once something needs them |
 | The plugin restart waits for a turn to end with no limit | It shows as restarting; Stop ends the turn | A limit, or "restart when this turn ends" as a line by the composer |
 | Not run in the built app | A real sync failing into "This conversation may be out of date" (the alert was shown by hand in W26.4), its Try again, and a click on Copy details (its function was run) | A sync made to fail in the built app |
+
+## 11. Windows, left by W27
+
+From `plans/W27-windows.md` §6.7, 10 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The installer isn't code-signed | SmartScreen warns (W27.D12); README says how to get past it | A code-signing certificate, then `bundle.windows` in `tauri.conf.json` |
+| Revealing a file outside the home folder | The opener's scope is `$HOME/**`: a project on `D:\` can't be shown in File Explorer (nor `/Volumes/…` on macOS) | `src-tauri/capabilities/default.json` |
+| One folder, two names | A Windows short name (`RUNNER~1`) and its long one stay two projects; only the file system can tell them | Rust naming the folder (`canonicalize`) where a project is made |
+| A project's settings by its spelling | Saved settings and hidden projects are keyed by the exact path text, so a project whose shown spelling changes loses them | `useWorkspaces.ts` `prefs` and `hidden`, keyed by `sameFolder` |
+| Worktree links by exact text | `useWorkspaces`' links match a session's folder as spelled | The same, with `sameFolder` |
+| The perf harness and `test:record` | macOS only (W27.D11) | `test/perf/run.ts`, the `test:record` script's `sed` |
+| Linux | Built, never run (W27.D10) | The AppImage, then the window's buttons |
+| Not seen in the window | When W27 was called done, 11 December: the title strip and buttons on the user's PC, a dropped file (and at 125 % and 150 %), the chords WebView2 or Windows take, Creator Mode's link without Developer Mode, printing, notifications' name, what the installer shows (plan §6.7) | One walk on a build unzipped whole |
+
+## 12. Palettes, left by W31
+
+From `plans/W31-palettes.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| An accent of one's own has straight-mixed shades | Nuxt UI's lighter and darker steps of a palette's own accent are sRGB mixes toward white and black, not Tailwind's tuned ones | `SHADES` in `app/utils/palettes.ts` |
+| A plugin view's accent after a Tailwind accent changes | The view is sent the page's colours as `<html>` changes; a Tailwind accent's shades land in a `<style>` a moment later | `PluginViewStage.vue`'s watch, after the head's style |
+| Other apps' theme files | Only ompi's own palette file is read (W31.D10) | A reader per format beside `readPaletteFile` |
+| Not seen | When W31 was moved to Done, 11 December: the system switching light and dark while ompi is open (the browser host can't), and the built app (plan §6.3) | One look in the built app at dusk, or by switching the system's appearance |
+
+## 13. Conversations, left by W29
+
+From `plans/W29-conversations.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | When W29 was moved to Done: switching to another version's file in a running session (the e2e host has no model), the outline at 4,000 entries and the Steps filter's cost there; what `/resume` lists for this store; a fork whose parent file is gone (plan §6.1–6.2) | A real session with versions in two files; a long recorded conversation |

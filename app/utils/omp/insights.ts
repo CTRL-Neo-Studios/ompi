@@ -3,7 +3,6 @@
 import { editTargets } from './artifacts'
 import type { Entry, ImageBlock } from './schema'
 import { parseDiff } from './tools'
-import type { Tree } from './transcript'
 import { textOf } from './transcript'
 
 type Rec = Record<string, unknown>
@@ -176,7 +175,7 @@ export function browserActivity(path: Entry[]): BrowserActivity {
   return { urls, shots, results }
 }
 
-// ── Tree search ──────────────────────────────────────────────────────────────────────────
+// ── Search ───────────────────────────────────────────────────────────────────────────────
 
 export interface TreeHit {
   entryId: string
@@ -191,16 +190,15 @@ function snippet(text: string, at: number, len: number, width = 80): string {
   return `${start > 0 ? '…' : ''}${s}${start + width < text.length ? '…' : ''}`
 }
 
-/** User and assistant messages anywhere in the tree whose text or label contains `query`,
- *  case-insensitively, in file order. */
-export function searchTree(tree: Tree, labels: Map<string, string>, query: string, limit = 200): TreeHit[] {
+/** User and assistant messages among `entries` (the conversation as it stands, the turns the
+ *  page let go of too) whose text or label contains `query`, case-insensitively, in order. */
+export function searchEntries(entries: readonly Entry[], labels: ReadonlyMap<string, string>, query: string, limit = 200): TreeHit[] {
   const q = query.trim().toLowerCase()
   if (!q) return []
   const hits: TreeHit[] = []
-  const ids = [...tree.byId.keys()].sort((a, b) => (tree.order.get(a) ?? 0) - (tree.order.get(b) ?? 0))
-  for (const id of ids) {
-    const e = tree.byId.get(id)
-    if (e?.type !== 'message') continue
+  for (const e of entries) {
+    if (e.type !== 'message') continue
+    const id = e.id
     const role = e.message.role
     if (role !== 'user' && role !== 'assistant') continue
     const text = textOf(e.message.content)

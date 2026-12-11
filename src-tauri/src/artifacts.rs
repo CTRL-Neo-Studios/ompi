@@ -279,7 +279,7 @@ fn replay(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
                             let per = d["perFileResults"].as_array().map_or_else(|| vec![d], |a| a.iter().collect());
                             for r in per {
                                 let (Some(p), Some(text)) = (r["path"].as_str(), r["newText"].as_str()) else { continue };
-                                if let Some(name) = names.iter().find(|n| p.ends_with(&format!("/{ARTIFACTS}/{n}"))) {
+                                if let Some(name) = names.iter().find(|n| p.ends_with(&format!("/{ARTIFACTS}/{n}")) || p.ends_with(&format!("\\{ARTIFACTS}\\{n}"))) {
                                     hits.push(Hit { at, agent: agent.clone(), tool: "edit", name: name.clone(), text: text.into() });
                                 }
                             }
@@ -596,10 +596,10 @@ mod tests {
             result("w6", 60, serde_json::json!({}), false),
         ];
         std::fs::write(project.join("s1.jsonl"), main.join("\n") + "\n").unwrap();
-        // A subagent's edit, in its own transcript, lands between the main agent's.
+        // A subagent's edit, in its own transcript, lands between the main agent's; its path as Windows spells it.
         let sub = [
             call("s1", "edit", serde_json::json!({ "input": "[local://artifacts/page.html#CD34]\nPUT 1.=1:\n+v3" })),
-            result("s1", 220, serde_json::json!({ "path": abs("page.html"), "newText": "v3" }), false),
+            result("s1", 220, serde_json::json!({ "path": format!("C:\\agent\\sessions\\-proj\\s0\\{ARTIFACTS}\\page.html"), "newText": "v3" }), false),
         ];
         std::fs::write(folder.join("Helper.jsonl"), sub.join("\n")).unwrap();
         std::fs::write(folder.join("changes.jsonl"), "{}\n").unwrap();

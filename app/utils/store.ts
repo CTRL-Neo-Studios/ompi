@@ -14,6 +14,7 @@ const HOLDS: Record<string, string> = {
   'workspaces.json': 'your projects',
   'modes.json': 'your modes',
   'settings.json': 'your settings',
+  'palettes.json': 'your palettes',
   'plugin-views.json': 'what plugin views kept',
 }
 

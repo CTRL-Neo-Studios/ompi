@@ -50,13 +50,16 @@ fn root() -> PathBuf {
 
 fn fake(scenario: &str) -> SpawnArgs {
     static KEY: AtomicU64 = AtomicU64::new(0);
-    let mut env: HashMap<String, String> =
-        std::env::vars().filter(|(k, _)| matches!(k.as_str(), "PATH" | "HOME" | "TMPDIR" | "BUN_INSTALL")).collect();
+    // Windows needs the whole environment (`SystemRoot`, `Path` as it is spelled) for cmd and bun.
+    let mut env: HashMap<String, String> = std::env::vars()
+        .filter(|(k, _)| cfg!(windows) || matches!(k.as_str(), "PATH" | "HOME" | "TMPDIR" | "BUN_INSTALL"))
+        .collect();
     let path = if scenario.contains('/') { root().join("test").join(scenario) } else { root().join("test/scenarios").join(scenario) };
     assert!(path.is_file(), "missing scenario {}", path.display());
     env.insert("FAKE_OMP_SCENARIO".into(), path.to_string_lossy().into_owned());
     SpawnArgs {
-        program: root().join("test/fake-omp.ts"),
+        // Windows can't run a `#!` script: `fake-omp.cmd` hands it to bun.
+        program: root().join(if cfg!(windows) { "test/fake-omp.cmd" } else { "test/fake-omp.ts" }),
         env,
         key: format!("test-{}", KEY.fetch_add(1, Ordering::Relaxed)),
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
@@ -153,7 +156,7 @@ async fn reports_a_crash_mid_turn() {
     assert_eq!(s.phase, Phase::Exited);
     assert!(!s.needs_input);
     let exit = s.exit.expect("exit message");
-    assert!(exit.contains("exit status: 1"), "{exit}");
+    assert!(exit.contains("exit status: 1") || exit.contains("exit code: 1"), "{exit}");
     assert!(exit.contains("boom (simulated crash)"), "stderr tail is part of the exit message: {exit}");
     assert_eq!(seen.frames_of("message_update").len(), 1, "the delta before the crash reached the channel");
     assert_eq!(host.send(h, r#"{"type":"abort"}"#.into()).unwrap_err(), "session process has exited");
@@ -356,4 +359,36 @@ async fn form_questions_need_input_and_replay_on_attach() {
     host.send(h, r#"{"type":"extension_ui_response","id":"f1","values":{"q1":"pg"}}"#.into()).unwrap();
     assert!(!host.status(h).unwrap().needs_input, "answered");
     host.close(h).await;
+}
+
+/// A real omp, found as the app finds it and started as the app starts a session, with the
+/// bridge, as far as the bridge's `/ompi` command (plans/W27-windows.md W27.1). Opt-in
+/// (`OMPI_REAL_OMP=1`): it needs omp installed and a model it can start with.
+#[tokio::test]
+async fn a_real_omp_starts_a_session_with_the_bridge() {
+    if std::env::var_os("OMPI_REAL_OMP").is_none() {
+        return;
+    }
+    let omp = crate::omp::get().await.expect("omp is found");
+    let cwd = std::env::temp_dir().join(format!("ompi-real-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let args = SpawnArgs {
+        program: omp.info.path.clone().into(),
+        env: omp.env.clone(),
+        key: "real".into(),
+        cwd: cwd.to_string_lossy().into_owned(),
+        resume: None,
+        model: None,
+        api_key: None,
+        extra_dirs: vec![],
+        configs: vec![],
+        extensions: vec![root().join("src-tauri/resources/ompi-bridge.ts").to_string_lossy().into_owned()],
+        owned_files: vec![],
+    };
+    let host = Arc::new(Host::default());
+    let h = host.open(Arc::new(Seen::default()), args).await.expect("the session starts");
+    let commands = data(&host.request(h, r#"{"type":"get_available_commands"}"#.into()).await.unwrap());
+    assert!(commands["commands"].as_array().unwrap().iter().any(|c| c["name"] == "ompi"), "the bridge loaded: {commands}");
+    host.close(h).await;
+    let _ = std::fs::remove_dir_all(&cwd);
 }

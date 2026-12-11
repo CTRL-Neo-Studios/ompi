@@ -7,6 +7,7 @@ import { watchDebounced } from '@vueuse/core'
 import PluginInstallDialog from '~/components/settings/PluginInstallDialog.vue'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
+import { copyItem, vMenu } from '~/utils/menus'
 import { OFFICIAL_MARKETPLACE, compact } from '~/utils/omp/plugins'
 import type { CatalogPackage, Marketplace, MarketplaceEntry, PluginList } from '~/utils/omp/plugins'
 
@@ -223,6 +224,7 @@ const open = (url?: string) => url && openUrl(url).catch(report('open the page')
         <div
           v-for="p in results"
           :key="p.name"
+          v-menu="() => [[npmNames.has(p.name) ? { label: 'Installed', onSelect: () => emit('show', p.name) } : { label: 'Install', disabled: busy[p.name], onSelect: () => installPackage(p) }, ...p.repository || p.npm ? [{ label: 'Open its page', icon: 'i-lucide-external-link', onSelect: () => open(p.repository ?? p.npm) }] : []], [copyItem('Copy name', p.name)]]"
           class="row"
         >
           <UIcon
@@ -427,6 +429,7 @@ const open = (url?: string) => url && openUrl(url).catch(report('open the page')
         <div
           v-for="e in entries.slice(0, shown)"
           :key="e.name"
+          v-menu="() => [[marketIds.has(`${e.name}@${market!.name}`) ? { label: 'Installed', onSelect: () => emit('show', `${e.name}@${market!.name}`) } : { label: 'Install', disabled: busy[`${e.name}@${market!.name}`], onSelect: () => installEntry(market!, e) }, ...e.homepage ? [{ label: 'Open its page', icon: 'i-lucide-external-link', onSelect: () => open(e.homepage) }] : []], [copyItem('Copy name', e.name)]]"
           class="row"
         >
           <UIcon

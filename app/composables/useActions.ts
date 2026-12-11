@@ -3,11 +3,14 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
-import { openView, useUi } from './useUi'
+import { openView, revealEntry, useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
 import { background } from '~/utils/background'
-import { distinctSessions } from '~/utils/sessions'
+import { firstLine } from '~/utils/omp/outline'
+import type { Item } from '~/utils/omp/transcript'
+import { baseName } from '~/utils/paths'
+import { conversations } from '~/utils/sessions'
 import { kbds } from '~/utils/shortcuts'
 
 /** Every action's onSelect, with failures reported instead of dropped. */
@@ -22,7 +25,12 @@ function guarded(items: CommandPaletteItem[], report: (message: string) => void)
   })
 }
 
-export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]> } {
+/** A session's prompts, newest first, each going to its place in the conversation: Go to message
+ *  (plans/W29-conversations.md §3.4). */
+const promptItems = (items: readonly Item[]): CommandPaletteItem[] =>
+  items.flatMap(i => (i.kind === 'user' ? [{ label: firstLine(i.text) || '(attachments)', icon: 'i-lucide-message-square', onSelect: () => revealEntry(i.entryId) }] : [])).reverse()
+
+export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, messages: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]> } {
   const tabs = useTabs()
   const ws = useWorkspaces()
   const u = useUi()
@@ -90,9 +98,9 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           {
             label: 'Open session…',
             icon: 'i-lucide-history',
-            children: distinctSessions(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
+            children: conversations(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
               label: label ?? 'Untitled session',
-              suffix: m.cwd.split('/').at(-1),
+              suffix: baseName(m.cwd),
               icon: 'i-lucide-message-square',
               onSelect: () => {
                 const w = ws.byPath(m.cwd)
@@ -111,6 +119,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         items: [
           { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: kbds('plan'), disabled: !s.caps.value.plan, onSelect: () => s.setPlanning(!s.planning.value) },
           { label: 'Change model…', icon: 'i-lucide-cpu', kbds: kbds('model'), onSelect: () => u.modelPickerRequest.value++ },
+          { label: 'Go to message…', icon: 'i-lucide-text-search', kbds: kbds('goToMessage'), children: promptItems(s.items.value) },
+          { label: 'Show the outline', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') },
           {
             label: 'Access scope',
             icon: 'i-lucide-shield',
@@ -164,5 +174,11 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
     return out.map(g => ({ ...g, items: guarded(g.items ?? [], report) }))
   })
 
-  return { groups }
+  /** Go to message alone (⌘G): the palette opens on it. */
+  const messages = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
+    const s = tabs.activeSession.value
+    return s ? [{ id: 'messages', label: 'Go to message', items: guarded(promptItems(s.items.value), report) }] : []
+  })
+
+  return { groups, messages }
 }

@@ -1,9 +1,9 @@
 // bun test app/utils/svg.test.ts
 import { describe, expect, test } from 'bun:test'
-import type { Palette } from './svg'
+import type { SvgPalette } from './svg'
 import { SVG_COLORS, svgImage } from './svg'
 
-const palette = Object.fromEntries(SVG_COLORS.map(c => [c, `#${c}`])) as Palette
+const palette = Object.fromEntries(SVG_COLORS.map(c => [c, `#${c}`])) as SvgPalette
 const decode = (url: string | undefined) => decodeURIComponent(url!.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''))
 
 describe('drawings', () => {

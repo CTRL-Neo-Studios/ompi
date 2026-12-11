@@ -4,6 +4,7 @@
 // (plans/W20-sidebar-tabs.md §3.3).
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
+import { copyItem, vMenu } from '~/utils/menus'
 
 const props = defineProps<{ session: Session }>()
 const toast = useToast()
@@ -62,6 +63,7 @@ async function show(visible: boolean): Promise<void> {
       <span
         v-for="u in activity.urls"
         :key="u"
+        v-menu="() => [copyItem('Copy address', u)]"
         class="block truncate text-xs text-muted"
         :title="u"
       >{{ u }}</span>

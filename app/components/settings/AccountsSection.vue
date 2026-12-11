@@ -10,6 +10,7 @@ import { accountGroups } from '~/utils/omp/accounts'
 import type { Account, KeyProvider, LoginProvider } from '~/utils/omp/accounts'
 import { host } from '~/utils/omp/host'
 import { errorText, logError } from '~/utils/background'
+import { copyItem, vMenu } from '~/utils/menus'
 import type { SelectMenuItem } from '@nuxt/ui'
 
 const toast = useToast()
@@ -395,6 +396,7 @@ async function signOut(a: Account) {
           <div
             v-for="a in g.accounts"
             :key="key(a)"
+            v-menu="() => [[{ label: 'Sign out', onSelect: () => (confirming = key(a)) }], [copyItem('Copy name', a.label)]]"
             class="account"
           >
             <UIcon
@@ -454,6 +456,7 @@ async function signOut(a: Account) {
           <div
             v-for="k in fromEnv"
             :key="k.id"
+            v-menu="() => k.env ? [copyItem('Copy variable name', k.env)] : []"
             class="account"
           >
             <UIcon

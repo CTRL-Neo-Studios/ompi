@@ -8,7 +8,7 @@ import { errorText } from '~/utils/background'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import type { GitStatus } from '~/utils/omp/git'
-import { tildePath } from '~/utils/sessions'
+import { sameFolder, tilde } from '~/utils/paths'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
 
@@ -70,7 +70,7 @@ const ws = useWorkspaces()
 /** Shown when the session works outside its project's folder: a worktree, or after `/move`. */
 const folder = computed(() => {
   const cwd = props.session.target.cwd
-  return ws.byPath(cwd)?.path === cwd ? undefined : tildePath(cwd, ws.omp.value?.agentDir)
+  return sameFolder(ws.byPath(cwd)?.path ?? '') === sameFolder(cwd) ? undefined : tilde(cwd, ws.home.value)
 })
 watch(() => [props.session.settled.value, props.session.handle.value, props.session.target.cwd] as const, async () => {
   if (props.session.handle.value === undefined) return

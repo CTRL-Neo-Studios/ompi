@@ -5,6 +5,6 @@
 export function turnText(text: string): string {
   if (!text.startsWith('[role: ')) return text
   return text
-    .replace(/^\[role: (\w+)\]\n(?:\[timestamp: [^\]\n]*\]\n)?([\s\S]*?)\n\[\1:end\]\n*/gm, (_, role: string, body: string) => `${role === 'user' ? 'You' : 'omp'}: ${body.trim()}\n`)
+    .replace(/^\[role: (\w+)\]\r?\n(?:\[timestamp: [^\]\r\n]*\]\r?\n)?([\s\S]*?)\r?\n\[\1:end\][\r\n]*/gm, (_, role: string, body: string) => `${role === 'user' ? 'You' : 'omp'}: ${body.trim()}\n`)
     .trim()
 }

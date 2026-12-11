@@ -67,7 +67,7 @@ export function parseUnifiedDiff(diff: string): Hunk[] {
   let hunk: Hunk | undefined
   let old = 0
   let now = 0
-  for (const line of diff.split('\n')) {
+  for (const line of diff.split(/\r?\n/)) {
     const at = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
     if (at) {
       hunk = { header: line, lines: [] }

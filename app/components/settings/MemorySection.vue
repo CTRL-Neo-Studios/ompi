@@ -117,7 +117,7 @@ const SCOPES = [
   { value: 'global', label: 'Every project together' },
 ]
 const KINDS = [
-  { value: 'mnemopi', label: 'Memories', description: 'What you or omp choose to keep, and your finished turns, in a file per project on this Mac. You can look through them, change and forget them.' },
+  { value: 'mnemopi', label: 'Memories', description: 'What you or omp choose to keep, and your finished turns, in a file per project on this computer. You can look through them, change and forget them.' },
   { value: 'sharpshooter', label: 'Decisions', description: 'Decisions you had to repeat or correct, which a small model picks out of your prompts and keeps in three files per project: architecture, product, style.' },
   { value: 'local', label: 'Session summaries', description: 'Summaries of sessions idle for 12 hours, written by a model when a session starts.' },
   { value: 'hindsight', label: 'Hindsight server', description: 'Whole sessions, sent to a Hindsight server, which keeps and recalls them.' },

@@ -9,7 +9,8 @@ import type { Workspace } from '~/composables/useWorkspaces'
 import { UDropdownMenu } from '#components'
 import { Bare } from '~/utils/bare'
 import { background } from '~/utils/background'
-import { distinctSessions, projectFacts, shortAgo, tildePath } from '~/utils/sessions'
+import { tilde } from '~/utils/paths'
+import { conversations, projectFacts, shortAgo } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 
 defineProps<{ tab: Tab }>()
@@ -22,7 +23,7 @@ const greeting = computed(() => {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
-const recent = computed(() => distinctSessions(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
+const recent = computed(() => conversations(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
 
 // The project: the one picked here, else the most recently used.
 const ADD = '·add'
@@ -96,7 +97,7 @@ const cards = computed(() => {
   const q = query.value.trim().toLowerCase()
   return ws.workspaces.value
     .filter(w => !q || w.name.toLowerCase().includes(q) || w.path.toLowerCase().includes(q))
-    .map(w => ({ w, path: tildePath(w.path, ws.omp.value?.agentDir), facts: facts.value.get(w.path), live: live.value.get(w.path) }))
+    .map(w => ({ w, path: tilde(w.path, ws.home.value), facts: facts.value.get(w.path), live: live.value.get(w.path) }))
 })
 
 /** The project's newest session, or a new one if it has none (as the header's crumb does). */
@@ -111,7 +112,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
-      { label: 'Reveal in Finder', icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
+      { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
     projectMenu(w),
   ]

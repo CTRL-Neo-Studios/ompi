@@ -9,6 +9,7 @@
 import { ProseCode } from '#components'
 import MentionChip from '~/components/session/MentionChip.vue'
 import { titleOf } from '~/utils/omp/artifacts'
+import { copyItem, vMenu } from '~/utils/menus'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ math?: string, display?: boolean, mention?: string, artifact?: string }>()
@@ -37,6 +38,7 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
   <!-- eslint-disable vue/no-v-html -->
   <span
     v-else-if="html"
+    v-menu="() => [copyItem('Copy as LaTeX', math!)]"
     class="math"
     :class="{ display }"
     v-html="html"
@@ -44,6 +46,7 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
   <!-- eslint-enable vue/no-v-html -->
   <button
     v-else-if="artifact !== undefined && known(artifact)"
+    v-menu="() => [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', artifact) }]"
     type="button"
     class="art-link"
     :title="`Open ${artifact}`"
@@ -53,6 +56,7 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
   </button>
   <ProseCode
     v-else
+    v-menu="(el: Element) => [copyItem('Copy', math ?? el.textContent ?? '')]"
     v-bind="$attrs"
   >
     <template v-if="math !== undefined">

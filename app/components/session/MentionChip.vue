@@ -3,14 +3,15 @@
 // §3.2): the name, and what omp did with it. Its menu reveals it or copies the path.
 import { MENTION_CHIPS } from '~/composables/useSessionHere'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import { baseName, isAbsolute, join } from '~/utils/paths'
 
 const props = defineProps<{ path: string }>()
 const chipFor = inject(MENTION_CHIPS, () => undefined)
 const session = useSessionHere()
 const chip = computed(() => chipFor(props.path))
-const name = computed(() => props.path.replace(/\/$/, '').split('/').at(-1))
+const name = computed(() => baseName(props.path))
 /** omp resolves a mention against the session's folder. */
-const absolute = computed(() => (props.path.startsWith('/') || !session ? props.path : `${session.target.cwd.replace(/\/$/, '')}/${props.path}`))
+const absolute = computed(() => (isAbsolute(props.path) || !session ? props.path : join(session.target.cwd, props.path)))
 </script>
 
 <template>

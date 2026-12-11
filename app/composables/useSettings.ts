@@ -1,11 +1,15 @@
-// ompi's own settings (`settings.json`, see utils/settings.ts). Appearance is applied to
-// the document as soon as it is known: the theme through Nuxt's color mode, the accent as Nuxt UI's
-// primary color, and the preset as `data-preset` on <html> for the stylesheet to key off.
+// ompi's own settings (`settings.json`, see utils/settings.ts). Appearance is applied to the
+// document as soon as it is known (plans/W31-palettes.md): the palette of the time of day as
+// variables on <html> and as Nuxt's color mode (its `dark` class), the accent as Nuxt UI's primary
+// colour, the layout as `data-preset` for the stylesheet to key off, and the time as `data-time`.
 import type { Store } from '@tauri-apps/plugin-store'
-import { ref, watch } from 'vue'
-import type { Ref } from 'vue'
+import { computed, ref, watchEffect } from 'vue'
+import type { ComputedRef, Ref } from 'vue'
 import { errorText, logError } from '~/utils/background'
+import { BUILT_IN, defaultCode, paletteLook } from '~/utils/palettes'
+import type { Palette } from '~/utils/palettes'
 import { DEFAULT_SETTINGS, parseSettings } from '~/utils/settings'
+import { codeThemes } from '~/utils/shiki-worker'
 import { openStore } from '~/utils/store'
 import type { Settings } from '~/utils/settings'
 
@@ -13,6 +17,8 @@ export interface SettingsApi {
   settings: Ref<Settings>
   ready: Promise<void>
   update<K extends keyof Settings>(section: K, patch: Partial<Settings[K]>): Promise<void>
+  /** Whether the night's palette is the one in use. */
+  night: ComputedRef<boolean>
 }
 
 /** A copy of the appearance in localStorage, read synchronously so the first paint is right. */
@@ -50,20 +56,40 @@ export function useSettings(): SettingsApi {
   // Apply appearance.
   const colorMode = useColorMode()
   const appConfig = useAppConfig()
-  watch(() => settings.value.appearance, (a) => {
+  const palettes = usePalettes()
+  const media = matchMedia('(prefers-color-scheme: dark)')
+  const systemNight = ref(media.matches)
+  media.addEventListener('change', e => (systemNight.value = e.matches))
+  const isNight = computed(() => settings.value.appearance.mode === 'night' || (settings.value.appearance.mode === 'system' && systemNight.value))
+  let applied: string[] = []
+  let code = ''
+  watchEffect(() => {
+    const a = settings.value.appearance
+    const night = isNight.value
     localStorage.setItem(CACHE, JSON.stringify(a))
-    if (colorMode.preference !== a.theme) colorMode.preference = a.theme
-    appConfig.ui.colors.primary = a.accent === 'mono' ? 'neutral' : a.accent
-    document.documentElement.dataset.preset = a.preset
-    document.documentElement.dataset.accent = a.accent
-  }, { immediate: true, deep: true })
-  // The palette's light/dark actions change color mode directly: keep the setting in step.
-  watch(() => colorMode.preference, (theme) => {
-    if (theme !== settings.value.appearance.theme && (theme === 'system' || theme === 'light' || theme === 'dark')) {
-      void update('appearance', { theme }).catch((e: unknown) => logError(`Couldn't save the theme: ${errorText(e)}`))
+    // A palette that was deleted gives way to the built-in Light or Dark.
+    const palette = (when: boolean) => palettes.find(when ? a.night : a.day) ?? BUILT_IN[when ? 1 : 0]!
+    const p = palette(night)
+    const look = paletteLook(p, a.accent)
+    const root = document.documentElement
+    for (const k of applied) if (!(k in look.vars)) root.style.removeProperty(k)
+    for (const [k, v] of Object.entries(look.vars)) root.style.setProperty(k, v)
+    applied = Object.keys(look.vars)
+    const mode = p.dark ? 'dark' : 'light'
+    if (colorMode.preference !== mode) colorMode.preference = mode
+    appConfig.ui.colors.primary = look.primary
+    root.dataset.preset = a.layout
+    root.dataset.accent = look.accent
+    root.dataset.time = night ? 'night' : 'day'
+    // Code is highlighted in the day's theme and the night's; Shiki's own pair needs no asking.
+    const theme = (q: Palette) => q.code ?? defaultCode(q.dark)
+    const [light, dark] = [theme(palette(false)), theme(palette(true))]
+    if (`${light}:${dark}` !== code) {
+      code = `${light}:${dark}`
+      codeThemes.value = light === defaultCode(false) && dark === defaultCode(true) ? undefined : { light, dark }
     }
   })
 
-  shared = { settings, ready, update }
+  shared = { settings, ready, update, night: isNight }
   return shared
 }

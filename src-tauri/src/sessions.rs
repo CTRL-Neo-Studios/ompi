@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +29,11 @@ pub struct SessionMeta {
     /// The session this file continues: omp moved the conversation here because the original
     /// file was open in another process. Same history, same title; a copy, not a branch.
     pub continuation_of: Option<String>,
+    /// What made this session from `parent_session`, when omp recorded it: `rewind`, `edit`,
+    /// `retry` (going back in a conversation) or `fork`, `btw`, `task`, … (on purpose).
+    pub fork_trigger: Option<String>,
+    /// The file's size, for saying what deleting it frees.
+    pub bytes: u64,
     /// The main checkout when `cwd` is a linked git worktree (a `/wt` session), and the
     /// worktree's branch: the sidebar lists the session under that project (plans/W16 §3.1).
     pub checkout: Option<String>,
@@ -47,6 +52,7 @@ struct Record {
     timestamp: Option<String>,
     parent_session: Option<String>,
     continuation_of: Option<String>,
+    fork_trigger: Option<String>,
 }
 
 pub fn root(agent_dir: &str) -> PathBuf {
@@ -115,6 +121,9 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
         listed.insert(path.clone(), (*len, *mtime, meta));
     }
     drop(listed);
+    // A session nothing was asked in has neither title nor prompt: omp writes one each time it
+    // starts, used or not (plans/W27-windows.md §6.5).
+    out.retain(|m| m.title.is_some());
     out.sort_by(|a, b| b.last_activity_ms.cmp(&a.last_activity_ms));
     out
 }
@@ -130,9 +139,10 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
     if rec.kind != "session" {
         return None;
     }
-    let modified_ms = std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
+    let stat = std::fs::metadata(path).ok();
+    let modified_ms = stat
+        .as_ref()
+        .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as u64);
     let title = title.or(rec.title.filter(|t| !t.trim().is_empty())).or_else(|| first_prompt(lines));
@@ -152,9 +162,116 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
         last_prompt: tail.prompt,
         parent_session: rec.parent_session,
         continuation_of: rec.continuation_of,
+        fork_trigger: rec.fork_trigger,
+        bytes: stat.map_or(0, |m| m.len()),
         checkout,
         branch,
     })
+}
+
+/// Where another file of a conversation leaves the one open (plans/W29-conversations.md §3.2).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Version {
+    pub file: String,
+    /// The last entry it shares with the open file; `None` when it went back to the start.
+    pub branch_at: Option<String>,
+    /// Its first entry of its own.
+    pub first: String,
+    /// Its first prompt of its own, one line.
+    pub prompt: Option<String>,
+    /// Prompts of its own.
+    pub turns: usize,
+    /// Its last answer finished (not stopped, not failed).
+    pub answered: bool,
+    pub last_activity_ms: u64,
+    pub bytes: u64,
+}
+
+/// One entry of a session file, as much as a version needs.
+struct Step {
+    id: String,
+    parent: Option<String>,
+    role: Option<String>,
+    stop: Option<String>,
+    /// The line itself, kept for user messages only (their text names the version).
+    line: Option<String>,
+}
+
+fn steps(path: &Path) -> Vec<Step> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Raw {
+        #[serde(rename = "type")]
+        kind: String,
+        id: Option<String>,
+        parent_id: Option<String>,
+        message: Option<Msg>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Msg {
+        role: String,
+        stop_reason: Option<String>,
+    }
+    let Ok(f) = File::open(path) else { return Vec::new() };
+    BufReader::new(f)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| {
+            let r: Raw = serde_json::from_str(&line).ok()?;
+            if r.kind == "session" || r.kind == "title" {
+                return None;
+            }
+            let (role, stop) = r.message.map_or((None, None), |m| (Some(m.role), m.stop_reason));
+            let line = (r.kind == "message" && role.as_deref() == Some("user")).then_some(line);
+            Some(Step { id: r.id?, parent: r.parent_id, role, stop, line })
+        })
+        .collect()
+}
+
+/// How each of `others` leaves `file`: from its newest entry back to the start, its entries the
+/// open file doesn't have. A file with nothing of its own (an ancestor the open one holds whole)
+/// has none. Several files can leave from the same place the same way; the page groups them.
+// ponytail: reads every file whole on each call (the user's longest conversation is 17 files,
+// 42 MB); cache by length and time, as `list` does, if opening one feels slow.
+pub fn versions(agent_dir: &str, file: &str, others: &[String]) -> Result<Vec<Version>, String> {
+    let open: HashSet<String> = steps(&owned_session_file(agent_dir, file)?).into_iter().map(|s| s.id).collect();
+    let mut out = Vec::new();
+    for other in others {
+        let Ok(path) = owned_session_file(agent_dir, other) else { continue };
+        let all = steps(&path);
+        let at: std::collections::HashMap<&str, &Step> = all.iter().map(|s| (s.id.as_str(), s)).collect();
+        // Its conversation as it stands: the newest entry and its ancestors, oldest first.
+        let mut path_back = Vec::new();
+        let mut cur = all.last();
+        while let Some(s) = cur {
+            if path_back.len() > all.len() {
+                break;
+            }
+            path_back.push(s);
+            cur = s.parent.as_deref().and_then(|p| at.get(p).copied());
+        }
+        path_back.reverse();
+        let Some(start) = path_back.iter().position(|s| !open.contains(&s.id)) else { continue };
+        let own = &path_back[start..];
+        if !own.iter().any(|s| s.role.is_some()) {
+            continue;
+        }
+        let meta = read_meta(&path);
+        out.push(Version {
+            file: other.clone(),
+            branch_at: own[0].parent.clone(),
+            first: own[0].id.clone(),
+            prompt: own.iter().find_map(|s| s.line.as_deref().and_then(|l| user_prompt(l.as_bytes()))),
+            turns: own.iter().filter(|s| s.line.is_some()).count(),
+            answered: own.iter().rev().find(|s| s.role.as_deref() == Some("assistant")).is_some_and(|s| !matches!(s.stop.as_deref(), Some("aborted" | "error"))),
+            last_activity_ms: meta.as_ref().map_or(0, |m| m.last_activity_ms),
+            bytes: meta.map_or(0, |m| m.bytes),
+        });
+    }
+    out.sort_by_key(|v| std::cmp::Reverse(v.last_activity_ms));
+    Ok(out)
 }
 
 /// The main checkout and branch of a linked git worktree: its `.git` is a file naming
@@ -162,9 +279,13 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
 fn worktree_of(cwd: &str) -> Option<(String, Option<String>)> {
     let text = std::fs::read_to_string(Path::new(cwd).join(".git")).ok()?;
     let gitdir = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-    let (checkout, _) = gitdir.split_once("/.git/worktrees/")?;
+    // git writes `/` on Windows too (`C:/…/.git/worktrees/x`); the checkout is named as the
+    // system spells it, so it matches the project's own folder.
+    let unix = if cfg!(windows) { gitdir.replace('\\', "/") } else { gitdir.to_string() };
+    let (checkout, _) = unix.split_once("/.git/worktrees/")?;
+    let checkout = if cfg!(windows) { checkout.replace('/', "\\") } else { checkout.to_string() };
     let head = std::fs::read_to_string(Path::new(gitdir).join("HEAD")).ok();
-    Some((checkout.to_string(), head.and_then(|h| h.trim().strip_prefix("ref: refs/heads/").map(str::to_string))))
+    Some((checkout, head.and_then(|h| h.trim().strip_prefix("ref: refs/heads/").map(str::to_string))))
 }
 
 /// Where a session's file is now: `/wt` and `/move` move it to the new folder's place in the
@@ -425,6 +546,33 @@ pub fn delete(agent_dir: &str, file: &str) -> Result<(), String> {
     std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Delete the session files the last `list` found nothing asked in, untouched for `idle`; how
+/// many went. Ones touched sooner may be open in omp or ompi, waiting for a first message.
+// ponytail: by age, not by asking which omp processes hold which file; an empty session left
+// open longer than `idle` is deleted under it, and omp writes a new one when it next writes.
+pub fn delete_empty(agent_dir: &str, idle: Duration) -> usize {
+    let root = root(agent_dir);
+    let empty: Vec<PathBuf> = LISTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(p, (_, mtime, meta))| {
+            p.starts_with(&root) && meta.as_ref().is_some_and(|m| m.title.is_none()) && mtime.elapsed().is_ok_and(|age| age >= idle)
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    empty
+        .iter()
+        .filter(|p| match delete(agent_dir, &p.to_string_lossy()) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("couldn't delete an empty session: {e}");
+                false
+            }
+        })
+        .count()
+}
+
 /// Read a plan artifact: `<stem>/local/<slug>-plan.md`.
 pub fn read_plan(agent_dir: &str, file: &str, slug: &str) -> Result<String, String> {
     if slug.is_empty() || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -632,11 +780,9 @@ mod tests {
         write(&d.path.join("sessions/-proj/junk.jsonl"), &["not json"]);
         let mut all = list(&agent);
         all.sort_by(|x, y| x.id.cmp(&y.id));
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 2, "a session with no title and no prompt isn't listed");
         assert_eq!(all[0].title.as_deref(), Some("Upgrade Nuxt"), "the title record beats a stale header title");
-        assert_eq!(all[1].title, None, "no title and no prompt");
-        assert_eq!(all[2].title.as_deref(), Some("Explore this repo."), "untitled sessions fall back to the first prompt");
-        assert_eq!(all[1].parent_session.as_deref(), Some("/x/a.jsonl"));
+        assert_eq!(all[1].title.as_deref(), Some("Explore this repo."), "untitled sessions fall back to the first prompt");
     }
 
     #[test]
@@ -653,6 +799,46 @@ mod tests {
         assert!(outside.exists());
         delete(&agent, &f.to_string_lossy()).unwrap();
         assert!(!f.exists() && !d.path.join("sessions/-proj/a").exists());
+    }
+
+    #[test]
+    fn only_empty_sessions_left_long_enough_are_deleted() {
+        let (d, agent) = store();
+        let header = |id: &str| format!(r#"{{"type":"session","id":"{id}","timestamp":"t","cwd":"/p"}}"#);
+        let empty = d.path.join("sessions/-proj/empty.jsonl");
+        write(&empty, &[&header("e")]);
+        let used = d.path.join("sessions/-proj/used.jsonl");
+        write(&used, &[&header("u"), r#"{"type":"message","message":{"role":"user","content":"hi"}}"#]);
+        list(&agent);
+        assert_eq!(delete_empty(&agent, Duration::from_secs(3600)), 0, "too recent");
+        assert!(empty.exists());
+        assert_eq!(delete_empty(&agent, Duration::ZERO), 1);
+        assert!(!empty.exists() && used.exists());
+    }
+
+    #[test]
+    fn a_version_is_what_another_file_has_past_where_it_left() {
+        let (d, agent) = store();
+        let f = |n: &str| d.path.join(format!("sessions/-proj/{n}.jsonl"));
+        let head = |id: &str| format!(r#"{{"type":"session","id":"{id}","timestamp":"t","cwd":"/p"}}"#);
+        let user = |id: &str, parent: &str, text: &str| format!(r#"{{"type":"message","id":"{id}","parentId":{parent},"message":{{"role":"user","content":"{text}"}}}}"#);
+        let answer = |id: &str, parent: &str, stop: &str| format!(r#"{{"type":"message","id":"{id}","parentId":"{parent}","message":{{"role":"assistant","content":[],"stopReason":"{stop}"}}}}"#);
+        // The old file: its last prompt's answer was stopped. The new one asked it again.
+        let base = [user("a", "null", "first"), answer("b", "a", "stop")];
+        let old = [&head("o")[..], &base[0], &base[1], &user("c", r#""b""#, "second"), &answer("d", "c", "aborted")];
+        let new = [&head("n")[..], &base[0], &base[1], &user("c2", r#""b""#, "second   again"), &answer("d2", "c2", "stop")];
+        // A file the new one holds whole has nothing of its own.
+        let prefix = [&head("p")[..], &base[0], &base[1]];
+        write(&f("old"), &old);
+        write(&f("new"), &new);
+        write(&f("prefix"), &prefix);
+        let name = |n: &str| f(n).to_string_lossy().into_owned();
+        let got = versions(&agent, &name("new"), &[name("old"), name("prefix")]).unwrap();
+        assert_eq!(got.len(), 1);
+        let v = &got[0];
+        assert_eq!((v.branch_at.as_deref(), v.first.as_str(), v.prompt.as_deref(), v.turns, v.answered), (Some("b"), "c", Some("second"), 1, false));
+        let back = versions(&agent, &name("old"), &[name("new")]).unwrap();
+        assert_eq!((back[0].first.as_str(), back[0].prompt.as_deref(), back[0].answered), ("c2", Some("second again"), true));
     }
 
     #[test]
@@ -674,19 +860,22 @@ mod tests {
         std::fs::write(repo.join(".git/worktrees/wt1/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
         let wt = d.path.join("wt1");
         std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", repo.join(".git/worktrees/wt1").display())).unwrap();
+        // As git writes it: with `/`, on Windows too.
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", repo.join(".git/worktrees/wt1").to_string_lossy().replace('\\', "/"))).unwrap();
         std::fs::create_dir_all(d.path.join("sessions/-wt1")).unwrap();
         let f = d.path.join("sessions/-wt1/t_s1.jsonl");
-        write(&f, &[&format!(r#"{{"type":"session","id":"s1","timestamp":"t","cwd":"{}"}}"#, wt.display())]);
+        // A prompt each: a session nothing was asked in isn't listed.
+        let ask = r#"{"type":"message","message":{"role":"user","content":"hi"}}"#;
+        write(&f, &[&format!(r#"{{"type":"session","id":"s1","timestamp":"t","cwd":{}}}"#, serde_json::to_string(&wt).unwrap()), ask]);
         let main = d.path.join("sessions/-proj/t_s2.jsonl");
-        write(&main, &[&format!(r#"{{"type":"session","id":"s2","timestamp":"t","cwd":"{}"}}"#, repo.display())]);
+        write(&main, &[&format!(r#"{{"type":"session","id":"s2","timestamp":"t","cwd":{}}}"#, serde_json::to_string(&repo).unwrap()), ask]);
         let mut all = list(&agent);
         all.sort_by(|x, y| x.id.cmp(&y.id));
         assert_eq!(all[0].checkout.as_deref(), Some(&*repo.to_string_lossy()));
         assert_eq!(all[0].branch.as_deref(), Some("feature/x"));
         assert_eq!((all[1].checkout.as_deref(), all[1].branch.as_deref()), (None, None), "the main checkout's own `.git` is a folder");
         let gone = d.path.join("sessions/-proj/t_s1.jsonl");
-        assert_eq!(moved(&agent, &gone.to_string_lossy()).as_deref(), Some(&*f.to_string_lossy()));
+        assert_eq!(moved(&agent, &gone.to_string_lossy()).map(PathBuf::from), Some(f.clone()));
         assert_eq!(moved(&agent, &d.path.join("sessions/-proj/nope.jsonl").to_string_lossy()), None);
     }
 

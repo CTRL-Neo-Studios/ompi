@@ -9,6 +9,7 @@ import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { discardQuestion } from '~/utils/omp/git'
 import type { ChangeKind, ChangedFile } from '~/utils/omp/insights'
+import { inside, sameFolder } from '~/utils/paths'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string] }>()
@@ -23,18 +24,15 @@ const KIND: Record<ChangeKind, { letter: string, color: string, label: string }>
 }
 
 const roots = computed(() => [props.session.target.cwd, ...(props.session.target.extraDirs ?? [])])
-function short(p: string): string {
-  const root = roots.value.find(r => p.startsWith(`${r}/`))
-  return root ? p.slice(root.length + 1) : p
-}
+const short = (p: string): string => roots.value.map(r => inside(r, p)).find(Boolean) ?? p
 const files = computed(() => props.session.changes.value)
 const totals = computed(() => files.value.reduce((t, f) => ({ adds: t.adds + f.adds, dels: t.dels + f.dels }), { adds: 0, dels: 0 }))
 /** Throw away what git has as this file's unstaged change: omp's edits, and any made since. */
 async function discard(f: ChangedFile): Promise<void> {
   try {
     const s = await props.session.gitStatus()
-    const rel = s.repo && f.path.startsWith(`${s.root}/`) ? f.path.slice(s.root.length + 1) : undefined
-    const file = s.repo ? s.unstaged.find(u => u.path === rel) : undefined
+    const rel = s.repo ? inside(s.root, f.path) : undefined
+    const file = s.repo && rel ? s.unstaged.find(u => sameFolder(u.path) === sameFolder(rel)) : undefined
     if (!file) {
       toast.add({ title: 'Nothing to throw away', description: s.repo ? 'git has no unstaged change to this file: it is staged, committed, or as it was.' : 'This folder isn\'t in a git repository.' })
       return

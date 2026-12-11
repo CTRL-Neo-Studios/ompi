@@ -3,22 +3,29 @@
 // defaults field by field.
 import { z } from 'zod'
 
-export const PRESETS = [
-  { value: 'minimal', label: 'Minimal', description: 'The bare layout, no decoration', parked: false },
-  { value: 'default', label: 'Default', description: 'Clean, with small graphics where they show status', parked: false },
-  { value: 'technical', label: 'Technical', description: 'One dark canvas, mono labels and a dot field behind it', parked: false },
+/** What is drawn (W31): decoration, glass, mono labels, the dot field. A layout owns no colour;
+ *  `<html data-preset>` carries it for the stylesheet. */
+export const LAYOUTS = [
+  { value: 'minimal', label: 'Minimal', description: 'The bare layout, no decoration' },
+  { value: 'default', label: 'Default', description: 'Clean, with small graphics where they show status' },
+  { value: 'technical', label: 'Technical', description: 'One canvas, mono labels and a dot field behind it' },
 ] as const
-export type Preset = typeof PRESETS[number]['value']
+export type Layout = typeof LAYOUTS[number]['value']
 
-export const THEMES = [
+/** Which palette is in use: the day's, the night's, or as the computer is. */
+export const MODES = [
   { value: 'system', label: 'System', icon: 'i-lucide-monitor' },
-  { value: 'light', label: 'Light', icon: 'i-lucide-sun' },
-  { value: 'dark', label: 'Dark', icon: 'i-lucide-moon' },
+  { value: 'day', label: 'Day', icon: 'i-lucide-sun' },
+  { value: 'night', label: 'Night', icon: 'i-lucide-moon' },
 ] as const
-export type Theme = typeof THEMES[number]['value']
+export type DayNight = typeof MODES[number]['value']
 
-/** `mono` is black on light and white on dark; the rest are Tailwind palettes. */
-export const ACCENTS = ['mono', 'blue', 'indigo', 'violet', 'pink', 'rose', 'orange', 'amber', 'lime', 'emerald', 'teal', 'cyan'] as const
+/** Tailwind palettes an accent can be. */
+export const TAILWIND_ACCENTS = ['blue', 'indigo', 'violet', 'pink', 'rose', 'orange', 'amber', 'lime', 'emerald', 'teal', 'cyan'] as const
+export type TailwindAccent = typeof TAILWIND_ACCENTS[number]
+/** The accent picker: the palette's own accent, or one in its place for every palette. `mono`
+ *  is the palette's strongest text colour. */
+export const ACCENTS = ['palette', 'mono', ...TAILWIND_ACCENTS] as const
 export type Accent = typeof ACCENTS[number]
 
 /** How much of a tool call's diff or output, or of a model's thinking, shows before you open it. */
@@ -48,7 +55,7 @@ export function updateChannel(setting: UpdateChannel, version: string | undefine
 }
 
 export interface Settings {
-  appearance: { preset: Preset, theme: Theme, accent: Accent }
+  appearance: { layout: Layout, mode: DayNight, day: string, night: string, accent: Accent }
   transcript: {
     /** Diffs and output under tool calls. In Preview, output stays folded unless the call failed. */
     tools: Fold
@@ -70,6 +77,9 @@ export interface Settings {
   sidebar: {
     /** How many of the most recently active projects the sidebar lists (QoL1 §3.2). */
     projects: number
+    /** Delete sessions nothing was asked in once untouched for a day; omp writes one each time
+     *  it starts (plans/W27-windows.md §6.5). */
+    deleteEmpty: boolean
   }
   composer: {
     /** Format bold, italic, strikethrough, code and lists as they are typed, and show sent
@@ -86,23 +96,41 @@ export interface Settings {
 export const SIDEBAR_PROJECTS = { min: 3, max: 50 } as const
 
 export const DEFAULT_SETTINGS: Settings = {
-  appearance: { preset: 'default', theme: 'system', accent: 'orange' },
+  appearance: { layout: 'default', mode: 'system', day: 'light', night: 'deeper-dark', accent: 'palette' },
   transcript: { tools: 'preview', thinking: 'folded', work: true },
   notifications: { needsInput: true, finished: false },
   artifacts: { make: true },
-  sidebar: { projects: 12 },
+  sidebar: { projects: 12, deleteEmpty: true },
   composer: { markdown: false },
   updates: { channel: 'auto' },
 }
 
 const field = <T extends z.ZodTypeAny>(schema: T, fallback: z.infer<T>) => schema.catch(fallback)
 const d = DEFAULT_SETTINGS
+
+/** Appearance as it was before W31, `{ preset, theme, accent }`, as the palettes that look the
+ *  same: each preset's colours became built-in palettes (utils/palettes.ts), and the accent stays
+ *  as the override it was. */
+function fromPresets(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || 'layout' in raw || !('preset' in raw || 'theme' in raw)) return raw
+  const { preset, theme, accent } = raw as Record<string, unknown>
+  const layout = LAYOUTS.some(l => l.value === preset) ? preset as Layout : d.appearance.layout
+  return {
+    layout,
+    mode: ({ system: 'system', light: 'day', dark: 'night' } as Record<string, DayNight>)[String(theme)],
+    day: layout === 'technical' ? 'technical-light' : 'light',
+    night: { minimal: 'dark', default: 'deeper-dark', technical: 'technical-dark' }[layout],
+    accent,
+  }
+}
 const Schema = z.object({
-  appearance: z.object({
-    preset: field(z.enum(PRESETS.map(p => p.value) as [Preset, ...Preset[]]), d.appearance.preset),
-    theme: field(z.enum(THEMES.map(t => t.value) as [Theme, ...Theme[]]), d.appearance.theme),
+  appearance: z.preprocess(fromPresets, z.object({
+    layout: field(z.enum(LAYOUTS.map(p => p.value) as [Layout, ...Layout[]]), d.appearance.layout),
+    mode: field(z.enum(MODES.map(t => t.value) as [DayNight, ...DayNight[]]), d.appearance.mode),
+    day: field(z.string().min(1), d.appearance.day),
+    night: field(z.string().min(1), d.appearance.night),
     accent: field(z.enum(ACCENTS), d.appearance.accent),
-  }).catch(d.appearance),
+  })).catch(d.appearance),
   transcript: z.object({
     tools: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.tools),
     thinking: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.thinking),
@@ -117,6 +145,7 @@ const Schema = z.object({
   }).catch(d.artifacts),
   sidebar: z.object({
     projects: field(z.number().int().min(SIDEBAR_PROJECTS.min).max(SIDEBAR_PROJECTS.max), d.sidebar.projects),
+    deleteEmpty: field(z.boolean(), d.sidebar.deleteEmpty),
   }).catch(d.sidebar),
   composer: z.object({
     markdown: field(z.boolean(), d.composer.markdown),

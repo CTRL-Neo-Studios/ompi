@@ -7,7 +7,7 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
   { name: 'plan', source: 'ompi', description: 'Toggle plan mode' },
   { name: 'new', source: 'ompi', description: 'New session in this workspace' },
   { name: 'fork', source: 'ompi', description: 'Fork this session' },
-  { name: 'tree', source: 'ompi', description: 'Show the context graph' },
+  { name: 'tree', source: 'ompi', description: 'Show the outline: each turn, its versions, and going to one' },
   { name: 'extensions', source: 'ompi', description: 'Show what this session loads' },
   { name: 'login', source: 'ompi', description: 'Sign in to a provider or add an API key (Settings › Accounts)' },
   { name: 'logout', source: 'ompi', description: 'Sign out of an account (Settings › Accounts)' },

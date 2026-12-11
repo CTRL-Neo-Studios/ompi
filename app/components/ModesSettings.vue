@@ -2,6 +2,8 @@
 // Custom modes: create, edit, delete. Build and Plan are built in and not listed here.
 import type { Mode } from '~/utils/modes'
 import { errorText } from '~/utils/background'
+import { vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
 
 const modes = useModes()
 const toast = useToast()
@@ -32,6 +34,10 @@ async function remove() {
   confirmRemove.value = undefined
   if (m) await modes.remove(m.id)
 }
+const modeMenu = (m: Mode): MenuItems => [
+  [{ label: 'Edit', icon: 'i-lucide-pencil', onSelect: () => edit(m) }],
+  [{ label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmRemove.value = m) }],
+]
 </script>
 
 <template>
@@ -64,6 +70,7 @@ async function remove() {
         v-for="m in modes.custom.value"
         :id="`setting-mode-${m.id}`"
         :key="m.id"
+        v-menu="() => modeMenu(m)"
         class="flex items-start gap-3 py-3"
       >
         <UIcon

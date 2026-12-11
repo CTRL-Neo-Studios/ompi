@@ -5,14 +5,14 @@
 // untrusted model output harmless.
 
 export const SVG_COLORS = ['fg', 'bg', 'muted', 'border', 'surface', 'accent', 'success', 'warning', 'error', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6'] as const
-export type Palette = Record<(typeof SVG_COLORS)[number], string>
+export type SvgPalette = Record<(typeof SVG_COLORS)[number], string>
 
 const VAR = /var\(\s*--([\w-]+)\s*(?:,([^()]*))?\)/g
 const ROOT = /^<svg\b[^>]*>/i
 const VIEWBOX = /\sviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i
 /** Models drift from the list (`--surface-1`, `--color-foreground`): a name the palette lacks
  *  takes its own fallback, else the colour its words point at, else the text colour. */
-const NEAR: [RegExp, keyof Palette][] = [
+const NEAR: [RegExp, keyof SvgPalette][] = [
   [/muted|dim|subtle|secondary/, 'muted'],
   [/border|line|stroke|grid|rule/, 'border'],
   [/surface|bg|background|card|panel/, 'surface'],
@@ -21,13 +21,13 @@ const NEAR: [RegExp, keyof Palette][] = [
   [/warn|yellow|amber/, 'warning'],
   [/error|danger|red|fail/, 'error'],
 ]
-const colorFor = (name: string, palette: Palette, fallback?: string): string =>
-  palette[name as keyof Palette] ?? (fallback?.trim() || palette[NEAR.find(([re]) => re.test(name))?.[1] ?? 'fg'])
+const colorFor = (name: string, palette: SvgPalette, fallback?: string): string =>
+  palette[name as keyof SvgPalette] ?? (fallback?.trim() || palette[NEAR.find(([re]) => re.test(name))?.[1] ?? 'fg'])
 
 /** A `data:` URL showing `source` in `palette`'s colours, or undefined when `source` isn't one
  *  whole SVG document (so a block still streaming stays code). `themed: false` leaves `var()`s
  *  alone, for SVG that defines its own (a mermaid diagram's renderer does). */
-export function svgImage(source: string, palette: Palette, themed = true): string | undefined {
+export function svgImage(source: string, palette: SvgPalette, themed = true): string | undefined {
   const text = source.trim().replace(/^<\?xml[^>]*\?>\s*/i, '')
   const root = ROOT.exec(text)?.[0]
   if (!root || !/<\/svg>$/i.test(text)) return

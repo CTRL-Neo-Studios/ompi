@@ -1,5 +1,6 @@
 // Workspaces (folders ompi runs sessions in) and the session index read from omp's store.
 // Workspaces are the union of project folders found in the store and folders the user added.
+import { homeDir } from '@tauri-apps/api/path'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { Store } from '@tauri-apps/plugin-store'
 import { computed, ref, shallowRef } from 'vue'
@@ -8,6 +9,7 @@ import { errorText, logError } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { openStore } from '~/utils/store'
 import { mergeSessions } from '~/utils/sessions'
+import { baseName, inside, sameFolder } from '~/utils/paths'
 import type { OmpInfo, Scope, SessionMeta } from '~/utils/omp/types'
 
 /** The access scopes a session or workspace default can use. */
@@ -71,6 +73,8 @@ export interface Workspaces {
   noProject: ComputedRef<Workspace | undefined>
   /** Whether a session in `cwd` is a conversation without a project. */
   isNoProject(cwd: string): boolean
+  /** The user's home folder, from Tauri; `''` until it is known. */
+  home: Ref<string>
 }
 
 /** A git worktree's main checkout and branch, as the session index last read them. */
@@ -83,13 +87,15 @@ const DEFAULT_PREFS: WorkspacePrefs = { scope: 'write', extraDirs: [] }
 /** The id conversations without a project share, for their overlay (`ws-no-project.yml`). */
 export const NO_PROJECT = 'no-project'
 
-/** A short, stable, filename-safe id for a folder path: two independent 32-bit FNV-1a hashes,
- *  so two folders sharing a workspace overlay by collision is practically impossible. */
+/** A short, stable, filename-safe id for a folder however it is spelled (`sameFolder`; a path
+ *  without a drive hashes as it is, so ids made on macOS stay): two independent 32-bit FNV-1a
+ *  hashes, so two folders sharing a workspace overlay by collision is practically impossible. */
 export function workspaceId(path: string): string {
+  const key = sameFolder(path)
   const fnv = (seed: number) => {
     let h = seed
-    for (let i = 0; i < path.length; i++) {
-      h ^= path.charCodeAt(i)
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i)
       h = Math.imul(h, 0x01000193)
     }
     return (h >>> 0).toString(36).padStart(7, '0')
@@ -104,6 +110,8 @@ export function useWorkspaces(): Workspaces {
   const omp = ref<OmpInfo>()
   const ompError = ref<string>()
   const sessions = shallowRef<SessionMeta[]>([])
+  const home = ref('')
+  const appSettings = useSettings()
   const added = ref<string[]>([])
   const hidden = ref<string[]>([])
   const prefs = ref<Record<string, WorkspacePrefs>>({})
@@ -111,7 +119,7 @@ export function useWorkspaces(): Workspaces {
   const homeOf = (cwd: string) => links.value[cwd]?.checkout ?? cwd
   /** Where conversations without a project keep their folders (the host's). */
   const noProjectRoot = ref<string>()
-  const isNoProject = (cwd: string) => !!noProjectRoot.value && cwd.startsWith(`${noProjectRoot.value}/`)
+  const isNoProject = (cwd: string) => !!noProjectRoot.value && !!inside(noProjectRoot.value, cwd)
   /** Keep the worktrees the index names, and save the ones not seen before. */
   function learn(list: readonly SessionMeta[]): void {
     const fresh = list.filter(s => s.checkout && (links.value[s.cwd]?.checkout !== s.checkout || links.value[s.cwd]?.branch !== (s.branch ?? null)))
@@ -123,25 +131,29 @@ export function useWorkspaces(): Workspaces {
   let store: Store | undefined
 
   const all = computed<Workspace[]>(() => {
-    const byPath = new Map<string, SessionMeta[]>()
+    // One folder, one project, however omp, git or the user spelled it; the project keeps the
+    // spelling it was added with, or the first a session gave.
+    const byPath = new Map<string, { path: string, list: SessionMeta[] }>()
+    for (const p of added.value) if (!byPath.has(sameFolder(p))) byPath.set(sameFolder(p), { path: p, list: [] })
     for (const s of sessions.value) {
       if (isNoProject(s.cwd)) continue
-      const list = byPath.get(homeOf(s.cwd))
-      if (list) list.push(s)
-      else byPath.set(homeOf(s.cwd), [s])
+      const path = homeOf(s.cwd)
+      const found = byPath.get(sameFolder(path))
+      if (found) found.list.push(s)
+      else byPath.set(sameFolder(path), { path, list: [s] })
     }
-    for (const p of added.value) if (!byPath.has(p)) byPath.set(p, [])
-    return [...byPath.entries()]
-      .map(([path, list]) => ({
+    return [...byPath.values()]
+      .map(({ path, list }) => ({
         id: workspaceId(path),
         path,
-        name: path.split('/').filter(Boolean).at(-1) ?? path,
+        name: baseName(path) || path,
         prefs: { ...DEFAULT_PREFS, ...prefs.value[path] },
         sessions: list,
         added: added.value.includes(path),
       }))
-    // Temp dirs omp falls back to outside a project aren't useful workspaces.
-      .filter(w => w.added || !/^\/(private\/)?(tmp|var\/folders)\//.test(w.path))
+    // Temp dirs omp falls back to outside a project aren't useful workspaces: macOS' and Linux',
+    // and Windows' `%TEMP%`.
+      .filter(w => w.added || !(/^\/(private\/)?(tmp|var\/folders)\//.test(w.path) || /[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i.test(w.path)))
       .sort((a, b) => (b.sessions[0]?.lastActivityMs ?? 0) - (a.sessions[0]?.lastActivityMs ?? 0) || a.name.localeCompare(b.name))
   })
   const workspaces = computed(() => all.value.filter(w => !hidden.value.includes(w.path)))
@@ -167,7 +179,8 @@ export function useWorkspaces(): Workspaces {
       if (again) omp.value = undefined
       if (!omp.value) omp.value = await (again ? host.ompRedetect() : host.ompInfo())
       ompError.value = undefined
-      sessions.value = await host.sessionList()
+      await appSettings.ready
+      sessions.value = await host.sessionList(appSettings.settings.value.sidebar.deleteEmpty)
       learn(sessions.value)
     }
     catch (e) {
@@ -203,7 +216,7 @@ export function useWorkspaces(): Workspaces {
     },
     async deleteSessions(path) {
       // Every conversation without a project, when asked for theirs.
-      const mine = (s: SessionMeta) => (path === noProjectRoot.value ? isNoProject(s.cwd) : homeOf(s.cwd) === path)
+      const mine = (s: SessionMeta) => (path === noProjectRoot.value ? isNoProject(s.cwd) : sameFolder(homeOf(s.cwd)) === sameFolder(path))
       // ponytail: one host call per session; a project with hundreds takes a moment.
       for (const s of sessions.value.filter(mine)) {
         await host.deleteSession(s.file)
@@ -215,7 +228,7 @@ export function useWorkspaces(): Workspaces {
       prefs.value = { ...prefs.value, [path]: { ...DEFAULT_PREFS, ...prefs.value[path], ...next } }
       await persist()
     },
-    byPath: path => (isNoProject(path) ? noProject.value : all.value.find(w => w.path === homeOf(path))),
+    byPath: path => (isNoProject(path) ? noProject.value : all.value.find(w => sameFolder(w.path) === sameFolder(homeOf(path)))),
     homeOf,
     worktreeOf: cwd => links.value[cwd],
     sessionByFile: file => sessions.value.find(s => s.file === file),
@@ -228,6 +241,7 @@ export function useWorkspaces(): Workspaces {
     },
     noProject,
     isNoProject,
+    home,
   }
 
   // Whatever fails, the sidebar lists what it can: the store's projects, then omp's sessions
@@ -243,6 +257,7 @@ export function useWorkspaces(): Workspaces {
     catch (e) {
       logError(`Couldn't restore the projects: ${errorText(e)}`)
     }
+    void homeDir().then(h => (home.value = h ?? '')).catch((e: unknown) => logError(`Couldn't find the home folder: ${errorText(e)}`))
     noProjectRoot.value = await host.noProjectRoot().catch((e: unknown) => {
       logError(`Couldn't find the folder for conversations without a project: ${errorText(e)}`)
       return undefined

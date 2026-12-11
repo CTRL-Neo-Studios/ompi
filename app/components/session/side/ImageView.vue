@@ -3,6 +3,8 @@
 // zoomed with the buttons, a pinch or ⌘-scroll, panned by dragging or scrolling, on a chequered,
 // light or dark ground, with its size in pixels. A picture that can't be drawn (an SVG half
 // typed) keeps the last one that could.
+import { vMenu } from '~/utils/menus'
+
 const props = defineProps<{
   src: string
   alt: string
@@ -82,12 +84,22 @@ function startPan(e: PointerEvent): void {
   el.addEventListener('pointermove', move)
   el.addEventListener('pointerup', () => el.removeEventListener('pointermove', move), { once: true })
 }
+const menu = () => [
+  [
+    { label: 'Zoom in', icon: 'i-lucide-plus', disabled: zoom.value >= MAX, onSelect: () => zoomTo(zoom.value * 1.25) },
+    { label: 'Zoom out', icon: 'i-lucide-minus', disabled: zoom.value <= MIN, onSelect: () => zoomTo(zoom.value / 1.25) },
+    { label: 'Show at its own size', onSelect: () => zoomTo(1) },
+    { label: 'Fit', onSelect: () => (chosen.value = undefined) },
+  ],
+  GROUNDS.map(g => ({ label: g.label, icon: g.icon, onSelect: () => (ground.value = g.value) })),
+]
 </script>
 
 <template>
   <div class="flex min-h-0 min-w-0 flex-col gap-1.5">
     <div
       ref="box"
+      v-menu="menu"
       class="view"
       :class="ground"
       @wheel="onWheel"

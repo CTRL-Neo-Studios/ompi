@@ -2,6 +2,7 @@
 // Overview › To-do: the agent's list as omp keeps it, by phase. The task in progress stands out;
 // a task's details show on hover.
 import type { TodoPhase, TodoTask } from '~/utils/omp/todos'
+import { copyItem, vMenu } from '~/utils/menus'
 
 defineProps<{ phases: readonly TodoPhase[] }>()
 
@@ -35,6 +36,7 @@ const LABELS: Record<TodoTask['status'], string> = {
         <li
           v-for="(t, j) in p.tasks"
           :key="j"
+          v-menu="() => [copyItem('Copy task', t.details ? `${t.content}\n${t.details}` : t.content)]"
           :class="t.status"
           :title="t.details"
         >

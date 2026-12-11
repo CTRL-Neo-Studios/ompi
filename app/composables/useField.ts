@@ -167,13 +167,14 @@ export function useField(): FieldApi {
         }
       })
       structure.observe(panel, { childList: true, subtree: true })
-      // Preset, theme and accent: the accent's CSS variables land in a `<style>` in the head a
-      // moment after `data-accent` changes, so the head is watched too.
+      // Layout, palette and accent: the palette's variables are <html>'s style (W31); a Tailwind
+      // accent's land in a `<style>` in the head a moment after `data-accent` changes, so the head
+      // is watched too.
       const theme = new MutationObserver(() => {
         paletteDue = true
         moved()
       })
-      theme.observe(root, { attributes: true, attributeFilter: ['class', 'data-preset', 'data-accent'] })
+      theme.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-preset', 'data-accent'] })
       theme.observe(document.head, { childList: true, subtree: true, characterData: true })
 
       const listening = new AbortController()

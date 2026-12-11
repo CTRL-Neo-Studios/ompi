@@ -288,7 +288,7 @@ pub async fn updates() -> Result<Value, String> {
     }
     for p in installed.get("npm").and_then(Value::as_array).into_iter().flatten() {
         let (Some(name), Some(path), Some(have)) = (p.get("name").and_then(Value::as_str), p.get("path").and_then(Value::as_str), p.get("version").and_then(Value::as_str)) else { continue };
-        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) || !npm_name(name) {
+        if leads_elsewhere(std::path::Path::new(path)) || !npm_name(name) {
             continue;
         }
         let Ok(url) = reqwest::Url::parse(&format!("{NPM}/{name}/latest")) else { continue };
@@ -299,6 +299,14 @@ pub async fn updates() -> Result<Value, String> {
         }
     }
     Ok(Value::Array(found))
+}
+
+/// The entry itself is a link (a symlink, or on Windows a junction, which isn't one): it resolves
+/// to somewhere other than its own folder's resolved path plus its name. Comparing both sides
+/// resolved keeps Windows' `\\?\` prefix and links further up out of it.
+fn leads_elsewhere(path: &std::path::Path) -> bool {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
+    matches!((path.canonicalize(), parent.canonicalize()), (Ok(real), Ok(dir)) if real != dir.join(name))
 }
 
 /// `omp plugin upgrade --dry-run`'s lines: "[dry-run] Would upgrade a@m (user): 1.0.0 -> 1.1.0",
@@ -379,5 +387,20 @@ mod tests {
         assert_eq!((p[1]["parts"].clone(), p[1]["claudeHooks"].clone()), (json!([]), json!(true)));
         assert_eq!((p[2]["from"].as_str(), p[2]["parts"].clone()), (Some("https://github.com/o/r"), Value::Null));
         assert_eq!(read_marketplaces(&root.join("none")).unwrap(), json!([]));
+    }
+
+    #[test]
+    fn a_linked_plugin_is_told_from_an_installed_one() {
+        let d = std::env::temp_dir().join(format!("ompi-market-link-{}", std::process::id()));
+        let (real, link) = (d.join("real"), d.join("link"));
+        std::fs::create_dir_all(&real).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // A junction, as a link made without Developer Mode is.
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&real).output().unwrap().status.success());
+        assert!(leads_elsewhere(&link));
+        assert!(!leads_elsewhere(&real), "a plain folder, under a temp folder that may itself be a link");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

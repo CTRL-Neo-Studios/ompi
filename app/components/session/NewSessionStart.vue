@@ -5,7 +5,10 @@
 // Everything enters once, staggered, within 700 ms; nothing loops. The model and access level
 // are left to the composer's row just below, which already shows them.
 import type { Session } from '~/composables/useSession'
-import { activityByDay, distinctSessions, isCopy, shortAgo, tildePath } from '~/utils/sessions'
+import { baseName, tilde } from '~/utils/paths'
+import { revealItem, vMenu } from '~/utils/menus'
+import type { MenuItems } from '~/utils/menus'
+import { activityByDay, conversations, folds, shortAgo } from '~/utils/sessions'
 
 const props = defineProps<{ session: Session }>()
 const tabs = useTabs()
@@ -13,19 +16,23 @@ const ws = useWorkspaces()
 
 const cwd = computed(() => props.session.target.cwd)
 const project = computed(() => ws.byPath(cwd.value))
-const name = computed(() => project.value?.name ?? cwd.value.split('/').at(-1) ?? cwd.value)
+const name = computed(() => project.value?.name ?? (baseName(cwd.value) || cwd.value))
 const sessions = computed(() => project.value?.sessions ?? [])
 // Read once: the page is a moment, and a strip redrawn every minute would be motion for nothing.
 const now = Date.now()
 const days = computed(() => activityByDay(sessions.value, now))
-const count = computed(() => sessions.value.filter(s => !isCopy(s)).length)
+const count = computed(() => sessions.value.filter(s => !folds(s)).length)
 const last = computed(() => sessions.value[0]?.lastActivityMs)
-const recent = computed(() => distinctSessions(sessions.value).slice(0, 3))
+const recent = computed(() => conversations(sessions.value).slice(0, 3))
 
 function open(file: string): void {
   const w = project.value
   tabs.openSession({ cwd: cwd.value, workspaceId: w?.id ?? workspaceId(cwd.value), file, extraDirs: w?.prefs.extraDirs })
 }
+const menuOf = (file: string): MenuItems => [
+  [{ label: 'Open', icon: 'i-lucide-arrow-up-right', onSelect: () => open(file) }],
+  [revealItem(file)],
+]
 
 // The field wakes with the page (Default and Technical).
 onMounted(() => useField().pulse())
@@ -56,7 +63,7 @@ onMounted(() => useField().pulse())
       v-else
       class="facts step num text-xs text-muted"
     >
-      <span>{{ tildePath(cwd, ws.omp.value?.agentDir) }}</span>
+      <span>{{ tilde(cwd, ws.home.value) }}</span>
       <template v-if="count">
         <span>{{ count }} {{ count === 1 ? 'session' : 'sessions' }}</span>
         <span v-if="last">last active {{ shortAgo(last, now) }} ago</span>
@@ -80,6 +87,7 @@ onMounted(() => useField().pulse())
       <button
         v-for="n in recent"
         :key="n.meta.file"
+        v-menu="() => menuOf(n.meta.file)"
         type="button"
         class="cont"
         @click="open(n.meta.file)"
