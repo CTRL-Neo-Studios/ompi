@@ -184,6 +184,12 @@ const goTo = (i: number) => {
 }
 const step = (d: -1 | 1) => goTo((siblings.value?.index ?? 0) + d)
 const firstLine = (text: string) => text.trim().split('\n')[0] || '(no text)'
+/** Continue and Retry only make sense on the conversation's newest reply, when nothing runs. */
+const isNewest = computed(() => {
+  if (props.item.kind !== 'assistant' || props.session.streaming.value) return false
+  const last = props.session.items.value.findLast(i => i.kind !== 'event')
+  return last?.kind === 'assistant' && last.entryId === props.item.entryId
+})
 /** The Versions submenu, in the pager's order; the one shown is checked. */
 const versionItems = (): DropdownMenuItem[] => {
   const sib = siblings.value
@@ -417,7 +423,7 @@ async function arm(e: Event) {
       </template>
       <OmpMarkdown
         v-else-if="item.text && settings.composer.markdown"
-        :value="bubbleMarkdown(item.text, hasChip)"
+        :value="bubbleMarkdown(item.text, hasChip, session.keywordList.value)"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
       />
       <p
@@ -436,19 +442,43 @@ async function arm(e: Event) {
         :parts="item.parts"
         :under="under"
       />
-      <UAlert
+      <div
         v-if="item.error"
-        color="error"
-        variant="subtle"
-        icon="i-lucide-circle-alert"
-        :description="item.error"
-      />
-      <p
-        v-if="item.aborted"
-        class="text-xs text-dimmed"
+        class="flex items-start gap-2"
       >
-        Stopped.
-      </p>
+        <UAlert
+          color="error"
+          variant="subtle"
+          icon="i-lucide-circle-alert"
+          :description="item.error"
+        />
+        <UButton
+          v-if="isNewest"
+          label="Retry"
+          icon="i-lucide-refresh-cw"
+          size="xs"
+          variant="soft"
+          color="neutral"
+          @click="run('retry', () => session.prompt('/retry'))"
+        />
+      </div>
+      <div
+        v-if="item.aborted"
+        class="flex items-center gap-2"
+      >
+        <p class="text-xs text-dimmed">
+          Stopped.
+        </p>
+        <UButton
+          v-if="isNewest"
+          label="Continue"
+          icon="i-lucide-play"
+          size="xs"
+          variant="soft"
+          color="neutral"
+          @click="run('continue', () => session.resumeTurn())"
+        />
+      </div>
       <!-- What the reply made, under its last step and above its actions (`MessageGroup`). -->
       <slot />
     </template>

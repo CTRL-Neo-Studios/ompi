@@ -37,6 +37,9 @@ const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () =>
 defineShortcuts(chordMap('Session', {
   model: ifActive(() => ui.modelPickerRequest.value++),
   plan: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
+  find: ifActive(() => transcript.value?.find()),
+  prevPrompt: ifActive(() => transcript.value?.prompt(-1)),
+  nextPrompt: ifActive(() => transcript.value?.prompt(1)),
 }))
 
 const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>('slot')
@@ -127,7 +130,7 @@ useEventListener(scroller, 'scroll', () => {
   const el = scroller.value
   if (el) awayFromEnd.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
 }, { passive: true })
-const transcript = useTemplateRef<{ toNewest: () => Promise<void> }>('transcript')
+const transcript = useTemplateRef<{ toNewest: () => Promise<void>, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
 // The transcript knows its window; another view (the empty session's) scrolls as a page does.
 const scrollToEnd = () => transcript.value ? void transcript.value.toNewest() : scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
 
@@ -183,6 +186,14 @@ const turnChanged = computed(() => {
   const t = session.value.turnChanges.value
   return t.from !== undefined && t.from === staleTurn.value ? [] : t.files
 })
+/** Messages waiting to be sent later: how many, and the next one's time (plans/W42 §3.8). */
+const scheduledNext = computed(() => {
+  const list = session.value.scheduled.value
+  if (!list.length) return undefined
+  const next = new Date(Math.min(...list.map(p => p.dueAt)))
+  const today = next.toDateString() === new Date().toDateString()
+  return { count: list.length, next: next.toLocaleString([], { weekday: today ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }
+})
 /** The live line above the composer (plans/W12-focus.md §3.1): what is in progress, each part
  *  opening its detail. An open agent's own view takes the place instead. */
 const live = computed(() => (session.value.openAgent.value
@@ -195,6 +206,7 @@ const live = computed(() => (session.value.openAgent.value
       todo: todoSummary(session.value.todos.value),
       jobs: session.value.jobs.value.running.length,
       terminal: terminals.live(session.value),
+      scheduled: scheduledNext.value,
       changed: turnChanged.value.length,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
     })))
@@ -213,6 +225,7 @@ const lead = computed(() => {
 const PART: Record<LiveKind, { icon: string, title: string }> = {
   computer: { icon: 'i-lucide-mouse-pointer-2', title: 'omp is sending input to your desktop' },
   terminal: { icon: 'i-lucide-square-terminal', title: 'Show the terminal' },
+  scheduled: { icon: 'i-lucide-clock', title: 'Show what goes later' },
   git: { icon: 'i-lucide-git-branch', title: 'Show Git' },
   agents: { icon: '', title: 'Show the agents' },
   todo: { icon: 'i-lucide-list-checks', title: 'Show the to-do list' },
@@ -223,6 +236,7 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
 function openPart(kind: LiveKind) {
   if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
+  if (kind === 'scheduled') return void (session.value.scheduledOpen.value = !session.value.scheduledOpen.value)
   if (kind === 'git' || kind === 'terminal') return openView(kind)
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')

@@ -10,6 +10,10 @@ const MATH = '\u2063'
 /** Starts the text of an inline code span that is a mention in a user's bubble (plans/W15 §3.2,
  *  `bubbleMarkdown`): the path follows. */
 export const MENTION = '\u2064'
+/** Starts one that is a link omp's other mentions write (`pr://3`, `session://…`), and one that
+ *  is a magic keyword, in a user's bubble (plans/W42 §3.1, §3.9). */
+export const LINK = '\u2062'
+export const KEYWORD = '\u2061'
 
 // In order: a fenced code block (left alone), an inline code span (left alone), display maths,
 // then inline maths. Inline `$…$` follows pandoc: no space just inside the dollars and no digit
@@ -85,6 +89,8 @@ export function visualsPlugin(): ComarkPlugin {
           props.display = text[1] === 'd'
         }
         else if (text.startsWith(MENTION)) props.mention = text.slice(1)
+        else if (text.startsWith(LINK)) props.link = text.slice(1)
+        else if (text.startsWith(KEYWORD)) props.keyword = text.slice(1)
         else {
           const name = artifactOfUrl(text) ?? (FILE.test(text) ? text : undefined)
           if (name) props.artifact = name

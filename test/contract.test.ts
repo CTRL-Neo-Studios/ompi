@@ -86,7 +86,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 23, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 24, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -274,6 +274,18 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   test('the bridge\'s plan mode round-trips', async () => {
     expect(await omp.bridge('plan.enter')).toMatchObject({ ok: true, plan: { enabled: true } })
     expect(await omp.bridge('plan.exit')).toMatchObject({ ok: true, plan: { enabled: false } })
+  })
+
+  test('the composer\'s bridge ops answer with the shapes ompi parses (plans/W42)', async () => {
+    expect(await omp.bridge('history.search', { query: 'x' })).toMatchObject({ ok: true, prompts: expect.any(Array) })
+    const kw = await omp.bridge('keywords') as { ok: boolean, keywords: { word: string, description: string }[] }
+    expect(kw.keywords.map(k => k.word)).toContain('ultrathink')
+    expect(await omp.bridge('paste.save', { text: 'pasted' })).toMatchObject({ ok: true, url: expect.stringMatching(/^local:\/\/paste-\d+\.md$/) })
+    expect(await omp.bridge('mentions.extra')).toMatchObject({ ok: true, resources: expect.any(Array), secrets: expect.any(Array), ssh: expect.any(Array) })
+    // A message an hour away is kept, then cancelled before it goes.
+    const added = await omp.bridge('schedule.add', { text: 'later', dueAt: Date.now() + 3_600_000 }) as { ok: boolean, id: number, dueAt: number }
+    expect(added).toMatchObject({ ok: true, id: expect.any(Number), dueAt: expect.any(Number) })
+    expect(await omp.bridge('schedule.cancel', { id: added.id })).toMatchObject({ ok: true })
   })
 
   test('after /move the bridge works in the new folder, and the move\'s entry parses', async () => {

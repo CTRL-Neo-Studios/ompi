@@ -40,6 +40,12 @@ export interface Notice {
   url?: string
 }
 
+/** A message waiting to be sent later (omp's scheduler, plans/W42 §3.8). */
+export interface Scheduled { id: number, text: string, dueAt: number }
+/** A side question and its answer (omp's `btw`, plans/W42 §3.7). `closed`: the user closed its
+ *  card; omp's later records of it leave it closed. */
+export interface SideAnswer { id: string, question: string, answer: string, status: string, inject?: string, error?: string, closed?: boolean }
+
 export interface SessionCore {
   activity: Activity
   /** Why the process ended; undefined while running, and for a session the reaper stopped. */
@@ -84,6 +90,10 @@ export interface SessionCore {
   pluginErrors: string[]
   /** Kinds of frame omp sent that ompi knows but couldn't read, each said once (W26.D8). */
   unread: string[]
+  /** Messages waiting to be sent later, as omp's scheduler holds them (plans/W42 §3.8). */
+  scheduled: Scheduled[]
+  /** The side question shown over the composer, its answer as it streams (plans/W42 §3.7). */
+  btw?: SideAnswer
   seq: number
 }
 
@@ -113,6 +123,8 @@ export type SessionEvent
     | { type: 'titling', on: boolean }
     /** What the bridge says of computer use when the session starts. */
     | { type: 'computer', on: boolean }
+    /** The side question's card was closed. */
+    | { type: 'side-closed' }
 
 export type Effect
   /** Fetch new entries (awaited before the next effect). */
@@ -150,6 +162,8 @@ const ACCESS_PREFIX = 'ompi-access:'
 const VIEW_PREFIX = 'ompi-view:'
 /** A suggestion or a recap is journaled in the session file (plans/W35, `composer-side.ts`). */
 const SIDE_PREFIX = 'ompi-side:'
+/** The bridge's list of messages waiting to be sent later (plans/W42 §3.8). */
+const SCHEDULE_PREFIX = 'ompi-schedule:'
 /** omp's answer to `/forget-approvals`, which ompi sends from its menus: a notice, not text above
  *  the composer. */
 const FORGOTTEN = /^Remembered approvals forgotten/
@@ -181,6 +195,7 @@ export function initialCore(): SessionCore {
     planning: false,
     seq: 0,
     bridgeResults: 0,
+    scheduled: [],
   }
 }
 
@@ -215,6 +230,8 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
       return step({ ...s, titling: e.on })
     case 'computer':
       return step({ ...s, computer: e.on })
+    case 'side-closed':
+      return step(s.btw ? { ...s, btw: { ...s.btw, closed: true } } : s)
     case 'prompted':
       return step({ ...s, pendingPrompt: e.text === undefined ? undefined : { text: e.text, images: e.images ?? [] } })
     case 'answered':
@@ -327,6 +344,12 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return step(notice({ ...s, compacting: true }, 'info', 'Compacting the conversation…'))
     case 'manual_compaction_end':
       return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' } as const] : []))
+    // A side question (plans/W42 §3.7): omp's record each time its state changes, the answer's
+    // text in between. Only the question asked here is followed.
+    case 'btw_record':
+      return step({ ...s, btw: { id: f.record.id, question: f.record.question, answer: f.record.answer, status: f.record.status, inject: f.record.inject, error: f.record.error, closed: s.btw?.id === f.record.id && s.btw.closed } })
+    case 'btw_delta':
+      return step(s.btw?.id === f.recordId ? { ...s, btw: { ...s.btw, answer: s.btw.answer + f.delta } } : s)
     case 'auto_retry_start':
       return step({ ...s, retry: `Retrying (${f.attempt}/${f.maxAttempts}) in ${Math.round(f.delayMs / 1000)} s: ${f.errorMessage}` })
     case 'auto_retry_end':
@@ -351,6 +374,10 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
       if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
       if (f.message.startsWith(SIDE_PREFIX)) return step(s, { type: 'sync' })
+      if (f.message.startsWith(SCHEDULE_PREFIX)) {
+        const list = parseJson(f.message.slice(SCHEDULE_PREFIX.length))
+        return step(Array.isArray(list) ? { ...s, scheduled: list.filter((p): p is Scheduled => typeof p?.id === 'number' && typeof p.text === 'string' && typeof p.dueAt === 'number') } : s)
+      }
       if (f.message.startsWith(VIEW_PREFIX)) {
         const m = parseJson(f.message.slice(VIEW_PREFIX.length)) as { plugin?: unknown, data?: unknown, open?: unknown } | undefined
         return typeof m?.plugin === 'string' ? step(s, { type: 'view', plugin: m.plugin, data: m.data, open: typeof m.open === 'string' ? m.open : undefined }) : step(s)

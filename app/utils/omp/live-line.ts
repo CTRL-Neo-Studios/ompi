@@ -2,7 +2,7 @@
 // work in progress, each part shown only while it is true, in a fixed order.
 import type { TodoSummary } from './todos'
 
-export type LiveKind = 'computer' | 'terminal' | 'git' | 'agents' | 'todo' | 'jobs' | 'changes' | 'context'
+export type LiveKind = 'computer' | 'terminal' | 'git' | 'agents' | 'todo' | 'jobs' | 'scheduled' | 'changes' | 'context'
 export interface LivePart { kind: LiveKind, text: string }
 
 export interface LiveInput {
@@ -17,6 +17,8 @@ export interface LiveInput {
   /** A command running in a terminal the user doesn't see, and whether it seems to wait for
    *  input (plans/W41-terminal.md §3). */
   terminal?: { name: string, waiting: boolean }
+  /** Messages waiting to be sent later, and when the next goes, as a time to show (plans/W42 §3.8). */
+  scheduled?: { count: number, next: string }
   changed: number
   /** Context used, and where omp compacts (both in percent of the window); `compactAt` is absent
    *  when omp doesn't compact on its own or it isn't known. */
@@ -40,6 +42,7 @@ export function liveParts(s: LiveInput): LivePart[] {
   if (s.todo?.open) parts.push({ kind: 'todo', text: `${s.todo.done} of ${s.todo.total} done` })
   if (s.jobs) parts.push({ kind: 'jobs', text: `${plural(s.jobs, 'job')} running` })
   if (s.terminal && !s.terminal.waiting) parts.push({ kind: 'terminal', text: `Terminal · ${s.terminal.name}` })
+  if (s.scheduled?.count) parts.push({ kind: 'scheduled', text: s.scheduled.count === 1 ? `1 message at ${s.scheduled.next}` : `${s.scheduled.count} messages, the next at ${s.scheduled.next}` })
   if (s.changed) parts.push({ kind: 'changes', text: `${plural(s.changed, 'file')} changed` })
   const c = s.context
   if (c && c.percent >= (c.compactAt === undefined ? NO_POINT : c.compactAt - NEAR)) {

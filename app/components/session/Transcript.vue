@@ -17,6 +17,7 @@ import type { Session } from '~/composables/useSession'
 import type { ItemGroup } from '~/utils/omp/transcript'
 import { groupItems, rewindable } from '~/utils/omp/transcript'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
+import { findMatches, firstFrom, occurrences, promptNear, stepMatch } from '~/utils/find'
 
 const props = defineProps<{
   session: Session
@@ -351,7 +352,7 @@ async function toNewest() {
   }
   el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
 }
-defineExpose({ toNewest })
+defineExpose({ toNewest, find: openFind, prompt: toPrompt })
 
 /** Mount the block at `index`, keeping what is in view where it is. A block never mounted is
  *  mounted with every block down to those in the document, which go to the spacer below. */
@@ -429,12 +430,12 @@ watch(() => props.active, (on) => {
 watch(() => ui.revealRequest.value, async (r) => {
   const el = scroller.value
   if (!r || !props.active || !el) return
-  const i = groups.value.findIndex(g => g.steps.some(s => s.entryId === r.entryId))
+  const i = groupOf(r.entryId)
   if (i < 0) return
   if (r.action === 'rewind') emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
   await extendTo(i)
   await nextTick()
-  const target = document.getElementById(`entry-${r.entryId}`) ?? root.value?.querySelector<HTMLElement>(`:scope > article[data-group="${CSS.escape(groups.value[i]!.id)}"]`)
+  const target = entryEl(r.entryId)
   if (!target) return
   jumping = true
   for (let tries = 0; tries < 4; tries++) {
@@ -448,6 +449,130 @@ watch(() => ui.revealRequest.value, async (r) => {
   noteGroup(groups.value[i]!.id)
   schedule()
 })
+
+/** The block of an entry, by index. */
+function groupOf(entryId: string): number {
+  return groups.value.findIndex(g => g.steps.some(s => s.entryId === entryId))
+}
+/** An entry in the document: its step, or its block for one shown without a step (an event). */
+function entryEl(entryId: string): HTMLElement | undefined {
+  const i = groupOf(entryId)
+  return root.value?.querySelector<HTMLElement>(`#${CSS.escape(`entry-${entryId}`)}`)
+    ?? (i < 0 ? undefined : root.value?.querySelector<HTMLElement>(`:scope > article[data-group="${CSS.escape(groups.value[i]!.id)}"]`) ?? undefined)
+}
+
+// Find (⌘F, plans/W42-composer.md §3.10). Matches come from the entries, since most blocks aren't
+// in the document; a step mounts the match's block, and the matches mounted are marked with the
+// CSS Custom Highlight API, re-marked as the document changes (blocks mounting, markdown
+// rendering late, streaming).
+const findBar = useTemplateRef<{ focus: () => void }>('findBar')
+const finding = ref(false)
+const query = ref('')
+const current = ref(0)
+const matches = computed(() => (finding.value ? findMatches(props.session.items.value, query.value) : []))
+watch(() => matches.value.length, (n) => {
+  if (current.value >= n) current.value = 0
+})
+/** Scroll to the current match once marked: `entry` goes to its entry first, while its text may
+ *  not be in the document yet. */
+let seek: 'entry' | 'match' | false = false
+let going = 0
+
+async function openFind() {
+  finding.value = true
+  await nextTick()
+  findBar.value?.focus()
+}
+function closeFind() {
+  finding.value = false
+  seek = false
+  // Back to the composer: it is this session's, below the transcript in the same panel.
+  root.value?.closest('[id^="chat-"]')?.querySelector<HTMLElement>('.composer textarea, .composer [contenteditable="true"]')?.focus()
+}
+async function goTo(i: number) {
+  current.value = i
+  const m = matches.value[i]
+  seek = m ? 'entry' : false
+  if (m) {
+    const mine = ++going
+    await extendTo(groupOf(m.entryId))
+    await nextTick()
+    if (mine !== going) return
+  }
+  remark()
+}
+function stepFind(dir: 1 | -1) {
+  if (matches.value.length) void goTo(stepMatch(current.value, matches.value.length, dir))
+}
+// A new search starts at the view.
+watchDebounced(query, () => {
+  void goTo(firstFrom(matches.value, props.session.items.value.findIndex(x => x.entryId === ui.inView.value)))
+}, { debounce: 200 })
+
+/** This transcript's marks: the registry is the document's, shared with hidden tabs. */
+let marks: [Highlight, Highlight] | undefined
+let marking = false
+function remark() {
+  if (marking) return
+  marking = true
+  requestAnimationFrame(mark)
+}
+function mark() {
+  marking = false
+  if (marks && CSS.highlights.get('find') === marks[0]) {
+    CSS.highlights.delete('find')
+    CSS.highlights.delete('find-current')
+  }
+  marks = undefined
+  const q = query.value
+  if (!finding.value || !props.active || !q || !root.value) return
+  const all: Range[] = []
+  for (const a of root.value.querySelectorAll(':scope > article')) {
+    const walk = document.createTreeWalker(a, NodeFilter.SHOW_TEXT)
+    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+      for (const at of occurrences(n.data, q)) {
+        const r = new Range()
+        r.setStart(n, at)
+        r.setEnd(n, at + q.length)
+        all.push(r)
+      }
+    }
+  }
+  const m = matches.value[current.value]
+  const el = m && entryEl(m.entryId)
+  // shortcut: the nth match in the entry's text is taken as its nth in the document, which differs
+  // when markdown hides characters or a tool row's text matches too; fine until it misleads.
+  const own = el ? all.filter(r => el.contains(r.startContainer)) : []
+  const r = m && own[Math.min(m.nth, own.length - 1)]
+  marks = [new Highlight(...all), new Highlight(...(r ? [r] : []))]
+  marks[1].priority = 1
+  CSS.highlights.set('find', marks[0]).set('find-current', marks[1])
+  if (seek && r) {
+    r.startContainer.parentElement?.scrollIntoView({ block: 'center' })
+    seek = false
+  }
+  else if (seek === 'entry' && el) {
+    el.scrollIntoView({ block: 'start' })
+    seek = 'match'
+  }
+}
+const changes = new MutationObserver(remark)
+watch(() => finding.value && props.active && !!query.value, (on) => {
+  changes.disconnect()
+  if (on && root.value) changes.observe(root.value, { childList: true, subtree: true, characterData: true })
+  remark()
+}, { flush: 'post' })
+onBeforeUnmount(() => {
+  changes.disconnect()
+  finding.value = false
+  mark()
+})
+
+/** ⌥⌘↑ and ⌥⌘↓: to the prompt before or after the entry at the top of the view. */
+function toPrompt(dir: 1 | -1) {
+  const id = promptNear(props.session.items.value, ui.inView.value, dir)
+  if (id) revealEntry(id)
+}
 </script>
 
 <template>
@@ -458,6 +583,21 @@ watch(() => ui.revealRequest.value, async (r) => {
     class="flex w-full flex-1 flex-col gap-1 [&>article:last-of-type]:min-h-(--room)"
     :style="{ '--room': `${room}px` }"
   >
+    <!-- Find, over the conversation under the header wherever it is scrolled. -->
+    <div
+      v-if="finding"
+      class="sticky top-[calc(var(--ui-header-height)+0.5rem)] z-10 -mb-1 h-0"
+    >
+      <FindBar
+        ref="findBar"
+        v-model="query"
+        :count="matches.length"
+        :current="current"
+        class="absolute top-0 right-[13px]"
+        @step="stepFind"
+        @close="closeFind"
+      />
+    </div>
     <!-- Older blocks were never mounted: reaching the top mounts them. -->
     <div
       v-if="lo > 0"
@@ -530,3 +670,9 @@ watch(() => ui.revealRequest.value, async (r) => {
     />
   </div>
 </template>
+
+<style>
+/* Find's matches (FindBar), the current one stronger. */
+::highlight(find) { background-color: color-mix(in oklab, var(--ui-warning) 30%, transparent); }
+::highlight(find-current) { background-color: color-mix(in oklab, var(--ui-warning) 75%, transparent); }
+</style>

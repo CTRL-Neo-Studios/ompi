@@ -31,6 +31,9 @@ export const SHORTCUTS = {
   goToMessage: { chord: 'meta_g', label: 'Go to a message in this session', group: 'App' },
   model: { chord: 'meta_m', label: 'Change model', group: 'Session' },
   plan: { chord: 'meta_shift_p', label: 'Plan mode', group: 'Session' },
+  find: { chord: 'meta_f', label: 'Find in the conversation', group: 'Session' },
+  prevPrompt: { chord: 'meta_alt_arrowup', label: 'Previous prompt you sent', group: 'Session' },
+  nextPrompt: { chord: 'meta_alt_arrowdown', label: 'Next prompt you sent', group: 'Session' },
   // ⌥ with a bracket can't be bound: `defineShortcuts` matches ⌥ chords by key code, and a
   // bracket's code isn't its key.
   sideNext: { chord: 'meta_alt_arrowright', label: 'Next sidebar tab', group: 'Sidebar' },

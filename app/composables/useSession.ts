@@ -64,7 +64,7 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false), agents: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false), agents: z.boolean().catch(false), schedule: z.boolean().catch(false), keywords: z.boolean().catch(false) }),
   /** Computer use on for this session (omp's `computer.enabled`, or `/computer`, plans/W36). */
   computer: z.boolean().catch(false),
 })
@@ -148,7 +148,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Set when only the newest part of the history is loaded: all of it is too large, or the
    *  older pages couldn't be read (`error`). */
   const partial = ref<{ shown: number, error?: string }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false, agents: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false, agents: false, schedule: false, keywords: false })
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
@@ -195,6 +195,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  (opening an old untitled session must not spend one). */
   let promptedHere = false
   let visible = true
+  /** What the host is told: a session with a message waiting to go is kept running as a shown
+   *  one is, so its message goes at its time (plans/W42 §3.8, W42.D5). */
+  const shownToHost = () => visible || core.value.scheduled.length > 0
+  watch(() => core.value.scheduled.length > 0, () => {
+    if (handle.value !== undefined) void api.setVisible(handle.value, shownToHost()).catch(() => undefined)
+  })
 
   const tree = computed(() => buildTree(entries.value))
   /** Items keep their identity across syncs (see `buildItems`), so only changed ones re-render. */
@@ -534,6 +540,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const agentPick = ref<string>()
   /** omp's record of the agents, as last read for the Agents view (plans/W39-agent-hub.md). */
   const roster = shallowRef<Roster>({ agents: [] })
+  /** omp's magic keywords that are on (plans/W42 §3.9), read once. */
+  const keywordList = shallowRef<{ word: string, description: string }[]>([])
+  /** The list of messages waiting to be sent later, opened from the live line (§3.8). */
+  const scheduledOpen = ref(false)
 
   /** omp keeps an agent's conversation beside the session's: `<session>/<agent id>.jsonl`. */
   function agentFile(id: string): string | undefined {
@@ -838,7 +848,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         // A reloaded webview finds its process still running: take the scope it runs with.
         if (opened.reattached) scope.value = opened.scope
         await api.attach(own, raw => void enqueue(raw))
-        if (!visible) await api.setVisible(own, false)
+        if (!shownToHost()) await api.setVisible(own, false)
         startStage.value = 'session'
         // None of these needs another's answer, so they share the round trips. The bridge
         // answers `/ompi` prompts; without it omp would send them to the model as the user's
@@ -1019,7 +1029,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Shown or hidden in the UI. Hidden idle sessions are stopped after a while, then resumed. */
     async setVisible(v: boolean): Promise<void> {
       visible = v
-      if (handle.value !== undefined) await api.setVisible(handle.value, v)
+      if (handle.value !== undefined) await api.setVisible(handle.value, shownToHost())
     },
     async stop(): Promise<void> {
       if (handle.value !== undefined) await api.close(handle.value)
@@ -1132,6 +1142,46 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),
+    // ── The composer (plans/W42-composer.md) ──
+    /** The mention kinds only omp knows: MCP resources, saved secrets' names, SSH hosts (§3.1). */
+    mentionExtras: afterStart(async () => bridge.call('mentions.extra', {}, z.object({
+      resources: z.array(z.object({ uri: z.string(), label: z.string(), server: z.string() })).catch([]),
+      secrets: z.array(z.string()).catch([]),
+      ssh: z.array(z.string()).catch([]),
+    }))),
+    /** Earlier prompts from this project matching every word of `query`, newest first (§3.4). */
+    searchHistory: afterStart(async (query: string) => (caps.value.history ? (await bridge.call('history.search', { query }, z.object({ prompts: z.array(z.string()) }))).prompts : [])),
+    /** Read omp's magic keywords that are on, each with omp's description of it (§3.9). */
+    keywords: afterStart(async () => {
+      if (caps.value.keywords) keywordList.value = (await bridge.call('keywords', {}, z.object({ keywords: z.array(z.object({ word: z.string(), description: z.string().catch('') })) }))).keywords
+    }),
+    keywordList,
+    scheduledOpen,
+    /** A long paste saved in the session's `local://` folder; its `local://paste-N.md` (§3.2). */
+    savePaste: afterStart(async (text: string) => (await bridge.call('paste.save', { text }, z.object({ url: z.string() }))).url),
+    /** Messages waiting to be sent later (§3.8). */
+    scheduled: view('scheduled'),
+    /** Send `text` at `dueAt` (epoch ms), or when the usage limit resets (`'reset'`). */
+    scheduleSend: afterStart(async (text: string, when: number | 'reset') => {
+      await bridge.call('schedule.add', when === 'reset' ? { text, reset: true } : { text, dueAt: when }, z.object({ id: z.number(), dueAt: z.number() }))
+    }),
+    cancelScheduled: afterStart(async (id: number) => void await bridge.call('schedule.cancel', { id }, z.object({}))),
+    /** The side question over the composer (§3.7). */
+    btw: view('btw'),
+    /** Ask on the side, beside the conversation; `followUp` continues that question's topic. */
+    askSide: afterStart(async (question: string, followUp?: string) => {
+      await api.request(need(), { type: 'btw', question, inject: true, ...(followUp ? { recordId: followUp } : {}) })
+    }),
+    /** Close the side answer's card, stopping it if it still runs. */
+    closeSide(): void {
+      const s = core.value.btw
+      if (s?.status === 'running' && handle.value !== undefined) void api.request(need(), { type: 'btw_cancel', recordId: s.id }).catch(() => undefined)
+      dispatch({ type: 'side-closed' })
+    },
+    /** Earlier side questions, newest first. */
+    sideHistory: afterStart(async () => (await api.request(need(), { type: 'get_btw_history' }, z.object({ records: z.array(z.object({ id: z.string(), question: z.string(), answer: z.string().catch(''), status: z.string().catch('') })).catch([]) }))).records),
+    /** Carry on a turn the user stopped (omp's `resume`, §3.6). */
+    resumeTurn: afterStart(async () => void await api.request(need(), { type: 'resume' })),
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,
@@ -1296,10 +1346,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         return p.success ? [p.data] : []
       })
     },
-    async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<void> {
+    /** Take a message out of the queue; its pictures come back, for Edit (plans/W42 §3.5). */
+    async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<ImageBlock[]> {
       await ready()
-      await api.request(need(), { type: 'remove_queued_message', message, queue })
+      const r = await api.request(need(), { type: 'remove_queued_message', message, queue }, z.object({ images: z.array(z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })).optional().catch(undefined) }))
       await refreshState()
+      return r.images ?? []
     },
     reloadEntries: afterStart(reloadEntries),
 

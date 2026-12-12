@@ -51,6 +51,9 @@ const events = z.discriminatedUnion('type', [
   // `/compact`, the Compact button, and the compaction before an approved plan.
   z.object({ type: z.literal('manual_compaction_start') }),
   z.object({ type: z.literal('manual_compaction_end'), result: z.unknown().optional() }),
+  // A side question (omp's `btw`, plans/W42 §3.7): its record on each change, its answer between.
+  z.object({ type: z.literal('btw_record'), record: z.object({ id: z.string(), question: z.string().catch(''), answer: z.string().catch(''), status: z.string().catch('running'), inject: z.string().optional().catch(undefined), error: z.string().optional().catch(undefined) }) }),
+  z.object({ type: z.literal('btw_delta'), recordId: z.string(), delta: z.string().catch('') }),
   z.object({ type: z.literal('auto_retry_start'), attempt: z.number(), maxAttempts: z.number(), delayMs: z.number(), errorMessage: z.string().catch('') }),
   z.object({ type: z.literal('auto_retry_end'), success: z.boolean() }),
   // Agents the task tool started (`set_subagent_subscription`), and the messages between them.

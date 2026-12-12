@@ -167,6 +167,10 @@ export interface BridgeCapabilities {
   history: boolean
   /** The bridge can read omp's record of the agents and bring a finished one back (plans/W39). */
   agents: boolean
+  /** The bridge started omp's scheduler: messages can be sent later (plans/W42 §3.8). */
+  schedule: boolean
+  /** The bridge can list omp's magic keywords (plans/W42 §3.9). */
+  keywords: boolean
 }
 
 export interface ContextBreakdown {

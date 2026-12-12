@@ -15,8 +15,12 @@ import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
 import { recallStep } from '~/utils/omp/composer-side'
 import { needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from '~/utils/omp/slash'
-import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from '~/utils/omp/mentions'
+import { fitBefore, mentionTail, mentionText, rankFiles } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
+import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
+import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
+import { PASTE_MENU_LINES, collapses, dropImageMarker, expandPastes, imageMarker, keywordNote, keywordsIn, laterChoices, nextAt, pasteToken, sideQuestion } from '~/utils/omp/composer-extras'
+import type { Paste } from '~/utils/omp/composer-extras'
 import { baseName, inside, join, parentOf, sameFolder } from '~/utils/paths'
 import { imageBlock } from '~/utils/omp/schema'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
@@ -38,7 +42,7 @@ const images = ref<ImageBlock[]>([])
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
-const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void }>('editor')
+const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void, insert: (text: string) => void }>('editor')
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
@@ -48,12 +52,19 @@ watch(slash, () => (selected.value = 0))
 /** The `/` or `@` list showing; ↑ and ↓ keep its selected entry in view. */
 const menu = useTemplateRef<HTMLElement>('menu')
 
-// The `@` list (plans/W15-mentions.md §3.1). The text before the caret in its line, which either
-// text box reports, says whether a mention is being typed; omp's own search fills the list.
+// The `@` list (plans/W15-mentions.md §3.1, plans/W42-composer.md §3.1). The text before the caret
+// in its line, which either text box reports, says whether a mention is being typed: `@` lists
+// files (omp's own search) and the other kinds that match well, `@m:` `@git:` and the like one
+// kind, `^` models, `#` pull requests and issues.
 const caret = ref('')
-/** The caret text the `@` list was dismissed at (Esc); typing on brings it back. */
+/** The caret text the list was dismissed at (Esc); typing on brings it back. */
 const atDismissed = ref<string>()
-const at = computed(() => (props.session.caps.value.files && !slash.value?.length && caret.value !== atDismissed.value ? mentionAt(caret.value) : undefined))
+const token = computed(() => (!slash.value?.length && caret.value !== atDismissed.value ? mentionToken(caret.value) : undefined))
+/** The kind the row above the list narrows it to; back to All when the mention is done. */
+const scope = ref<MentionScope>('all')
+watch(() => !!token.value, on => on || (scope.value = 'all'))
+/** A file mention being typed: `@` with no kind named, the list not narrowed to another kind. */
+const at = computed(() => (props.session.caps.value.files && token.value?.trigger === '@' && !token.value.scope && (scope.value === 'all' || scope.value === 'files') ? token.value : undefined))
 function readCaret(): void {
   if (markdown.value) return
   const box = prompt.value?.textareaRef
@@ -80,23 +91,30 @@ watch(() => !!at.value, async (open) => {
 })
 const changedHere = computed(() => props.session.changes.value.filter(c => c.kind !== 'deleted').flatMap(c => inFolder(c.path) ?? []))
 const fileList = computed(() => (at.value ? rankFiles(at.value.query, found.value, dirty.value, changedHere.value) : []))
-watch(fileList, () => (selected.value = 0))
+/** The other kinds, gathered each time a mention starts. */
+const kindRows = useMentionRows(props.session, computed(() => !!token.value))
+const otherRows = computed(() => (token.value ? mentionRows(token.value, kindRows.value, scope.value) : []))
+type Pick = { file: FileHit, row?: undefined } | { row: MentionRow, file?: undefined }
+const picks = computed<Pick[]>(() => [...fileList.value.map(file => ({ file })), ...otherRows.value.map(row => ({ row }))])
+/** The row of kinds above the list: those the list can show, while `@` names none. */
+const scopes = computed(() => (token.value?.trigger === '@' && !token.value.scope
+  ? MENTION_SCOPES.filter(s => s.value === 'all' || (s.value === 'files' ? props.session.caps.value.files : kindRows.value.some(r => r.kind === s.value)))
+  : []))
+watch(picks, () => (selected.value = 0))
 // A list taller than its box scrolls: ↑ and ↓ bring the selected entry into view, at the nearest
 // edge, and a new list starts at its top.
-watch([selected, slash, fileList], () => void nextTick(() => menu.value?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' })), { flush: 'post' })
+watch([selected, slash, picks], () => void nextTick(() => menu.value?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' })), { flush: 'post' })
 
-/** Put the picked file in place of the mention at the caret, all of it: the caret can be back
- *  inside one. */
-function pickFile(hit: FileHit): void {
-  const a = at.value
-  if (!a) return
-  const insert = mentionText(hit)
-  if (markdown.value) return editor.value?.replaceMention(a.length, a.quoted, insert)
+/** Put `insert` in place of the mention at the caret, all of it: the caret can be back inside one. */
+function replaceToken(insert: string, quoted: boolean): void {
+  const t = token.value
+  if (!t) return
+  if (markdown.value) return editor.value?.replaceMention(t.length, quoted, insert)
   const box = prompt.value?.textareaRef
   if (!box) return
   const caretAt = box.selectionStart
-  const start = caretAt - a.length
-  const rest = text.value.slice(caretAt + mentionTail(text.value.slice(caretAt), a.quoted))
+  const start = caretAt - t.length
+  const rest = text.value.slice(caretAt + mentionTail(text.value.slice(caretAt), quoted))
   const put = fitBefore(insert, rest)
   text.value = text.value.slice(0, start) + put + rest
   void nextTick(() => {
@@ -104,6 +122,10 @@ function pickFile(hit: FileHit): void {
     box.setSelectionRange(start + put.length, start + put.length)
     readCaret()
   })
+}
+function pick(p: Pick): void {
+  if (p.file) replaceToken(mentionText(p.file), !!at.value?.quoted)
+  else replaceToken(`${p.row.insert} `, false)
 }
 
 const queued = computed(() => {
@@ -113,10 +135,162 @@ const queued = computed(() => {
 
 const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"` : `@${p}`)
 
+/** Long pastes behind their tokens in the text, by number (plans/W42 §3.2). */
+const pastes = ref(new Map<number, Paste>())
+let pasteCount = 0
+
 function compose(): string {
   const paths = files.value.map(f => inside(props.session.target.cwd, f) || f)
-  return [text.value.trim(), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
+  return [expandPastes(text.value.trim(), pastes.value), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
 }
+/** A message went: what it held goes with it. */
+function sent(): void {
+  text.value = ''
+  files.value = []
+  images.value = []
+  pastes.value = new Map()
+}
+
+/** Put `s` at the caret, in place of a selection. */
+function insertAtCaret(s: string): void {
+  if (markdown.value) return editor.value?.insert(s)
+  const box = prompt.value?.textareaRef
+  if (!box) return void (text.value += s)
+  const a = box.selectionStart
+  text.value = text.value.slice(0, a) + s + text.value.slice(box.selectionEnd)
+  void nextTick(() => {
+    box.focus()
+    box.setSelectionRange(a + s.length, a + s.length)
+  })
+}
+
+// Pictures (§3.3): a pasted one marks its place in the text; removing it takes the mark.
+function addImage(img: ImageBlock): void {
+  images.value = [...images.value, img]
+  insertAtCaret(`${imageMarker(images.value.length)} `)
+}
+function removeImage(i: number): void {
+  images.value = images.value.filter((_, j) => j !== i)
+  text.value = dropImageMarker(text.value, i)
+}
+
+// Long pastes (§3.2): a token in the text; from omp's line count, its choice first.
+const pasteAsk = ref<string>()
+function attachPaste(content: string, how: 'block' | 'inline'): void {
+  const p: Paste = { text: content, wrapped: how === 'block' }
+  const n = ++pasteCount
+  pastes.value = new Map(pastes.value).set(n, p)
+  insertAtCaret(`${pasteToken(p, n)} `)
+}
+async function answerPaste(how: 'block' | 'file' | 'inline' | 'text'): Promise<void> {
+  const content = pasteAsk.value
+  pasteAsk.value = undefined
+  if (content === undefined) return
+  if (how === 'text') return insertAtCaret(content)
+  if (how !== 'file') return attachPaste(content, how)
+  try {
+    insertAtCaret(`${await props.session.savePaste(content)} `)
+  }
+  catch (e) {
+    // As omp does when it can't write the file: a token instead.
+    attachPaste(content, 'inline')
+    toast.add({ title: 'Couldn\'t save the paste as a file; it is attached instead', description: errorText(e), color: 'warning' })
+  }
+}
+
+// Side questions (§3.7): the card over the composer; `earlier` shows the earlier ones in it.
+const sideEarlier = ref(false)
+
+// Send later (§3.8).
+const atTime = ref<string>()
+async function sendLater(when: number | 'reset'): Promise<void> {
+  const s = props.session
+  if (images.value.length) return void toast.add({ title: 'Pictures can\'t be sent later', description: 'omp keeps text only for a message it sends later.', color: 'warning' })
+  const message = compose()
+  if (!message) return
+  const raw = text.value
+  sent()
+  try {
+    await s.scheduleSend(message, when)
+    toast.add({ title: when === 'reset' ? 'It goes when the usage limit resets' : `It goes at ${new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` })
+  }
+  catch (e) {
+    text.value = raw
+    toast.add({ title: 'Couldn\'t schedule it', description: errorText(e), color: 'error' })
+  }
+}
+function sendAt(): void {
+  const at = atTime.value === undefined ? undefined : nextAt(atTime.value, Date.now())
+  if (at === undefined) return void toast.add({ title: 'A time like 14:05', color: 'warning' })
+  atTime.value = undefined
+  void sendLater(at)
+}
+const laterMenu = computed(() => [
+  laterChoices(Date.now()).map(c => ({ label: c.label, icon: 'i-lucide-clock', onSelect: () => void sendLater(c.at) })),
+  [
+    { label: 'At a time…', icon: 'i-lucide-alarm-clock', onSelect: () => (atTime.value = '') },
+    { label: 'When the usage limit resets', icon: 'i-lucide-rotate-ccw', onSelect: () => void sendLater('reset') },
+  ],
+])
+
+/** A queued message back into the composer, pictures too (§3.5). */
+async function editQueued(q: { m: string, queue: 'steering' | 'followUp' }): Promise<void> {
+  try {
+    const imgs = await props.session.removeQueued(q.m, q.queue)
+    text.value = text.value.trim() ? `${text.value.trimEnd()}\n\n${q.m}` : q.m
+    images.value = [...images.value, ...imgs]
+    focusInput()
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t take it back', description: errorText(e), color: 'error' })
+  }
+}
+
+// Earlier prompts by search (§3.4), Ctrl+R.
+const hist = ref<{ query: string, results: string[], at: number }>()
+const histInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('histInput')
+async function openHistory(): Promise<void> {
+  hist.value = { query: '', results: [], at: 0 }
+  void nextTick(() => histInput.value?.inputRef?.focus())
+  const results = await props.session.promptHistory().catch(() => [])
+  if (hist.value && !hist.value.query) hist.value = { ...hist.value, results }
+}
+let histAsked = 0
+watchDebounced(() => hist.value?.query, async (q) => {
+  if (q === undefined || !hist.value) return
+  const n = ++histAsked
+  const results = await (q.trim() ? props.session.searchHistory(q) : props.session.promptHistory()).catch(() => [])
+  if (n === histAsked && hist.value) hist.value = { ...hist.value, results, at: 0 }
+}, { debounce: 120 })
+function histKey(e: KeyboardEvent): void {
+  const h = hist.value
+  if (!h) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    hist.value = undefined
+    focusInput()
+  }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (h.results.length) h.at = (h.at + (e.key === 'ArrowDown' ? 1 : -1) + h.results.length) % h.results.length
+  }
+  else if (e.key === 'Enter' && h.results[h.at] !== undefined) {
+    e.preventDefault()
+    takeHistory(h.results[h.at]!)
+  }
+}
+function takeHistory(p: string): void {
+  hist.value = undefined
+  text.value = p
+  void nextTick(caretToEnd)
+}
+
+// omp's magic keywords (§3.9): which ones the text has, said under it.
+const keywords = computed(() => props.session.keywordList.value)
+watch([() => props.session.caps.value.keywords, () => props.session.handle.value], ([on, h]) => {
+  if (on && h !== undefined && !keywords.value.length) void props.session.keywords().catch(() => undefined)
+}, { immediate: true })
+const keywordsHere = computed(() => (keywords.value.length && text.value ? keywordsIn(text.value, keywords.value) : []))
 
 /** The agent whose conversation is open: the composer then writes to it, as its user. One only
  *  omp's registry knows (an agent's agent after a restart) is open too: nothing goes to the session. */
@@ -152,6 +326,22 @@ async function send(mode: 'send' | 'followUp') {
     return
   }
   const attached = files.value.length > 0 || images.value.length > 0
+  // A side question (§3.7): a follow-up on the topic while its card is open.
+  const aside = sideQuestion(raw)
+  if (aside && !attached) {
+    text.value = ''
+    if ('earlier' in aside) return void (sideEarlier.value = true)
+    const open = s.btw.value && !s.btw.value.closed && s.btw.value.status !== 'running' ? s.btw.value.id : undefined
+    sideEarlier.value = false
+    try {
+      await s.askSide(aside.question, open)
+    }
+    catch (e) {
+      text.value = raw
+      toast.add({ title: 'Couldn\'t ask on the side', description: errorText(e), color: 'error' })
+    }
+    return
+  }
   const bang = shellCommand(raw, attached)
   if (bang) {
     text.value = ''
@@ -172,21 +362,29 @@ async function send(mode: 'send' | 'followUp') {
   const message = compose()
   if (!message && !images.value.length) return
   const imgs = images.value
-  text.value = ''
-  files.value = []
-  images.value = []
+  const kept = { files: files.value, pastes: pastes.value }
+  sent()
   try {
     if (mode === 'followUp' && s.streaming.value) await s.followUp(message)
     else await s.prompt(message, imgs)
   }
   catch (e) {
     text.value = raw
+    files.value = kept.files
+    images.value = imgs
+    pastes.value = kept.pastes
     toast.add({ title: 'Couldn\'t send', description: errorText(e), color: 'error' })
   }
 }
 
 function onKeydown(e: KeyboardEvent) {
-  const hits = fileList.value
+  // Earlier prompts by search (§3.4).
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
+    e.preventDefault()
+    void openHistory()
+    return
+  }
+  const hits = picks.value
   if (hits.length) {
     if (e.key === 'Escape') {
       e.preventDefault()
@@ -200,7 +398,7 @@ function onKeydown(e: KeyboardEvent) {
     }
     if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.isComposing)) {
       e.preventDefault()
-      pickFile(hits[selected.value]!)
+      pick(hits[selected.value]!)
       return
     }
   }
@@ -267,12 +465,20 @@ async function attach() {
 
 async function onPaste(e: ClipboardEvent) {
   const item = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'))
-  if (!item) return
+  if (!item) {
+    // A long text (§3.2): a token, or omp's choice from its line count.
+    const pasted = e.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n')
+    if (!pasted || !collapses(pasted)) return
+    e.preventDefault()
+    if (pasted.split('\n').length >= PASTE_MENU_LINES) pasteAsk.value = pasted
+    else attachPaste(pasted, 'inline')
+    return
+  }
   e.preventDefault()
   const file = item.getAsFile()
   if (file) {
     const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()))
-    images.value = [...images.value, imageBlock(data, file.type)]
+    addImage(imageBlock(data, file.type))
     return
   }
   // WebKit sometimes exposes pasted screenshots only through the native clipboard.
@@ -284,7 +490,7 @@ async function onPaste(e: ClipboardEvent) {
     canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0)
     const blob = await canvas.convertToBlob({ type: 'image/png' })
     const data = bytesToBase64(new Uint8Array(await blob.arrayBuffer()))
-    images.value = [...images.value, imageBlock(data, 'image/png')]
+    addImage(imageBlock(data, 'image/png'))
   }
   catch {
     /* not an image after all */
@@ -433,15 +639,38 @@ const placeholder = computed(() =>
       </button>
     </div>
     <div
-      v-else-if="fileList.length"
+      v-else-if="picks.length || scopes.length > 1"
       ref="menu"
       class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
       role="listbox"
-      aria-label="Files and folders"
+      aria-label="Mentions"
     >
+      <!-- The kinds the list can show: one narrows it (plans/W42 §3.1). -->
+      <div
+        v-if="scopes.length > 1"
+        class="flex flex-wrap gap-0.5 px-1 pt-0.5 pb-1"
+      >
+        <button
+          v-for="sc in scopes"
+          :key="sc.value"
+          type="button"
+          class="rounded px-1.5 py-0.5 text-xs"
+          :class="scope === sc.value ? 'bg-elevated text-highlighted' : 'text-dimmed hover:text-default'"
+          @mousedown.prevent
+          @click="scope = sc.value"
+        >
+          {{ sc.label }}
+        </button>
+      </div>
+      <p
+        v-if="!picks.length"
+        class="px-2 py-1 text-xs text-dimmed"
+      >
+        Nothing here yet: type to search.
+      </p>
       <button
-        v-for="(f, i) in fileList"
-        :key="f.path"
+        v-for="(p, i) in picks"
+        :key="p.file ? `f:${p.file.path}` : `${p.row.kind}:${p.row.insert}`"
         type="button"
         role="option"
         :aria-selected="i === selected"
@@ -450,20 +679,174 @@ const placeholder = computed(() =>
         :data-on="i === selected || undefined"
         @mouseenter="selected = i"
         @mousedown.prevent
-        @click="pickFile(f)"
+        @click="pick(p)"
+      >
+        <template v-if="p.file">
+          <UIcon
+            :name="p.file.dir ? 'i-lucide-folder' : 'i-lucide-file'"
+            class="size-4 shrink-0 text-dimmed"
+          />
+          <span class="shrink-0 font-mono text-highlighted">{{ baseName(p.file.path) }}{{ p.file.dir ? '/' : '' }}</span>
+          <span class="min-w-0 flex-1 truncate font-mono text-xs text-dimmed">{{ parentOf(p.file.path) }}</span>
+          <span
+            v-if="p.file.dirty"
+            class="size-1.5 shrink-0 rounded-full bg-warning"
+            title="Uncommitted changes"
+          />
+        </template>
+        <template v-else>
+          <UIcon
+            :name="p.row.icon"
+            class="size-4 shrink-0 text-dimmed"
+          />
+          <span class="min-w-0 shrink truncate text-highlighted">{{ p.row.label }}</span>
+          <span class="min-w-0 flex-1 truncate text-xs text-dimmed">{{ p.row.detail }}</span>
+        </template>
+      </button>
+    </div>
+    <!-- Earlier prompts by search, Ctrl+R (plans/W42 §3.4). -->
+    <div
+      v-else-if="hist"
+      class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-1 shadow-lg"
+    >
+      <UInput
+        ref="histInput"
+        v-model="hist.query"
+        icon="i-lucide-history"
+        placeholder="Search earlier prompts"
+        size="sm"
+        variant="none"
+        class="w-full"
+        @keydown="histKey"
+        @blur="hist = undefined"
+      />
+      <div class="max-h-72 overflow-y-auto">
+        <p
+          v-if="!hist.results.length"
+          class="px-2 py-1 text-xs text-dimmed"
+        >
+          No earlier prompt has these words.
+        </p>
+        <button
+          v-for="(p, i) in hist.results"
+          :key="i"
+          type="button"
+          class="block w-full truncate rounded px-2 py-1 text-left text-sm"
+          :class="i === hist.at ? 'bg-elevated text-highlighted' : 'text-default'"
+          @mouseenter="hist.at = i"
+          @mousedown.prevent="takeHistory(p)"
+        >
+          {{ p }}
+        </button>
+      </div>
+    </div>
+    <!-- A long paste: omp's choice of how to attach it (plans/W42 §3.2). -->
+    <div
+      v-else-if="pasteAsk !== undefined"
+      class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-2 shadow-lg"
+    >
+      <p class="mb-1.5 text-sm text-highlighted">
+        Pasted {{ pasteAsk.split('\n').length }} lines. Attach them as…
+      </p>
+      <div class="flex flex-wrap gap-1">
+        <UButton
+          label="A block"
+          title="Folded in the message; omp gets it wrapped as an attachment"
+          size="xs"
+          color="neutral"
+          @click="answerPaste('block')"
+        />
+        <UButton
+          label="A file in the session"
+          title="Saved as local://paste-N.md, which the message points to"
+          size="xs"
+          color="neutral"
+          variant="outline"
+          @click="answerPaste('file')"
+        />
+        <UButton
+          label="Inline"
+          title="Folded in the message; omp gets the text as it is"
+          size="xs"
+          color="neutral"
+          variant="outline"
+          @click="answerPaste('inline')"
+        />
+        <UButton
+          label="Editable text"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          @click="answerPaste('text')"
+        />
+        <UButton
+          label="Cancel"
+          size="xs"
+          color="neutral"
+          variant="link"
+          class="ms-auto"
+          @click="pasteAsk = undefined"
+        />
+      </div>
+    </div>
+    <!-- Send later at a time (plans/W42 §3.8). -->
+    <div
+      v-else-if="atTime !== undefined"
+      class="absolute inset-x-0 bottom-full z-10 mb-2 flex items-center gap-2 rounded-lg border border-default bg-default p-2 shadow-lg"
+    >
+      <span class="text-sm text-highlighted">Send at</span>
+      <UInput
+        v-model="atTime"
+        type="time"
+        size="sm"
+        autofocus
+        @keydown.enter.prevent="sendAt"
+        @keydown.esc.prevent="atTime = undefined"
+      />
+      <UButton
+        label="Schedule"
+        size="xs"
+        color="neutral"
+        @click="sendAt"
+      />
+      <UButton
+        label="Cancel"
+        size="xs"
+        color="neutral"
+        variant="link"
+        @click="atTime = undefined"
+      />
+    </div>
+
+    <SideCard
+      v-model:earlier="sideEarlier"
+      :session="session"
+    />
+
+    <!-- Messages waiting to go later, opened from the live line (plans/W42 §3.8). -->
+    <div
+      v-if="session.scheduledOpen.value && session.scheduled.value.length"
+      class="mb-2 flex flex-col gap-1"
+    >
+      <div
+        v-for="p in session.scheduled.value"
+        :key="p.id"
+        class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
       >
         <UIcon
-          :name="f.dir ? 'i-lucide-folder' : 'i-lucide-file'"
-          class="size-4 shrink-0 text-dimmed"
+          name="i-lucide-clock"
+          class="size-4 text-muted"
         />
-        <span class="shrink-0 font-mono text-highlighted">{{ baseName(f.path) }}{{ f.dir ? '/' : '' }}</span>
-        <span class="min-w-0 flex-1 truncate font-mono text-xs text-dimmed">{{ parentOf(f.path) }}</span>
-        <span
-          v-if="f.dirty"
-          class="size-1.5 shrink-0 rounded-full bg-warning"
-          title="Uncommitted changes"
+        <span class="min-w-0 flex-1 truncate">{{ p.text }}</span>
+        <span class="num text-xs text-dimmed">{{ new Date(p.dueAt).toLocaleString([], { weekday: new Date(p.dueAt).toDateString() === new Date().toDateString() ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }}</span>
+        <UButton
+          label="Cancel"
+          size="xs"
+          variant="ghost"
+          color="neutral"
+          @click="session.cancelScheduled(p.id)"
         />
-      </button>
+      </div>
     </div>
 
     <div
@@ -473,7 +856,7 @@ const placeholder = computed(() =>
       <div
         v-for="q in queued"
         :key="q.queue + q.m"
-        v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => session.removeQueued(q.m, q.queue) }], [copyItem('Copy text', q.m)]]"
+        v-menu="() => [[{ label: 'Edit', icon: 'i-lucide-pencil', onSelect: () => editQueued(q) }, { label: 'Remove', icon: 'i-lucide-x', onSelect: () => session.removeQueued(q.m, q.queue) }], [copyItem('Copy text', q.m)]]"
         class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
       >
         <UIcon
@@ -482,6 +865,15 @@ const placeholder = computed(() =>
         />
         <span class="min-w-0 flex-1 truncate">{{ typedCommand(q.m) ?? q.m }}</span>
         <span class="text-xs text-dimmed">{{ q.queue === "steering" ? "steering" : "after this turn" }}</span>
+        <!-- Taken back into the composer to change it (plans/W42 §3.5). -->
+        <UButton
+          icon="i-lucide-pencil"
+          size="xs"
+          variant="ghost"
+          aria-label="Edit"
+          title="Edit: back into the composer"
+          @click="editQueued(q)"
+        />
         <UButton
           icon="i-lucide-x"
           size="xs"
@@ -521,7 +913,7 @@ const placeholder = computed(() =>
       <div
         v-for="(img, i) in images"
         :key="i"
-        v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => (images = images.filter((_, j) => j !== i)) }]"
+        v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => removeImage(i) }]"
         class="relative"
       >
         <img
@@ -529,12 +921,14 @@ const placeholder = computed(() =>
           class="h-12 rounded border border-default"
           alt="Pasted image"
         >
+        <!-- Its number, as `[Image #N]` in the text says where it belongs (plans/W42 §3.3). -->
+        <span class="num absolute bottom-0.5 left-0.5 rounded bg-default/80 px-1 text-[10px] text-highlighted">#{{ i + 1 }}</span>
         <UButton
           icon="i-lucide-x"
           size="xs"
           class="absolute -top-1.5 -right-1.5 rounded-full p-0.5"
           aria-label="Remove image"
-          @click="images = images.filter((_, j) => j !== i)"
+          @click="removeImage(i)"
         />
       </div>
     </div>
@@ -565,21 +959,50 @@ const placeholder = computed(() =>
         />
       </template>
       <template #footer>
-        <div class="flex w-full min-w-0 items-center gap-1">
-          <SessionControls
-            :session="session"
-            class="min-w-0 flex-1"
-            @attach="attach"
-          />
-          <UChatPromptSubmit
-            :status="status"
-            color="neutral"
-            size="sm"
-            class="ms-1 size-7 justify-center rounded-lg p-0"
-            :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value"
-            @stop="session.abort()"
-            @click.prevent="send('send')"
-          />
+        <div class="flex w-full min-w-0 flex-col gap-1">
+          <!-- omp's magic keywords in the text, and what each does (plans/W42 §3.9). -->
+          <p
+            v-if="keywordsHere.length"
+            class="truncate text-xs text-dimmed"
+          >
+            <template
+              v-for="(k, i) in keywordsHere"
+              :key="k.word"
+            >
+              {{ i ? ' · ' : '' }}<span class="kw">{{ k.word }}</span> {{ keywordNote(k) }}
+            </template>
+          </p>
+          <div class="flex w-full min-w-0 items-center gap-1">
+            <SessionControls
+              :session="session"
+              class="min-w-0 flex-1"
+              @attach="attach"
+            />
+            <UDropdownMenu
+              v-if="session.caps.value.schedule && text.trim() && !agent"
+              :items="laterMenu"
+              :content="{ align: 'end', side: 'top' }"
+            >
+              <UButton
+                icon="i-lucide-clock"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                class="size-7 justify-center p-0"
+                aria-label="Send later"
+                title="Send later"
+              />
+            </UDropdownMenu>
+            <UChatPromptSubmit
+              :status="status"
+              color="neutral"
+              size="sm"
+              class="ms-1 size-7 justify-center rounded-lg p-0"
+              :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value"
+              @stop="session.abort()"
+              @click.prevent="send('send')"
+            />
+          </div>
         </div>
       </template>
     </UChatPrompt>
@@ -611,4 +1034,6 @@ const placeholder = computed(() =>
 :root[data-preset="default"].dark .composer { box-shadow: inset 0 1px 0 #ffffff26; }
 :root[data-preset="default"] .composer.fused { box-shadow: none; }
 .mark { position: absolute; top: 12px; right: 38px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
+/* omp's own tint for its keywords: a warm gradient on the word. */
+.kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }
 </style>
