@@ -26,7 +26,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing waiting | |
+| W39 | Agents: one roster for the session in an Agents view of its own, with what the agents cost beside the session's own, a tree by who started whom, a filter, and each agent's details (task, model, context, usage, where it came from, what it wrote, its worktree); a finished or parked agent can be messaged and works again, agents from before a restart included; advisors read-only. After omp's Agent Hub. Asked for by the user on 12 December. Planned, not started; its decisions wait for the user | [plans/W39-agent-hub.md](plans/W39-agent-hub.md) |
 
 ## Later
 

@@ -284,8 +284,17 @@ interface InventoryItem {
 }
 
 interface AgentRef {
+  id: string
   kind: string
   session: AgentSession | null
+  /** The agent that started it (plans/W39 §2.2); absent for the session's own. */
+  parentId?: string
+  /** `running`, `idle`, `parked` (session closed, transcript kept) or `aborted`. */
+  status?: string
+  sessionFile?: string | null
+  displayName?: string
+  activity?: string
+  lastActivity?: number
 }
 
 interface CommandContext {
@@ -490,6 +499,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // omp's prompt history (`history.db`), which its terminal recalls with ↑ (plans/W35 §3.2).
   let historyModule: Promise<{ HistoryStorage?: { open(): { getRecent(limit: number, filter?: { cwd?: string }): { prompt: string }[], add(prompt: string, cwd?: string, sessionId?: string): Promise<void> } } }> | undefined
   const loadHistory = () => (historyModule ??= import('@oh-my-pi/pi-coding-agent/session/history-storage'))
+  // omp's agents (plans/W39-agent-hub.md): bringing one back and messaging it as its Agent Hub's chat does.
+  let agentChatModule: Promise<{ sendOperatorMessage?(id: string, text: string, options: { lifecycle: { ensureLive(id: string): Promise<unknown> } }): Promise<string> }> | undefined
+  const loadAgentChat = () => (agentChatModule ??= import('@oh-my-pi/pi-coding-agent/registry/agent-chat'))
+  let lifecycleModule: Promise<{ AgentLifecycleManager?: { global(): { ensureLive(id: string): Promise<unknown> } } }> | undefined
+  const loadLifecycle = () => (lifecycleModule ??= import('@oh-my-pi/pi-coding-agent/registry/agent-lifecycle'))
   // What omp's `/extensions` lists, built by the same function, and the off-list it reads.
   let inventoryModule: Promise<{ loadAllExtensions?(cwd: string | undefined, disabled: string[], roots?: unknown): Promise<InventoryItem[]> }> | undefined
   const loadInventory = () => (inventoryModule ??= import('@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager'))
@@ -1207,6 +1221,27 @@ export default function ompiBridge(pi: ExtensionApi): void {
 
     async 'predict.stop'() {
       stopPredicting()
+      return {}
+    },
+
+    /** The session's agents as omp's registry has them: who started each, its kind, and whether
+     *  omp parked it (plans/W39 §3.1). Agents from before a restart are there too, parked. */
+    async agents() {
+      const refs = pi.pi?.AgentRegistry?.global?.()?.list?.() ?? []
+      return {
+        agents: refs.filter(r => r.kind !== 'main').map(r => ({
+          id: r.id, kind: r.kind, parentId: r.parentId, status: r.status ?? 'running', sessionFile: r.sessionFile ?? undefined,
+          activity: r.activity, lastActivity: r.lastActivity,
+        })),
+      }
+    },
+
+    /** A message to an agent as its user; a finished or parked one is brought back first, as omp's
+     *  Agent Hub chat does (plans/W39 §3.2). Answers once it took the message. */
+    async 'agents.message'(a) {
+      const [chat, life] = await Promise.all([loadAgentChat(), loadLifecycle()])
+      if (!chat.sendOperatorMessage || !life.AgentLifecycleManager) throw new Error('this omp version can\'t bring an agent back')
+      await chat.sendOperatorMessage(str(a.id, 'id'), str(a.message, 'message'), { lifecycle: life.AgentLifecycleManager.global() })
       return {}
     },
 

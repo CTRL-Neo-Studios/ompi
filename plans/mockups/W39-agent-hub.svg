@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 470" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; --bad: #b91c1c; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; --bad: #f87171; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); stroke: var(--border); }
+  </style>
+
+  <text class="m s" x="0" y="12">Reference: the Agents view in the sidebar. Totals, a filter, a tree by who started whom; a row opens its details.</text>
+  <rect class="card" x="0.5" y="22.5" width="440" height="440" rx="12"/>
+  <text class="f" x="18" y="48" font-weight="600">Agents</text>
+  <text class="m s" x="18" y="68">12 agents · 3 running · $1.84 of this session's $4.10 · 1.2M tokens</text>
+  <rect class="box" x="18.5" y="80.5" width="210" height="24" rx="6"/>
+  <text class="f s" x="28" y="96">All</text><text class="m s" x="56" y="96">Working</text><text class="m s" x="112" y="96">Finished</text><text class="m s" x="170" y="96">Failed</text>
+  <rect class="box" x="238.5" y="80.5" width="186" height="24" rx="6"/><text class="d s" x="248" y="96">Search agents</text>
+
+  <!-- tree -->
+  <circle cx="26" cy="128" r="4" fill="var(--accent)"/><text class="f" x="38" y="132">ReviewApi</text><text class="m s" x="112" y="132">reviewer · reading routes.ts</text><text class="m s" x="424" y="132" text-anchor="end">41%</text>
+  <circle cx="46" cy="154" r="4" fill="var(--accent)"/><text class="f" x="58" y="158">ScoutTypes</text><text class="m s" x="136" y="158">scout · grep "Session"</text><text class="m s" x="424" y="158" text-anchor="end">12%</text>
+  <circle cx="46" cy="180" r="4" fill="none" stroke="var(--ok)" stroke-width="1.5"/><text class="f" x="58" y="184">ScoutTests</text><text class="m s" x="136" y="184">scout · done</text><text class="m s" x="424" y="184" text-anchor="end">$0.04</text>
+  <circle cx="26" cy="206" r="4" fill="none" stroke="var(--bad)" stroke-width="1.5"/><text class="f" x="38" y="210">FixParser</text><text class="m s" x="112" y="210">task · failed: tests still red</text><text class="m s" x="424" y="210" text-anchor="end">$0.31</text>
+  <circle cx="26" cy="232" r="4" fill="none" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="2 2"/><text class="f" x="38" y="236">PlanDocs</text><text class="m s" x="112" y="236">task · resting (parked)</text><text class="m s" x="424" y="236" text-anchor="end">$0.12</text>
+
+  <!-- details -->
+  <rect class="box" x="18.5" y="248.5" width="406" height="200" rx="8"/>
+  <text class="f s" x="30" y="268">Task: write the API docs for the session routes</text>
+  <text class="m s" x="30" y="290">Model</text><text class="f s" x="140" y="290">claude-haiku · high</text>
+  <text class="m s" x="30" y="308">Used</text><text class="f s" x="140" y="308">42 requests · 118 calls · 310k tokens · $0.12</text>
+  <text class="m s" x="30" y="326">Started by</text><text class="f s" x="140" y="326">this session · task call ›</text>
+  <text class="m s" x="30" y="344">Wrote</text><text class="f s" x="140" y="344">docs/api.md · patch-1.diff</text>
+  <text class="m s" x="30" y="362">Worktree</text><text class="f s" x="140" y="362">../ompi-plandocs · agent/plandocs</text>
+  <rect class="box" x="30.5" y="380.5" width="54" height="24" rx="6"/><text class="f s" x="42" y="397">Open</text>
+  <rect class="box" x="92.5" y="380.5" width="86" height="24" rx="6"/><text class="f s" x="104" y="397">Message…</text>
+  <text class="m s" x="30" y="430">Parked: a message starts it again, at its model's cost.</text>
+
+  <!-- thread composer for a parked agent -->
+  <text class="m s" x="462" y="40">Its thread: a finished or parked agent takes a message.</text>
+  <rect class="card" x="462.5" y="50.5" width="297" height="70" rx="12"/>
+  <text class="d" x="478" y="80">Message PlanDocs: it starts again…</text>
+  <text class="m s" x="478" y="106">claude-haiku · high</text>
+
+  <text class="m s" x="462" y="156">Live, unchanged: the line by the composer.</text>
+  <circle cx="470" cy="176" r="4" fill="var(--accent)"/>
+  <text class="f" x="482" y="180" font-weight="500">3 of 12 agents running</text>
+  <text class="m" x="636" y="180">· ReviewApi: reading routes.ts</text>
+  <text class="m s" x="462" y="204">A click opens the Agents view.</text>
+</svg>
