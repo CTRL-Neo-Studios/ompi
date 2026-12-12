@@ -490,6 +490,13 @@ pub struct OpenArgs {
     /// The workspace's stored per-tool rules; the workspace overlay is rebuilt from them.
     #[serde(default)]
     rules: BTreeMap<String, Policy>,
+    /// omp's pages show live in ompi's window (W34.D7: Settings › Appearance › Show omp's browser live).
+    #[serde(default = "yes")]
+    live_browser: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// What opening a session needs besides the host: where overlays live, the bridge extension,
@@ -526,9 +533,18 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     }
     // A file `/wt` or `/move` moved since the tab saved it is gone: open it where it went.
     let resume = args.resume.map(|f| if Path::new(&f).exists() { f } else { sessions::moved(&omp.info.agent_dir, &f).unwrap_or(f) });
+    // omp's pages in ompi's window, unless the setting is off (plans/W34-browser-pip.md, W34.D7).
+    let mut env = omp.env.clone();
+    let pane = args.live_browser.then(crate::tern::pane_env).flatten().map(|(pane, vars)| {
+        env.extend(vars);
+        // The pane is this omp's: an ompi started from another omp's terminal inherits that
+        // omp's claim, which keeps omp's pages out of the pane (omp `terminal-owner.ts`).
+        env.remove("PI_TERMINAL_OWNER_PID");
+        pane
+    });
     let spawn = SpawnArgs {
         program: omp.info.path.clone().into(),
-        env: omp.env.clone(),
+        env,
         key: args.run_key.clone(),
         cwd: args.cwd,
         resume,
@@ -541,6 +557,9 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     };
     let run = RunScope { scope: args.scope, planning: args.planning };
     let handle = host.open(ctx.events, spawn).await?;
+    if let Some(pane) = pane {
+        crate::tern::bind(pane, handle);
+    }
     runs.0.lock().insert(args.run_key, run);
     Ok(Opened { handle, reattached: false, run })
 }

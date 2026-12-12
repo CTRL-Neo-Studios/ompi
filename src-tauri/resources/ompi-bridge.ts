@@ -14,8 +14,24 @@ import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep a
 import { homedir } from 'node:os'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
 
-const VERSION = 20
+const VERSION = 22
+/** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
+ *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
+const PREDICTION_PROMPT = `<composer-prediction>
+Predict the user's next message in this conversation. Reply with that message only, exactly as the user would type it.
+- Write as the user: their voice, language, tone, and typical length, judged only from messages they typed themselves. Mirror how they phrase requests.
+- Follow up on the latest assistant reply: approve, redirect, ask for the next step, or report a result.
+- One line. No quotes, preamble, or markdown.
+- Keep it short; usually under 20 words.
+- The user is the person at the keyboard. Messages attributed to another agent, session, or tool are relayed, not theirs: \`<irc>\` blocks, and pasted notes headed with a sender (e.g. "Note from the build session: …", "From LEAD: …"). Never predict a relay or write in its sender's voice.
+- No confident guess: reply exactly NO_PREDICTION
+</composer-prediction>`
+/** omp's deadline for a suggestion (`composer.predictionTimeoutMs`). */
+const PREDICTION_TIMEOUT_MS = 15_000
+/** What tells ompi a side turn's reply is in the session file (W35). */
+const SIDE_PREFIX = 'ompi-side:'
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -24,6 +40,58 @@ const IMAGE_MAX = 300_000
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif' }
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i
 const dataUrl = (path: string, data: Uint8Array): string => `data:${IMAGE_TYPES[path.split('.').pop()!.toLowerCase()]};base64,${Buffer.from(data).toString('base64')}`
+/** git and gh as ompi runs them (plans/W33 §2.2): never asking, as omp runs gh
+ *  (`FORGE_NON_INTERACTIVE_ENV`). No password or passphrase prompt, no editor, no browser
+ *  sign-in; git's words in English, so the host can tell a refusal from another. */
+const QUIET_ENV: Record<string, string | undefined> = {
+  ...process.env,
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_ASKPASS: 'true',
+  GIT_EDITOR: 'true',
+  GIT_SEQUENCE_EDITOR: 'true',
+  GCM_INTERACTIVE: 'never',
+  SSH_ASKPASS: 'false',
+  SSH_ASKPASS_REQUIRE: 'force',
+  GH_PROMPT_DISABLED: '1',
+  GH_NO_UPDATE_NOTIFIER: '1',
+  LC_ALL: undefined,
+  LC_MESSAGES: 'C',
+  LANGUAGE: undefined,
+}
+/** As long as omp gives gh (`GH_COMMAND_TIMEOUT_MS`). */
+const RUN_MS = 5 * 60_000
+
+/** Run `program` in `cwd`; never throws on a non-zero exit. What it printed is cut to fit one
+ *  bridge reply (`cut`). A program that isn't installed throws "<program> isn't installed". */
+function runQuiet(program: 'git' | 'gh', args: string[], cwd: string): Promise<{ code: number, out: string, err: string, cut: boolean }> {
+  return new Promise((done, fail) => {
+    const p = spawn(program, args, { cwd, env: QUIET_ENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    let outBytes = 0
+    let errBytes = 0
+    let cut = false
+    p.stdout.on('data', (b: Buffer) => {
+      if (outBytes >= DIFF_MAX) return void (cut = true)
+      out.push(b)
+      outBytes += b.length
+    })
+    p.stderr.on('data', (b: Buffer) => {
+      if (errBytes < 20_000) err.push(b)
+      errBytes += b.length
+    })
+    const timer = setTimeout(() => p.kill(), RUN_MS)
+    p.on('error', (e: NodeJS.ErrnoException) => {
+      clearTimeout(timer)
+      fail(e.code === 'ENOENT' ? new Error(`${program} isn't installed`) : e)
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      const text = Buffer.concat(out).toString('utf8')
+      done({ code: code ?? -1, out: cut ? text.slice(0, DIFF_MAX) : text, err: Buffer.concat(err).toString('utf8').slice(0, 20_000), cut })
+    })
+  })
+}
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2, plans/W13 §3): files the user asks
  *  for, shown beside the chat. ompi turns it off with `artifacts.set`. */
@@ -111,6 +179,7 @@ interface PlanModeState {
 interface SessionManager {
   getSessionFile?(): string | undefined
   getCwd?(): string
+  getSessionId?(): string
   getAdditionalDirectories?(): string[]
   addWorkspaceDirectory?(directory: string): Promise<string | null>
   getEntry?(id: string): Entry | undefined
@@ -146,7 +215,7 @@ interface GitModelLike {
 
 /** omp's native git repository (`@oh-my-pi/pi-natives/vcs`), the calls ompi makes. */
 interface GitRepo {
-  info(): { repoRoot: string }
+  info(): { repoRoot: string, commonDir: string }
   linkedWorktree(): { root: string, primaryRoot: string } | null
   headSync(): { kind: string, branch?: string, commit?: string }
   operationKind(): Promise<string | null>
@@ -191,6 +260,12 @@ interface AgentSession {
   modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
   /** Reloads skills and slash commands, as omp's `/reload-plugins` does after clearing its plugin caches. */
   refreshSkillsAndCommands?(): Promise<void>
+  /** A side turn on the session's model and context, which its history doesn't keep; `purpose`
+   *  journals its reply as a `model_usage` entry (omp's suggestion and recap use it). */
+  runEphemeralTurn?(args: { promptText: string, minimizeEffort?: boolean, purpose?: string, signal?: AbortSignal }): Promise<{ replyText: string }>
+  /** omp's idle recap (and idle compaction, which ompi's run overlay turns off). */
+  enableIdleMaintenance?(options: { isBlocked?: () => boolean, onRecap?: (recap: string) => void }): void
+  refreshIdleMaintenance?(): void
 }
 
 /** One thing omp loaded, as its `/extensions` lists it (`extensibility/inventory/types.ts`). */
@@ -334,6 +409,7 @@ interface BrowserTab {
   url?: string
   title?: string
   kind?: unknown
+  targetId?: unknown
 }
 
 interface ContextBreakdown {
@@ -411,6 +487,9 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // resolves to the instance omp itself uses.
   let tabsModule: Promise<{ listTabs?(): BrowserTab[] }> | undefined
   const loadTabs = () => (tabsModule ??= import('@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor'))
+  // omp's prompt history (`history.db`), which its terminal recalls with ↑ (plans/W35 §3.2).
+  let historyModule: Promise<{ HistoryStorage?: { open(): { getRecent(limit: number, filter?: { cwd?: string }): { prompt: string }[], add(prompt: string, cwd?: string, sessionId?: string): Promise<void> } } }> | undefined
+  const loadHistory = () => (historyModule ??= import('@oh-my-pi/pi-coding-agent/session/history-storage'))
   // What omp's `/extensions` lists, built by the same function, and the off-list it reads.
   let inventoryModule: Promise<{ loadAllExtensions?(cwd: string | undefined, disabled: string[], roots?: unknown): Promise<InventoryItem[]> }> | undefined
   const loadInventory = () => (inventoryModule ??= import('@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager'))
@@ -422,7 +501,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
   const loadEnvKeys = () => (envKeysModule ??= import('@oh-my-pi/pi-ai'))
   // Every setting omp declares, by id: the memory options live in modules an extension can't
   // import (`mnemopi/*`, `sharpshooter/*`), but they all register here (plans/W9 §6).
-  let registryModule: Promise<{ all?(): { id: string, override(settings: unknown, value: unknown): void }[] }> | undefined
+  let registryModule: Promise<{ all?(): { id: string, override(settings: unknown, value: unknown): void }[], lookup?(id: string): { get?(settings: unknown): unknown } | undefined }> | undefined
   const loadRegistry = () => (registryModule ??= import('@oh-my-pi/pi-coding-agent/config/registry'))
   let memoryModule: Promise<{ resolveMemoryBackend?(settings: unknown): Promise<MemoryBackend> }> | undefined
   const loadMemory = () => (memoryModule ??= import('@oh-my-pi/pi-coding-agent/memory-backend'))
@@ -507,6 +586,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
     files: await loadNatives().then(m => typeof m.fuzzyFind === 'function', () => false),
     plugins: !!s?.refreshSkillsAndCommands && await loadDiscovery().then(m => typeof m.clearPluginRootsAndCaches === 'function', () => false),
     creator: !!(pi.getActiveTools && pi.setActiveTools && pi.sendMessage && pi.events),
+    // The empty composer (plans/W35-empty-composer.md).
+    predict: !!s?.runEphemeralTurn,
+    recap: !!s?.enableIdleMaintenance,
+    history: await loadHistory().then(m => typeof m.HistoryStorage?.open === 'function', () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -728,12 +811,36 @@ export default function ompiBridge(pi: ExtensionApi): void {
   pi.on?.('tool_execution_end', watchJobs)
   pi.on?.('agent_end', watchJobs)
 
+  // The empty composer (plans/W35-empty-composer.md): omp's terminal side turns, started here.
+  // Their replies are journaled in the session file (`model_usage`, by purpose), which is where
+  // ompi reads them, after a reload too; the push only says the file has one more.
+  let sideCtx: CommandContext | undefined
+  let predicting: AbortController | undefined
+  /** ompi's say on the recap: a draft is being written, or a request waits on the user. */
+  let recapBlocked = false
+  const sideDone = () => sideCtx?.ui.notify(SIDE_PREFIX, 'info')
+  const stopPredicting = () => {
+    predicting?.abort()
+    predicting = undefined
+  }
+  // A new turn retires the suggestion being written: it would answer the conversation before it.
+  pi.on?.('agent_start', stopPredicting)
+  // Each prompt into omp's history, as its terminal adds them, so ↑ recalls it in both.
+  pi.on?.('before_agent_start', (e) => {
+    const ev = e as { reason?: string, prompt?: string }
+    if (ev.reason !== 'prompt' || !ev.prompt?.trim()) return
+    const sm = main()?.sessionManager
+    void loadHistory().then(m => m.HistoryStorage?.open().add(ev.prompt!, sm?.getCwd?.(), sm?.getSessionId?.())).catch(() => undefined)
+  })
+
   const ops: Record<string, Op> = {
     async hello(_a, ctx) {
       const s = main()
       const memory = typeof ctx.memory?.status === 'function' && (await loadRegistry().then(m => typeof m.all === 'function', () => false))
       const caps = { ...(await capabilities(s)), modes: !!pi.on, jobs: typeof ctx.getAsyncJobSnapshot === 'function', memory, git: await canGit() }
-      return { version: VERSION, capabilities: caps, ...(s ? planState(s) : { plan: { enabled: false } }) }
+      // Computer use as the session has it (`computer.enabled`, or `/computer`'s override), for the switch (plans/W36 §3.1).
+      const computer = !!s && await loadRegistry().then(m => m.lookup?.('computer.enabled')?.get?.(s.settings) === true, () => false)
+      return { version: VERSION, capabilities: caps, computer, ...(s ? planState(s) : { plan: { enabled: false } }) }
     },
 
     /** What omp's memory is and holds (plans/W9 §3.2), the folders recall by meaning downloads
@@ -867,6 +974,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
         detached: head.kind === 'detached',
         operation: await repo.operationKind(),
         worktreeOf: repo.linkedWorktree()?.primaryRoot ?? null,
+        // When it was last fetched (plans/W33 §3.3): git touches FETCH_HEAD on each fetch.
+        fetchedAt: await stat(pathJoin(repo.info().commonDir, 'FETCH_HEAD')).then(s => s.mtimeMs, () => null),
         last: m.headCommit && { subject: m.headCommit.subject, body: m.headCommit.body },
         staged: m.staged.map(row),
         unstaged: m.unstaged.map(row),
@@ -1015,6 +1124,13 @@ export default function ompiBridge(pi: ExtensionApi): void {
         warning: validationError ?? undefined,
       }
     },
+    /** git or gh with these arguments, in the session's folder or `cwd`, never asking
+     *  (plans/W33 §2.2, D1): branches, history, fetch, pull, push, pull requests. The exit code
+     *  and what each printed; the host words a refusal. */
+    async 'git.run'(a, ctx) {
+      if (!Array.isArray(a.args) || a.args.some(x => typeof x !== 'string')) throw new Error('args must be a list of strings')
+      return runQuiet(a.program === 'gh' ? 'gh' : 'git', a.args as string[], typeof a.cwd === 'string' && a.cwd ? a.cwd : gitCwd(ctx))
+    },
 
     /** Every provider omp takes an API key for, with the variable it reads one from (absent when
      *  omp works it out, as for Bedrock) and where the key in use comes from: `api_key` (stored),
@@ -1068,6 +1184,49 @@ export default function ompiBridge(pi: ExtensionApi): void {
       if (!ctx.cancelAsyncJob?.(str(a.id, 'id'))) throw new Error(`${String(a.id)} isn't running`)
       watchJobs(undefined, ctx)
       return {}
+    },
+
+    /** Start omp's suggestion of the user's next message (W35 §3.1) and answer at once: the
+     *  reply is journaled, then announced with a push. A suggestion being written is retired. */
+    async predict(_a, ctx) {
+      const s = requireSession()
+      if (!s.runEphemeralTurn) throw new Error('this omp version can\'t suggest a next message')
+      stopPredicting()
+      // omp's own switch (`composer.predictions`), so the terminal and ompi agree (W35 §3.4).
+      if (await loadRegistry().then(m => m.lookup?.('composer.predictions')?.get?.(s.settings), () => undefined) === false) return { off: true }
+      const abort = new AbortController()
+      predicting = abort
+      sideCtx = ctx
+      void s.runEphemeralTurn({ promptText: PREDICTION_PROMPT, minimizeEffort: true, purpose: 'composer-prediction', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(PREDICTION_TIMEOUT_MS)]) })
+        .then(() => predicting === abort && sideDone(), () => undefined)
+        .finally(() => {
+          if (predicting === abort) predicting = undefined
+        })
+      return {}
+    },
+
+    async 'predict.stop'() {
+      stopPredicting()
+      return {}
+    },
+
+    /** omp's idle recap for this session, on from the first call; `blocked` holds it (W35 §3.3). */
+    async recap(a, ctx) {
+      const s = requireSession()
+      if (!s.enableIdleMaintenance) throw new Error('this omp version has no idle recap')
+      sideCtx = ctx
+      recapBlocked = a.blocked === true
+      s.enableIdleMaintenance({ isBlocked: () => recapBlocked, onRecap: sideDone })
+      s.refreshIdleMaintenance?.()
+      return {}
+    },
+
+    /** The prompts sent from this session's folder, newest first, each once (W35 §3.2). */
+    async history() {
+      const m = await loadHistory()
+      if (!m.HistoryStorage) throw new Error('this omp version has no prompt history')
+      const cwd = main()?.sessionManager?.getCwd?.()
+      return { prompts: m.HistoryStorage.open().getRecent(100, cwd ? { cwd } : {}).map(h => h.prompt) }
     },
 
     /** A custom mode's `instructions`, or Creator Mode with `creator`: the made-plugins folder,
@@ -1217,6 +1376,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
           url: String(t.url ?? ''),
           title: String(t.title ?? ''),
           kind: typeof t.kind === 'string' ? t.kind : String((t.kind as { kind?: unknown } | undefined)?.kind ?? ''),
+          // A page in ompi's window (W34) is its block's number here.
+          targetId: String(t.targetId ?? ''),
         })),
       }
     },

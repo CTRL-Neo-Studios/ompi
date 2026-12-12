@@ -9,8 +9,11 @@ import { vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { BUILT_IN, COLOUR_FIELDS, accentColour, isBuiltIn, paletteFile, readPaletteFile } from '~/utils/palettes'
 import type { Palette } from '~/utils/palettes'
-import { ACCENTS, FOLDS, LAYOUTS, MODES, SIDEBAR_PROJECTS } from '~/utils/settings'
+import { ACCENTS, FOLDS, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, WORKING } from '~/utils/settings'
 import type { Accent, Fold, Layout, DayNight } from '~/utils/settings'
+import { configArg } from '~/utils/omp/config'
+import { host } from '~/utils/omp/host'
+import type { OmpConfigEntry } from '~/utils/omp/types'
 
 const { settings, update, night } = useSettings()
 const palettes = usePalettes()
@@ -18,6 +21,23 @@ const toast = useToast()
 const save = (p: Promise<void>) => p.catch((e: unknown) => toast.add({ title: 'Couldn\'t save the setting', description: errorText(e), color: 'error' }))
 const appearance = computed(() => settings.value.appearance)
 const transcript = computed(() => settings.value.transcript)
+
+/** omp's own keys for the empty composer (plans/W35-empty-composer.md §3.4), so its terminal
+ *  and ompi agree. Read when the section opens; omp stores and checks each change. */
+const omp = ref<Record<string, OmpConfigEntry>>()
+onMounted(() => host.ompConfigList().then(c => (omp.value = c), () => undefined))
+const ompOn = (key: string) => omp.value?.[key]?.value !== false
+async function setOmp(key: string, value: unknown) {
+  try {
+    const entry = await host.ompConfigSet(key, configArg(omp.value?.[key]?.type ?? 'string', value))
+    if (omp.value) omp.value[key] = entry
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t save the setting', description: errorText(e), color: 'error' })
+  }
+}
+const RECAP_AFTER = [60, 120, 240]
+const recapAfter = computed(() => Number(omp.value?.['recap.idleSeconds']?.value ?? 240))
 
 /** The palette in use now, as `useSettings` puts it on the page. */
 const inUse = computed(() => palettes.find(night.value ? appearance.value.night : appearance.value.day) ?? BUILT_IN[night.value ? 1 : 0]!)
@@ -292,7 +312,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="fold-thinking"
         label="Thinking"
-        description="The model's reasoning before it answers. It opens while it streams either way."
+        description="A thought shows as its own words, dimmed: how many of its lines before a click opens the rest. While it streams it shows in full either way."
       >
         <div
           class="seg"
@@ -300,14 +320,14 @@ function menuOf(p: Palette): MenuItems {
           aria-label="Thinking"
         >
           <button
-            v-for="f in FOLDS"
+            v-for="f in THOUGHT_LINES"
             :key="f.value"
             type="button"
             role="radio"
             :title="f.description"
             :aria-checked="transcript.thinking === f.value"
             :class="{ on: transcript.thinking === f.value }"
-            @click="save(update('transcript', { thinking: f.value as Fold }))"
+            @click="save(update('transcript', { thinking: f.value }))"
           >
             {{ f.label }}
           </button>
@@ -322,6 +342,60 @@ function menuOf(p: Palette): MenuItems {
           :model-value="transcript.work"
           aria-label="Fold work"
           @update:model-value="v => save(update('transcript', { work: v }))"
+        />
+      </SettingRow>
+      <SettingRow
+        id="work-shape"
+        label="While omp works"
+        description="What a run shows before its turn is over. Segments: each thought on a line with what it led to, the newest part open. Thoughts: thoughts only. Steps: the last three steps with every call."
+      >
+        <div
+          class="seg"
+          role="radiogroup"
+          aria-label="While omp works"
+        >
+          <button
+            v-for="w in WORKING"
+            :key="w.value"
+            type="button"
+            role="radio"
+            :title="w.description"
+            :disabled="!transcript.work"
+            :aria-checked="transcript.working === w.value"
+            :class="{ on: transcript.working === w.value }"
+            @click="save(update('transcript', { working: w.value }))"
+          >
+            {{ w.label }}
+          </button>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="work-rail"
+        label="Rail"
+        description="A hairline down a run's rows, with a dot for each thought in place of its icon."
+      >
+        <USwitch
+          :model-value="transcript.rail"
+          :disabled="!transcript.work"
+          aria-label="Rail"
+          @update:model-value="v => save(update('transcript', { rail: v }))"
+        />
+      </SettingRow>
+    </div>
+
+    <h3 class="mt-2 text-sm font-medium text-highlighted">
+      Browser
+    </h3>
+    <div class="set-card">
+      <SettingRow
+        id="browser-live"
+        label="Show omp's browser live"
+        description="The page omp works in shows in a small window over the conversation, and in its sidebar tab, and you can use it. Off, omp browses out of sight and you see its screenshots. Applies to sessions started after the change."
+      >
+        <USwitch
+          :model-value="settings.browser.live"
+          aria-label="Show omp's browser live"
+          @update:model-value="v => save(update('browser', { live: v }))"
         />
       </SettingRow>
     </div>
@@ -373,6 +447,50 @@ function menuOf(p: Palette): MenuItems {
           @update:model-value="v => save(update('composer', { markdown: v }))"
         />
       </SettingRow>
+      <template v-if="omp">
+        <SettingRow
+          id="composer-suggest"
+          label="Suggest my next message"
+          description="After each turn, the empty composer shows the message omp thinks you'll send next; Tab puts it in. One short request on the session's model after each turn. omp's own setting, which its terminal uses too; sessions started after the change follow it."
+        >
+          <USwitch
+            :model-value="ompOn('composer.predictions')"
+            aria-label="Suggest my next message"
+            @update:model-value="v => setOmp('composer.predictions', v)"
+          />
+        </SettingRow>
+        <SettingRow
+          id="composer-recap"
+          label="Recap after a pause"
+          description="A conversation left alone says where things stand, in one muted line at its end, until your next message. One short request on the session's model after a pause. omp's own setting, which its terminal uses too."
+        >
+          <div class="flex items-center gap-2">
+            <div
+              class="seg"
+              role="radiogroup"
+              aria-label="Recap after"
+            >
+              <button
+                v-for="s in RECAP_AFTER"
+                :key="s"
+                type="button"
+                role="radio"
+                :disabled="!ompOn('recap.enabled')"
+                :aria-checked="recapAfter === s"
+                :class="{ on: recapAfter === s }"
+                @click="setOmp('recap.idleSeconds', s)"
+              >
+                {{ s / 60 }} min
+              </button>
+            </div>
+            <USwitch
+              :model-value="ompOn('recap.enabled')"
+              aria-label="Recap after a pause"
+              @update:model-value="v => setOmp('recap.enabled', v)"
+            />
+          </div>
+        </SettingRow>
+      </template>
     </div>
 
     <h3 class="mt-2 text-sm font-medium text-highlighted">

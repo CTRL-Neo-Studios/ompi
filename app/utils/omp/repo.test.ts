@@ -1,0 +1,125 @@
+// bun test app/utils/omp/repo.test.ts
+import { describe, expect, test } from 'bun:test'
+import { checksLine, checksOf, deleteBranchQuestion, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, lanes, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, takeSide, tracking } from './repo'
+import type { Branch, Commit } from './repo'
+
+const R = (code: number, err: string, out = '') => ({ code, out, err, cut: false })
+
+describe('repo', () => {
+  test('a failure reads as git said it, without its hints', () => {
+    expect(gitWords(R(1, 'error: failed to push some refs to \'x\'\nhint: Updates were rejected\nhint: use git pull\n'))).toBe('error: failed to push some refs to \'x\'')
+    expect(gitWords(R(1, '', 'CONFLICT (content): Merge conflict in f.txt\n'))).toBe('CONFLICT (content): Merge conflict in f.txt')
+    expect(inTheWay(new Error('error: Your local changes to the following files would be overwritten by checkout:\n\tf.txt\nPlease commit your changes or stash them before you switch branches.'))).toBe(true)
+    expect(inTheWay(new Error('error: cannot pull with rebase: You have unstaged changes.'))).toBe(true)
+    expect(inTheWay(new Error('fatal: Authentication failed'))).toBe(false)
+  })
+
+  test('refs: branches with what they follow, the remote\'s default, tags', () => {
+    const line = (...f: string[]) => f.join('\0')
+    const { branches, defaultBranch } = parseRefs([
+      line('refs/heads/dev', 'a1', 'origin/dev', 'ahead 2, behind 1', '*', '/r', '1700000000', '', 'Fix it'),
+      line('refs/heads/old', 'b2', 'origin/old', 'gone', ' ', '', '1700000001', '', 'Old'),
+      line('refs/heads/side', 'c3', '', '', ' ', '/r-side', '1700000002', '', 'Side'),
+      line('refs/remotes/origin/HEAD', 'a1', '', '', ' ', '', '1700000000', 'refs/remotes/origin/main', 'x'),
+      line('refs/remotes/origin/feature/x', 'd4', '', '', ' ', '', '1700000003', '', 'X'),
+      line('refs/tags/v1.0', 'e5', '', '', ' ', '', '1700000004', '', 'Release'),
+    ].join('\n'))
+    expect(defaultBranch).toBe('main')
+    expect(branches.map(b => [b.kind, b.name])).toEqual([['local', 'dev'], ['local', 'old'], ['local', 'side'], ['remote', 'origin/feature/x'], ['tag', 'v1.0']])
+    expect(branches[0]).toMatchObject({ upstream: 'origin/dev', ahead: 2, behind: 1, current: true, date: 1700000000000 })
+    expect(branches[1]).toMatchObject({ gone: true, current: false })
+    expect(branches[2]).toMatchObject({ upstream: undefined, worktree: '/r-side' })
+  })
+
+  test('the head\'s one button: pull first, then push, publish, else fetch', () => {
+    const b = (o: Partial<Branch>): Branch => ({ ref: 'refs/heads/dev', name: 'dev', kind: 'local', sha: 'a', ahead: 0, behind: 0, gone: false, current: true, date: 0, subject: '', upstream: 'origin/dev', ...o })
+    expect(nextOp(b({ ahead: 2, behind: 1 }))).toEqual({ op: 'pull', label: 'Pull 1' })
+    expect(nextOp(b({ ahead: 2 }))).toEqual({ op: 'push', label: 'Push 2' })
+    expect(nextOp(b({ upstream: undefined }))).toEqual({ op: 'publish', label: 'Publish' })
+    expect(nextOp(b({ gone: true }))).toEqual({ op: 'publish', label: 'Publish' })
+    expect(nextOp(b({}))).toEqual({ op: 'fetch', label: 'Fetch' })
+    expect(nextOp(undefined)).toEqual({ op: 'fetch', label: 'Fetch' })
+    expect(tracking(b({ ahead: 2, behind: 1 }))).toBe('2 to push · 1 to pull')
+    expect(tracking(b({}))).toBe('up to date')
+  })
+
+  test('the log: refs as chips, a root commit, a merge', () => {
+    const rec = (...f: string[]) => `${f.join('\0')}\x1e`
+    const log = parseLog(`${rec('m', 'a b', 'Ann', 'a@x', '1700000000', 'HEAD -> refs/heads/dev, refs/remotes/origin/dev, refs/remotes/origin/HEAD, tag: refs/tags/v1', 'Merge')}\n${rec('a', '', 'Bo', 'b@x', '1600000000', '', 'First')}\n`)
+    expect(log[0]).toMatchObject({ sha: 'm', parents: ['a', 'b'], refs: [{ name: 'dev', kind: 'local' }, { name: 'origin/dev', kind: 'remote' }, { name: 'v1', kind: 'tag' }] })
+    expect(log[1]).toMatchObject({ sha: 'a', parents: [], refs: [], subject: 'First', date: 1600000000000 })
+  })
+
+  test('the log\'s arguments: git\'s own filters, every branch without stashes', () => {
+    const all = logArgs({ branch: 'all', author: 'ann', since: '2026-12-01', path: 'app' }, 300)
+    expect(all).toContain('--skip=300')
+    expect(all).toContain('--author=ann')
+    expect(all.slice(-6)).toEqual(['--branches', '--remotes', '--tags', 'HEAD', '--', 'app'])
+    expect(logArgs({ branch: 'current' }, 0, 'origin/dev').slice(-3)).toEqual(['HEAD', 'origin/dev', '--'])
+    expect(logArgs({ branch: 'current', text: 'fix' }, 0)).toContain('--grep=fix')
+  })
+
+  test('lanes: a straight line, a branch merged back, a tip of its own, a page\'s edge', () => {
+    const c = (sha: string, ...parents: string[]): Commit => ({ sha, parents, author: '', email: '', date: 0, refs: [], subject: '' })
+    // m merges b into a; b and a both come from r; x is a branch tip nothing above expects.
+    const rows = lanes([c('m', 'a', 'b'), c('b', 'r'), c('x', 'a'), c('a', 'r'), c('r', 'p')])
+    expect(rows.map(r => r.col)).toEqual([0, 1, 2, 0, 0])
+    // m starts the lane: nothing above it; it opens a second lane for b.
+    expect(rows[0]!.lines).toEqual([[0, 0.5, 0, 1, 0], [0, 0.5, 1, 1, 1]])
+    // x starts a lane of its own, with a new colour, and runs into a's lane.
+    expect(rows[2]!.lines).toContainEqual([2, 0.5, 0, 1, 2])
+    expect(rows[2]!.color).toBe(2)
+    // At a, b's lane waits for r too: it bends into a's lane, which runs on straight.
+    expect(rows[3]!.lines).toContainEqual([1, 0, 0, 1, 1])
+    expect(rows[3]!.lines).toContainEqual([0, 0.5, 0, 1, 0])
+    // r's parent p is past the page: its line runs off the bottom.
+    expect(rows[4]!.lines).toEqual([[0, 0, 0, 0.5, 0], [0, 0.5, 0, 1, 0]])
+    // A straight line stays in lane 0.
+    expect(lanes([c('a', 'b'), c('b', 'c'), c('c')]).map(r => [r.col, r.width])).toEqual([[0, 1], [0, 1], [0, 1]])
+    // An octopus merge opens a lane per extra parent.
+    expect(lanes([c('o', 'a', 'b', 'd')])[0]!.lines.map(l => l[2])).toEqual([0, 1, 2])
+  })
+
+  test('a commit\'s files, renames included; stashes', () => {
+    expect(parseNumstat('abc\0' + '3\t1\tapp/a.ts\0-\t-\timg.png\0' + '2\t0\t\0old.ts\0new.ts\0')).toEqual([
+      { path: 'app/a.ts', additions: 3, deletions: 1 },
+      { path: 'img.png', additions: undefined, deletions: undefined },
+      { path: 'new.ts', origPath: 'old.ts', additions: 2, deletions: 0 },
+    ])
+    expect(parseStashes('stash@{0}\0On dev: ompi: put aside before switching to main\x001700000000\n')).toEqual([{ ref: 'stash@{0}', message: 'ompi: put aside before switching to main', date: 1700000000000 }])
+  })
+
+  test('mine and theirs swap during a rebase', () => {
+    expect(takeSide('merge', 'mine')).toBe('--ours')
+    expect(takeSide('rebase', 'mine')).toBe('--theirs')
+    expect(takeSide('rebase', 'theirs')).toBe('--ours')
+    expect(takeSide('unmerged-index', 'mine')).toBe('--theirs')
+  })
+
+  test('pull requests: checks, trouble in words, the remote, a draft', () => {
+    const checks = checksOf([
+      { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' },
+      { __typename: 'CheckRun', name: 'lint', status: 'IN_PROGRESS', conclusion: '' },
+      { __typename: 'StatusContext', context: 'ci/x', state: 'FAILURE', targetUrl: 'https://x' },
+      { __typename: 'CheckRun', name: 'skip', status: 'COMPLETED', conclusion: 'SKIPPED' },
+    ])
+    expect(checks.map(c => c.state)).toEqual(['pass', 'pending', 'fail', 'skip'])
+    expect(checksLine(checks)).toBe('1 check failing')
+    expect(checksLine(checks.slice(0, 2))).toBe('checks running')
+    expect(checksLine(checks.slice(0, 1))).toBe('checks passing')
+    expect(ghTrouble(new Error('gh isn\'t installed'))).toContain('cli.github.com')
+    expect(ghTrouble(new Error('gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.'))).toContain('gh auth login')
+    expect(ghTrouble(new Error('none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`'))).toBe('This repository\'s remote isn\'t on GitHub.')
+    expect(githubSlug('https://github.com/CTRL-Neo-Studios/ompi.git')).toBe('CTRL-Neo-Studios/ompi')
+    expect(githubSlug('git@github.com:a/b.git')).toBe('a/b')
+    expect(githubSlug('https://gitlab.com/a/b.git')).toBeUndefined()
+    expect(draftPull('feat/tab-strip', [{ subject: 'A', body: '' }, { subject: 'B', body: '' }])).toEqual({ title: 'Tab strip', body: '- A\n- B' })
+    expect(draftPull('x', [{ subject: 'Fix it', body: 'Why' }])).toEqual({ title: 'Fix it', body: 'Why' })
+  })
+
+  test('deleting a branch says what goes with it', () => {
+    const b: Branch = { ref: 'refs/heads/x', name: 'x', kind: 'local', sha: 'a', ahead: 0, behind: 0, gone: false, current: false, date: 0, subject: '' }
+    expect(deleteBranchQuestion(b, 2).description).toBe('2 commits are on x and no other branch: they go with it.')
+    expect(deleteBranchQuestion({ ...b, kind: 'remote', name: 'origin/feature/x' }, 0).title).toBe('Delete feature/x on origin?')
+  })
+})

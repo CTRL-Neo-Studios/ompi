@@ -13,6 +13,7 @@ import type { Session } from '~/composables/useSession'
 import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
+import { recallStep } from '~/utils/omp/composer-side'
 import { needsArgs, routeSlash, slashSuggestions, typedCommand } from '~/utils/omp/slash'
 import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
@@ -44,6 +45,8 @@ const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?
 const dismissed = ref<string>()
 const slash = computed(() => (props.session.openAgent.value || text.value === dismissed.value ? undefined : slashSuggestions(text.value, props.session.commands.value)))
 watch(slash, () => (selected.value = 0))
+/** The `/` or `@` list showing; ↑ and ↓ keep its selected entry in view. */
+const menu = useTemplateRef<HTMLElement>('menu')
 
 // The `@` list (plans/W15-mentions.md §3.1). The text before the caret in its line, which either
 // text box reports, says whether a mention is being typed; omp's own search fills the list.
@@ -78,6 +81,9 @@ watch(() => !!at.value, async (open) => {
 const changedHere = computed(() => props.session.changes.value.filter(c => c.kind !== 'deleted').flatMap(c => inFolder(c.path) ?? []))
 const fileList = computed(() => (at.value ? rankFiles(at.value.query, found.value, dirty.value, changedHere.value) : []))
 watch(fileList, () => (selected.value = 0))
+// A list taller than its box scrolls: ↑ and ↓ bring the selected entry into view, at the nearest
+// edge, and a new list starts at its top.
+watch([selected, slash, fileList], () => void nextTick(() => menu.value?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' })), { flush: 'post' })
 
 /** Put the picked file in place of the mention at the caret, all of it: the caret can be back
  *  inside one. */
@@ -201,6 +207,20 @@ function onKeydown(e: KeyboardEvent) {
     }
   }
   const empty = !text.value.trim() && !files.value.length && !images.value.length
+  // Earlier prompts (plans/W35 §3.2): while the composer is empty or holds one nobody changed.
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !agent.value
+    && !files.value.length && !images.value.length && (text.value === '' || (recalled.value >= 0 && text.value === prompts.value[recalled.value]))) {
+    e.preventDefault()
+    void recall(e.key)
+    return
+  }
+  // omp's suggestion (W35 §3.1): Tab, or → in the empty composer, puts it in; nothing is sent.
+  if (empty && suggestion.value && ((e.key === 'Tab' && !e.shiftKey) || e.key === 'ArrowRight')) {
+    e.preventDefault()
+    text.value = suggestion.value
+    void nextTick(caretToEnd)
+    return
+  }
   if (agent.value && e.key === 'Escape' && empty) {
     e.preventDefault()
     props.session.viewAgent()
@@ -276,16 +296,63 @@ onBeforeUnmount(() => unregister?.())
 
 defineExpose({ focus: focusInput })
 
+/** The prompt shown from omp's history, newest first; -1 for none (plans/W35 §3.2). */
+const recalled = ref(-1)
+const prompts = ref<string[]>([])
+async function recall(key: 'ArrowUp' | 'ArrowDown') {
+  // Read afresh each time recalling starts, so the newest prompt is there.
+  if (recalled.value < 0 && key === 'ArrowUp') prompts.value = await props.session.promptHistory().catch(() => [])
+  const step = recallStep(prompts.value, recalled.value, key)
+  if (!step) return
+  recalled.value = step.at
+  text.value = step.text
+  void nextTick(caretToEnd)
+}
+// A recalled prompt someone edits is a draft: the arrows move the caret in it again.
+watch(text, (t) => {
+  if (recalled.value >= 0 && t !== prompts.value[recalled.value]) recalled.value = -1
+})
+function caretToEnd() {
+  const box = prompt.value?.textareaRef
+  if (!box) return focusInput()
+  box.focus()
+  box.selectionStart = box.selectionEnd = box.value.length
+}
+
+/** omp's suggestion of the next message, as the placeholder while the composer waits on the
+ *  user (plans/W35 §3.1). */
+const suggestion = computed(() => {
+  const s = props.session
+  return agent.value || props.fused || s.planning.value || s.streaming.value || recalled.value >= 0 ? undefined : s.side.value.suggestion
+})
+// Asked once for each of the model's answers, while this session is in front with an empty
+// composer and nothing waiting on the user (W35.D7); the answer lands in the session file.
+let askedFor: string | undefined
+watchEffect(() => {
+  const s = props.session
+  const side = s.side.value
+  if (!s.caps.value.predict || s.streaming.value || !side.waiting || side.asked || !side.anchor || side.anchor === askedFor) return
+  if (tabs.activeSession.value !== s || text.value || props.fused || agent.value || s.planning.value) return
+  askedFor = side.anchor
+  void s.predict().catch(() => undefined)
+})
+// omp's recap after a pause waits while a draft is being written or a request waits (W35 §3.3).
+const recapHeld = computed(() => !!text.value.trim() || !!props.fused)
+watch([recapHeld, () => props.session.caps.value.recap, () => props.session.handle.value], ([held, on, h]) => {
+  if (on && h !== undefined) void props.session.holdRecap(held).catch(() => undefined)
+}, { immediate: true })
+
 const status = computed(() => (props.session.streaming.value ? 'streaming' : 'ready'))
 const { getKbdKey, macOS } = useKbd()
 const placeholder = computed(() =>
-  agent.value
+  suggestion.value
+  ?? (agent.value
     ? (agentBusy.value ? `Message ${agent.value.id}…` : `${agent.value.id} isn't running. Esc goes back to the session.`)
     : props.session.planning.value
       ? 'Describe what to plan…'
       : props.session.streaming.value
         ? `Steer the current turn (${kbds('queue').map(getKbdKey).join(macOS.value ? '' : '+')} queues a follow-up)…`
-        : 'Ask omp to do something…',
+        : 'Ask omp to do something…'),
 )
 </script>
 
@@ -305,8 +372,21 @@ const placeholder = computed(() =>
       :aria-pressed="tall"
       @click="tall = !tall; focusInput()"
     />
+    <!-- Where ↑ and ↓ are in the earlier prompts, or the key that takes the suggestion (W35). -->
+    <span
+      v-if="recalled >= 0"
+      class="mark"
+    ><span class="num">{{ recalled + 1 }}</span> of <span class="num">{{ prompts.length }}</span> ↑ ↓</span>
+    <UKbd
+      v-else-if="suggestion && !text"
+      value="Tab"
+      size="sm"
+      class="mark"
+      title="Tab puts the suggestion in"
+    />
     <div
       v-if="slash?.length"
+      ref="menu"
       class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
     >
       <button
@@ -315,6 +395,7 @@ const placeholder = computed(() =>
         type="button"
         class="flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left text-sm"
         :class="i === selected ? 'bg-elevated' : ''"
+        :data-on="i === selected || undefined"
         @mouseenter="selected = i"
         @click="text = `/${c.name} `; prompt?.textareaRef?.focus()"
       >
@@ -334,6 +415,7 @@ const placeholder = computed(() =>
     </div>
     <div
       v-else-if="fileList.length"
+      ref="menu"
       class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
       role="listbox"
       aria-label="Files and folders"
@@ -346,6 +428,7 @@ const placeholder = computed(() =>
         :aria-selected="i === selected"
         class="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm"
         :class="i === selected ? 'bg-elevated' : ''"
+        :data-on="i === selected || undefined"
         @mouseenter="selected = i"
         @mousedown.prevent
         @click="pickFile(f)"
@@ -508,4 +591,5 @@ const placeholder = computed(() =>
 }
 :root[data-preset="default"].dark .composer { box-shadow: inset 0 1px 0 #ffffff26; }
 :root[data-preset="default"] .composer.fused { box-shadow: none; }
+.mark { position: absolute; top: 12px; right: 38px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 </style>

@@ -70,14 +70,18 @@ pub fn workspace_body(rules: &BTreeMap<String, Policy>) -> String {
 /// While planning, Full access is clamped to Write and executable tools are prompted.
 /// `task.structured` is on so omp's reviewers report findings through `yield`, as data ompi
 /// draws (plans/W17-review.md, W17.D8); off, they report in free text.
+/// `tools.intentTracing` is on so each call comes with a sentence of what it is for, which its
+/// row says (plans/W32-work-rows.md W32.D2): omp turns it on by itself only in its terminal.
 pub fn run_body(scope: Scope, planning: bool) -> String {
     let mode = if planning && scope == Scope::Yolo { Scope::Write } else { scope };
-    let mut tools = serde_json::json!({ "approvalMode": mode });
+    let mut tools = serde_json::json!({ "approvalMode": mode, "intentTracing": true });
     if planning {
         let gated: BTreeMap<&str, Policy> = PLAN_GATED_TOOLS.iter().map(|t| (*t, Policy::Prompt)).collect();
         tools["approval"] = serde_json::to_value(gated).expect("map serializes");
     }
-    serde_json::json!({ "tools": tools, "task": { "structured": true } }).to_string()
+    // The recap turns omp's idle scheduler on, which also compacts when idle: off, as ompi's
+    // sessions have always been (plans/W35-empty-composer.md, W35.D5).
+    serde_json::json!({ "tools": tools, "task": { "structured": true }, "compaction": { "idleEnabled": false } }).to_string()
 }
 
 /// Write via a temp file + rename so omp never reads a half-written overlay.
@@ -110,6 +114,8 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAskCached, true)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "always-ask-cached", "omp's own name for Ask and remember");
         assert_eq!(v["task"]["structured"], true, "reviewers yield findings as data");
+        assert_eq!(v["tools"]["intentTracing"], true, "each call says what it is for");
+        assert_eq!(v["compaction"]["idleEnabled"], false, "the recap's scheduler doesn't compact by itself");
     }
 
     #[test]

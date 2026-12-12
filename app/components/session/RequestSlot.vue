@@ -14,6 +14,7 @@ import { approvalView, approveOnce, cancel as cancelled, choose, confirm, dialog
 import type { Dialog } from '~/utils/omp/schema'
 import { toolCallView } from '~/utils/omp/tools'
 import { pendingCalls } from '~/utils/omp/transcript'
+import { toolTexts, windowApps } from '~/utils/omp/computer'
 import { host } from '~/utils/omp/host'
 import { OFFER_NOT_NOW, OFFER_PREFIX } from '~/utils/omp/plugins'
 import { errorText } from '~/utils/background'
@@ -66,7 +67,9 @@ const approval = computed(() => {
   const r = shown.value
   if (r?.kind !== 'approval') return undefined
   const call = callByDialog.value.get(r.dialog.id)
-  return approvalView(r.dialog, call ? toolCallView(call).subject : undefined)
+  // A computer call names its window by id; what omp listed this turn names its app (W36 §3.2).
+  const apps = r.dialog.title.startsWith('Allow tool: computer') ? windowApps(toolTexts(props.session.live.value.tools.values())) : undefined
+  return approvalView(r.dialog, call ? toolCallView(call).subject : undefined, apps)
 })
 /** The Remember… menu (Ask and remember's grants, plans/W11). */
 const rememberItems = computed(() => {

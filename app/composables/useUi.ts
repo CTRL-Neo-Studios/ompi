@@ -7,7 +7,7 @@ import type { Ref } from 'vue'
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md). */
 export type SideView = 'overview' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact' | 'plugin-view'
 /** Settings' sections (`SettingsTab`). */
-export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 
 export interface UiState {
   paletteOpen: Ref<boolean>
@@ -74,6 +74,12 @@ export function openView(view: SideView, arg?: string, lines?: [number, number],
   if (!quiet) u.sidePanelOpen.value = true
   u.viewRequest.value = { view, arg, lines, quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
 }
+
+/** What the Git view can be asked for (plans/W33-git-window.md §3.5): a part, the branches, an
+ *  action, a file's history (`history:<absolute path>`), or a pull request (`pull:<number>`). */
+export type GitAsk = 'changes' | 'history' | 'pulls' | 'branches' | 'new-branch' | 'fetch' | 'pull' | 'push' | `history:${string}` | `pull:${number}`
+/** Open the Git view on a part, or have it do something. */
+export const openGit = (what: GitAsk): void => openView('git', `git:${what}`)
 
 /** What a jump to an entry does once there: open the message's editor (MessageItem), or ask to
  *  rewind to it (the transcript's preview). */

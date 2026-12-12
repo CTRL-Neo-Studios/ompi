@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "ompi",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.5",
   "identifier": "dev.ctrlneo.ompi",
   "build": {
     "frontendDist": "../dist",
@@ -56,6 +56,9 @@
     "createUpdaterArtifacts": true,
     "targets": "all",
     "resources": ["resources/ompi-bridge.ts"],
+    "macOS": {
+      "signingIdentity": "-"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -2,19 +2,23 @@
 // One block of the transcript (`groupItems`): a user message, an event, or every step of one
 // reply. Its props keep their identity while a reply streams, so a streamed frame doesn't
 // re-render it; the step streaming now (`LiveTurn`) joins the reply it continues. Runs of work
-// in a reply fold under one head (`WorkFold`, plans/W18-fold.md).
+// in a reply fold under one head (`WorkFold`, plans/W18-fold.md); while the turn goes on a run
+// shows as Settings › Appearance › While omp works says (plans/W32-work-rows.md §3.3).
 import type { Session } from '~/composables/useSession'
 import type { Item, ItemGroup } from '~/utils/omp/transcript'
 import { stepPlace } from '~/utils/omp/transcript'
 import { KIND_LABEL, kindOf, replyArtifacts } from '~/utils/omp/artifacts'
-import { runSummary, workRuns } from '~/utils/omp/work'
-import type { Chunk } from '~/utils/omp/work'
+import { THOUGHT, runSummary, underThought, workRuns, workingView } from '~/utils/omp/work'
+import type { Chunk, Segment } from '~/utils/omp/work'
 
 const props = defineProps<{
   session: Session
   group: ItemGroup
   /** The live turn continues this reply. */
   live?: boolean
+  /** The turn goes on and continues this reply, whether or not a step is streaming now: its
+   *  work stays "Working" between two steps (plans/W32-work-rows.md §3.1). */
+  going?: boolean
   /** The first item a pending rewind would drop. */
   cutFrom: number
   /** Items "Rewind to here" applies to (`rewindable`), by index. Not gated on streaming: that
@@ -29,38 +33,71 @@ const replyText = computed(() => props.group.steps.length > 1
   ? props.group.steps.flatMap(s => (s.kind === 'assistant' ? s.parts.flatMap(p => (p.kind === 'text' ? [p.text] : [])) : [])).join('\n\n')
   : undefined)
 const stepKey = (s: Item) => (s.kind === 'event' ? `ev-${s.entryId}` : s.entryId)
+/** The turn isn't over for this reply. */
+const unfinished = computed(() => !!props.live || !!props.going)
 
 const { settings } = useSettings()
 const chunks = computed<Chunk[]>(() => (settings.value.transcript.work
   ? workRuns(props.group.steps)
   : props.group.steps.map((_, index) => ({ kind: 'step', index }))))
 type Run = Extract<Chunk, { kind: 'run' }>
-/** Runs the user opened, by their first step. */
+/** Runs, and parts of a working run, the user opened, by their first step. */
 const opened = ref<Record<string, boolean>>({})
 const runKey = (c: Run) => stepKey(props.group.steps[c.from]!)
-/** While a run is the end of the turn streaming, its last steps stay open under its head. */
-const OPEN_TAIL = 3
-const working = (c: Run) => !!props.live && c.to === props.group.steps.length
+const working = (c: Run) => unfinished.value && c.to === props.group.steps.length
 // A rewind point inside a run opens it, so the point shows.
 const isOpen = (c: Run) => !!opened.value[runKey(c)] || (props.cutFrom >= props.group.start + c.from && props.cutFrom < props.group.start + c.to)
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
-/** The steps a chunk shows. */
-function indices(c: Chunk): number[] {
-  if (c.kind === 'step') return [c.index]
-  if (isOpen(c)) return range(c.from, c.to)
-  return working(c) ? range(Math.max(c.from, c.to - OPEN_TAIL), c.to) : []
-}
-/** The rows a run hides now. */
-const foldedRows = (c: Run) => runSummary(props.group.steps.slice(c.from, c.to - indices(c).length)).rows
 const toggle = (c: Run) => (opened.value = { ...opened.value, [runKey(c)]: !isOpen(c) })
-/** The steps that show, in order: a step's place (first, last…) counts only these. */
-const visible = computed(() => chunks.value.flatMap(indices))
-const placeOf = (k: number) => stepPlace(visible.value.indexOf(k), visible.value.length, props.live)
+
+/** What a chunk shows, in order: steps whole, and the earlier parts of a working run as their
+ *  thought's line. */
+type Row = { step: number } | { line: Segment, full: boolean }
+const segKey = (s: Segment) => `seg-${stepKey(props.group.steps[s.from]!)}`
+function rows(c: Chunk): Row[] {
+  if (c.kind === 'step') return [{ step: c.index }]
+  if (isOpen(c)) return range(c.from, c.to).map(step => ({ step }))
+  if (!working(c)) return []
+  const mode = settings.value.transcript.working
+  const view = workingView(props.group.steps, c.from, c.to, mode)
+  const whole = new Set(view.whole)
+  const out: Row[] = []
+  for (const line of view.lines) {
+    // A line the user opened shows its part whole.
+    if (opened.value[segKey(line)]) range(line.from, line.to).forEach(k => whole.add(k))
+    // Where only thoughts show, the newest is in full, unless one is streaming under it.
+    else out.push({ line, full: mode === 'thoughts' && !props.live && line === view.lines.at(-1) })
+  }
+  out.push(...[...whole].map(step => ({ step })))
+  const at = (r: Row) => ('step' in r ? r.step : r.line.from)
+  return out.sort((a, b) => at(a) - at(b))
+}
+const shown = computed(() => new Map(chunks.value.map(c => [c, rows(c)])))
+/** What a line says its part did: its calls' icons and the lines they changed, where calls show. */
+function did(s: Segment) {
+  const sum = runSummary(props.group.steps.slice(s.from, s.to))
+  return settings.value.transcript.working === 'thoughts' ? { icons: [], added: 0, removed: 0 } : { icons: sum.icons.filter(i => i !== THOUGHT), added: sum.added, removed: sum.removed }
+}
+/** The rows a run hides now: those of its steps that show neither whole nor as a line. */
+function foldedRows(c: Run): number {
+  const seen = new Set(shown.value.get(c)!.flatMap(r => ('step' in r ? [r.step] : range(r.line.from, r.line.to))))
+  return runSummary(range(c.from, c.to).filter(k => !seen.has(k)).map(k => props.group.steps[k]!)).rows
+}
+/** The steps that show whole, in order: a step's place (first, last…) counts only these. */
+const visible = computed(() => chunks.value.flatMap(c => shown.value.get(c)!.flatMap(r => ('step' in r ? [r.step] : []))))
+const placeOf = (k: number) => stepPlace(visible.value.indexOf(k), visible.value.length, unfinished.value)
+/** The reply ends in a run that is working: what the turn does now stands in it, on its rail. */
+const tailRun = computed(() => {
+  const last = chunks.value.at(-1)
+  return last?.kind === 'run' && working(last) ? last : undefined
+})
+/** The step streaming now continues a thought above it (`TurnParts`' `under`). */
+const liveUnder = computed(() => underThought(props.group.steps, props.group.steps.length - 1))
 
 // The artifacts the reply made or changed, one tile each at its end, once it is done
 // (plans/W19-artifact-fold.md §3.2): under its last step that shows, above the reply's actions.
 const created = useArtifactCreated()
-const tiles = computed(() => (props.live
+const tiles = computed(() => (unfinished.value
   ? []
   : replyArtifacts(props.group.steps).map(t => ({
       name: t.name,
@@ -83,37 +120,65 @@ const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!
         :folded="foldedRows(c)"
         @toggle="toggle(c)"
       />
-      <template
-        v-for="k in indices(c)"
-        :key="stepKey(group.steps[k]!)"
+      <!-- A run's rows stand together, on its rail if there is one; a step alone has no box. -->
+      <div
+        v-if="c.kind === 'step' || shown.get(c)!.length || c === tailRun"
+        :class="c.kind === 'run' ? ['run', { rail: settings.transcript.rail }] : 'contents'"
       >
-        <div
-          v-if="group.start + k === cutFrom"
-          class="rewind-point"
+        <template
+          v-for="r in shown.get(c)"
+          :key="'step' in r ? stepKey(group.steps[r.step]!) : segKey(r.line)"
         >
-          Rewind point
-        </div>
-        <MessageItem
-          :session="session"
-          :item="group.steps[k]!"
-          :place="placeOf(k)"
-          :reply-text="replyText"
-          :can-rewind="rewindable.has(group.start + k)"
-          :dropped="group.start + k >= cutFrom"
-          @rewind="emit('rewind', group.start + k)"
-        >
-          <div
-            v-if="k === tilesAt && tiles.length"
-            class="tiles"
-          >
-            <ArtifactCard
-              v-for="t in tiles"
-              :key="t.name"
-              v-bind="t"
-            />
-          </div>
-        </MessageItem>
-      </template>
+          <WorkLine
+            v-if="'line' in r"
+            :thought="r.line.thought!"
+            v-bind="did(r.line)"
+            :full="r.full"
+            @open="opened = { ...opened, [segKey(r.line)]: true }"
+          />
+          <template v-else>
+            <div
+              v-if="group.start + r.step === cutFrom"
+              class="rewind-point"
+            >
+              Rewind point
+            </div>
+            <MessageItem
+              :session="session"
+              :item="group.steps[r.step]!"
+              :place="placeOf(r.step)"
+              :reply-text="replyText"
+              :can-rewind="rewindable.has(group.start + r.step)"
+              :dropped="group.start + r.step >= cutFrom"
+              :under="c.kind === 'run' && underThought(group.steps, r.step)"
+              @rewind="emit('rewind', group.start + r.step)"
+            >
+              <div
+                v-if="r.step === tilesAt && tiles.length"
+                class="tiles"
+              >
+                <ArtifactCard
+                  v-for="t in tiles"
+                  :key="t.name"
+                  v-bind="t"
+                />
+              </div>
+            </MessageItem>
+          </template>
+        </template>
+        <template v-if="c === tailRun">
+          <LiveTurn
+            v-if="live"
+            :session="session"
+            :under="liveUnder"
+          />
+          <ThinkingIndicator
+            v-else
+            text="Thinking"
+            active
+          />
+        </template>
+      </div>
     </template>
     <!-- A reply whose every step is folded has no step to put them under. -->
     <div
@@ -126,10 +191,18 @@ const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!
         v-bind="t"
       />
     </div>
-    <LiveTurn
-      v-if="live"
-      :session="session"
-    />
+    <template v-if="unfinished && !tailRun">
+      <LiveTurn
+        v-if="live"
+        :session="session"
+        :under="liveUnder"
+      />
+      <ThinkingIndicator
+        v-else
+        text="Thinking"
+        active
+      />
+    </template>
   </div>
 </template>
 

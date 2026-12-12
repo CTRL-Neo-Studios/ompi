@@ -102,7 +102,22 @@ export const Entry = z.union([
   // A background job's result given to the model when nothing waited for it; its text holds the
   // agents' answers (`<task-result>`).
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('async-result'), content: z.string().catch('') }),
-  z.object({ ...base, type: z.string() }).transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'other' as const, originalType: e.type })),
+  // A side turn's finished reply (`model_usage` with its purpose), kept for the empty composer
+  // (plans/W35-empty-composer.md, `composer-side.ts`).
+  z.object({
+    ...base,
+    type: z.string(),
+    purpose: z.string().optional().catch(undefined),
+    stopReason: z.string().optional().catch(undefined),
+    completion: z.object({ reply: z.string().optional().catch(undefined) }).optional().catch(undefined),
+  }).transform(e => ({
+    id: e.id,
+    parentId: e.parentId,
+    timestamp: e.timestamp,
+    type: 'other' as const,
+    originalType: e.type,
+    side: e.type === 'model_usage' && e.purpose && e.stopReason === 'stop' && e.completion?.reply ? { purpose: e.purpose, reply: e.completion.reply } : undefined,
+  })),
 ])
 export type Entry = z.infer<typeof Entry>
 export type MessageEntry = Extract<Entry, { type: 'message' }>

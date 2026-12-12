@@ -4,8 +4,9 @@
 // to the next. The matrix is a strip of its 32 frames (`public/micrographics/strips/matrix4.svg`,
 // stepped by `mg-step` in main.css) that runs only while `active`; the scramble runs only when the
 // text changes, for SCRAMBLE frames. Settled, the line is plain and there is no matrix (a still
-// one read as a stalled spinner). Minimal shows the line alone.
-const props = defineProps<{ text: string, active?: boolean }>()
+// one read as a stalled spinner). Minimal shows the line alone. `bare` is the matrix alone,
+// where a row's own words follow it (a thought streaming, `ThoughtFold`).
+const props = defineProps<{ text: string, active?: boolean, bare?: boolean }>()
 
 const SCRAMBLE = 15
 const CHARS = 'abcdefghijklmnopqrstuvwxyz'
@@ -44,17 +45,19 @@ onBeforeUnmount(() => cancelAnimationFrame(raf))
       aria-hidden="true"
     />
     <span class="sr-only">{{ text }}</span>
-    <UChatShimmer
-      v-if="active"
-      :text="shown"
-      class="line"
-      aria-hidden="true"
-    />
-    <span
-      v-else
-      class="line"
-      aria-hidden="true"
-    >{{ shown }}</span>
+    <template v-if="!bare">
+      <UChatShimmer
+        v-if="active"
+        :text="shown"
+        class="line"
+        aria-hidden="true"
+      />
+      <span
+        v-else
+        class="line"
+        aria-hidden="true"
+      >{{ shown }}</span>
+    </template>
   </span>
 </template>
 

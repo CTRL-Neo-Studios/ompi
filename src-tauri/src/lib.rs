@@ -1,5 +1,6 @@
 mod artifacts;
 mod commands;
+mod computer;
 #[cfg(feature = "e2e")]
 pub mod e2e;
 mod frame;
@@ -19,6 +20,7 @@ mod pages;
 mod perf;
 mod plugins;
 mod sessions;
+mod tern;
 mod watch;
 
 use host::Host;
@@ -109,6 +111,11 @@ pub fn run() {
             nets::log_error,
             nets::ompi_log,
             nets::store_unreadable,
+            tern::tern_place,
+            tern::tern_picture,
+            tern::tern_blocks,
+            computer::computer_permissions,
+            computer::computer_open_pane,
             commands::omp_info,
             commands::omp_blob,
             commands::omp_redetect,
@@ -224,6 +231,19 @@ pub fn run() {
                 noproject::sweep_empty(&data);
                 let _ = made::root(&data);
                 omp::use_choice_file(data.join("omp.json"));
+            }
+            // omp's pages in ompi's window (plans/W34-browser-pip.md): the socket sessions'
+            // omp drives them through, as it would a Tern pane's.
+            #[cfg(target_os = "macos")]
+            if let Ok(data) = app.path().app_data_dir() {
+                let browser = tern::mac::MacHost::new(app.handle().clone());
+                app.manage(browser.clone());
+                let socket = tern::socket_in(&data);
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = tern::serve(socket, browser).await {
+                        log::error!("omp's browser in ompi stopped: {e}");
+                    }
+                });
             }
             // Resolve omp and the login-shell environment off the UI thread, then watch its
             // session store. If omp is missing, `omp_redetect` starts the watcher later.

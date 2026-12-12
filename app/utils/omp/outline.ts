@@ -106,7 +106,7 @@ export function stepsOf(turn: OutlineTurn): OutlineStep[] {
       if (p.kind === 'text' && p.text.trim()) out.push({ entryId: s.entryId, icon: 'i-lucide-message-square', text: firstLine(p.text), failed: false, edit: false })
       else if (p.kind === 'tool') {
         const v = toolCallView(p.call)
-        out.push({ entryId: s.entryId, icon: v.icon, text: [v.verb, v.subject && firstLine(v.subject), v.after].filter(Boolean).join(' '), failed: p.call.status === 'error', edit: p.call.status !== 'error' && isEdit(p.call) })
+        out.push({ entryId: s.entryId, icon: v.icon, text: v.sentence ?? [v.verb, v.subject && firstLine(v.subject), v.after].filter(Boolean).join(' '), failed: p.call.status === 'error', edit: p.call.status !== 'error' && isEdit(p.call) })
       }
     }
     if (s.error) out.push({ entryId: s.entryId, icon: 'i-lucide-circle-alert', text: firstLine(s.error), failed: true, edit: false })

@@ -10,6 +10,9 @@ const props = defineProps<{ session: Session }>()
 const toast = useToast()
 
 const activity = computed(() => props.session.browser.value)
+const livePages = useLivePages()
+/** omp opens this session's pages in ompi's window (W34). */
+const live = computed(() => livePages.of(props.session.handle.value).length > 0)
 
 async function show(visible: boolean): Promise<void> {
   try {
@@ -25,7 +28,17 @@ async function show(visible: boolean): Promise<void> {
 <template>
   <!-- The browser omp is driving (UI-OVERHAUL §7, §8; plans/W13 O3, plans/W20 §3.3). -->
   <div class="side-pane">
-    <p class="side-note">
+    <p
+      v-if="live"
+      class="side-note"
+    >
+      omp's pages show live in ompi: in a small window over the conversation while it works in
+      one, and in a tab of this sidebar each, where you can use them.
+    </p>
+    <p
+      v-else
+      class="side-note"
+    >
       The headless browser omp uses in this session. Each tab it has open shows as a tab of this
       sidebar, with omp's latest screenshot of it. omp closes idle tabs after a while.
     </p>

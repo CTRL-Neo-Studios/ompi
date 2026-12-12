@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --border: #d0d7de; --surface: #f3f5f7; --page: #ffffff; --accent: #c2410c; --success: #1a7f37; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --border: #30363d; --surface: #1c2128; --page: #f6f8fa; --accent: #fb923c; --success: #3fb950; } }
+    .m { fill: var(--muted); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .b { font-weight: 600; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); stroke: var(--border); }
+  </style>
+
+  <!-- 1. While omp works in a page -->
+  <text class="m s" x="0" y="12">While omp works in a page: the page itself, floating over the conversation</text>
+  <rect class="box" x="0.5" y="20.5" width="560" height="440" rx="10"/>
+  <text class="f" x="24" y="56">Find the cheapest flight to Lisbon next Friday.</text>
+  <text class="m s" x="24" y="88">⌄  Working · 1m 12s</text>
+  <text class="m s" x="40" y="112" font-style="italic">The results page shows prices in USD; I'll sort by price…</text>
+  <text class="f s" x="40" y="134">↖  Sorting the results by price</text>
+  <rect class="card" x="16.5" y="400.5" width="528" height="46" rx="10"/>
+  <text class="m" x="32" y="428">Steer the current turn…</text>
+  <!-- the PiP -->
+  <rect x="268" y="158" width="276" height="224" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+  <circle cx="284" cy="174" r="4" fill="var(--accent)"/>
+  <text class="f s b" x="294" y="178">omp · flights.example</text>
+  <text class="m s" x="474" y="178">⤢</text><text class="m s" x="496" y="178">—</text><text class="m s" x="520" y="178">⋯</text>
+  <rect x="276" y="188" width="260" height="186" rx="4" fill="var(--page)"/>
+  <g fill="#1f2328" font-size="11">
+    <text x="288" y="208" font-weight="600">Lisbon · Fri 18 Dec</text>
+    <text x="288" y="232">TAP 07:10 → 10:05</text><text x="490" y="232">$142</text>
+    <text x="288" y="254">easyJet 12:40 → 15:30</text><text x="490" y="254">$158</text>
+    <text x="288" y="276">Iberia 06:00 → 11:15</text><text x="490" y="276">$171</text>
+  </g>
+  <rect x="408" y="200" width="98" height="16" rx="3" fill="none" stroke="var(--accent)" stroke-dasharray="3 2"/>
+  <text x="414" y="212" font-size="10" fill="#c2410c">Sort: price ↑</text>
+  <text class="m s" x="276" y="396">The page is live: scroll, click and type in it.</text>
+
+  <!-- 2. After the turn -->
+  <g transform="translate(600 0)">
+    <text class="m s" x="0" y="12">Afterwards: reference, opened from what it is about</text>
+    <rect class="box" x="0.5" y="20.5" width="359" height="200" rx="10"/>
+    <text class="f s" x="20" y="50">↖  Sorted the results by price</text>
+    <text class="m s" x="20" y="72">The browser row opens the page, live, in</text>
+    <text class="m s" x="20" y="90">the sidebar's tab for it (W20), or back</text>
+    <text class="m s" x="20" y="108">in the corner.</text>
+    <rect class="card" x="16.5" y="150.5" width="326" height="52" rx="10"/>
+    <text class="m s" x="32" y="172">Ask omp to do something…</text>
+    <text class="m s" x="32" y="192">No line by the composer: nothing is live.</text>
+
+    <text class="m s" x="0" y="252">Hidden while a menu or dialog would sit under it</text>
+    <rect class="box" x="0.5" y="260.5" width="359" height="200" rx="10"/>
+    <rect x="150" y="286" width="190" height="150" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-dasharray="4 3"/>
+    <text class="m s" x="162" y="306">its last picture stands in</text>
+    <rect class="card" x="30.5" y="320.5" width="180" height="100" rx="8"/>
+    <text class="f s" x="44" y="344">Switch to it</text>
+    <text class="f s" x="44" y="366">New branch from it…</text>
+    <text class="f s" x="44" y="388">Merge into dev</text>
+  </g>
+</svg>

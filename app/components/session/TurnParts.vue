@@ -13,7 +13,9 @@ import { draftTail } from '~/utils/omp/live'
 import { askSummary } from '~/utils/omp/questions'
 import type { Part, ToolView } from '~/utils/omp/transcript'
 
-const props = defineProps<{ parts: Part[], streaming?: boolean }>()
+/** `under`: these calls follow a thought in the step before, so they are set in under it too
+ *  (`underThought`, plans/W32-work-rows.md §3.3). */
+const props = defineProps<{ parts: Part[], streaming?: boolean, under?: boolean }>()
 
 type Segment = { kind: 'tools', calls: ToolView[] } | Exclude<Part, { kind: 'tool' }>
 
@@ -32,13 +34,17 @@ const segments = computed(() => {
 /** Only the newest segment is still arriving. */
 const live = (i: number) => props.streaming && i === segments.value.length - 1
 
-// Thinking folds as Settings › Appearance › Thinking says: Folded shows only "Thought", Preview
-// adds its first two lines (a click opens the rest), Expanded shows it all. While it streams it
-// opens, and folds again when it ends, except in Expanded (`ThoughtFold`).
+// A thought's row shows as many of its lines as Settings › Appearance › Thinking says: one, a
+// few, or all. While it streams it shows in full, and folds again when it ends (`ThoughtFold`).
 const { settings } = useSettings()
-const thinking = computed(() => settings.value.transcript.thinking)
+const lines = computed(() => (({ folded: 'one', preview: 'few', expanded: 'all' }) as const)[settings.value.transcript.thinking])
 const opened = ref<Record<number, boolean>>({})
-const isOpen = (i: number) => opened.value[i] ?? thinking.value === 'expanded'
+/** A block of calls is set in under the thought it follows: one in this message, or `under`,
+ *  while nothing was said in between. */
+const setIn = (i: number) => {
+  const before = segments.value.slice(0, i)
+  return before.some(s => s.kind === 'thinking') || (!!props.under && before.every(s => s.kind === 'tools'))
+}
 const isWriting = (c: ToolView) => c.status === 'running' && artifactTargets(c).length > 0
 /** How far a write has got: while the model writes it, the content is in the draft; once it
  *  runs, in the arguments. */
@@ -60,32 +66,21 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
     v-for="(s, i) in segments"
     :key="i"
   >
-    <div
+    <ThoughtFold
       v-if="s.kind === 'thinking'"
-      class="thought"
+      :open="opened[i] ?? false"
+      :text="s.text"
+      :streaming="live(i)"
+      :lines="lines"
+      class="self-stretch"
+      @update:open="v => (opened[i] = v)"
     >
-      <ThoughtFold
-        :open="isOpen(i)"
-        :text="s.text"
+      <OmpMarkdown
+        :value="s.text"
         :streaming="live(i)"
-        :stay-open="thinking === 'expanded'"
-        @update:open="v => (opened[i] = v)"
-      >
-        <OmpMarkdown
-          :value="s.text"
-          :streaming="live(i)"
-          class="text-sm text-muted"
-        />
-      </ThoughtFold>
-      <button
-        v-if="thinking === 'preview' && !isOpen(i) && !live(i)"
-        type="button"
-        class="peek"
-        @click="opened[i] = true"
-      >
-        {{ s.text.trim() }}
-      </button>
-    </div>
+        class="text-[13px] text-inherit"
+      />
+    </ThoughtFold>
     <OmpMarkdown
       v-else-if="s.kind === 'text'"
       :value="s.text"
@@ -100,6 +95,7 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
     <div
       v-else
       class="flex flex-col gap-0.5 self-stretch text-[13px]"
+      :class="{ 'ps-[23px]': setIn(i), '-mt-1.5': segments[i - 1]?.kind === 'thinking' }"
     >
       <!-- A task call shows the agents it started (it falls back to a row when there are none). -->
       <template
@@ -134,10 +130,3 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
     </div>
   </template>
 </template>
-
-<style scoped>
-.thought { display: flex; flex-direction: column; align-self: stretch; min-width: 0; }
-/* Preview: the thought's first two lines, dimmed, under its toggle. */
-.peek { display: -webkit-box; margin: 2px 0 0 22px; overflow: hidden; font-size: 13px; font-style: italic; line-height: 1.5; text-align: left; color: var(--ui-text-dimmed); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.peek:hover { color: var(--ui-text-muted); }
-</style>

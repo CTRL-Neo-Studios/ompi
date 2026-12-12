@@ -74,6 +74,8 @@ const strip = computed(() => staged.value.length > 0 || browserTabs.value.length
 const pick = ref<{ entryId: string, seq: number }>()
 /** The file `Show in Git` asked for, by its absolute path, and lines to pick out in its diff. */
 const gitPick = ref<{ path: string, lines?: [number, number], seq: number }>()
+/** What the palette or another view asked the Git view for (`openGit`). */
+const gitAsk = ref<{ what: string, seq: number }>()
 const visited = reactive(new Set<View>())
 watch(view, v => visited.add(v), { immediate: true })
 // With a strip every tab has the stage's width (W20.D3), so the strip stays put under the pointer.
@@ -149,8 +151,17 @@ function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quie
   }
   // A browser row names its tab: show that tab while omp has it.
   if (v === 'browser' && arg && browserTabs.value.some(t => t.name === arg)) return show(browserKey(arg))
+  // A live page (W34) names its block: its tab may be newer than the list.
+  if (v === 'browser' && arg?.startsWith('#')) {
+    void loadTabs().then(() => {
+      const t = browserTabs.value.find(t => t.targetId === arg.slice(1))
+      if (t) show(browserKey(t.name))
+    })
+  }
   if (v === 'outline' && arg) pick.value = { entryId: arg, seq }
-  if (v === 'git' && arg) gitPick.value = { path: arg, lines, seq }
+  // `git:<what>` asks the Git view for a part or an action (`openGit`); a path shows that file.
+  if (v === 'git' && arg?.startsWith('git:')) gitAsk.value = { what: arg.slice(4), seq }
+  else if (v === 'git' && arg) gitPick.value = { path: arg, lines, seq }
   view.value = v
   shown.value = undefined
 }
@@ -365,6 +376,8 @@ defineShortcuts(chordMap('Sidebar', {
       <BrowserTabView
         :tab="t"
         :shot="session.browser.value.shots[t.name]"
+        :handle="session.handle.value"
+        :active="shown === browserKey(t.name)"
         @reveal="emit('reveal', $event)"
       />
     </div>
@@ -443,6 +456,7 @@ defineShortcuts(chordMap('Sidebar', {
         <GitPanel
           :session="session"
           :pick="gitPick"
+          :ask="gitAsk"
           @reveal="emit('reveal', $event)"
         />
       </div>

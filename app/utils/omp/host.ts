@@ -3,8 +3,9 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
+import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
-import type { HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged, Version } from './types'
+import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged, Version } from './types'
 import type { CommentEvent } from './comments'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
@@ -19,6 +20,8 @@ export interface OpenArgs {
   scope: Scope
   planning?: boolean
   rules?: Record<string, Policy>
+  /** omp's pages show live in ompi's window (W34.D7); on unless said. */
+  liveBrowser?: boolean
 }
 
 /** A file in a session's artifact folder. `name` is relative to it. */
@@ -92,6 +95,10 @@ export const host = {
   ompConfigReset: (key: string) => invoke<OmpConfigEntry>('omp_config_reset', { key }),
   /** The values an enum key accepts. Only for keys of type `enum`. */
   ompConfigOptions: (key: string) => invoke<string[]>('omp_config_options', { key }),
+  /** Whether macOS lets ompi, and so omp, see and work the screen (plans/W36 §3.5). */
+  computerPermissions: () => invoke<ComputerPermissions>('computer_permissions'),
+  /** System Settings at the pane that grants `pane`. */
+  computerOpenPane: (pane: 'screen' | 'accessibility') => invoke('computer_open_pane', { pane }),
   /** Store an API key for a provider omp's `/login` doesn't offer (`omp auth import`; the key
    *  goes over stdin). Sessions started afterwards use it; open ones don't (plans/W8 §6). */
   ompAuthKey: (provider: string, key: string) => invoke('omp_auth_key', { provider, key }),
@@ -171,7 +178,8 @@ export const host = {
   /** Register version `index` of page artifact `name` for a sandboxed frame, allowed to load
    *  from `hosts`; the URL the frame may load, once. */
   artifactPage: (file: string, name: string, index: number, hosts: string[]) => invoke<string>('artifact_page', { file, name, index, hosts }),
-  open: (args: OpenArgs) => invoke<Opened>('session_open', { args }),
+  /** Opens a session; omp's pages show in ompi unless Settings say not (W34.D7). */
+  open: (args: OpenArgs) => invoke<Opened>('session_open', { args: { liveBrowser: useSettings().settings.value.browser.live, ...args } }),
   close: (handle: number) => {
     release(handle)
     return invoke('session_close', { handle })

@@ -26,6 +26,14 @@ export interface OmpCandidate {
 
 export type OmpConfigType = 'boolean' | 'number' | 'enum' | 'string' | 'array' | 'record'
 
+/** What macOS lets ompi, which starts omp, do for computer use (plans/W36 §3.5); `null` off
+ *  macOS, which has no such switches. */
+export interface ComputerPermissions {
+  platform: 'macos' | 'windows' | 'linux'
+  screen: boolean | null
+  accessibility: boolean | null
+}
+
 /** One key of omp's own config (`omp config list --json`). No `value`: unset, omp has no default. */
 export interface OmpConfigEntry {
   value?: unknown
@@ -151,6 +159,12 @@ export interface BridgeCapabilities {
   plugins: boolean
   /** The bridge has Creator Mode: the offer tool, plugin views' relay, telling omp a plugin loaded (plans/W24). */
   creator: boolean
+  /** The bridge can start omp's suggestion of the next message (plans/W35 §3.1). */
+  predict: boolean
+  /** The bridge can turn on omp's recap after a pause (plans/W35 §3.3). */
+  recap: boolean
+  /** The bridge can read omp's prompt history (plans/W35 §3.2). */
+  history: boolean
 }
 
 export interface ContextBreakdown {

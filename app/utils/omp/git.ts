@@ -22,6 +22,8 @@ export const GitStatus = z.union([
     detached: z.boolean(),
     /** merge, rebase, cherry-pick, revert, am: one is in progress. */
     operation: z.string().nullable(),
+    /** When the repository was last fetched (ms), from FETCH_HEAD; null when never. */
+    fetchedAt: z.number().nullish(),
     /** The main checkout, when this is a linked worktree of it. */
     worktreeOf: z.string().nullable(),
     /** The last commit's message, which Amend starts from. */
@@ -36,6 +38,10 @@ export type GitStatus = z.infer<typeof GitStatus>
 export const Worktree = z.object({ path: z.string(), branch: z.string().nullable(), head: z.string().nullable(), main: z.boolean(), changed: z.number().nullable() })
 export type Worktree = z.infer<typeof Worktree>
 export const Worktrees = z.object({ worktrees: z.array(Worktree) })
+/** What git or gh printed, and how it ended (the bridge's `git.run`); `cut` when the output
+ *  was cut to fit one reply. */
+export const RunResult = z.object({ code: z.number(), out: z.string(), err: z.string(), cut: z.boolean() })
+export type RunResult = z.infer<typeof RunResult>
 
 export const GitDiff = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), diff: z.string() }),
@@ -134,8 +140,9 @@ const DOING: Record<string, string> = { 'rebase': 'rebasing', 'cherry-pick': 'ch
 
 /** The view's one line about where the repository stands, beside the branch. */
 export function standing(s: Extract<GitStatus, { repo: true }>): string | undefined {
-  if (s.operation === 'merge' || s.operation === 'unmerged-index') return 'merging: resolve the conflicts, then commit'
-  if (s.operation) return `${DOING[s.operation] ?? s.operation}: finish it in a terminal, or ask omp`
+  if (s.operation === 'unmerged-index') return 'conflicts: resolve them, then stage them'
+  if (s.operation === 'merge') return 'merging: resolve the conflicts, then Continue'
+  if (s.operation) return `${DOING[s.operation] ?? s.operation}: resolve the conflicts, then Continue`
   if (s.detached) return `detached at ${s.head?.slice(0, 7)}`
   if (!s.head) return 'no commits yet'
   return undefined

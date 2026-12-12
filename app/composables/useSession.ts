@@ -21,13 +21,14 @@ import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
-import { GitDiff, GitStatus, Worktrees } from '~/utils/omp/git'
+import { GitDiff, GitStatus, RunResult, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
 import { versionsAt } from '~/utils/omp/versions'
 import type { Item } from '~/utils/omp/transcript'
 import { browserActivity, changedFiles } from '~/utils/omp/insights'
+import { sideReplies } from '~/utils/omp/composer-side'
 import { SessionStats } from '~/utils/omp/usage'
 import type { BridgeCapabilities, HostStatus, Scope, Version } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
@@ -62,7 +63,9 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false) }),
+  /** Computer use on for this session (omp's `computer.enabled`, or `/computer`, plans/W36). */
+  computer: z.boolean().catch(false),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
@@ -87,7 +90,7 @@ function notCancelled(r: { cancelled: boolean }, what: string): void {
   if (r.cancelled) throw new Error(`${what} was cancelled by an omp extension.`)
 }
 const Navigated = z.object({ cancelled: z.boolean(), aborted: z.boolean().optional(), editorText: z.string().optional() })
-const BrowserTabs = z.object({ tabs: z.array(z.object({ name: z.string(), url: z.string(), title: z.string(), kind: z.string() })) })
+const BrowserTabs = z.object({ tabs: z.array(z.object({ name: z.string(), url: z.string(), title: z.string(), kind: z.string(), targetId: z.string().catch('') })) })
 export type BrowserTab = z.infer<typeof BrowserTabs>['tabs'][number]
 export type Navigated = z.infer<typeof Navigated>
 const Breakdown = z.object({
@@ -104,6 +107,8 @@ const COMPACT_TIMEOUT_MS = 10 * 60_000
 /** A commit runs git's hooks and a written message waits on a model: both outlast the bridge's
  *  30 s. Writing one took about 13 s with a local model (plans/W10 §6). */
 const GIT_WAIT_MS = 3 * 60_000
+/** git and gh run up to the bridge's own 5 minutes (a push over a slow link, a large fetch). */
+const RUN_WAIT_MS = 5 * 60_000 + 10_000
 /** The first page of a resumed session's file: small, so the first content shows fast. */
 const FIRST_PAGE_BYTES = 512 * 1024
 /** How much of a session's file is loaded at most; omp refuses replies past this size too. */
@@ -140,10 +145,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Set when only the newest part of the history is loaded: all of it is too large, or the
    *  older pages couldn't be read (`error`). */
   const partial = ref<{ shown: number, error?: string }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false })
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
+  const gitWork = ref<string>()
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -842,6 +848,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           watchAgents(own),
         ])
         caps.value = { ...hello.capabilities, goto: true, label: true }
+        dispatch({ type: 'computer', on: hello.computer })
         dispatch({ type: 'commands', commands: commands.commands })
         // Jobs running before a reload keep running; their pushes only say what changed.
         if (caps.value.jobs) {
@@ -932,6 +939,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     changes,
     turnChanges,
     browser,
+    /** omp's suggestion and recap standing since the conversation's last message (plans/W35). */
+    side: computed(() => sideReplies(path.value)),
     live,
     streaming,
     status,
@@ -947,6 +956,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     commands,
     caps,
     planning,
+    /** Computer use is on for this session (plans/W36 §3.1). */
+    computer: view('computer'),
     planFilePath,
     pendingPlan,
     pendingPrompt,
@@ -1088,6 +1099,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** The repository's worktrees, and removing one (plans/W16 §3.3). */
     gitWorktrees: afterStart(() => bridge.call('git.worktrees', {}, Worktrees)),
     gitWorktreeRemove: afterStart((path: string, force: boolean) => bridge.call('git.worktreeRemove', { path, force }, z.object({}).passthrough())),
+    /** git or gh in the repository (the session's folder, or `cwd`), never asking (plans/W33
+     *  §2.2): the exit code and what it printed. Use `utils/omp/repo.ts`'s `runner`. */
+    gitRun: afterStart((program: 'git' | 'gh', args: string[], cwd?: string) => bridge.call('git.run', { program, args, cwd }, RunResult, RUN_WAIT_MS)),
+    /** What the Git view is doing that goes on the live line ("Pushing dev"), while it runs. */
+    gitWork,
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),
@@ -1148,6 +1164,26 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     async showBrowser(visible: boolean): Promise<void> {
       await ready()
       await api.request(need(), { type: 'prompt', message: `/browser ${visible ? 'visible' : 'headless'}` })
+    },
+    /** Ask omp for the user's likely next message; it lands in the session file (plans/W35 §3.1). */
+    async predict(): Promise<void> {
+      if (handle.value === undefined || !caps.value.predict) return
+      await bridge.call('predict', {}, z.object({}).passthrough())
+    },
+    /** omp's recap after a pause, held while `blocked`: a draft, or a request waiting (W35 §3.3). */
+    async holdRecap(blocked: boolean): Promise<void> {
+      if (handle.value === undefined || !caps.value.recap) return
+      await bridge.call('recap', { blocked }, z.object({}).passthrough())
+    },
+    /** The prompts sent from this session's folder, newest first (omp's history, W35 §3.2). */
+    async promptHistory(): Promise<string[]> {
+      if (handle.value === undefined || !caps.value.history) return []
+      return (await bridge.call('history', {}, z.object({ prompts: z.array(z.string()) }))).prompts
+    },
+    /** Turn computer use on or off for this session (omp's `/computer`, plans/W36 §3.1). */
+    async setComputer(on: boolean): Promise<void> {
+      await ready()
+      await api.request(need(), { type: 'prompt', message: `/computer ${on ? 'on' : 'off'}` })
     },
 
     /** Switch to sibling `id`'s branch, landing at the newest entry in it. */

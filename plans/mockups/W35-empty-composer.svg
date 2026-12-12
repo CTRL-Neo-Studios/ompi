@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); stroke: var(--border); }
+  </style>
+
+  <!-- 1. After a pause: the recap, and the suggestion as the placeholder -->
+  <text class="m s" x="0" y="12">After a turn, the composer empty: a suggested next message stands as the placeholder. After a pause: a recap.</text>
+  <text class="f" x="16" y="44">W34's plan is written. Its decisions wait for you, D1 first.</text>
+  <g fill="none" stroke="var(--dim)" stroke-width="1.3" stroke-linecap="round">
+    <path d="M20 76a6 6 0 1 1 1.8 4.2"/><path d="M19.5 71.5V76H24"/><path d="M26 73v3l2 1.2"/>
+  </g>
+  <text class="m" x="38" y="74" font-style="italic">Building ompi feature by feature. W33 is committed; W34 is planned, not</text>
+  <text class="m" x="38" y="92" font-style="italic">committed. Next: you approve or change its decisions so the probe can start.</text>
+  <rect class="card" x="0.5" y="112.5" width="759" height="52" rx="12"/>
+  <text class="d" x="18" y="143">Go with the proposed decisions and start the probe.</text>
+  <rect class="box" x="704.5" y="128.5" width="38" height="20" rx="5"/>
+  <text class="m s" x="713" y="142">Tab</text>
+
+  <!-- 2. Tab took it -->
+  <text class="m s" x="0" y="196">Tab puts it in the composer, to change or send. Nothing is sent by Tab.</text>
+  <rect class="card" x="0.5" y="204.5" width="368" height="46" rx="12"/>
+  <text class="f" x="18" y="232">Go with the proposed decisions and start the probe.</text>
+  <rect x="352" y="218" width="1.5" height="18" fill="var(--accent)"/>
+
+  <!-- 3. Up: earlier prompts -->
+  <text class="m s" x="392" y="196">↑ in an empty composer: earlier prompts. ↓ goes forward again.</text>
+  <rect class="card" x="392.5" y="204.5" width="367" height="46" rx="12"/>
+  <text class="f" x="410" y="232">Continue with the next item.</text>
+  <text class="m s" x="742" y="232" text-anchor="end">2 of 100  ↑ ↓</text>
+
+  <text class="m s" x="0" y="286">The suggestion never moves the conversation and takes no space of its own: it stands where "Ask omp to do something…" stood.</text>
+  <text class="m s" x="0" y="304">With none, Tab moves focus as before. The recap is one muted row at the conversation's end, gone once the next message is sent.</text>
+</svg>

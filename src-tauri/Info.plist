@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app's Info.plist by Tauri. macOS shows these when ompi, or omp, which it
+     starts, first reads a protected folder (W37). -->
+<plist version="1.0">
+<dict>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>ompi opens your projects in Documents, and omp, which it starts, reads and changes their files.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>ompi opens your projects on the Desktop, and omp, which it starts, reads and changes their files.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>ompi opens your projects in Downloads, and omp, which it starts, reads and changes their files.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>ompi opens your projects on removable drives, and omp, which it starts, reads and changes their files.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>ompi opens your projects on network drives, and omp, which it starts, reads and changes their files.</string>
+</dict>
+</plist>

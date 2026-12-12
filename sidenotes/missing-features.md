@@ -50,24 +50,21 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 
 ## 2. Computer use
 
+Built as W36 ([plans/W36-computer-use.md](../plans/W36-computer-use.md)).
+
 - **In omp:** the `computer` helpers in the eval tool control the desktop: list windows and
   displays, take screenshots, send keyboard and pointer input, read and act through
   accessibility trees, read and write the clipboard. Off by default (`computer.enabled`).
   `/computer`, `/computer on` and `/computer off` switch it for one session. Approval follows
   `tools.approvalMode`, or `tools.approval.computer: allow | prompt | deny`. A physical Esc
   stops takeover input. `computer.takeover` decides when omp may take the foreground.
-- **In ompi today:** only the tool's name, in the list of tools that plan mode holds back
-  (`overlays.rs`). No switch, no settings, no indication that omp is driving the computer.
-- **Missing:**
-  - a per-session switch and the settings (`enabled`, `display`, `takeover`, size caps);
-  - approval cards that say what a computer call will do;
-  - screenshots shown in the transcript;
-  - a visible "omp is controlling this computer" state with a stop control;
-  - guidance for the macOS permissions omp needs (Accessibility, Screen Recording: assumed,
-    not checked).
-- **Checked:** `/computer` is among the commands omp offers over RPC (§8).
-- **Not checked:** what a computer call and its screenshots look like in the frames ompi
-  receives; whether today's approval card already covers it.
+- **In ompi today (W36):** a Computer use switch with the session's controls; cards that say
+  what a call does in which app ("Click in Notes at 320, 180?"), and a request card when omp asks
+  for the keyboard and mouse; "omp is using the computer · <app>" with Stop by the composer while
+  omp sends input; screenshots as the tool's pictures; Settings › Computer use with omp's keys
+  and, on macOS, whether ompi has Screen Recording and Accessibility, opening the pane.
+- **Missing:** the size caps (`computer.maxWidth`, `maxHeight`) and a display by name in
+  Settings (they are in omp settings); `@computer` in a prompt; computer use for subagents.
 
 ## 3. Hub
 
@@ -168,18 +165,42 @@ terminal UI (6 December 2026).
   `local://paste-<number>.md` file or must write it into the session's `local/` folder itself
   (the RPC prompt has no attachment field for text).
 
-### 6.4 A suggested next prompt
+### 6.4 A suggested next prompt, taken with Tab
 
-- **In omp:** when the composer is empty and the session is idle, omp shows a suggested next
-  prompt as ghost text; Tab accepts it.
-- **The user's view:** the idea is good; Tab on an empty composer may not be the right way to
-  offer it. The interaction is an open design question (for example: one or more suggestions
-  shown above the composer after a turn ends, picked with a click or a key).
-- **In ompi today:** nothing.
-- **Not checked:** where the suggestion comes from and whether RPC exposes it. omp's docs
-  don't name it; the nearest RPC commands are `predict_word` / `predict_word_feedback`, which
-  give word-completion ghost text while typing (`spelling.autocomplete`), a separate feature
-  ompi doesn't use either.
+Built as W35 ([plans/W35-empty-composer.md](../plans/W35-empty-composer.md)), with §6.5 and
+§7.2's "Prompt history".
+
+- **In omp:** when the composer is empty, omp shows a suggested next prompt as its placeholder
+  ("Go with the proposed decisions and start the probe."); Tab takes it into the composer. A
+  side turn on the session's model writes it, at the lowest effort, after a turn ends
+  (`modes/controllers/composer-prediction-controller.ts`, prompt
+  `prompts/system/composer-prediction-user.md`); `composer.predictions` (on by default),
+  `composer.predictionAlternatives` (up to four, off by default), `composer.predictionTimeoutMs`
+  (15 s). Its cost counts in the session's usage (`composer-prediction`). Source read at 19.5.1,
+  11 December 2026.
+- **The user's view (11 December 2026, with a picture of Tern):** "tab complete on empty
+  composer". When the composer is empty, the suggestion shows as its placeholder, and Tab takes
+  it. This replaces the earlier note that Tab might not be the right key.
+- **In ompi today (W35):** after a turn, the bridge runs omp's own side turn (its prompt, word for
+  word); the suggestion is the empty composer's placeholder with a Tab mark, and Tab or → puts it
+  in. One suggestion, not omp's alternatives. Its reply is journaled in the session file as omp
+  journals it, so a reload shows it again.
+
+### 6.5 A recap after a pause
+
+- **In omp:** after the session has been idle a while, omp writes a short recap of where things
+  stand and shows it as a muted row with a history icon at the end of the conversation ("Building
+  ompi feature by feature. W33 … is committed. W34 … is planned but uncommitted. Next: you
+  approve or change its decisions…"). `recap.enabled` (on by default), `recap.idleSeconds`
+  (240; 1, 2 or 4 minutes offered). The recap is kept in omp's `history.db`, not in the session
+  file; the newest one is shown again when the session is resumed
+  (`modes/utils/ui-helpers.ts`, `listSessionRecaps`; prompt `prompts/system/recap-user.md`).
+- **The user, 11 December 2026:** "tern/omp would have this autocomplete and summary feature when
+  you stop for a set duration on the current conversation", with a picture of the row.
+- **In ompi today (W35):** the bridge turns omp's own idle scheduler on, held while a draft is
+  written or a request waits; the recap is one muted row with a history icon at the
+  conversation's end until the next message. ompi reads it from the session file, where omp
+  journals the side turn's reply (`model_usage`, purpose `recap`); idle compaction stays off.
 
 ## 7. The rest of omp's docs
 
@@ -242,7 +263,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Run a command yourself | `!cmd` runs in your shell and adds the output to the conversation; `!!` keeps it out. `$code` and `$$` do the same in the Python kernel. | Nothing: the text goes to the model as a prompt. | The prefixes, a row for what you ran, cancel. |
 | Send later | `/schedule <2h30m, 14:05 or reset> <prompt>`; `list`; `cancel`. `reset` waits for the usage limit. | Nothing, and the command is sent as a prompt (§8). | "Send later" on the composer and a list of what is pending. Not checked: whether a schedule fires after ompi's idle reaper has stopped omp. |
 | Force a tool | `/force <tool> [prompt]` (RPC). | Sent as typed. | Optional: a tool picker for the next message. |
-| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | Nothing found in the composer. `src-tauri/src/history.rs` exists, not read. | Recall and search. |
+| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | ↑ and ↓ in an empty composer recall this project's prompts from omp's own history, newest first, up to 100, with "2 of 100" by the composer; prompts sent from ompi are added to it, so omp's terminal recalls them too (W35). | Search (Ctrl+R). |
 | Double Escape | On an empty prompt: rewind, open the tree, or nothing (`doubleEscapeAction`). | Escape stops a turn or dismisses a request. | The shortcut. |
 | Model tags | `^opus`, `^slow:high` in a prompt name a model for a delegated step; `^` opens a picker. | Nothing. | `^` completion. Not checked: whether the plain text works over RPC. |
 | Issue and PR references | `#123` completes to an issue or PR; `pr://`, `issue://` in prompts. | Plain text. | Completion, and links in the transcript. |
@@ -346,7 +367,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Undo an edit | None in omp: ask it, or discard in `/git`. | Throw away this file's changes… in Session › Changes and the Git view: git's unstaged change, after asking (W10). Rewind is conversation only. | Undoing one edit's lines when later edits touched the file; saying that rewind leaves files as they are. |
 | Branch and status | The status line shows the git branch, its state, and the PR. | The branch and how many files changed in Session › This session and the Git view, which also says when a merge or rebase is in progress (W10). | The PR. |
 | GitHub and GitLab | Off by default (`github.enabled`, `gitlab.enabled`); need `gh` or `glab` signed in. | Raw keys. | Switches with "found and signed in" shown. |
-| Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). | Headless or visible; each tab omp holds is a sidebar tab with omp's latest screenshot of it, and the pages visited (W20; `BrowserTabView.vue`, `BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history; a live picture of a tab (W20.0 (b)). |
+| Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). Inside Tern, Tern's picture-in-picture. | On macOS, ompi answers as Tern: a main session's pages show live in a picture-in-picture over the conversation while omp works in them, and live in their sidebar tabs, and the user can use them (W34; `src-tauri/src/tern/`, `BrowserPip.vue`). Otherwise headless or visible; each tab omp holds is a sidebar tab with omp's latest screenshot of it, and the pages visited (W20; `BrowserTabView.vue`, `BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history; live pages on Windows (W34.4); subagents' pages live. |
 | Merge conflicts | omp numbers conflict blocks; `conflict://N`. | Nothing. | Optional: a list per file. |
 | SSH hosts | `/ssh add`, `list`, `remove` (RPC). | Sent as typed. | A hosts list. |
 
@@ -495,3 +516,26 @@ From `plans/W29-conversations.md` §6, 11 December 2026.
 | What | Seen | Where to start |
 |---|---|---|
 | Not seen | When W29 was moved to Done: switching to another version's file in a running session (the e2e host has no model), the outline at 4,000 entries and the Steps filter's cost there; what `/resume` lists for this store; a fork whose parent file is gone (plan §6.1–6.2) | A real session with versions in two files; a long recorded conversation |
+
+## 14. A turn's work, left by W32
+
+From `plans/W32-work-rows.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | The built app; a remote model's long gaps between steps and a turn of dozens of parts; a subagent's thread; a thought streaming under Thinking › All (plan §6.4) | One long turn in the built app with a model that thinks between calls |
+| What intents cost | ompi now turns on `tools.intentTracing` for its sessions, over the user's own setting: each call carries a sentence, a few output tokens | A count over a long session; a setting, if it shows |
+| A step with two thoughts | It is one part under its first thought (`segments`) | Splitting steps by part, if models interleave thoughts and calls in one message often |
+| The contract test after `/move` | omp 19.5.1 writes a `mode_change` entry after the move's own; the test expects the move's to be last, and fails | `test/contract.test.ts`, "after /move…": find the move's entry instead of taking the last |
+
+## 15. Git and GitHub, left by W33
+
+From `plans/W33-git-window.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | The built app; Windows; a rebase that stops; History at tens of thousands of commits on screen; the live line during a slow fetch or push (plan §6.4) | One walk in the built app on a real repository with a remote |
+| GitHub's changing actions | New pull request, Merge…, Approve and the other reviews, Check out, Close, Reopen, Mark ready: not run against a real request | A throwaway repository on GitHub |
+| Bring back after a partial pop | A stash that came back with a conflict has already put its untracked files back; Bring back then fails ("already exists") until they go | Offer Drop, or apply without the untracked part |
+| Scroll on the way back | Going back from a commit keeps History's list but not where it was scrolled to | Keep the pane's scroll per part |
+| Left out (W33.D14) | GitLab; issues; CI runs outside a request; tags made, deleted and pushed; remotes added and removed; interactive rebase; blame; comments on a request's lines; a three-way conflict editor | — |
