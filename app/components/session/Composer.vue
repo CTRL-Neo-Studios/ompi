@@ -201,6 +201,11 @@ async function answerPaste(how: 'block' | 'file' | 'inline' | 'text'): Promise<v
 // Side questions (§3.7): the card over the composer; `earlier` shows the earlier ones in it.
 const sideEarlier = ref(false)
 
+// Goal… and Loop… from the Mode menu (plans/W43-modes.md §3.2, §3.3); a loop's round waits
+// while a draft is being written.
+const modeForm = ref<'goal' | 'loop'>()
+watch(text, t => props.session.setDrafting(!!t.trim()), { immediate: true })
+
 // Send later (§3.8).
 const atTime = ref<string>()
 async function sendLater(when: number | 'reset'): Promise<void> {
@@ -817,11 +822,19 @@ const placeholder = computed(() =>
         @click="atTime = undefined"
       />
     </div>
+    <ModeForm
+      v-else-if="modeForm"
+      v-model:kind="modeForm"
+      :session="session"
+      :text="text.trim()"
+      @used="text = ''"
+    />
 
     <SideCard
       v-model:earlier="sideEarlier"
       :session="session"
     />
+    <ModeDetails :session="session" />
 
     <!-- Messages waiting to go later, opened from the live line (plans/W42 §3.8). -->
     <div
@@ -977,6 +990,7 @@ const placeholder = computed(() =>
               :session="session"
               class="min-w-0 flex-1"
               @attach="attach"
+              @form="modeForm = $event"
             />
             <UDropdownMenu
               v-if="session.caps.value.schedule && text.trim() && !agent"

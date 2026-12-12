@@ -426,6 +426,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "session_delete" => to_value(commands::session_delete(arg(&args, "file")?).await?),
         "session_versions" => to_value(commands::session_versions(arg(&args, "file")?, arg(&args, "others")?).await?),
         "plan_read" => to_value(commands::plan_read(arg(&args, "file")?, arg(&args, "slug")?).await?),
+        "plan_write" => to_value(commands::plan_write(arg(&args, "file")?, arg(&args, "slug")?, arg(&args, "content")?).await?),
         "omp_blob" => to_value(commands::omp_blob(arg(&args, "hash")?).await?),
         "session_page" => {
             let agent = crate::omp::get().await?.info.agent_dir.clone();

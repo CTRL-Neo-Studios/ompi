@@ -31,4 +31,8 @@ describe('live line', () => {
     expect(liveParts({ changed: 0, scheduled: { count: 3, next: '9:00' } }).map(p => p.text)).toEqual(['3 messages, the next at 9:00'])
     expect(liveParts({ changed: 0, scheduled: { count: 0, next: '' } })).toEqual([])
   })
+
+  test('a goal and a loop come before the work they are made of', () => {
+    expect(liveParts({ changed: 1, jobs: 1, git: 'Pushing dev', goal: 'Goal · 1k tokens · 1m', loop: 'Loop · round 2 of 5' }).map(p => p.kind)).toEqual(['goal', 'loop', 'git', 'jobs', 'changes'])
+  })
 })

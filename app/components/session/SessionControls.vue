@@ -6,10 +6,11 @@ import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { kbds } from '~/utils/shortcuts'
+import { advisorState, modeLabel } from '~/utils/omp/modes'
 
 const props = defineProps<{ session: Session }>()
 const { getKbdKey } = useKbd()
-const emit = defineEmits<{ attach: [] }>()
+const emit = defineEmits<{ attach: [], form: ['goal' | 'loop'] }>()
 const toast = useToast()
 const modes = useModes()
 const tabs = useTabs()
@@ -97,6 +98,8 @@ async function toggleComputer() {
 }
 
 const mode = computed(() => props.session.currentMode.value)
+// omp's mode on top of the chosen one: Prewalk, a goal, a loop (plans/W43-modes.md §3.1).
+const busyMode = computed(() => modeLabel({ prewalk: !!props.session.modes.value.prewalk, goal: props.session.goal.value, loop: props.session.loop.value }))
 const modeItems = computed(() => [
   modes.all.value.map(m => ({
     label: m.name,
@@ -107,8 +110,47 @@ const modeItems = computed(() => [
     disabled: (m.plan && !props.session.caps.value.plan) || (!!m.instructions && !props.session.caps.value.modes) || (!!m.creator && !props.session.caps.value.creator),
     onSelect: () => void run('switch mode', () => props.session.setMode(m)),
   })),
+  // omp refuses a goal while planning, and one goal at a time; a loop and a goal don't mix.
+  [
+    { label: 'Goal…', icon: 'i-lucide-target', description: props.session.planning.value ? 'Not while planning' : 'Works towards an objective until it is done', disabled: props.session.planning.value || !!props.session.goal.value || !!props.session.loop.value, onSelect: () => emit('form', 'goal') },
+    { label: 'Loop…', icon: 'i-lucide-repeat', description: 'Sends a prompt again after each turn', disabled: !!props.session.goal.value || !!props.session.loop.value, onSelect: () => emit('form', 'loop') },
+  ],
   [{ label: 'New mode…', icon: 'i-lucide-plus', onSelect: () => tabs.open({ kind: 'settings' }) }],
 ])
+
+// --- the Advisor (plans/W43-modes.md §3.4): this session only, as omp's `/advisor`.
+
+const advisor = computed(() => props.session.modes.value.advisor)
+const advisorLook = computed(() => (advisor.value ? advisorState(advisor.value.advisors) : undefined))
+const advisorTip = computed(() => {
+  const a = advisor.value
+  if (!a) return 'The Advisor is off. Click to have a second model review each turn in this session.'
+  const why = advisorLook.value === 'error' ? ' It has a problem: no model, or it failed.' : advisorLook.value === 'quota' ? ' Its usage limit is reached.' : ''
+  return `The Advisor is on${a.modelName ? ` (${a.modelName})` : ''}: it reviews each turn and adds notes.${why} Click to turn it off.`
+})
+async function toggleAdvisor() {
+  const on = !advisor.value
+  await run('switch the Advisor', () => props.session.setAdvisor(on))
+}
+// On without a model for its role: say so, and where one is set.
+watch(advisorLook, (look) => {
+  if (look !== 'error' || !advisor.value?.advisors.some(a => a.status === 'no_model')) return
+  toast.add({
+    title: 'The Advisor has no model',
+    description: 'Pick one for the advisor role in Settings › Models.',
+    color: 'warning',
+    icon: 'i-lucide-eye',
+    actions: [{ label: 'Open Settings', onClick: () => {
+      ui.settingsSection.value = 'models'
+      tabs.open({ kind: 'settings' })
+    } }],
+  })
+})
+
+// --- Prewalk (§3.5): plan on this model, hand off at the first edit to omp's `prewalk.into`.
+
+const prewalk = computed(() => props.session.modes.value.prewalk)
+const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk(prewalk.value ? 'off' : ''))
 </script>
 
 <template>
@@ -136,10 +178,14 @@ const modeItems = computed(() => [
         <button
           type="button"
           class="pick"
-          :class="{ 'text-info': mode.plan }"
+          :class="busyMode ? (busyMode.warn ? 'text-warning' : 'text-primary') : { 'text-info': mode.plan }"
           :disabled="session.streaming.value"
         >
-          <span>{{ mode.name }}</span>
+          <UIcon
+            v-if="busyMode"
+            :name="busyMode.icon"
+          />
+          <span>{{ busyMode?.name ?? mode.name }}</span>
           <UIcon name="i-lucide-chevron-down" />
         </button>
       </UTooltip>
@@ -164,6 +210,11 @@ const modeItems = computed(() => [
             v-if="thinking && thinking !== 'off'"
             class="text-dimmed"
           >· {{ thinking }}</span>
+          <span
+            v-if="prewalk"
+            class="text-primary"
+            title="Prewalk: hands off to this model at the first edit"
+          >→ {{ prewalk.name }}</span>
           <UIcon
             v-if="fast"
             name="i-lucide-zap"
@@ -209,6 +260,19 @@ const modeItems = computed(() => [
                 @update:model-value="toggleFast"
               />
             </div>
+            <div
+              v-if="session.caps.value.prewalk"
+              class="flex items-center justify-between gap-2 border-t border-default px-3.5 py-2 text-xs text-muted"
+            >
+              <span>{{ prewalk ? `Plans here, then hands off to ${prewalk.name} at the first edit.` : 'Plan here, then hand off to a cheaper model at the first edit.' }}</span>
+              <USwitch
+                :model-value="!!prewalk"
+                label="Prewalk"
+                size="xs"
+                title="omp's Prewalk: the model it hands off to is the smol role's unless Settings say otherwise"
+                @update:model-value="togglePrewalk"
+              />
+            </div>
           </div>
         </div>
       </template>
@@ -241,6 +305,25 @@ const modeItems = computed(() => [
       >
         <UIcon name="i-lucide-mouse-pointer-2" />
         <span v-if="session.computer.value">Computer</span>
+      </button>
+    </UTooltip>
+
+    <!-- The Advisor (plans/W43-modes.md §3.4): its look says how it is; its notes are in the conversation. -->
+    <UTooltip
+      v-if="session.caps.value.advisor"
+      :text="advisorTip"
+    >
+      <button
+        type="button"
+        class="pick"
+        :class="advisorLook === 'error' ? 'text-error' : advisorLook === 'quota' ? 'text-warning' : advisor ? 'text-primary' : ''"
+        :aria-pressed="!!advisor"
+        aria-label="Advisor"
+        :disabled="session.handle.value === undefined"
+        @click="toggleAdvisor"
+      >
+        <UIcon :name="advisor ? 'i-lucide-eye' : 'i-lucide-eye-off'" />
+        <span v-if="advisor">Advisor</span>
       </button>
     </UTooltip>
 

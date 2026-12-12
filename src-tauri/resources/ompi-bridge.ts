@@ -16,7 +16,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 
-const VERSION = 24
+const VERSION = 25
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -286,6 +286,44 @@ interface AgentSession {
   /** omp's idle recap (and idle compaction, which ompi's run overlay turns off). */
   enableIdleMaintenance?(options: { isBlocked?: () => boolean, onRecap?: (recap: string) => void }): void
   refreshIdleMaintenance?(): void
+  // ── Modes (plans/W43-modes.md) ──
+  /** omp's goal mode; budgets change only through it (no RPC op). */
+  goalRuntime?: { onBudgetMutated(budget: number | undefined): unknown }
+  /** The role models the plan review offers to carry a plan out, in `cycleOrder`. */
+  getRoleModelCycle?(order: string[]): { models: { role: string, model: { provider: string, id: string, name?: string }, thinkingLevel?: string, explicitThinkingLevel?: boolean }[] } | undefined
+  /** Prewalk's pending handoff; undefined when none is armed. */
+  getPrewalkState?(): { target?: { provider: string, id: string, name?: string }, thinkingLevel?: string } | undefined
+  isAdvisorEnabled?(): boolean
+  getAdvisorStatusOverview?(): { configured: boolean, advisors: { name: string, status: string, yielded?: boolean, backlog?: number, isPaused?: boolean }[] }
+  getAdvisorStats?(): { model?: { provider: string, id: string, name?: string }, contextTokens?: number, contextWindow?: number, tokens?: { total?: number }, cost?: number }
+}
+
+/** How long a loop's condition command may run, as omp's `loop.conditionTimeoutMs` default. */
+const LOOP_CHECK_MS = 30_000
+
+/** A loop's `--until`/`--while` command in `cwd`, through the user's shell (plans/W43 §3.3):
+ *  its exit code, -1 when it ran out of time, and the end of what it printed. */
+function runCheck(command: string, cwd: string): Promise<{ code: number, out: string }> {
+  return new Promise((done) => {
+    const p = spawn(command, { cwd, shell: true, env: QUIET_ENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let out = ''
+    const keep = (b: Buffer) => void (out = (out + b.toString('utf8')).slice(-4000))
+    p.stdout.on('data', keep)
+    p.stderr.on('data', keep)
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      p.kill()
+    }, LOOP_CHECK_MS)
+    p.on('error', (e) => {
+      clearTimeout(timer)
+      done({ code: -1, out: e.message })
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      done({ code: late ? -1 : (code ?? -1), out: late ? `${out}\n(stopped after ${LOOP_CHECK_MS / 1000} s)` : out })
+    })
+  })
 }
 
 /** One thing omp loaded, as its `/extensions` lists it (`extensibility/inventory/types.ts`). */
@@ -648,6 +686,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
     // The composer (plans/W42-composer.md): sending later, and omp's magic keywords.
     schedule: !!s?.scheduledPrompts,
     keywords: await loadKeywords().then(m => Array.isArray(m.MAGIC_KEYWORDS), () => false),
+    // Modes (plans/W43-modes.md): a goal's budget, the Advisor's and Prewalk's state, plan tiers.
+    goal: !!s?.goalRuntime,
+    advisor: typeof s?.getAdvisorStatusOverview === 'function',
+    prewalk: typeof s?.getPrewalkState === 'function',
+    tiers: typeof s?.getRoleModelCycle === 'function',
   })
 
   const planState = (s: AgentSession) => {
@@ -1395,6 +1438,65 @@ export default function ompiBridge(pi: ExtensionApi): void {
     async 'schedule.cancel'(a) {
       main()?.scheduledPrompts?.cancel(typeof a.id === 'number' ? a.id : Number(a.id))
       return {}
+    },
+
+    // ── Modes (plans/W43-modes.md) ──
+    /** The role models a plan can be carried out with, as omp's plan review offers them. */
+    async 'models.cycle'() {
+      const s = requireSession()
+      const order = s.settings && (s.settings as { get?(k: string): unknown }).get?.('cycleOrder')
+      // shortcut: omp's `cycleOrder` default copied; read its setting handle if it ever changes.
+      const c = s.getRoleModelCycle?.(Array.isArray(order) && order.length ? order as string[] : ['smol', 'default', 'slow'])
+      return { tiers: (c?.models ?? []).map(m => ({ role: m.role, provider: m.model.provider, id: m.model.id, name: m.model.name || m.model.id, ...(m.explicitThinkingLevel && m.thinkingLevel ? { thinkingLevel: m.thinkingLevel } : {}) })) }
+    },
+
+    /** A new token budget for the goal, or none (`budget` absent), as omp's `/goal budget`. */
+    async 'goal.budget'(a) {
+      const s = requireSession()
+      if (!s.goalRuntime) throw new Error('this omp version can\'t change a goal\'s budget')
+      const n = typeof a.budget === 'number' && a.budget > 0 ? Math.round(a.budget) : undefined
+      await s.goalRuntime.onBudgetMutated(n)
+      return {}
+    },
+
+    /** What the Advisor and Prewalk are doing (neither is in `get_state`). */
+    async modes() {
+      const s = requireSession()
+      const p = s.getPrewalkState?.()
+      const on = !!s.isAdvisorEnabled?.()
+      const overview = on ? s.getAdvisorStatusOverview?.() : undefined
+      const stats = overview ? s.getAdvisorStats?.() : undefined
+      return {
+        prewalk: p?.target ? { provider: p.target.provider, id: p.target.id, name: p.target.name || p.target.id } : undefined,
+        // On with no runtime: omp found no model for the advisor role.
+        advisor: on
+          ? {
+              advisors: overview?.advisors.length ? overview.advisors.map(x => ({ name: x.name, status: x.status, yielded: !!x.yielded })) : [{ name: 'default', status: 'no_model', yielded: false }],
+              model: stats?.model ? `${stats.model.provider}/${stats.model.id}` : undefined,
+              modelName: stats?.model?.name,
+              contextTokens: stats?.contextTokens,
+              contextWindow: stats?.contextWindow,
+              tokens: stats?.tokens?.total,
+              cost: stats?.cost,
+            }
+          : undefined,
+      }
+    },
+
+    /** Run a loop's stop condition in the session's folder (plans/W43 §3.3). */
+    async 'loop.check'(a, ctx) {
+      return runCheck(str(a.command, 'command'), gitCwd(ctx))
+    },
+
+    /** The user's `WATCHDOG.md`, what every advisor looks for, made empty if missing (§3.4). */
+    async 'advisor.guide'() {
+      // shortcut: the user-level file only; a project's `.omp/WATCHDOG.md` also counts, after it.
+      const file = pathJoin(process.env.PI_CODING_AGENT_DIR || pathJoin(homedir(), '.omp', 'agent'), 'WATCHDOG.md')
+      if (!(await stat(file).catch(() => undefined))) {
+        await mkdir(pathDirname(file), { recursive: true })
+        await writeFile(file, '# What the advisor looks for\n\n')
+      }
+      return { path: file }
     },
 
     /** A custom mode's `instructions`, or Creator Mode with `creator`: the made-plugins folder,

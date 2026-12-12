@@ -156,6 +156,7 @@ pub fn run() {
             commands::session_delete,
             commands::session_versions,
             commands::plan_read,
+            commands::plan_write,
             commands::session_page,
             commands::plan_save,
             commands::palette_read,

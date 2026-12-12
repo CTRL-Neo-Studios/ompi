@@ -171,6 +171,14 @@ export interface BridgeCapabilities {
   schedule: boolean
   /** The bridge can list omp's magic keywords (plans/W42 §3.9). */
   keywords: boolean
+  /** A goal's budget can change through the bridge (plans/W43 §3.2). */
+  goal: boolean
+  /** The bridge can say what the Advisor is doing (plans/W43 §3.4). */
+  advisor: boolean
+  /** The bridge can say whether Prewalk is armed (plans/W43 §3.5). */
+  prewalk: boolean
+  /** The bridge can list the role models a plan can be carried out with (plans/W43 §3.6). */
+  tiers: boolean
 }
 
 export interface ContextBreakdown {

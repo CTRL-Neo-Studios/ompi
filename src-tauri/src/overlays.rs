@@ -80,8 +80,15 @@ pub fn run_body(scope: Scope, planning: bool) -> String {
         tools["approval"] = serde_json::to_value(gated).expect("map serializes");
     }
     // The recap turns omp's idle scheduler on, which also compacts when idle: off, as ompi's
-    // sessions have always been (plans/W35-empty-composer.md, W35.D5).
-    serde_json::json!({ "tools": tools, "task": { "structured": true }, "compaction": { "idleEnabled": false } }).to_string()
+    // sessions have always been (plans/W35-empty-composer.md, W35.D5). A goal goes on by itself
+    // only in the run modes `goal.continuationModes` lists (plans/W43-modes.md, W43.D1).
+    serde_json::json!({
+        "tools": tools,
+        "task": { "structured": true },
+        "compaction": { "idleEnabled": false },
+        "goal": { "continuationModes": ["interactive", "rpc"] },
+    })
+    .to_string()
 }
 
 /// Write via a temp file + rename so omp never reads a half-written overlay.
@@ -116,6 +123,7 @@ mod tests {
         assert_eq!(v["task"]["structured"], true, "reviewers yield findings as data");
         assert_eq!(v["tools"]["intentTracing"], true, "each call says what it is for");
         assert_eq!(v["compaction"]["idleEnabled"], false, "the recap's scheduler doesn't compact by itself");
+        assert_eq!(v["goal"]["continuationModes"], serde_json::json!(["interactive", "rpc"]), "a goal goes on by itself under ompi");
     }
 
     #[test]

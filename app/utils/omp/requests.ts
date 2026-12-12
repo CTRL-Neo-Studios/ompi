@@ -90,7 +90,7 @@ export interface ApprovalView {
   remember: ApprovalAction[]
 }
 
-const ASKS: Record<string, string> = { bash: 'Run this command?', eval: 'Run this code?', write: 'Write this file?', edit: 'Change this file?', browser: 'Use the browser?' }
+const ASKS: Record<string, string> = { bash: 'Run this command?', eval: 'Run this code?', write: 'Write this file?', edit: 'Change this file?', browser: 'Use the browser?', goal: 'Change the goal: update it or mark it complete?' }
 /** What a grant covers, as its menu item starts. */
 const COVERS: Record<NonNullable<Choice['grant']>['covers'], string> = { folder: 'This folder', file: 'This file', target: 'This one' }
 /** A folder by its last two names (`…/workspace/notes`), with the separator the path uses: a

@@ -662,6 +662,12 @@ pub async fn plan_read(file: String, slug: String) -> Res<String> {
     tokio::task::spawn_blocking(move || sessions::read_plan(&agent, &file, &slug)).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn plan_write(file: String, slug: String, content: String) -> Res<()> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || sessions::write_plan(&agent, &file, &slug, &content)).await.map_err(|e| e.to_string())?
+}
+
 /// An image omp saved by reference: a session's entries carry `blob:sha256:<hex>` in place of
 /// the picture, whose bytes are in omp's blob store. Returned as base64 for a `data:` URL. Only a
 /// hash of 64 hex digits is accepted, so the name can't reach outside that folder.

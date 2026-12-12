@@ -6,6 +6,7 @@ import { clockText, doingOf } from '~/utils/omp/agents'
 import { jobMs, jobTitle } from '~/utils/omp/jobs'
 import { todoSummary } from '~/utils/omp/todos'
 import { liveParts } from '~/utils/omp/live-line'
+import { goalLine, loopLine } from '~/utils/omp/modes'
 import type { LiveKind } from '~/utils/omp/live-line'
 import { computerAtWork, toolTexts, windowApps } from '~/utils/omp/computer'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -194,6 +195,8 @@ const scheduledNext = computed(() => {
   const today = next.toDateString() === new Date().toDateString()
   return { count: list.length, next: next.toLocaleString([], { weekday: today ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }
 })
+/** A loop by time counts down on its line (plans/W43 §3.3). */
+const loopNow = useNow({ interval: 15_000 })
 /** The live line above the composer (plans/W12-focus.md §3.1): what is in progress, each part
  *  opening its detail. An open agent's own view takes the place instead. */
 const live = computed(() => (session.value.openAgent.value
@@ -207,6 +210,8 @@ const live = computed(() => (session.value.openAgent.value
       jobs: session.value.jobs.value.running.length,
       terminal: terminals.live(session.value),
       scheduled: scheduledNext.value,
+      goal: session.value.goal.value && goalLine(session.value.goal.value),
+      loop: session.value.loop.value && loopLine(session.value.loop.value, loopNow.value.getTime()),
       changed: turnChanged.value.length,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
     })))
@@ -225,6 +230,8 @@ const lead = computed(() => {
 const PART: Record<LiveKind, { icon: string, title: string }> = {
   computer: { icon: 'i-lucide-mouse-pointer-2', title: 'omp is sending input to your desktop' },
   terminal: { icon: 'i-lucide-square-terminal', title: 'Show the terminal' },
+  goal: { icon: 'i-lucide-target', title: 'Show the goal' },
+  loop: { icon: 'i-lucide-repeat', title: 'Show the loop' },
   scheduled: { icon: 'i-lucide-clock', title: 'Show what goes later' },
   git: { icon: 'i-lucide-git-branch', title: 'Show Git' },
   agents: { icon: '', title: 'Show the agents' },
@@ -237,6 +244,7 @@ function openPart(kind: LiveKind) {
   if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
   if (kind === 'scheduled') return void (session.value.scheduledOpen.value = !session.value.scheduledOpen.value)
+  if (kind === 'goal' || kind === 'loop') return void (session.value.modeOpen.value = !session.value.modeOpen.value)
   if (kind === 'git' || kind === 'terminal') return openView(kind)
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')

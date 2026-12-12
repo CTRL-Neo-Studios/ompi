@@ -3,7 +3,7 @@
 // carries `unread`, to be logged and said (plans/W26-error-handling.md W26.D8).
 import { z } from 'zod'
 import { AgentProgress } from './agents'
-import { Dialog, Message, SlashCommand, ToolResult } from './schema'
+import { Dialog, Goal, Message, SlashCommand, ToolResult } from './schema'
 
 const ui = z.discriminatedUnion('method', [
   z.object({ method: z.literal('cancel'), id: z.string(), targetId: z.string() }),
@@ -54,6 +54,10 @@ const events = z.discriminatedUnion('type', [
   // A side question (omp's `btw`, plans/W42 §3.7): its record on each change, its answer between.
   z.object({ type: z.literal('btw_record'), record: z.object({ id: z.string(), question: z.string().catch(''), answer: z.string().catch(''), status: z.string().catch('running'), inject: z.string().optional().catch(undefined), error: z.string().optional().catch(undefined) }) }),
   z.object({ type: z.literal('btw_delta'), recordId: z.string(), delta: z.string().catch('') }),
+  // A goal's every change, the agent's own included; `null` once it is gone (plans/W43 §3.2).
+  z.object({ type: z.literal('goal_updated'), goal: Goal.nullable().catch(null) }),
+  // The Advisor reviewed, or spent (plans/W43 §3.4): its state is asked for again.
+  z.object({ type: z.enum(['advisor_yielded', 'advisor_cost_changed', 'advisor_catchup_start', 'advisor_catchup_end']) }),
   z.object({ type: z.literal('auto_retry_start'), attempt: z.number(), maxAttempts: z.number(), delayMs: z.number(), errorMessage: z.string().catch('') }),
   z.object({ type: z.literal('auto_retry_end'), success: z.boolean() }),
   // Agents the task tool started (`set_subagent_subscription`), and the messages between them.

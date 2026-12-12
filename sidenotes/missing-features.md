@@ -21,12 +21,12 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 | # | Feature | Status | Plan |
 |---|---|---|---|
 | 1 | Ompi Artifacts | Built: A0–A5; W14, artifacts as tools the user edits (editing by hand, the document editor, comments, the grid, page, image and code tools); W19, rows, tiles and the catalog. Left: printing and the clipboard checked in the built app (`plans/W14-artifacts.md` §6 (n)) | `plans/ARTIFACTS.md`, `plans/W14-artifacts.md`, `plans/W19-artifact-fold.md` |
-| 2 | Computer use | Not started | none yet |
-| 3 | Hub | Not started | none yet |
-| 4 | Collab | Not started | none yet |
+| 2 | Computer use | Built as W36: the switch, cards in words, the live line with Stop, Settings › Computer use. Left: §2's "Missing" | `plans/W36-computer-use.md` |
+| 3 | Hub | Built as W39: the Agents view, messaging a finished or parked agent. Left: §3's "Missing" not covered by W39 (see the plan's §6) | `plans/W39-agent-hub.md` |
+| 4 | Collab | Not started; whether it works over RPC is unchecked | none yet |
 | 5 | Sessions | Not started; scope needs the user's word | none yet |
-| 6 | Composer: `@` mentions, pastes, suggestions | Not started | none yet |
-| 7 | Everything else in omp's docs (144 entries, §7) | Cataloged only | none yet |
+| 6 | Composer: `@` mentions, pastes, suggestions | Built: W15 (files), W35 (the suggestion, the recap, ↑ ↓), W42 (every other kind of `@`, pastes, picture markers, Ctrl+R, side questions, Send later, keywords, find). Left: §6.1's "Missing" | `plans/W15-mentions.md`, `plans/W35-empty-composer.md`, `plans/W42-composer.md` |
+| 7 | Everything else in omp's docs (144 entries, §7) | Built in part: jobs and to-dos, W5 (what is loaded), W8 (accounts), W9 (memory), W10, W17 and W33 (git, review), W11 (approvals), W16 (worktrees), W34 (the browser), W41 (`!cmd`, a terminal), W42 (§7.2's composer rows), W43 (§7.3, modes: all but Vibe, Autoresearch and Ratchet) | each row says |
 
 ## 1. Ompi Artifacts
 
@@ -286,16 +286,16 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Which mode is on | The status line names it: Plan, Goal, Loop, Vibe, Prewalk, paused. | Plan and ompi's own modes in the composer's mode menu. | One indicator for every mode. |
-| Plan review | Notes on a line or section, editing the plan, deleting a section and undo, copy, a choice of which model carries it out, context use shown on "keep context". `/plan-review` reopens it. | The plan, one comments box, Approve (here, new session, compact), Refine, Save (`PlanReview.vue`). `/plan-review` is "TUI only". | Notes anchored to text; editing before approval; the model choice; reopening a closed review. |
-| Plan paused | `/plan` goes active, paused, off. | On and off. | The paused state, if wanted. |
-| Goal mode | `/goal <objective>`; `set`, `show`, `pause`, `resume`, `drop`, `budget <N>`; states active, paused, budget-limited, completed; tokens used and time. `/guided-goal` interviews first. | "TUI only". | A goal chip (objective, state, tokens against budget, time) with its controls. Not checked: `goal.continuationModes` defaults to interactive only and lists `rpc` as a value ompi may need. |
-| Loop mode | `/loop [count or duration] [--while or --until '<cmd>'] [prompt]` resends a prompt after every turn. | "TUI only". | A setup form; an indicator with what is left; stop. |
+| Which mode is on | The status line names it: Plan, Goal, Loop, Vibe, Prewalk, paused. | Built as W43: the Mode button names Prewalk, Goal or Loop over the chosen mode, in the warning colour while paused. | Vibe. |
+| Plan review | Notes on a line or section, editing the plan, deleting a section and undo, copy, a choice of which model carries it out, context use shown on "keep context". `/plan-review` reopens it. | Built as W43: notes on selected text (sent in omp's feedback format), editing the plan before approval, "Carry it out with" omp's role models, and Review the plan on the stopped turn after the review was closed. | Deleting a section; notes beside their text; context use on "keep context". |
+| Plan paused | `/plan` goes active, paused, off. | omp 19.5 has no paused plan state any more (W43 §2.2). | — |
+| Goal mode | `/goal <objective>`; `set`, `show`, `pause`, `resume`, `drop`, `budget <N>`; states active, paused, budget-limited, completed; tokens used and time. `/guided-goal` interviews first. | Built as W43: Mode › Goal… (objective, budget); "Goal · 12.4k of 50k tokens · 6m" on the live line, opening Pause, Resume, Change budget, Drop; a row when it ends. omp goes on by itself (`rpc` added to `goal.continuationModes` by ompi's overlay). | `/guided-goal`. |
+| Loop mode | `/loop [count or duration] [--while or --until '<cmd>'] [prompt]` resends a prompt after every turn. | Built as W43, driven by ompi (omp has none over RPC): Mode › Loop… (rounds, time, until or while a command succeeds, or never; compacting between rounds); "Loop · round 3 of 10" on the live line with Resume and Stop. | `loop.mode: reset`; a loop surviving a reload of the window. |
 | Autoresearch | `/autoresearch <goal>` (RPC): benchmark, change, measure, in a loop on its own branch, with a dashboard. | Sent as typed; extension widgets show as plain lines. | The dashboard; start, stop, clear; a warning that it resets the worktree. |
 | Ratchet | `/ratchet` (RPC) builds an evaluation for a model-driven flow and improves the flow against it, after three approvals. | Sent as typed. | Unknown until tried; the approvals may arrive as ordinary dialogs. |
 | Vibe mode | `/vibe`: the session directs persistent worker sessions; leaving kills them. | "TUI only". | The mode, a workers list, the kill count on leaving. |
-| Prewalk | `/prewalk [into]`, `restart`, `off` (RPC): plan on one model, switch to a faster one at the first edit. `prewalk.auto` lets a judge model decide per task. | Sent as typed; raw keys. | Armed or used shown by the model button; arm, cancel, restart; the settings as a group. |
-| Advisor | `/advisor on`, `off`, `status`, `dump`, `configure` (RPC): a second model reviews each turn. `WATCHDOG.md` sets what it looks for; `WATCHDOG.yml` holds several advisors. | The `advisor` model role in Settings › Models. | A switch and status in the session; its transcript; the tuning keys as a group; editing `WATCHDOG.md`; the roster editor. |
+| Prewalk | `/prewalk [into]`, `restart`, `off` (RPC): plan on one model, switch to a faster one at the first edit. `prewalk.auto` lets a judge model decide per task. | Built as W43: a Prewalk switch in the model popover; "→ smol" on the model button while armed; omp's notices; the handoff as a row. | Choosing the target; `restart`; `prewalk.auto` and the settings as a group. |
+| Advisor | `/advisor on`, `off`, `status`, `dump`, `configure` (RPC): a second model reviews each turn. `WATCHDOG.md` sets what it looks for; `WATCHDOG.yml` holds several advisors. | Built as W43: an Advisor switch in the session's controls, its state in its colour; notes as cards in the conversation (Nit, Concern, Blocker); Session › Advisor (model, context, tokens, spend, each advisor) with "Edit what it looks for" opening `WATCHDOG.md`. | Its transcript; the tuning keys as a group; the roster editor (`WATCHDOG.yml`); "held" on a note. |
 
 ### 7.4 Sessions and the tree
 

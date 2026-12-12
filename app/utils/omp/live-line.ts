@@ -2,7 +2,7 @@
 // work in progress, each part shown only while it is true, in a fixed order.
 import type { TodoSummary } from './todos'
 
-export type LiveKind = 'computer' | 'terminal' | 'git' | 'agents' | 'todo' | 'jobs' | 'scheduled' | 'changes' | 'context'
+export type LiveKind = 'computer' | 'terminal' | 'goal' | 'loop' | 'git' | 'agents' | 'todo' | 'jobs' | 'scheduled' | 'changes' | 'context'
 export interface LivePart { kind: LiveKind, text: string }
 
 export interface LiveInput {
@@ -19,6 +19,9 @@ export interface LiveInput {
   terminal?: { name: string, waiting: boolean }
   /** Messages waiting to be sent later, and when the next goes, as a time to show (plans/W42 §3.8). */
   scheduled?: { count: number, next: string }
+  /** A goal's or a loop's line while there is one (`modes.ts`, plans/W43 §3.2, §3.3). */
+  goal?: string
+  loop?: string
   changed: number
   /** Context used, and where omp compacts (both in percent of the window); `compactAt` is absent
    *  when omp doesn't compact on its own or it isn't known. */
@@ -37,6 +40,9 @@ export function liveParts(s: LiveInput): LivePart[] {
   if (s.computer !== undefined) parts.push({ kind: 'computer', text: s.computer ? `omp is using the computer · ${s.computer}` : 'omp is using the computer' })
   // A command waiting on the user comes next; one running is work like a job's.
   if (s.terminal?.waiting) parts.push({ kind: 'terminal', text: 'Terminal waits for input' })
+  // A goal or a loop is what the session is doing as a whole: before the parts of it.
+  if (s.goal) parts.push({ kind: 'goal', text: s.goal })
+  if (s.loop) parts.push({ kind: 'loop', text: s.loop })
   if (s.git) parts.push({ kind: 'git', text: s.git })
   if (s.agents?.running) parts.push({ kind: 'agents', text: `${s.agents.running} of ${plural(s.agents.total, 'agent')} running` })
   if (s.todo?.open) parts.push({ kind: 'todo', text: `${s.todo.done} of ${s.todo.total} done` })

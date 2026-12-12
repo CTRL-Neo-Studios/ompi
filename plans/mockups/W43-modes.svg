@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 470" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); stroke: var(--border); }
+  </style>
+
+  <!-- advisor note in the conversation -->
+  <text class="m s" x="0" y="12">Needs the user: an advisor's concern, a card where it was given.</text>
+  <rect class="card" x="0.5" y="20.5" width="460" height="64" rx="10"/>
+  <circle cx="18" cy="40" r="5" fill="none" stroke="var(--warn)" stroke-width="1.5"/>
+  <text class="s" x="30" y="44" fill="var(--warn)" font-weight="600">Concern</text>
+  <text class="m s" x="88" y="44">Advisor · after turn 4</text>
+  <text class="f" x="14" y="68">The migration drops the index before the copy finishes.</text>
+
+  <!-- goal complete row -->
+  <text class="m s" x="0" y="112">One row when a goal ends.</text>
+  <text class="s" x="0" y="134" fill="var(--ok)">✓</text>
+  <text class="f s" x="16" y="134">Goal complete · 48k tokens · 22m</text>
+
+  <!-- goal form -->
+  <text class="m s" x="490" y="12">Asked for: Mode › Goal… opens this over the composer.</text>
+  <rect class="card" x="490.5" y="20.5" width="269" height="136" rx="10"/>
+  <text class="f s" x="504" y="42" font-weight="600">Goal</text>
+  <rect class="box" x="504.5" y="52.5" width="241" height="40" rx="6"/>
+  <text class="f s" x="512" y="70">Make every contract test pass</text>
+  <text class="d s" x="512" y="85">on omp 19.5.1</text>
+  <text class="m s" x="504" y="114">Token budget</text>
+  <rect class="box" x="590.5" y="102.5" width="70" height="18" rx="4"/><text class="f s" x="598" y="115">50k</text>
+  <text class="d s" x="668" y="115">off if empty</text>
+  <rect x="680.5" y="128.5" width="66" height="20" rx="5" fill="var(--fg)"/><text x="698" y="142" font-size="11.5" fill="var(--surface)">Start</text>
+
+  <!-- live line + composer -->
+  <text class="m s" x="0" y="196">Live: the goal on the line by the composer; the Mode button names it; the Advisor's eye after the model.</text>
+  <text class="s" x="14" y="222" fill="var(--accent)">◎</text>
+  <text class="f s" x="30" y="222">Goal · 12.4k of 50k tokens · 6m</text>
+  <text class="d s" x="236" y="222">·</text>
+  <text class="m s" x="248" y="222">Loop · round 3 of 10</text>
+  <rect class="box" x="0.5" y="232.5" width="759" height="96" rx="12"/>
+  <text class="d" x="16" y="262">Steer the current turn…</text>
+  <rect class="card" x="12.5" y="294.5" width="66" height="22" rx="6"/><text class="s" x="22" y="310" fill="var(--accent)" font-weight="600">◎ Goal</text>
+  <rect class="card" x="86.5" y="294.5" width="150" height="22" rx="6"/><text class="f s" x="96" y="310">opus → smol · high</text>
+  <text class="m s" x="244" y="310">👁</text>
+  <text class="m s" x="268" y="310">Ask first</text>
+  <text class="m s" x="340" y="310">Advisor</text>
+  <rect x="388.5" y="300.5" width="22" height="12" rx="6" fill="var(--fg)"/><circle cx="404" cy="306.5" r="4" fill="var(--surface)"/>
+
+  <!-- goal details popover -->
+  <text class="m s" x="490" y="358">Reference: the live line opens the goal's details.</text>
+  <rect class="card" x="490.5" y="366.5" width="269" height="100" rx="10"/>
+  <text class="f s" x="504" y="388" font-weight="600">Make every contract test pass</text>
+  <text class="m s" x="504" y="406">Active · 12.4k of 50k tokens · 6m</text>
+  <rect class="box" x="504.5" y="420.5" width="54" height="20" rx="5"/><text class="f s" x="514" y="434">Pause</text>
+  <rect class="box" x="564.5" y="420.5" width="102" height="20" rx="5"/><text class="f s" x="574" y="434">Change budget</text>
+  <text class="s" x="680" y="434" fill="var(--bad)">Drop</text>
+
+  <!-- plan review with an anchored note -->
+  <text class="m s" x="0" y="358">Needs the user: Plan review, with a note on a line.</text>
+  <rect class="card" x="0.5" y="366.5" width="460" height="100" rx="10"/>
+  <text class="f s" x="14" y="388" font-weight="600">2. Move the reaper</text>
+  <rect x="12" y="396" width="250" height="18" rx="3" fill="var(--accent)" opacity=".15"/>
+  <text class="f s" x="14" y="409">Stop idle sessions after 10 minutes.</text>
+  <rect class="box" x="272.5" y="394.5" width="178" height="36" rx="6"/>
+  <text class="f s" x="280" y="410">Keep sessions with a goal</text>
+  <text class="f s" x="280" y="424">running.</text>
+  <text class="m s" x="14" y="452">Carry it out with</text><text class="f s" x="118" y="452">default ▾</text>
+  <text class="f s" x="330" y="452">Refine</text><text class="f s" x="384" y="452" font-weight="600">Approve</text>
+</svg>

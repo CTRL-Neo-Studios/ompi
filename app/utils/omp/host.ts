@@ -210,6 +210,7 @@ export const host = {
   /** How `others`, the rest of `file`'s conversation, leave it (plans/W29 §3.2). */
   sessionVersions: (file: string, others: string[]) => invoke<Version[]>('session_versions', { file, others }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),
+  writePlan: (file: string, slug: string, content: string) => invoke('plan_write', { file, slug, content }),
   /** Complete entry lines of a session file read backwards from byte `before` (default: its end),
    *  up to `maxBytes` (default 4 MiB, at least one line). `start` is where the first returned
    *  line begins (the next older page's `before`; 0 means nothing older); `size` the file's
