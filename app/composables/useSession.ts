@@ -21,7 +21,7 @@ import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
-import { GitDiff, GitStatus, Worktrees } from '~/utils/omp/git'
+import { GitDiff, GitStatus, RunResult, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
@@ -104,6 +104,8 @@ const COMPACT_TIMEOUT_MS = 10 * 60_000
 /** A commit runs git's hooks and a written message waits on a model: both outlast the bridge's
  *  30 s. Writing one took about 13 s with a local model (plans/W10 §6). */
 const GIT_WAIT_MS = 3 * 60_000
+/** git and gh run up to the bridge's own 5 minutes (a push over a slow link, a large fetch). */
+const RUN_WAIT_MS = 5 * 60_000 + 10_000
 /** The first page of a resumed session's file: small, so the first content shows fast. */
 const FIRST_PAGE_BYTES = 512 * 1024
 /** How much of a session's file is loaded at most; omp refuses replies past this size too. */
@@ -144,6 +146,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
+  const gitWork = ref<string>()
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -1088,6 +1091,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** The repository's worktrees, and removing one (plans/W16 §3.3). */
     gitWorktrees: afterStart(() => bridge.call('git.worktrees', {}, Worktrees)),
     gitWorktreeRemove: afterStart((path: string, force: boolean) => bridge.call('git.worktreeRemove', { path, force }, z.object({}).passthrough())),
+    /** git or gh in the repository (the session's folder, or `cwd`), never asking (plans/W33
+     *  §2.2): the exit code and what it printed. Use `utils/omp/repo.ts`'s `runner`. */
+    gitRun: afterStart((program: 'git' | 'gh', args: string[], cwd?: string) => bridge.call('git.run', { program, args, cwd }, RunResult, RUN_WAIT_MS)),
+    /** What the Git view is doing that goes on the live line ("Pushing dev"), while it runs. */
+    gitWork,
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),

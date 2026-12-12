@@ -14,8 +14,9 @@ import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep a
 import { homedir } from 'node:os'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
 
-const VERSION = 20
+const VERSION = 21
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -24,6 +25,58 @@ const IMAGE_MAX = 300_000
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif' }
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i
 const dataUrl = (path: string, data: Uint8Array): string => `data:${IMAGE_TYPES[path.split('.').pop()!.toLowerCase()]};base64,${Buffer.from(data).toString('base64')}`
+/** git and gh as ompi runs them (plans/W33 §2.2): never asking, as omp runs gh
+ *  (`FORGE_NON_INTERACTIVE_ENV`). No password or passphrase prompt, no editor, no browser
+ *  sign-in; git's words in English, so the host can tell a refusal from another. */
+const QUIET_ENV: Record<string, string | undefined> = {
+  ...process.env,
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_ASKPASS: 'true',
+  GIT_EDITOR: 'true',
+  GIT_SEQUENCE_EDITOR: 'true',
+  GCM_INTERACTIVE: 'never',
+  SSH_ASKPASS: 'false',
+  SSH_ASKPASS_REQUIRE: 'force',
+  GH_PROMPT_DISABLED: '1',
+  GH_NO_UPDATE_NOTIFIER: '1',
+  LC_ALL: undefined,
+  LC_MESSAGES: 'C',
+  LANGUAGE: undefined,
+}
+/** As long as omp gives gh (`GH_COMMAND_TIMEOUT_MS`). */
+const RUN_MS = 5 * 60_000
+
+/** Run `program` in `cwd`; never throws on a non-zero exit. What it printed is cut to fit one
+ *  bridge reply (`cut`). A program that isn't installed throws "<program> isn't installed". */
+function runQuiet(program: 'git' | 'gh', args: string[], cwd: string): Promise<{ code: number, out: string, err: string, cut: boolean }> {
+  return new Promise((done, fail) => {
+    const p = spawn(program, args, { cwd, env: QUIET_ENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    let outBytes = 0
+    let errBytes = 0
+    let cut = false
+    p.stdout.on('data', (b: Buffer) => {
+      if (outBytes >= DIFF_MAX) return void (cut = true)
+      out.push(b)
+      outBytes += b.length
+    })
+    p.stderr.on('data', (b: Buffer) => {
+      if (errBytes < 20_000) err.push(b)
+      errBytes += b.length
+    })
+    const timer = setTimeout(() => p.kill(), RUN_MS)
+    p.on('error', (e: NodeJS.ErrnoException) => {
+      clearTimeout(timer)
+      fail(e.code === 'ENOENT' ? new Error(`${program} isn't installed`) : e)
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      const text = Buffer.concat(out).toString('utf8')
+      done({ code: code ?? -1, out: cut ? text.slice(0, DIFF_MAX) : text, err: Buffer.concat(err).toString('utf8').slice(0, 20_000), cut })
+    })
+  })
+}
 
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2, plans/W13 §3): files the user asks
  *  for, shown beside the chat. ompi turns it off with `artifacts.set`. */
@@ -146,7 +199,7 @@ interface GitModelLike {
 
 /** omp's native git repository (`@oh-my-pi/pi-natives/vcs`), the calls ompi makes. */
 interface GitRepo {
-  info(): { repoRoot: string }
+  info(): { repoRoot: string, commonDir: string }
   linkedWorktree(): { root: string, primaryRoot: string } | null
   headSync(): { kind: string, branch?: string, commit?: string }
   operationKind(): Promise<string | null>
@@ -867,6 +920,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
         detached: head.kind === 'detached',
         operation: await repo.operationKind(),
         worktreeOf: repo.linkedWorktree()?.primaryRoot ?? null,
+        // When it was last fetched (plans/W33 §3.3): git touches FETCH_HEAD on each fetch.
+        fetchedAt: await stat(pathJoin(repo.info().commonDir, 'FETCH_HEAD')).then(s => s.mtimeMs, () => null),
         last: m.headCommit && { subject: m.headCommit.subject, body: m.headCommit.body },
         staged: m.staged.map(row),
         unstaged: m.unstaged.map(row),
@@ -1014,6 +1069,13 @@ export default function ompiBridge(pi: ExtensionApi): void {
         body: c.footers?.length ? `${body}\n\n${c.footers.join('\n')}` : body,
         warning: validationError ?? undefined,
       }
+    },
+    /** git or gh with these arguments, in the session's folder or `cwd`, never asking
+     *  (plans/W33 §2.2, D1): branches, history, fetch, pull, push, pull requests. The exit code
+     *  and what each printed; the host words a refusal. */
+    async 'git.run'(a, ctx) {
+      if (!Array.isArray(a.args) || a.args.some(x => typeof x !== 'string')) throw new Error('args must be a list of strings')
+      return runQuiet(a.program === 'gh' ? 'gh' : 'git', a.args as string[], typeof a.cwd === 'string' && a.cwd ? a.cwd : gitCwd(ctx))
     },
 
     /** Every provider omp takes an API key for, with the variable it reads one from (absent when

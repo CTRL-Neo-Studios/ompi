@@ -3,7 +3,7 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
-import { openView, revealEntry, useUi } from './useUi'
+import { openGit, openView, revealEntry, useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
 import { background } from '~/utils/background'
@@ -129,6 +129,14 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
           { label: 'Show what this session loads', icon: 'i-lucide-layers', onSelect: () => openView('loaded') },
           { label: 'Show the repository (Git)', icon: 'i-lucide-git-compare', disabled: !s.caps.value.git, onSelect: () => openView('git') },
+          // Git beyond the changes (plans/W33-git-window.md §3.5): the view does each, in its words.
+          { label: 'Fetch', icon: 'i-lucide-refresh-cw', disabled: !s.caps.value.git, onSelect: () => openGit('fetch') },
+          { label: 'Pull', icon: 'i-lucide-arrow-down', disabled: !s.caps.value.git, onSelect: () => openGit('pull') },
+          { label: 'Push', icon: 'i-lucide-arrow-up', disabled: !s.caps.value.git, onSelect: () => openGit('push') },
+          { label: 'Switch branch…', icon: 'i-lucide-git-branch', disabled: !s.caps.value.git, onSelect: () => openGit('branches') },
+          { label: 'New branch…', icon: 'i-lucide-git-branch-plus', disabled: !s.caps.value.git, onSelect: () => openGit('new-branch') },
+          { label: 'Show the history', icon: 'i-lucide-history', disabled: !s.caps.value.git, onSelect: () => openGit('history') },
+          { label: 'Pull requests', icon: 'i-lucide-git-pull-request', disabled: !s.caps.value.git, onSelect: () => openGit('pulls') },
           // Plugins' views (plans/W24-creator-mode.md §3.4), in the sidebar.
           ...pluginViews.views.value.map(v => ({ label: `Show ${v.title}`, suffix: v.plugin, icon: v.icon, onSelect: () => openView('plugin-view', v.key) })),
           { label: 'Review changes…', icon: 'i-lucide-scan-search', disabled: s.streaming.value, onSelect: () => s.prompt('/review') },

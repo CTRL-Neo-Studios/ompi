@@ -24,6 +24,7 @@ const ICONS: Record<string, string> = {
   memory_edit: 'i-lucide-brain-cog',
   learn: 'i-lucide-graduation-cap',
   artifact_comments: 'i-lucide-message-square-text',
+  github: 'i-lucide-github',
 }
 
 export interface DiffLine {
@@ -60,6 +61,8 @@ export interface ToolCallView {
   jobs?: WaitJob[]
   /** Commits an `eval` cell made with omp's `commit` namespace. */
   commits?: Commit[]
+  /** The pull request a `github` call names, which its row opens in the Git view (plans/W33 §3.4). */
+  pull?: number
   /** Pictures the result carries: an image `read`, a screenshot, a figure from `eval`. */
   images: ImageBlock[]
 }
@@ -244,6 +247,29 @@ function commentRow(a: Record<string, unknown>, running: boolean): { verb: strin
   return { verb: running ? 'Reading the comments on' : 'Read the comments on', subject }
 }
 
+const SEARCHES: Record<string, string> = { search_issues: 'issues', search_prs: 'pull requests', search_code: 'code', search_commits: 'commits', search_repos: 'repositories' }
+/** omp's `github` tool (plans/W33-git-window.md §3.4): what it did, with the request's number,
+ *  instead of a wrench and raw arguments. */
+function githubRow(a: Record<string, unknown>, output: string, details: Record<string, unknown> | undefined, running: boolean): { verb: string, subject: string, after?: string, pull?: number } | undefined {
+  const op = str(a.op) ?? ''
+  const prs = (Array.isArray(a.pr) ? a.pr : [a.pr]).map(p => Number(String(p ?? '').replace(/^.*\/pull\/|#/g, ''))).filter(n => n > 0)
+  const n = prs[0] ?? Number(/\/pull\/(\d+)/.exec(output)?.[1] ?? 0)
+  const pr = n ? `pull request #${n}` : 'a pull request'
+  const both = (doing: string, done: string) => (running ? doing : done)
+  if (op === 'pr_create') return { verb: both('Opening', 'Opened'), subject: n ? `${pr}: ${str(a.title) ?? ''}`.replace(/: $/, '') : str(a.title) ?? 'a pull request', pull: n || undefined }
+  if (op === 'pr_update') return { verb: both('Updating', 'Updated'), subject: pr, pull: n || undefined }
+  if (op === 'pr_checkout') return { verb: both('Checking out', 'Checked out'), subject: prs.length > 1 ? `${prs.length} pull requests` : pr, after: 'into a worktree', pull: prs.length === 1 ? n : undefined }
+  if (op === 'pr_push') return { verb: both('Pushing the branch of', 'Pushed the branch of'), subject: pr, pull: n || undefined }
+  if (op === 'run_watch') {
+    const end = str(details?.conclusion)
+    return { verb: both('Watching', 'Watched'), subject: 'the CI run', after: running || !end ? undefined : `· ${end === 'success' ? 'passed' : end === 'failure' ? 'failed' : end}` }
+  }
+  if (op === 'repo_view') return { verb: both('Reading', 'Read'), subject: str(a.repo) ?? 'the repository', after: 'on GitHub' }
+  if (op === 'file_read') return { verb: both('Reading', 'Read'), subject: str(a.path) ?? '/', after: `on GitHub${str(a.repo) ? ` in ${str(a.repo)}` : ''}` }
+  if (SEARCHES[op]) return { verb: both('Searching GitHub', 'Searched GitHub'), subject: `${SEARCHES[op]} for ${str(a.query) ?? '…'}` }
+  return undefined
+}
+
 export function toolCallView(call: ToolView): ToolCallView {
   const a = call.args
   const diff = str(call.result?.details?.diff)
@@ -260,7 +286,8 @@ export function toolCallView(call: ToolView): ToolCallView {
   const started = call.status === 'done' && (call.result?.details?.async as { state?: unknown } | undefined)?.state === 'running' ? { verb: 'Started', after: 'in the background' } : undefined
   // Tools whose sentence comes from what they did, not a fixed verb.
   const comment = call.name === 'artifact_comments' ? commentRow(a, running) : undefined
-  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit ?? comment ?? waiting
+  const github = call.name === 'github' ? githubRow(a, output, call.result?.details, running) : undefined
+  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit ?? comment ?? github ?? waiting
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
@@ -284,9 +311,10 @@ export function toolCallView(call: ToolView): ToolCallView {
     output: commit?.commits ? '' : output,
     images: call.result?.content.filter((b): b is ImageBlock => b.type === 'image') ?? [],
     // A picture says what the call was for; its raw arguments under it would only be noise.
-    rawArgs: ['bash', 'write', 'edit', 'artifact_comments'].includes(call.name) || memory || jobs || commit || call.result?.content.some(b => b.type === 'image') ? undefined : a,
+    rawArgs: ['bash', 'write', 'edit', 'artifact_comments'].includes(call.name) || memory || jobs || commit || github || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
     commits: commit?.commits,
+    pull: github?.pull,
   }
 }
 

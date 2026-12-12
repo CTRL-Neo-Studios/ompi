@@ -14,7 +14,7 @@ import { Inventory } from '../app/utils/omp/inventory'
 import { KeyProviders } from '../app/utils/omp/accounts'
 import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
-import { GitDiff, GitStatus, Worktrees, hunkPatch } from '../app/utils/omp/git'
+import { GitDiff, GitStatus, RunResult, Worktrees, hunkPatch } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
@@ -78,7 +78,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 20, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 21, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -211,6 +211,17 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('git.commit', { message: 'the rest' })).toMatchObject({ ok: true })
     expect(await status()).toEqual({ last: 'the rest', staged: [], unstaged: [] })
     expect(await omp.bridge('git.commit', { message: 'again' })).toMatchObject({ ok: false, error: 'nothing to commit' })
+  }, 60_000)
+
+  test('the bridge runs git in the repository, never asking, with git\'s own words (W33)', async () => {
+    // Goes on in the repository the tests above made: everything committed, on main.
+    const branch = RunResult.parse(await omp.bridge('git.run', { args: ['branch', '--show-current'] }))
+    expect(branch).toMatchObject({ code: 0, out: 'main\n', cut: false })
+    // A push with nowhere to go fails at once, in English, instead of asking for anything.
+    const push = RunResult.parse(await omp.bridge('git.run', { args: ['push', 'https://127.0.0.1:9/none.git', 'main'] }))
+    expect(push.code).not.toBe(0)
+    expect(push.err).toMatch(/fatal|unable|Failed/i)
+    expect(await omp.bridge('git.run', { args: [1] })).toMatchObject({ ok: false, error: 'args must be a list of strings' })
   }, 60_000)
 
   test('the bridge lists a repository\'s worktrees and removes one, keeping its branch', async () => {

@@ -506,3 +506,15 @@ From `plans/W32-work-rows.md` §6, 11 December 2026.
 | What intents cost | ompi now turns on `tools.intentTracing` for its sessions, over the user's own setting: each call carries a sentence, a few output tokens | A count over a long session; a setting, if it shows |
 | A step with two thoughts | It is one part under its first thought (`segments`) | Splitting steps by part, if models interleave thoughts and calls in one message often |
 | The contract test after `/move` | omp 19.5.1 writes a `mode_change` entry after the move's own; the test expects the move's to be last, and fails | `test/contract.test.ts`, "after /move…": find the move's entry instead of taking the last |
+
+## 15. Git and GitHub, left by W33
+
+From `plans/W33-git-window.md` §6, 11 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | The built app; Windows; a rebase that stops; History at tens of thousands of commits on screen; the live line during a slow fetch or push (plan §6.4) | One walk in the built app on a real repository with a remote |
+| GitHub's changing actions | New pull request, Merge…, Approve and the other reviews, Check out, Close, Reopen, Mark ready: not run against a real request | A throwaway repository on GitHub |
+| Bring back after a partial pop | A stash that came back with a conflict has already put its untracked files back; Bring back then fails ("already exists") until they go | Offer Drop, or apply without the untracked part |
+| Scroll on the way back | Going back from a commit keeps History's list but not where it was scrolled to | Keep the pane's scroll per part |
+| Left out (W33.D14) | GitLab; issues; CI runs outside a request; tags made, deleted and pushed; remotes added and removed; interactive rebase; blame; comments on a request's lines; a three-way conflict editor | — |

@@ -2,10 +2,12 @@
 // work in progress, each part shown only while it is true, in a fixed order.
 import type { TodoSummary } from './todos'
 
-export type LiveKind = 'agents' | 'todo' | 'jobs' | 'changes' | 'context'
+export type LiveKind = 'git' | 'agents' | 'todo' | 'jobs' | 'changes' | 'context'
 export interface LivePart { kind: LiveKind, text: string }
 
 export interface LiveInput {
+  /** What the Git view is doing that takes a while: "Pushing dev" (plans/W33 §3). */
+  git?: string
   /** Agents working, of how many the calls started. */
   agents?: { running: number, total: number }
   todo?: TodoSummary
@@ -25,6 +27,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export function liveParts(s: LiveInput): LivePart[] {
   const parts: LivePart[] = []
+  if (s.git) parts.push({ kind: 'git', text: s.git })
   if (s.agents?.running) parts.push({ kind: 'agents', text: `${s.agents.running} of ${plural(s.agents.total, 'agent')} running` })
   if (s.todo?.open) parts.push({ kind: 'todo', text: `${s.todo.done} of ${s.todo.total} done` })
   if (s.jobs) parts.push({ kind: 'jobs', text: `${plural(s.jobs, 'job')} running` })

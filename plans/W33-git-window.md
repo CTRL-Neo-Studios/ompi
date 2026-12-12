@@ -1,7 +1,8 @@
 # W33 — Git and GitHub, as a JetBrains Git window has them — plan
 
-Written 11 December 2026. Status: plan only, nothing built; decisions proposed, not agreed (§4).
-The layout was drawn again the same day (§3.2), after the user saw the first one.
+Written 11 December 2026. Status: built the same day (W33.0–W33.5, §6), not yet seen in the
+built app (§6.4); decisions agreed as proposed (§4). The layout was drawn again that day (§3.2),
+after the user saw the first one.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 11 December, with a picture of a JetBrains IDE's Git tool window (Local
 and Remote branches beside the log): a fuller Git and GitHub integration, with branches (make,
@@ -214,9 +215,13 @@ The Git view's parts; the branch in Session › This session opens the branches;
 Fetch, Pull, Push, Switch branch…, New branch…, Show the history, Pull requests; Show history
 on a changed file's menu.
 
-## 4. Decisions (proposed 11 December 2026; not agreed)
+## 4. Decisions (agreed 11 December 2026)
 
-| # | Question | Proposed |
+The user, on the sidebar drawing: "This looks much better. Go with the three parts and your
+proposed defaults, then start building W33." So D2 is the three parts, and the rest stand as
+proposed.
+
+| # | Question | Agreed |
 |---|---|---|
 | W33.D1 | What runs git and gh | The `git` and `gh` programs, started by the bridge inside the session's omp with omp's never-asking environment; omp's engine stays under what W10 built. One way to run everything new, in git's own words. The other way: ompi's host runs them, so the history and branches work with no session running, at the cost of finding the programs and their environment a second time |
 | W33.D2 | Where it shows | §3.2: one column in the sidebar; three parts, one at a time; the branches from the branch's name; a commit or a request opening in the list's place. Agreed in direction by the user ("a sidebar rather than a full-on width screen"); the drawing waits for them. The other way within a sidebar: no parts, History and Pull requests as folded sections under Changes, in one scroll |
@@ -249,4 +254,85 @@ staging by line; a layout across the window's width.
 
 ## 6. Findings
 
-None yet. W33.0 fills this.
+### 6.1 The probe (W33.0), 11 December 2026
+
+git 2.56 and gh 2.103, run as the bridge runs them (the never-asking environment), in a
+throwaway repository with a bare remote, ompi's own repository, and one of 40,000 commits made
+for it.
+
+- **(a) Refusals come back at once, in words.** A push to a GitHub URL with no credentials ends
+  in 0.9 s with "Authentication failed"; over ssh with no key, 1.7 s; nothing waits on a prompt.
+  A push behind the remote is refused in 14 ms; a switch or pull over changes in 5 ms ("Please
+  commit your changes or stash them"); a pull into conflicts in 50 ms ("CONFLICT", "Could not
+  apply"). git says each on stderr, with `hint:` lines the view leaves out.
+- **A pull where both sides moved** is refused when `pull.rebase` and `pull.ff` aren't set
+  ("Need to specify how to reconcile divergent branches"), which git does by default since
+  2.27. The view asks first: Pull by merging, or Pull by rebasing (D6).
+- **(b) Size.** At 40,000 commits: the branches in 6 ms (2.5 KB); a page of 300 commits of
+  every branch in 79 ms (31 KB), the same 30,000 commits in, a search, an author or a path in
+  70–94 ms. A page is about a thirtieth of a bridge reply.
+- **(c) gh** runs as a program of its own; omp's runner isn't needed. Not installed, the spawn
+  fails ("gh isn't installed"); not signed in, exit 4 at once ("set the GH_TOKEN"); a remote
+  that isn't GitHub, exit 1 ("none of the git remotes … point to a known GitHub host"). The
+  view says each as what to do.
+- **(d) A request's files** come 100 to a page from `gh api …/pulls/N/files`, each with its
+  patch, which the view picks out with `--jq` so one file comes back; ompi's #5 (100 files,
+  368 KB of patches) gave one in 1.3–1.7 s. `gh pr view --json files` stops at 100 files;
+  `changedFiles` gives the count.
+- **(e) Windows:** not seen. The runner starts both programs without a shell and with
+  `windowsHide`, as omp does.
+
+### 6.2 Built (W33.1–W33.5)
+
+- **The runner** (`ompi-bridge.ts`, `git.run`): git or gh with the arguments the host gives,
+  in the repository's top folder, never asking; the exit code and what each printed, cut at
+  the frame limit. One op for all of W33; the host parses (`app/utils/omp/repo.ts`), so the
+  parsing is tested without omp. The bridge's version is 21. `git.status` says when the
+  repository was last fetched (FETCH_HEAD's time).
+- **Shared state** (`useRepo.ts`): the branches, the part shown, History's filter, the commit
+  or request opened, GitHub's answers, and `act`, which every action goes through: it refuses
+  what changes files while a session ompi has open in the repository runs a turn (D4); when
+  git refuses over uncommitted changes it shows git's words and offers to put them aside and
+  bring them back (D5); when it stops on conflicts it goes to Changes. While it runs, the live
+  line says what ("Pushing dev").
+- **The head** (`GitHead.vue`): the branch, which opens the branches (`GitBranches.vue`), what
+  it follows, the one button (`nextOp`) and its menu, where it stands and its request.
+- **Changes**: as before, with Stashed (Bring back, Drop…), Abort and Continue for a merge,
+  rebase, cherry-pick or revert that stopped, and on a conflicted file Take mine, Take theirs,
+  Ask omp to resolve it, Mark resolved. "Mine" is git's "theirs" during a rebase and when
+  changes put aside come back. Every file's menu has Show history.
+- **History** (`GitHistory.vue`, `GitCommit.vue`): built by an agent from the contract above,
+  then walked. Pages of 300, the lanes (`lanes`: a branch's first parent keeps its lane), a
+  commit opened with its files and diffs and its actions.
+- **Pull requests** (`GitPulls.vue`, `GitPull.vue`): built the same way. The list, one
+  request with its sections and a file's diff, New pull request…, Merge…, the review,
+  Check out (here or in a new worktree), Close, Reopen, Mark ready.
+- **omp's `github` rows** (`toolCallView`): "Opened pull request #8: …", "Checked out pull
+  request #12 into a worktree", "Watched the CI run · failed", searches; no raw arguments; the
+  menu has Show pull request #N.
+- **Ways in:** the palette (Fetch, Pull, Push, Switch branch…, New branch…, Show the history,
+  Pull requests), the branch in Session › This session, Show history on Session › Changes, and
+  `openGit` for any of them.
+
+### 6.3 Checked
+
+- Tests: refs, the log and its arguments, the lanes (a merge, a tip of its own, a page's edge,
+  an octopus), numstat with renames, stashes, the one button, the words of a failure, of a
+  delete, of a request's checks, gh's trouble, a remote's GitHub name, a new request's draft,
+  which side is mine; omp's `github` rows; the live line. `bun test` 417 pass. The contract
+  test runs `git.run` through the installed omp. Typecheck and eslint clean; `cargo test` 87
+  pass; clippy only the two warnings from before.
+- In the e2e harness, a repository with a bare remote and a second clone that pushed: Pull 1
+  asked how, merged into a conflict, Take theirs, Continue; Push 2 reached the remote; the
+  history with its lanes, chips, search by words and by hash, a commit and its file's diff;
+  the branches; a switch over changes put them aside, came back with a conflict, and the copy
+  stayed under Stashed; a switch while gemma worked was refused, and went through after; Drop….
+  Pull requests read from GitHub (ompi's own 7): the list, #7 with its description, sections
+  and a file's diff. The palette opened Pull requests before the view had mounted.
+
+### 6.4 Not seen
+
+The built app; Windows; GitHub's actions that change a request (create, merge, review, close,
+check out) were run only in throwaway repositories by the agent that built them, or not at
+all; a fetch or push slow enough for the live line to be read; History in a repository of
+40,000 commits on screen; a rebase that stops. They are in the backlog (§15).

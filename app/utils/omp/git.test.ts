@@ -37,7 +37,8 @@ describe('git', () => {
     expect(fileNote({ path: 'd.txt', kind: 'modified' })).toBeUndefined()
     const base = { repo: true as const, root: '/r', branch: 'main', head: '0cf4fdf7eb', detached: false, operation: null, worktreeOf: null, last: null, staged: [], unstaged: [] }
     expect(standing(base)).toBeUndefined()
-    expect(standing({ ...base, operation: 'merge' })).toBe('merging: resolve the conflicts, then commit')
+    expect(standing({ ...base, operation: 'merge' })).toBe('merging: resolve the conflicts, then Continue')
+    expect(standing({ ...base, operation: 'rebase' })).toBe('rebasing: resolve the conflicts, then Continue')
     expect(standing({ ...base, branch: null, detached: true })).toBe('detached at 0cf4fdf')
     expect(standing({ ...base, head: null })).toBe('no commits yet')
   })

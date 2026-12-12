@@ -248,8 +248,8 @@ async function compact() {
         v-if="repo?.repo"
         type="button"
         class="kv w-full text-left hover:text-highlighted"
-        title="Show the repository"
-        @click="openView('git')"
+        title="Show the branches"
+        @click="openGit('branches')"
       >
         <span>Branch</span><span class="truncate">{{ repo.branch ?? `detached at ${repo.head?.slice(0, 7) ?? '…'}` }}<span class="text-dimmed"> · {{ repo.staged.length + repo.unstaged.length ? `${repo.staged.length + repo.unstaged.length} changed` : 'clean' }}</span></span>
       </button>

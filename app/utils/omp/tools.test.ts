@@ -69,6 +69,21 @@ describe('tool call views', () => {
     expect(toolCallView(call('bash', { command: 'ls' }, { intent: '  ' })).sentence).toBeUndefined()
   })
 
+  test('omp\'s github calls say what they did and name the request (W33 §3.4)', () => {
+    const row = (args: Record<string, unknown>, extra: Partial<ToolView> = {}) => {
+      const v = toolCallView(call('github', args, extra))
+      return { text: `${v.verb} ${v.subject}${v.after ? ` ${v.after}` : ''}`, pull: v.pull, raw: v.rawArgs }
+    }
+    const opened = row({ op: 'pr_create', title: 'Fix the strip' }, { result: { content: [{ type: 'text', text: '# Pull Request\nhttps://github.com/a/b/pull/8\n' }] } })
+    expect(opened.text).toBe('Opened pull request #8: Fix the strip')
+    expect(opened.pull).toBe(8)
+    expect(opened.raw).toBeUndefined()
+    expect(row({ op: 'pr_checkout', pr: '12' }, { status: 'running' }).text).toBe('Checking out pull request #12 into a worktree')
+    expect(row({ op: 'pr_checkout', pr: ['1', '2'] }).pull).toBeUndefined()
+    expect(row({ op: 'run_watch' }, { result: { content: [], details: { conclusion: 'failure' } } }).text).toBe('Watched the CI run · failed')
+    expect(row({ op: 'search_prs', query: 'menus' }).text).toBe('Searched GitHub pull requests for menus')
+  })
+
   test('a todo row says what changed, naming one task and counting several', () => {
     const row = (args: Record<string, unknown>, status: ToolView['status'] = 'done') => {
       const v = toolCallView(call('todo', args, { status }))

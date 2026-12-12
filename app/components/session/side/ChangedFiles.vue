@@ -48,6 +48,7 @@ const menuOf = (f: ChangedFile): MenuItems => [
   ...(props.session.caps.value.git
     ? [[
         { label: 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', f.path) },
+        { label: 'Show history', icon: 'i-lucide-history', onSelect: () => openGit(`history:${f.path}`) },
         { label: 'Throw away this file\'s changes…', icon: 'i-lucide-undo-2', color: 'error' as const, onSelect: () => void discard(f) },
       ]]
     : []),

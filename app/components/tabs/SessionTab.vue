@@ -185,6 +185,7 @@ const turnChanged = computed(() => {
 const live = computed(() => (session.value.openAgent.value
   ? []
   : liveParts({
+      git: session.value.gitWork.value,
       agents: crew.value && { running: crew.value.running, total: crew.value.total },
       todo: todoSummary(session.value.todos.value),
       jobs: session.value.jobs.value.running.length,
@@ -204,6 +205,7 @@ const lead = computed(() => {
   }
 })
 const PART: Record<LiveKind, { icon: string, title: string }> = {
+  git: { icon: 'i-lucide-git-branch', title: 'Show Git' },
   agents: { icon: '', title: 'Show the agents' },
   todo: { icon: 'i-lucide-list-checks', title: 'Show the to-do list' },
   jobs: { icon: '', title: 'Show the jobs' },
@@ -212,6 +214,7 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
 }
 function openPart(kind: LiveKind) {
   if (kind === 'agents') return showCrew()
+  if (kind === 'git') return openView('git')
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')
   // The panel may mount now; each session has one, so the section is the one that is shown.
