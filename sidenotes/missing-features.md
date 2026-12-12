@@ -530,7 +530,7 @@ From `plans/W32-work-rows.md` §6, 11 December 2026.
 | Not seen | The built app; a remote model's long gaps between steps and a turn of dozens of parts; a subagent's thread; a thought streaming under Thinking › All (plan §6.4) | One long turn in the built app with a model that thinks between calls |
 | What intents cost | ompi now turns on `tools.intentTracing` for its sessions, over the user's own setting: each call carries a sentence, a few output tokens | A count over a long session; a setting, if it shows |
 | A step with two thoughts | It is one part under its first thought (`segments`) | Splitting steps by part, if models interleave thoughts and calls in one message often |
-| The contract test after `/move` | omp 19.5.1 writes a `mode_change` entry after the move's own; the test expects the move's to be last, and fails | `test/contract.test.ts`, "after /move…": find the move's entry instead of taking the last |
+| The contract test after `/move` | Fixed 12 December: the move's entry is looked for by its type, and the test gives the session a message first, since omp 19.5 moves an empty session without one (`session-move-notice.ts`, `isEmptySession`) | — |
 
 ## 15. Git and GitHub, left by W33
 

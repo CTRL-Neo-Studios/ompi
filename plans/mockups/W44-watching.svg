@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+    .card { fill: var(--surface); stroke: var(--border); } .box { fill: none; stroke: var(--border); }
+  </style>
+
+  <!-- shell row -->
+  <text class="m s" x="0" y="12">Reference: a shell call's facts on its row, opened from it.</text>
+  <text class="mono f" x="0" y="36">$ bun test parser</text>
+  <text class="s" x="140" y="36" fill="var(--bad)">exit 1</text>
+  <text class="d s" x="186" y="36">· 4.2 s · changed 2 files</text>
+  <rect class="card" x="0.5" y="46.5" width="360" height="74" rx="8"/>
+  <text class="mono f" x="12" y="66">app/parser.ts</text><text class="s" x="300" y="66" fill="var(--ok)">+3</text><text class="s" x="324" y="66" fill="var(--bad)">−1</text>
+  <text class="mono f" x="12" y="86">test/parser.test.ts</text><text class="s" x="300" y="86" fill="var(--ok)">+12</text>
+  <text class="s m" x="12" y="108">Cut short ·</text><text class="s f" x="80" y="108" text-decoration="underline">Open the full output</text>
+
+  <!-- web search -->
+  <text class="m s" x="390" y="12">Reference: a search's sources as links.</text>
+  <text class="f s" x="390" y="36">Searched the web for tauri updater signing</text>
+  <rect class="card" x="390.5" y="46.5" width="369" height="74" rx="8"/>
+  <text class="f s" x="402" y="66" text-decoration="underline">Updater | Tauri</text><text class="d s" x="510" y="66">v2.tauri.app · 3 months ago</text>
+  <text class="f s" x="402" y="86" text-decoration="underline">Signing updates</text><text class="d s" x="510" y="86">github.com</text>
+  <text class="d s" x="402" y="108">via exa</text>
+
+  <!-- usage limit -->
+  <text class="m s" x="0" y="154">Needs the user: a usage limit on the turn it stopped, counting down.</text>
+  <rect class="box" x="0.5" y="162.5" width="759" height="58" rx="10" stroke="var(--warn)"/>
+  <text class="s" x="14" y="184" fill="var(--warn)" font-weight="600">Usage limit reached · resets in 2h 14m</text>
+  <rect class="card" x="14.5" y="194.5" width="96" height="20" rx="5"/><text class="f s" x="24" y="208">Switch model</text>
+  <rect class="card" x="118.5" y="194.5" width="152" height="20" rx="5"/><text class="f s" x="128" y="208">Send when it resets</text>
+  <rect class="card" x="278.5" y="194.5" width="132" height="20" rx="5"/><text class="f s" x="288" y="208">Spend a saved reset</text>
+  <text class="f s" x="424" y="208" text-decoration="underline">Usage</text>
+
+  <!-- conversation rows -->
+  <text class="m s" x="0" y="252">Reference: what omp did around the calls, as rows where it happened.</text>
+  <line x1="0" y1="272" x2="200" y2="272" stroke="var(--border)"/><text class="d s" x="210" y="276">⇄ Switched to claude-sonnet: rate limited</text><line x1="460" y1="272" x2="760" y2="272" stroke="var(--border)"/>
+  <line x1="0" y1="300" x2="230" y2="300" stroke="var(--border)"/><text class="d s" x="240" y="304">✎ Rule applied: no-console-log</text><line x1="430" y1="300" x2="760" y2="300" stroke="var(--border)"/>
+  <line x1="0" y1="328" x2="140" y2="328" stroke="var(--border)"/><text class="d s" x="150" y="332">⇲ Snapcompacted · 42k → 8k tokens · </text><text class="f s" x="378" y="332" text-decoration="underline">Read the summary</text><line x1="490" y1="328" x2="760" y2="328" stroke="var(--border)"/>
+
+  <!-- CI card -->
+  <text class="m s" x="0" y="368">Live: a CI run as a card while it runs.</text>
+  <rect class="card" x="0.5" y="376.5" width="360" height="120" rx="8"/>
+  <text class="f s" x="12" y="396" font-weight="600">CI · run #812 on dev</text><text class="s f" x="300" y="396" text-decoration="underline">Open</text>
+  <text class="s" x="12" y="418" fill="var(--ok)">✓</text><text class="f s" x="28" y="418">lint</text><text class="d s" x="300" y="418">41 s</text>
+  <text class="s" x="12" y="440" fill="var(--bad)">✕</text><text class="f s" x="28" y="440">test · bun test</text><text class="d s" x="300" y="440">2m 3s</text>
+  <text class="mono d" x="28" y="460">expected 4 to be 5</text>
+  <text class="s" x="12" y="484" fill="var(--accent)">◌</text><text class="f s" x="28" y="484">build · cargo build</text>
+
+  <!-- services -->
+  <text class="m s" x="390" y="368">Reference: Session › Services, from the live line.</text>
+  <rect class="card" x="390.5" y="376.5" width="369" height="120" rx="8"/>
+  <text class="f s" x="402" y="396" font-weight="600">Services</text>
+  <text class="s" x="402" y="418" fill="var(--ok)">●</text><text class="f s" x="418" y="418">dev · ready on :3000</text>
+  <text class="f s" x="640" y="418">Restart</text><text class="s" x="700" y="418" fill="var(--bad)">Stop</text>
+  <text class="mono d" x="418" y="440">GET / 200 in 12ms</text>
+  <text class="mono d" x="418" y="458">GET /api/session 200 in 4ms</text>
+</svg>

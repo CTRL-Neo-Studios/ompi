@@ -309,6 +309,8 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=other -c commit.gpgsign=false ${args}`.cwd(dir).quiet()
       await git('init')
       await git('commit', '--allow-empty', '-m', 'base')
+      // omp moves a session with no message yet without a word: it reads as if it started there.
+      await data({ type: 'bash', command: 'true', excludeFromContext: true })
       const from = omp.frames.length
       await data({ type: 'prompt', message: `/move ${dir}` })
       await omp.waitFor(f => f.type === 'command_output' && omp.frames.indexOf(f) >= from)
@@ -316,7 +318,8 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       // omp files the moved session under the folder in its own store, outside `--session-dir`.
       moved = SessionState.parse(await data({ type: 'get_state' })).sessionFile
       const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
-      expect(entries.at(-1)).toMatchObject({ type: 'custom_message', customType: 'session-move', details: { cwd: dir } })
+      // Not at the end: omp may write other entries after the move's own.
+      expect(entries.findLast(e => e.type === 'custom_message' && e.customType === 'session-move')).toMatchObject({ details: { cwd: dir } })
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

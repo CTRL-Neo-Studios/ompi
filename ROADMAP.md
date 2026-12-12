@@ -31,7 +31,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing waiting | |
+| W44 | Seeing what omp is doing: code cells with their output, a shell call's exit code and the files it changed, web search sources, problems after an edit, structural edits, words for every tool; Session › Services and Language servers; debugger rows, a live CI card, pull request and issue cards; rows for a stream rule, a fallback model, a checkpoint and its report, compaction's method and summary with Stop; a usage limit counting down on its turn; tool calls hidden on request. Asked for by the user on 12 December. Planned; decisions agreed 12 December; building | [plans/W44-watching.md](plans/W44-watching.md) |
 
 ## Later
 
