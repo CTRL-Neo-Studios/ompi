@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 764" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --success: #1a7f37; --error: #cf222e; --c1: #2563eb; --c2: #9333ea; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --success: #3fb950; --error: #f85149; --c1: #60a5fa; --c2: #c084fc; } }
+    .m { fill: var(--muted); } .f { fill: var(--fg); } .b { font-weight: 600; } .s { font-size: 11.5px; }
+    .box { fill: none; stroke: var(--border); } .pop { fill: var(--surface); stroke: var(--border); }
+    .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }
+  </style>
+  <defs>
+    <!-- The sidebar at its own width (440), with the head every part keeps. -->
+    <g id="head">
+      <rect class="box" x="0.5" y="20.5" width="449" height="350" rx="8"/>
+      <text class="f b" x="16" y="46">dev</text>
+      <text class="m" x="44" y="46">▾</text>
+      <text class="m s" x="62" y="46">→ origin/dev</text>
+      <rect class="box" x="352.5" y="30.5" width="82" height="22" rx="5"/>
+      <path class="box" d="M412.5 31V52"/>
+      <text class="f" x="364" y="46">Pull 1</text>
+      <text class="m" x="418" y="46">▾</text>
+      <text class="m s" x="16" y="66">2 to push · 1 to pull · #8 open, checks passing</text>
+      <path class="box" d="M1 98.5H449"/>
+    </g>
+  </defs>
+
+  <!-- 1. History -->
+  <g>
+    <text class="m s" x="0" y="12">History</text>
+    <use href="#head"/>
+    <text class="m" x="16" y="90">Changes 3</text>
+    <text class="f b" x="92" y="90">History</text>
+    <text class="m" x="152" y="90">Pull requests 2</text>
+    <rect x="92" y="96" width="46" height="2" fill="var(--accent)"/>
+    <rect class="box" x="16.5" y="110.5" width="330" height="24" rx="5"/>
+    <text class="m" x="26" y="127">Search messages, or a hash</text>
+    <rect class="box" x="354.5" y="110.5" width="80" height="24" rx="5"/>
+    <text class="f" x="368" y="127">Filter ▾</text>
+    <g fill="none" stroke-width="1.5">
+      <path d="M24 204V370" stroke="var(--c1)"/>
+      <path d="M36 158V270L24 296" stroke="var(--c2)"/>
+    </g>
+    <circle cx="36" cy="158" r="3.5" fill="var(--c2)"/>
+    <g fill="var(--c1)">
+      <circle cx="24" cy="204" r="3.5"/><circle cx="24" cy="250" r="3.5"/><circle cx="24" cy="296" r="3.5"/><circle cx="24" cy="342" r="3.5"/>
+    </g>
+    <rect class="box" x="362.5" y="149.5" width="72" height="17" rx="4"/>
+    <rect class="box" x="404.5" y="195.5" width="30" height="17" rx="4"/>
+    <text class="m s" x="368" y="162">origin/dev</text>
+    <text class="m s" x="410" y="208">dev</text>
+    <g class="f">
+      <text x="52" y="162">Fix the tab strip's overflow</text>
+      <text x="52" y="208">Show a turn's work as rows (W32)</text>
+      <text x="52" y="254">Record what W32 found</text>
+      <text x="52" y="300">Bump ompi to alpha.4</text>
+      <text x="52" y="346">Give ompi its own icon</text>
+    </g>
+    <g class="m s">
+      <text x="52" y="179">Wilson · 20 minutes ago · to pull</text>
+      <text x="52" y="225">Type-32 · 1 hour ago · to push</text>
+      <text x="52" y="271">Type-32 · 1 hour ago · to push</text>
+      <text x="52" y="317">Type-32 · yesterday</text>
+      <text x="52" y="363">Type-32 · 10 December</text>
+    </g>
+  </g>
+
+  <!-- 2. The branch's list -->
+  <g transform="translate(490 0)">
+    <text class="m s" x="0" y="12">The branch's name opens the branches</text>
+    <use href="#head"/>
+    <g opacity=".35">
+      <text class="f b" x="16" y="90">Changes 3</text>
+      <text class="m" x="92" y="90">History</text>
+      <text class="m" x="152" y="90">Pull requests 2</text>
+      <rect class="box" x="16.5" y="110.5" width="418" height="56" rx="5"/>
+      <text class="m" x="320" y="127">Summary</text>
+      <text class="m s" x="320" y="200">Changes · 3</text>
+      <text class="f" x="320" y="222">work.ts</text>
+      <text class="f" x="320" y="244">tools.ts</text>
+    </g>
+    <rect class="pop" x="16.5" y="54.5" width="290" height="300" rx="8"/>
+    <rect class="box" x="26.5" y="64.5" width="270" height="24" rx="5"/>
+    <text class="m" x="36" y="81">Find a branch</text>
+    <text class="f" x="28" y="110">+  New branch…</text>
+    <text class="m s" x="28" y="132">Local</text>
+    <text x="28" y="154" fill="var(--accent)">✓</text>
+    <text class="f b" x="46" y="154">dev</text>
+    <text class="m s" x="296" y="154" text-anchor="end">↑2 ↓1</text>
+    <rect x="22" y="162" width="278" height="24" rx="5" fill="var(--border)" opacity=".6"/>
+    <text class="f" x="46" y="178">main</text>
+    <text class="f" x="46" y="202">fix-menus</text>
+    <text class="m s" x="284" y="202" text-anchor="end">in the worktree ompi-fix</text>
+    <text class="m s" x="28" y="230">Remote</text>
+    <text class="f" x="46" y="252">origin/dev</text>
+    <text class="f" x="46" y="276">origin/main</text>
+    <text class="m s" x="28" y="304">Tags · 4  ›</text>
+    <rect class="pop" x="292.5" y="188.5" width="142" height="168" rx="8"/>
+    <g class="f">
+      <text x="304" y="210">Switch to it</text>
+      <text x="304" y="232">New branch from it…</text>
+      <text x="304" y="254">Merge into dev</text>
+      <text x="304" y="276">Rebase dev onto it</text>
+      <text x="304" y="298">Compare with dev</text>
+      <text x="304" y="320">Rename…</text>
+    </g>
+    <text x="304" y="342" fill="var(--error)">Delete…</text>
+  </g>
+
+  <!-- 3. A commit -->
+  <g transform="translate(0 392)">
+    <text class="m s" x="0" y="12">A commit, opened from History</text>
+    <use href="#head"/>
+    <text class="m" x="16" y="90">Changes 3</text>
+    <text class="f b" x="92" y="90">History</text>
+    <text class="m" x="152" y="90">Pull requests 2</text>
+    <rect x="92" y="96" width="46" height="2" fill="var(--accent)"/>
+    <text class="m" x="16" y="122">‹ History</text>
+    <text class="f b" x="16" y="148">Show a turn's work as rows that say what they are (W32)</text>
+    <text class="m s" x="16" y="166">33dceb9 · Type-32 · today 18:14 · to push</text>
+    <text class="m" x="16" y="188">- A run stays "Working" from a turn's first step to its last</text>
+    <text class="m" x="16" y="205">- A thought is its own words on one muted line  … more</text>
+    <g class="box">
+      <rect x="16.5" y="216.5" width="58" height="22" rx="5"/>
+      <rect x="82.5" y="216.5" width="126" height="22" rx="5"/>
+      <rect x="216.5" y="216.5" width="68" height="22" rx="5"/>
+      <rect x="292.5" y="216.5" width="30" height="22" rx="5"/>
+    </g>
+    <g class="f">
+      <text x="26" y="232">Revert</text>
+      <text x="92" y="232">New branch here…</text>
+      <text x="226" y="232">Review…</text>
+      <text x="301" y="231">⋯</text>
+    </g>
+    <text class="m s" x="16" y="262">Files · 24</text>
+    <text class="f" x="16" y="284">MessageGroup.vue</text>
+    <text class="m s" x="140" y="284">app/components/session</text>
+    <rect x="8" y="292" width="434" height="22" rx="5" fill="var(--border)" opacity=".6"/>
+    <text class="f" x="16" y="308">work.ts</text>
+    <text class="m s" x="66" y="308">app/utils/omp</text>
+    <g text-anchor="end" class="s">
+      <text x="400" y="284" fill="var(--success)">+125</text><text x="434" y="284" fill="var(--error)">−52</text>
+      <text x="400" y="308" fill="var(--success)">+64</text><text x="434" y="308" fill="var(--error)">−1</text>
+    </g>
+    <g class="mono">
+      <text class="m" x="16" y="330">112</text><text class="m" x="60" y="330">const TAIL = 3</text>
+      <text class="m" x="16" y="346">113</text><text x="48" y="346" fill="var(--success)">+ export const LINES = 6</text>
+      <text class="m" x="16" y="362">114</text><text x="48" y="362" fill="var(--success)">+ export interface Segment { thought?: Step }</text>
+    </g>
+  </g>
+
+  <!-- 4. A pull request -->
+  <g transform="translate(490 392)">
+    <text class="m s" x="0" y="12">A pull request, opened from Pull requests</text>
+    <use href="#head"/>
+    <text class="m" x="16" y="90">Changes 3</text>
+    <text class="m" x="92" y="90">History</text>
+    <text class="f b" x="152" y="90">Pull requests 2</text>
+    <rect x="152" y="96" width="94" height="2" fill="var(--accent)"/>
+    <text class="m" x="16" y="122">‹ Pull requests</text>
+    <text class="f b" x="16" y="148">#8  Show a turn's work as rows that say what they are</text>
+    <text class="m s" x="16" y="166">Open · Type-32 wants to merge dev into main</text>
+    <g class="box">
+      <rect x="16.5" y="178.5" width="66" height="22" rx="5"/>
+      <rect x="90.5" y="178.5" width="84" height="22" rx="5"/>
+      <rect x="182.5" y="178.5" width="96" height="22" rx="5"/>
+      <rect x="286.5" y="178.5" width="30" height="22" rx="5"/>
+    </g>
+    <g class="f">
+      <text x="26" y="194">Merge…</text>
+      <text x="100" y="194">Approve ▾</text>
+      <text x="192" y="194">Check out ▾</text>
+      <text x="295" y="193">⋯</text>
+    </g>
+    <text class="m s" x="16" y="226">Description</text>
+    <text class="f" x="16" y="246">A turn's work keeps one shape from its first step to its</text>
+    <text class="f" x="16" y="263">last, and each row says what that part of the work was.</text>
+    <circle cx="20" cy="286" r="3.5" fill="var(--success)"/>
+    <g class="m s">
+      <text x="30" y="290">Checks · 4 passing  ›</text>
+      <text x="16" y="314">Conversation · 2  ›</text>
+      <text x="16" y="338">Commits · 3  ›</text>
+      <text x="16" y="362">Files · 24  ›</text>
+    </g>
+    <g text-anchor="end" class="s">
+      <text x="400" y="362" fill="var(--success)">+944</text><text x="434" y="362" fill="var(--error)">−190</text>
+    </g>
+  </g>
+</svg>

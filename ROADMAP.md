@@ -15,12 +15,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | ID | Item | Plan |
 |---|---|---|
 | W32 | A turn's work as rows that say what they are: one shape from a turn's first step to its last (it used to fold as if done between every two steps); a thought is its own words on one muted line, not "Thought"; a call says what it was for, in the sentence omp's tools send, which ompi now asks for; a thought and the calls it led to read as one part. Settings › Appearance has While omp works (Segments, Thoughts, Steps) and Rail. After Tern's way, asked for by the user on 11 December. Built 11 December; not yet seen in the built app | [plans/W32-work-rows.md](plans/W32-work-rows.md) |
+| W33 | A fuller Git and GitHub integration, with what a JetBrains IDE's Git tool window does, which the user pictured, in one column of the sidebar: branches (make, switch, merge, rebase, delete), fetch, pull and push, the history with its graph and filters, and pull requests (list, read, check out, review, merge, open). The Git view keeps its place and gets three parts, Changes, History and Pull requests; the branches open from the branch's name; a commit or a request opens in its list's place. Today's Git view stages, commits and reviews (W10, W16, W17). Asked for by the user on 11 December. Planned, not started; its decisions wait for the user | [plans/W33-git-window.md](plans/W33-git-window.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W33 | A fuller Git and GitHub integration, after W32: branches (make, switch, merge, delete), fetch, pull and push, the log with its branches and filters, and pull requests (list, open, review, merge), at the level of a JetBrains IDE's Git tool window, which the user pictured (Local and Remote branches beside the log). Today's Git view stages, commits and reviews (W10, W16, W17). Asked for by the user on 11 December; not planned yet | — |
+| — | Nothing waiting | — |
 
 ## Later
 
