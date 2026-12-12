@@ -48,6 +48,9 @@ const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('extension_error'), extensionPath: z.string().catch(''), event: z.string().catch(''), error: z.string().catch('') }),
   z.object({ type: z.literal('auto_compaction_start'), reason: z.string().catch('') }),
   z.object({ type: z.literal('auto_compaction_end'), aborted: z.boolean().catch(false), errorMessage: z.string().optional() }),
+  // `/compact`, the Compact button, and the compaction before an approved plan.
+  z.object({ type: z.literal('manual_compaction_start') }),
+  z.object({ type: z.literal('manual_compaction_end'), result: z.unknown().optional() }),
   z.object({ type: z.literal('auto_retry_start'), attempt: z.number(), maxAttempts: z.number(), delayMs: z.number(), errorMessage: z.string().catch('') }),
   z.object({ type: z.literal('auto_retry_end'), success: z.boolean() }),
   // Agents the task tool started (`set_subagent_subscription`), and the messages between them.

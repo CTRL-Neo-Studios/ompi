@@ -5,7 +5,7 @@ import type { Ref } from 'vue'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md). */
-export type SideView = 'overview' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact' | 'plugin-view'
+export type SideView = 'overview' | 'agents' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'artifact' | 'plugin-view'
 /** Settings' sections (`SettingsTab`). */
 export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 

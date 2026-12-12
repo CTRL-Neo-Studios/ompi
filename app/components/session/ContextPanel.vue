@@ -27,6 +27,7 @@ const tabs = useTabs()
 type View = Exclude<SideView, 'artifact' | 'plugin-view'>
 const VIEWS: { value: View, label: string, icon: string }[] = [
   { value: 'overview', label: 'Session', icon: 'i-lucide-activity' },
+  { value: 'agents', label: 'Agents', icon: 'i-lucide-bot' },
   { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-shapes' },
   { value: 'outline', label: 'Outline', icon: 'i-lucide-list-tree' },
   { value: 'browser', label: 'Browser', icon: 'i-lucide-globe' },
@@ -400,6 +401,14 @@ defineShortcuts(chordMap('Sidebar', {
         class="body"
       >
         <OverviewPanel :session="session" />
+      </div>
+      <div
+        v-if="visited.has('agents')"
+        v-show="view === 'agents'"
+        v-fade-edges
+        class="body"
+      >
+        <AgentsPanel :session="session" />
       </div>
       <div
         v-if="visited.has('artifacts')"

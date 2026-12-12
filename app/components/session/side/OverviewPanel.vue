@@ -202,14 +202,20 @@ async function compact() {
       </p>
     </SideSection>
 
-    <SideSection
+    <!-- The agents have a view of their own (plans/W39-agent-hub.md); this is the way there. -->
+    <button
       v-if="session.agents.value.length"
-      title="Agents"
-      :summary="agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished`"
-      :open="agentsRunning > 0"
+      type="button"
+      class="side-sec flex items-center gap-1 text-left hover:text-highlighted"
+      @click="openView('agents')"
     >
-      <AgentsList :session="session" />
-    </SideSection>
+      <span>Agents</span>
+      <span class="num">· {{ agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished` }}</span>
+      <UIcon
+        name="i-lucide-arrow-right"
+        class="size-3"
+      />
+    </button>
 
     <SideSection title="Compact">
       <div class="flex flex-col gap-1.5">

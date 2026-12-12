@@ -68,7 +68,7 @@ Built as W36 ([plans/W36-computer-use.md](../plans/W36-computer-use.md)).
 
 ## 3. Hub
 
-Planned as W39 ([plans/W39-agent-hub.md](../plans/W39-agent-hub.md)).
+Built as W39 ([plans/W39-agent-hub.md](../plans/W39-agent-hub.md)): the Agents view.
 
 - **In omp:** Agent Hub is the terminal view for the session's subagents: a live roster with
   status (running, idle, parked, aborted), parent, model, current task, cost, time, requests,

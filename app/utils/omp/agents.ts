@@ -30,6 +30,8 @@ export interface Agent {
   toolCount: number
   requests: number
   cost: number
+  /** Tokens it sent and got back over its whole run, cache reads aside (omp's count). */
+  tokens?: number
   /** omp's own count for the current (or last) stretch of work. */
   durationMs: number
   model?: string
@@ -66,6 +68,7 @@ export const AgentProgress = z.object({
   toolCount: num,
   requests: num,
   cost: num,
+  tokens: num,
   durationMs: num,
   resolvedModel: z.string().optional().catch(undefined),
   contextTokens: z.number().optional().catch(undefined),
@@ -116,6 +119,7 @@ function withProgress(a: Agent, p: AgentProgress): Agent {
     toolCount: p.toolCount,
     requests: p.requests,
     cost: p.cost,
+    tokens: p.tokens,
     durationMs: p.durationMs,
     model: p.resolvedModel ?? a.model,
     contextTokens: p.contextTokens ?? a.contextTokens,

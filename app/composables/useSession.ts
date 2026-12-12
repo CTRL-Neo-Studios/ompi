@@ -6,6 +6,7 @@ import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { z } from 'zod'
 import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, withFileFacts } from '~/utils/omp/agents'
 import type { AgentFileFacts } from '~/utils/omp/agents'
+import { Roster } from '~/utils/omp/roster'
 import { createBridge } from '~/utils/omp/bridge'
 import { fit } from '~/utils/omp/fit'
 import { parseFrame } from '~/utils/omp/frames'
@@ -63,7 +64,7 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false), agents: z.boolean().catch(false) }),
   /** Computer use on for this session (omp's `computer.enabled`, or `/computer`, plans/W36). */
   computer: z.boolean().catch(false),
 })
@@ -145,7 +146,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Set when only the newest part of the history is loaded: all of it is too large, or the
    *  older pages couldn't be read (`error`). */
   const partial = ref<{ shown: number, error?: string }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false, agents: false })
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
@@ -525,8 +526,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const activeAgents = stableList(() => agents.value.filter(isActive))
   /** The agent whose own conversation is shown in place of the session's. */
   const openAgent = ref<string>()
-  /** The agent picked out in the sidebar's Agents list. */
+  /** The agent picked out in the sidebar's Agents view. */
   const agentPick = ref<string>()
+  /** omp's record of the agents, as last read for the Agents view (plans/W39-agent-hub.md). */
+  const roster = shallowRef<Roster>({ agents: [] })
 
   /** omp keeps an agent's conversation beside the session's: `<session>/<agent id>.jsonl`. */
   function agentFile(id: string): string | undefined {
@@ -1293,6 +1296,18 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     async steerAgent(id: string, message: string): Promise<void> {
       await ready()
       await api.request(need(), { type: 'steer_subagent', subagentId: id, message })
+    },
+    roster,
+    /** Read omp's record of this session's agents again: who started each, whether it is parked,
+     *  what it wrote (plans/W39-agent-hub.md). Stays empty from an omp that can't say. */
+    loadRoster: afterStart(async (): Promise<void> => {
+      if (caps.value.agents) roster.value = await bridge.call('agents', {}, Roster)
+    }),
+    /** Message an agent as its user; one that finished, or that omp parked, works again
+     *  (W39.D3). omp says why when it can't bring one back. */
+    async messageAgent(id: string, message: string): Promise<void> {
+      await ready()
+      await bridge.call('agents.message', { id, message }, z.object({}))
     },
     /** Stop one running agent. */
     async stopAgent(id: string): Promise<void> {

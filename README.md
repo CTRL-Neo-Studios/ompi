@@ -13,6 +13,12 @@ A desktop app for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 
 
 On Windows 10 and 11 the installer isn't code-signed: SmartScreen warns before it runs ("More info", then "Run anyway").
 
+## Install (Alpha Channel)
+
+- [Windows](https://ctrl-neo.dev/apps/download/ompi/windows-x86_64?channel=alpha)
+- [MacOS](https://ctrl-neo.dev/apps/download/ompi/darwin-aarch64?channel=alpha)
+- [Linux](https://ctrl-neo.dev/apps/download/ompi/linux-x86_64?channel=alpha)
+
 ## Develop
 
 ```bash

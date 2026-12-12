@@ -80,10 +80,10 @@ async function onTuiCommand(name: string, args: string) {
     case 'status':
       openView('loaded')
       return
-    // omp's Agent Hub; ompi keeps the agents in Overview › Agents.
+    // omp's Agent Hub: ompi's Agents view (plans/W39-agent-hub.md).
     case 'hub':
     case 'subagents':
-      openView('overview')
+      openView('agents')
       return
     case 'queue':
       if (args) await s.followUp(args)
@@ -142,7 +142,7 @@ const crew = computed(() => {
 function showCrew() {
   const s = session.value
   if (!s.activeAgents.value.some(a => a.id === s.agentPick.value)) s.agentPick.value = crew.value?.lead.id
-  openView('overview')
+  openView('agents')
 }
 
 // Where omp compacts, in percent of the window, for the live line's context part. The point comes

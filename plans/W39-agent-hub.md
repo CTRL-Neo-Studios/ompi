@@ -1,6 +1,6 @@
 # W39 — Agents: one roster for the session, its tree and totals, and parked agents back — plan
 
-Written 12 December 2026. Status: plan only, nothing built; its decisions wait for the user (§4).
+Written 12 December 2026. Status: built 12 December, decisions agreed as proposed; what differs from §3 is at the end of §6.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 12 December, choosing it as the next item from the backlog
 (`sidenotes/missing-features.md` §3, "Hub").
@@ -93,9 +93,9 @@ transcript read-only (D5).
 Session › Agents becomes a link to the Agents view; the view is the one roster. The agents
 block in the conversation and the thread stay as they are.
 
-## 4. Decisions (proposed, for the user)
+## 4. Decisions (agreed with the user, 12 December, as proposed)
 
-| # | Question | Proposed |
+| # | Question | Agreed |
 |---|---|---|
 | W39.D1 | Where the roster lives | An Agents view of its own in the sidebar, opened from the live line, `/hub`, `/agents`, an agent's row and the palette; Session keeps a link. The other way: keep it as a section of Session, with the totals, tree and details added there |
 | W39.D2 | Tree or list | A tree by who started whom when an agent started agents; a flat list otherwise, so most sessions look as now. The other way: always a flat list with the parent named in each row's details |
@@ -119,4 +119,38 @@ another session; the IRC between agents beyond what the thread shows (W2).
 
 ## 6. Findings
 
-None yet. W39.0 fills this.
+Probed 12 December with Claude Haiku through the bridge (omp 19.5.1), the throwaway
+`test/w39-probe*.ts`, in a folder whose `.omp/config.yml` sets `task.maxRecursionDepth: 2`.
+
+- **Agents' agents:** omp's default `task.maxRecursionDepth` is 1, so agents can't start agents
+  unless the user raises it; the tree shows only then (D2 holds). An agent's agent is named
+  `Outer.Inner`, and its frames reach the session's subscription as the session's own do.
+- **The registry from the bridge** (`AgentRegistry.global().list()`): `Outer` with `parentId`
+  `Main`, `Outer.Inner` with `parentId` `Outer`, both `kind` `sub`; `idle` once finished.
+  `get_subagents` lists running agents only (empty once they finish).
+- **Messaging a finished agent** (`sendOperatorMessage` with `AgentLifecycleManager.global()`):
+  it works again; ompi gets `subagent_lifecycle` started, `subagent_progress`, completed, as for
+  a new run; it goes back to `idle`.
+- **After a resume:** the registry is empty until `session.hydratePersistedSubagents()` runs;
+  then both agents are `parked`, with their parents. Messaging a parked one revives it (omp
+  19.5's cold reviver, installed for every mode but ACP) and the same frames follow. omp refuses
+  when the agent's folder is gone ("no reviver registered") or it ran isolated ("isolated runs
+  are not resumable by design"); ompi shows omp's words.
+- **What an agent wrote:** the registry's `history` holds `outputPath`, `patchPath`,
+  `branchName` (isolated runs), `metrics` (tokens, requests, tools, cost, time, context),
+  `resolvedModel` and `rootSessionId`, the session whose tree it belongs to. An isolated
+  agent's worktree is gone once it finishes; its branch and patch are what remains, so the
+  details show those rather than a worktree folder.
+- **Totals:** the session's `getUsageStatistics()` gives `cost` (everything, the agents' results
+  included) and `subagentCost`, the split omp's status line uses.
+- **Advisors** were not probed (none attached in the probe); their records carry `kind`
+  `advisor` and list like the rest.
+
+**Built, and what differs from §3:** the bridge's `agents` and `agents.message` ops (version 23,
+capability `agents`), `utils/omp/roster.ts`, `side/AgentsPanel.vue` (Session's agents list
+removed), the thread composer messaging a finished agent. `/agents` isn't a way in (in omp it
+opens the settings of each agent type: model, prewalk, advisor); `/hub` and `/subagents` are. The filter and search show
+once there are more than five agents. There is no Message… button: Open leads to the
+conversation, whose composer says "Message <id>: it starts again". No "Show in conversation"
+and no worktree folder (gone once an isolated agent finishes; its branch shows). Seen in the
+harness with gemma: an agent started, its details, a message bringing it back.

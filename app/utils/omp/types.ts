@@ -165,6 +165,8 @@ export interface BridgeCapabilities {
   recap: boolean
   /** The bridge can read omp's prompt history (plans/W35 §3.2). */
   history: boolean
+  /** The bridge can read omp's record of the agents and bring a finished one back (plans/W39). */
+  agents: boolean
 }
 
 export interface ContextBreakdown {

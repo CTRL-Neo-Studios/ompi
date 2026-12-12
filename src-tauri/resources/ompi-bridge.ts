@@ -16,7 +16,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 
-const VERSION = 22
+const VERSION = 23
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -186,6 +186,8 @@ interface SessionManager {
   getEntries?(): Entry[]
   appendMessageToBranch?(message: AgentMessage, parentId: string | null): string
   appendModeChange?(mode: string, data?: object): void
+  /** `cost` is everything, the agents' results included; `subagentCost` their part. */
+  getUsageStatistics?(): { cost: number, subagentCost: number }
 }
 
 /** A changed file as omp's git model lists it (`cli/git-tui/model/state.ts`). */
@@ -254,6 +256,8 @@ interface AgentSession {
   setActiveToolsByName?(names: string[]): Promise<void>
   /** omp's settings, read with its `cfg…` handles (`extensibility/settings`). */
   settings?: unknown
+  /** Registers the agents saved under this session's file as parked, once per stay (omp 19.5). */
+  hydratePersistedSubagents?(): Promise<void>
   /** The session's extension-package lanes, so plugin modules are listed too. */
   effectiveExtensionRoots?: unknown
   /** Where each provider's credential comes from (`auth/cascade.ts`). */
@@ -295,6 +299,16 @@ interface AgentRef {
   displayName?: string
   activity?: string
   lastActivity?: number
+  /** What omp keeps once the agent's session is gone (`registry/agent-registry.ts`). */
+  history?: {
+    rootSessionId?: string
+    agent?: string
+    resolvedModel?: string
+    metrics?: { tokens: number, requests: number, tools: number, cost: number, durationMs: number, contextTokens?: number, contextWindow?: number }
+    outputPath?: string
+    patchPath?: string
+    branchName?: string
+  }
 }
 
 interface CommandContext {
@@ -604,6 +618,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
     predict: !!s?.runEphemeralTurn,
     recap: !!s?.enableIdleMaintenance,
     history: await loadHistory().then(m => typeof m.HistoryStorage?.open === 'function', () => false),
+    // The Agents view (plans/W39-agent-hub.md): omp's registry, and bringing an agent back.
+    agents: !!pi.pi?.AgentRegistry?.global && await Promise.all([loadAgentChat(), loadLifecycle()]).then(([c, l]) => typeof c.sendOperatorMessage === 'function' && !!l.AgentLifecycleManager, () => false),
   })
 
   const planState = (s: AgentSession) => {
@@ -1227,12 +1243,19 @@ export default function ompiBridge(pi: ExtensionApi): void {
     /** The session's agents as omp's registry has them: who started each, its kind, and whether
      *  omp parked it (plans/W39 §3.1). Agents from before a restart are there too, parked. */
     async agents() {
+      const s = main()
+      await s?.hydratePersistedSubagents?.()
+      const root = s?.sessionManager?.getSessionId?.()
       const refs = pi.pi?.AgentRegistry?.global?.()?.list?.() ?? []
+      const usage = s?.sessionManager?.getUsageStatistics?.()
       return {
-        agents: refs.filter(r => r.kind !== 'main').map(r => ({
+        // The process-wide registry keeps earlier sessions' agents too: this session's tree only.
+        agents: refs.filter(r => r.kind !== 'main' && (!root || !r.history?.rootSessionId || r.history.rootSessionId === root)).map(r => ({
           id: r.id, kind: r.kind, parentId: r.parentId, status: r.status ?? 'running', sessionFile: r.sessionFile ?? undefined,
-          activity: r.activity, lastActivity: r.lastActivity,
+          agent: r.history?.agent, model: r.history?.resolvedModel, metrics: r.history?.metrics,
+          outputPath: r.history?.outputPath, patchPath: r.history?.patchPath, branchName: r.history?.branchName,
         })),
+        spend: usage && { session: usage.cost, agents: usage.subagentCost },
       }
     },
 

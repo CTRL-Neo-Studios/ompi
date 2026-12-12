@@ -112,7 +112,7 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
         proc.kill()
         return -1
       })])
-      rmSync(work, { recursive: true, force: true })
+      if (!opts.cwd) rmSync(work, { recursive: true, force: true })
       rmSync(sessions, { recursive: true, force: true })
       return code
     },

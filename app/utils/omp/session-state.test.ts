@@ -103,6 +103,20 @@ describe('session reducer', () => {
     expect(r.state.commandOutput.map(o => o.text)).toEqual(['Worktree creation failed: Branch \'x\' already exists; pick another name.'])
   })
 
+  test('`/compact` is answered at once and shows Compacting… until it ends, however it ends', () => {
+    const going = run(frames([{ type: 'manual_compaction_start' }]))
+    expect(going.state.compacting).toBe(true)
+    expect(going.state.notices.at(-1)?.text).toBe('Compacting the conversation…')
+    const done = run(frames([{ type: 'manual_compaction_end', result: { summary: 'x' }, aborted: false }]), going.state)
+    expect(done.state.compacting).toBe(false)
+    expect(done.effects).toContainEqual({ type: 'reload' })
+    for (const end of [{ aborted: false, skipped: true, errorMessage: 'Nothing to compact' }, { aborted: false, errorMessage: 'model refused' }, { aborted: true }]) {
+      const r = run(frames([{ type: 'manual_compaction_end', ...end }]), going.state)
+      expect(r.state).toMatchObject({ compacting: false, notices: going.state.notices })
+      expect(r.effects).not.toContainEqual({ type: 'reload' })
+    }
+  })
+
   test('a crash mid-turn ends in exited with nothing live, open or stale', () => {
     const r = run([
       ...started,

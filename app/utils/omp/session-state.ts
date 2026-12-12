@@ -320,6 +320,13 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       const next = { ...s, compacting: false }
       return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : f.aborted ? next : notice(next, 'info', 'Context compacted'), { type: 'reload' })
     }
+    // The user asked for it (`/compact`, Compact now): answer at once, and keep Compacting… up
+    // while it works. How it ended is omp's line in the conversation ("Compacted. Tokens: …",
+    // "Nothing to compact…", "… failed: …"), so it isn't said twice.
+    case 'manual_compaction_start':
+      return step(notice({ ...s, compacting: true }, 'info', 'Compacting the conversation…'))
+    case 'manual_compaction_end':
+      return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' } as const] : []))
     case 'auto_retry_start':
       return step({ ...s, retry: `Retrying (${f.attempt}/${f.maxAttempts}) in ${Math.round(f.delayMs / 1000)} s: ${f.errorMessage}` })
     case 'auto_retry_end':

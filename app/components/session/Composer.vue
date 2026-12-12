@@ -118,29 +118,36 @@ function compose(): string {
   return [text.value.trim(), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
 }
 
-/** The agent whose conversation is open: the composer then writes to it, as its user. */
+/** The agent whose conversation is open: the composer then writes to it, as its user. One only
+ *  omp's registry knows (an agent's agent after a restart) is open too: nothing goes to the session. */
 const agent = computed(() => {
   // `agents` changes as agents work; it is read only while one of them is open.
   const id = props.session.openAgent.value
-  return id ? props.session.agents.value.find(a => a.id === id) : undefined
+  if (!id) return undefined
+  const a = props.session.agents.value.find(a => a.id === id)
+  return { id, busy: !!a && isActive(a), advisor: props.session.roster.value.agents.some(e => e.id === id && e.kind === 'advisor') }
 })
-const agentBusy = computed(() => !!agent.value && isActive(agent.value))
+const agentBusy = computed(() => !!agent.value?.busy)
+/** One that finished, or that omp parked, works again on a message (W39.D3); an advisor only
+ *  watches (W39.D5). */
+const agentWakes = computed(() => !!agent.value && !agent.value.busy && !agent.value.advisor && props.session.caps.value.agents)
 
 async function send(mode: 'send' | 'followUp') {
   const s = props.session
   const raw = text.value.trim()
   tall.value = false
   if (agent.value) {
+    const { id } = agent.value
     const message = compose()
-    if (!message || !agentBusy.value) return
+    if (!message || !(agentBusy.value || agentWakes.value)) return
     text.value = ''
     files.value = []
     try {
-      await s.steerAgent(agent.value.id, message)
+      await (agentBusy.value ? s.steerAgent(id, message) : s.messageAgent(id, message))
     }
     catch (e) {
       text.value = raw
-      toast.add({ title: `Couldn't message ${agent.value.id}`, description: errorText(e), color: 'error' })
+      toast.add({ title: `Couldn't message ${id}`, description: errorText(e), color: 'error' })
     }
     return
   }
@@ -347,7 +354,7 @@ const { getKbdKey, macOS } = useKbd()
 const placeholder = computed(() =>
   suggestion.value
   ?? (agent.value
-    ? (agentBusy.value ? `Message ${agent.value.id}…` : `${agent.value.id} isn't running. Esc goes back to the session.`)
+    ? (agentBusy.value ? `Message ${agent.value.id}…` : agentWakes.value ? `Message ${agent.value.id}: it starts again…` : `${agent.value.id} isn't running. Esc goes back to the session.`)
     : props.session.planning.value
       ? 'Describe what to plan…'
       : props.session.streaming.value
