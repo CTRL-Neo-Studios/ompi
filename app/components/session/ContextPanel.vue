@@ -27,12 +27,14 @@ const tabs = useTabs()
 type View = Exclude<SideView, 'artifact' | 'plugin-view'>
 const VIEWS: { value: View, label: string, icon: string }[] = [
   { value: 'overview', label: 'Session', icon: 'i-lucide-activity' },
+  { value: 'agents', label: 'Agents', icon: 'i-lucide-bot' },
   { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-shapes' },
   { value: 'outline', label: 'Outline', icon: 'i-lucide-list-tree' },
   { value: 'browser', label: 'Browser', icon: 'i-lucide-globe' },
   { value: 'loaded', label: 'Loaded', icon: 'i-lucide-layers' },
   { value: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit' },
   { value: 'git', label: 'Git', icon: 'i-lucide-git-compare' },
+  { value: 'terminal', label: 'Terminal', icon: 'i-lucide-square-terminal' },
 ]
 const view = ref<View>('overview')
 /** The artifacts open in tabs, in the order opened. */
@@ -402,6 +404,22 @@ defineShortcuts(chordMap('Sidebar', {
         <OverviewPanel :session="session" />
       </div>
       <div
+        v-if="visited.has('agents')"
+        v-show="view === 'agents'"
+        v-fade-edges
+        class="body"
+      >
+        <AgentsPanel :session="session" />
+      </div>
+      <!-- The terminal scrolls itself (plans/W41-terminal.md). -->
+      <div
+        v-if="visited.has('terminal')"
+        v-show="view === 'terminal'"
+        class="body term-body"
+      >
+        <TerminalPanel :session="session" />
+      </div>
+      <div
         v-if="visited.has('artifacts')"
         v-show="view === 'artifacts'"
         v-fade-edges
@@ -469,6 +487,7 @@ defineShortcuts(chordMap('Sidebar', {
    rounded corner. */
 .vhead { display: flex; align-items: center; gap: 4px; padding: 6px 12px 10px 8px; }
 .body { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
+.term-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 10px; }
 /* The tab shown keeps its whole name; the others give way, down to their icons, then the strip
    scrolls (W20.D8). */
 .strip { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }

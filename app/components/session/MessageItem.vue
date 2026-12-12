@@ -184,6 +184,12 @@ const goTo = (i: number) => {
 }
 const step = (d: -1 | 1) => goTo((siblings.value?.index ?? 0) + d)
 const firstLine = (text: string) => text.trim().split('\n')[0] || '(no text)'
+/** Continue and Retry only make sense on the conversation's newest reply, when nothing runs. */
+const isNewest = computed(() => {
+  if (props.item.kind !== 'assistant' || props.session.streaming.value) return false
+  const last = props.session.items.value.findLast(i => i.kind !== 'event')
+  return last?.kind === 'assistant' && last.entryId === props.item.entryId
+})
 /** The Versions submenu, in the pager's order; the one shown is checked. */
 const versionItems = (): DropdownMenuItem[] => {
   const sib = siblings.value
@@ -218,8 +224,75 @@ async function arm(e: Event) {
 </script>
 
 <template>
+  <!-- A `!cmd` the user ran through omp (plans/W41-terminal.md §3.2): the command and what it printed. -->
   <div
-    v-if="item.kind === 'event'"
+    v-if="item.kind === 'event' && item.shell"
+    class="shrun my-1 flex flex-col transition-opacity duration-200 ease-out"
+    :class="{ 'opacity-30': dropped }"
+  >
+    <div class="flex items-center gap-2 text-xs text-dimmed">
+      <UIcon
+        name="i-lucide-square-terminal"
+        class="size-3.5 shrink-0"
+      />
+      <code class="min-w-0 flex-1 truncate font-mono text-[12.5px] text-highlighted">$ {{ item.text }}</code>
+      <span
+        v-if="item.shell.cancelled"
+        class="shrink-0"
+      >Stopped</span>
+      <span
+        v-else-if="item.shell.exitCode"
+        class="shrink-0 text-error"
+      >Exit {{ item.shell.exitCode }}</span>
+      <span
+        v-if="item.shell.excluded"
+        class="shrink-0"
+        title="Run with !!: omp's model doesn't see it"
+      >Not in the model's context</span>
+    </div>
+    <pre
+      v-if="item.shell.output.trim()"
+      class="shell-out"
+    >{{ item.shell.output.replace(/\n$/, '') }}</pre>
+    <p
+      v-if="item.shell.truncated"
+      class="mt-1 text-xs text-dimmed"
+    >
+      Cut short: omp kept the end of the output.
+    </p>
+  </div>
+  <!-- An advisor's notes (plans/W43-modes.md §3.4): concerns and blockers stand out, nits stay quiet. -->
+  <div
+    v-else-if="item.kind === 'event' && item.advice"
+    class="my-1 flex flex-col gap-1.5 transition-opacity duration-200 ease-out"
+    :class="{ 'opacity-30': dropped }"
+  >
+    <div
+      v-for="(a, i) in item.advice"
+      :key="i"
+      class="rounded-lg px-3 py-2 text-sm"
+      :class="a.severity === 'blocker' ? 'border border-error/40 bg-error/5' : a.severity === 'concern' ? 'border border-warning/40 bg-warning/5' : 'text-muted'"
+    >
+      <div class="mb-0.5 flex items-center gap-1.5 text-xs">
+        <UIcon
+          name="i-lucide-eye"
+          class="size-3.5"
+          :class="a.severity === 'blocker' ? 'text-error' : a.severity === 'concern' ? 'text-warning' : 'text-dimmed'"
+        />
+        <span
+          v-if="a.severity"
+          class="font-medium"
+          :class="a.severity === 'blocker' ? 'text-error' : a.severity === 'concern' ? 'text-warning' : 'text-dimmed'"
+        >{{ a.severity === 'nit' ? 'Nit' : a.severity === 'concern' ? 'Concern' : 'Blocker' }}</span>
+        <span class="text-dimmed">{{ a.advisor ? `Advisor ${a.advisor}` : 'Advisor' }}</span>
+      </div>
+      <p class="whitespace-pre-line">
+        {{ a.note }}
+      </p>
+    </div>
+  </div>
+  <div
+    v-else-if="item.kind === 'event'"
     class="flex flex-col transition-opacity duration-200 ease-out"
     :class="{ 'opacity-30': dropped }"
   >
@@ -380,7 +453,7 @@ async function arm(e: Event) {
       </template>
       <OmpMarkdown
         v-else-if="item.text && settings.composer.markdown"
-        :value="bubbleMarkdown(item.text, hasChip)"
+        :value="bubbleMarkdown(item.text, hasChip, session.keywordList.value)"
         class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
       />
       <p
@@ -399,19 +472,54 @@ async function arm(e: Event) {
         :parts="item.parts"
         :under="under"
       />
-      <UAlert
+      <div
         v-if="item.error"
-        color="error"
-        variant="subtle"
-        icon="i-lucide-circle-alert"
-        :description="item.error"
-      />
-      <p
-        v-if="item.aborted"
-        class="text-xs text-dimmed"
+        class="flex items-start gap-2"
       >
-        Stopped.
-      </p>
+        <UAlert
+          color="error"
+          variant="subtle"
+          icon="i-lucide-circle-alert"
+          :description="item.error"
+        />
+        <UButton
+          v-if="isNewest"
+          label="Retry"
+          icon="i-lucide-refresh-cw"
+          size="xs"
+          variant="soft"
+          color="neutral"
+          @click="run('retry', () => session.prompt('/retry'))"
+        />
+      </div>
+      <div
+        v-if="item.aborted"
+        class="flex items-center gap-2"
+      >
+        <p class="text-xs text-dimmed">
+          Stopped.
+        </p>
+        <!-- A plan's turn ends when it is proposed: its review, closed unanswered, opens again
+             here (plans/W43 §3.6), and while it is open nothing is to be continued. -->
+        <UButton
+          v-if="isNewest && session.reviewablePlan.value"
+          label="Review the plan"
+          icon="i-lucide-map"
+          size="xs"
+          variant="soft"
+          color="neutral"
+          @click="run('open the plan', () => session.reviewPlan())"
+        />
+        <UButton
+          v-else-if="isNewest && !session.pendingPlan.value"
+          label="Continue"
+          icon="i-lucide-play"
+          size="xs"
+          variant="soft"
+          color="neutral"
+          @click="run('continue', () => session.resumeTurn())"
+        />
+      </div>
       <!-- What the reply made, under its last step and above its actions (`MessageGroup`). -->
       <slot />
     </template>
@@ -540,6 +648,8 @@ async function arm(e: Event) {
 </template>
 
 <style scoped>
+.shrun { padding: 8px 10px; border: 1px solid var(--ui-border); border-radius: 8px; }
+.shell-out { margin-top: 6px; max-height: 320px; overflow: auto; font: 12px/1.5 var(--font-mono); white-space: pre; color: var(--ui-text-muted); }
 /* The actions float in the gap under the message instead of taking a row of their own
    (UI-POLISH F1), 5 px clear of it; messages sit 28 px apart and the row appears on hover. */
 .acts {

@@ -12,10 +12,11 @@ import { basename, dirname, join } from 'node:path'
 import { parseFrame } from '../app/utils/omp/frames'
 import { Inventory } from '../app/utils/omp/inventory'
 import { KeyProviders } from '../app/utils/omp/accounts'
-import { EntriesPage, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
+import { EntriesPage, Goal, SessionState, SlashCommand, parseEntries } from '../app/utils/omp/schema'
 import { labels } from '../app/utils/omp/transcript'
 import { GitDiff, GitStatus, RunResult, Worktrees, hunkPatch } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
+import { Roster } from '../app/utils/omp/roster'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
 /** A plugin's extension that answers its view (Creator Mode). */
@@ -64,6 +65,13 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     z.object({ commands: z.array(SlashCommand) }).parse(await data({ type: 'get_available_commands' }))
   })
 
+  test('!cmd runs through omp\'s bash and is saved as ompi reads it (plans/W41 §3.2)', async () => {
+    await data({ type: 'bash', command: 'echo contract; exit 4', excludeFromContext: true })
+    const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
+    const run = entries.flatMap(e => (e.type === 'message' && e.message.role === 'bashExecution' ? [e.message] : [])).at(-1)
+    expect(run).toMatchObject({ command: 'echo contract; exit 4', output: 'contract\n', exitCode: 4, excludeFromContext: true })
+  })
+
   test('set_label and navigate_tree are native', async () => {
     const first = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)[0]!
     await data({ type: 'set_label', entryId: first.id, label: 'contract' })
@@ -78,13 +86,16 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 22, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 25, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
     expect(breakdown).not.toHaveProperty('unavailable')
     expect(await omp.bridge('jobs')).toMatchObject({ ok: true, running: [], recent: [] })
     expect(await omp.bridge('jobs.cancel', { id: 'no-such-job' })).toMatchObject({ ok: false, error: 'no-such-job isn\'t running' })
+    // The Agents view (plans/W39-agent-hub.md): no agents yet; omp names one it doesn't know.
+    expect(Roster.parse(await omp.bridge('agents'))).toMatchObject({ agents: [], spend: { session: 0, agents: 0 } })
+    expect(await omp.bridge('agents.message', { id: 'Nobody', message: 'hi' })).toMatchObject({ ok: false, error: expect.stringContaining('Unknown agent "Nobody"') })
     const inventory = await omp.bridge('inventory')
     expect(inventory.ok).toBe(true)
     // Each item's raw definition stays in omp; only what ompi shows crosses over.
@@ -263,6 +274,32 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   test('the bridge\'s plan mode round-trips', async () => {
     expect(await omp.bridge('plan.enter')).toMatchObject({ ok: true, plan: { enabled: true } })
     expect(await omp.bridge('plan.exit')).toMatchObject({ ok: true, plan: { enabled: false } })
+  })
+
+  test('the composer\'s bridge ops answer with the shapes ompi parses (plans/W42)', async () => {
+    expect(await omp.bridge('history.search', { query: 'x' })).toMatchObject({ ok: true, prompts: expect.any(Array) })
+    const kw = await omp.bridge('keywords') as { ok: boolean, keywords: { word: string, description: string }[] }
+    expect(kw.keywords.map(k => k.word)).toContain('ultrathink')
+    expect(await omp.bridge('paste.save', { text: 'pasted' })).toMatchObject({ ok: true, url: expect.stringMatching(/^local:\/\/paste-\d+\.md$/) })
+    expect(await omp.bridge('mentions.extra')).toMatchObject({ ok: true, resources: expect.any(Array), secrets: expect.any(Array), ssh: expect.any(Array) })
+    // A message an hour away is kept, then cancelled before it goes.
+    const added = await omp.bridge('schedule.add', { text: 'later', dueAt: Date.now() + 3_600_000 }) as { ok: boolean, id: number, dueAt: number }
+    expect(added).toMatchObject({ ok: true, id: expect.any(Number), dueAt: expect.any(Number) })
+    expect(await omp.bridge('schedule.cancel', { id: added.id })).toMatchObject({ ok: true })
+  })
+
+  test('a goal over RPC, its budget through the bridge, and the modes ops (plans/W43)', async () => {
+    const Answer = z.object({ goal: Goal.nullable() })
+    const goal = async (op: string, args: object = {}) => Answer.parse(await data({ type: 'goal', op, ...args })).goal
+    expect(await goal('create', { objective: 'Say hello.' })).toMatchObject({ objective: 'Say hello.', status: 'active' })
+    expect(await goal('pause')).toMatchObject({ status: 'paused' })
+    expect(await omp.bridge('goal.budget', { budget: 12345 })).toMatchObject({ ok: true })
+    expect(await goal('get')).toMatchObject({ status: 'paused', tokenBudget: 12345 })
+    expect(await goal('drop')).toBeNull()
+    expect(await omp.bridge('models.cycle')).toMatchObject({ ok: true, tiers: expect.any(Array) })
+    expect(await omp.bridge('modes')).toMatchObject({ ok: true })
+    expect(await omp.bridge('loop.check', { command: 'exit 1' })).toMatchObject({ ok: true, code: 1 })
+    expect(await omp.bridge('loop.check', { command: 'echo done' })).toMatchObject({ ok: true, code: 0, out: 'done\n' })
   })
 
   test('after /move the bridge works in the new folder, and the move\'s entry parses', async () => {

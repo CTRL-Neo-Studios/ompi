@@ -11,6 +11,8 @@ import type { GitStatus } from '~/utils/omp/git'
 import { sameFolder, tilde } from '~/utils/paths'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
+import { openPath } from '@tauri-apps/plugin-opener'
+import { advisorState } from '~/utils/omp/modes'
 
 const props = defineProps<{ session: Session }>()
 const todo = computed(() => todoSummary(props.session.todos.value))
@@ -89,6 +91,18 @@ async function compact() {
   }
   catch (e) {
     toast.add({ title: 'Couldn\'t compact', description: errorText(e), color: 'error' })
+  }
+}
+
+// The Advisor's model and spend while it is on (plans/W43-modes.md §3.4).
+const advisor = computed(() => props.session.modes.value.advisor)
+const ADVISOR_STATUS: Record<string, string> = { running: 'watching', quota_exhausted: 'out of quota', error: 'failed', no_model: 'no model' }
+async function editGuide() {
+  try {
+    await openPath(await props.session.advisorGuide())
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t open WATCHDOG.md', description: errorText(e), color: 'error' })
   }
 }
 </script>
@@ -202,14 +216,20 @@ async function compact() {
       </p>
     </SideSection>
 
-    <SideSection
+    <!-- The agents have a view of their own (plans/W39-agent-hub.md); this is the way there. -->
+    <button
       v-if="session.agents.value.length"
-      title="Agents"
-      :summary="agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished`"
-      :open="agentsRunning > 0"
+      type="button"
+      class="side-sec flex items-center gap-1 text-left hover:text-highlighted"
+      @click="openView('agents')"
     >
-      <AgentsList :session="session" />
-    </SideSection>
+      <span>Agents</span>
+      <span class="num">· {{ agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished` }}</span>
+      <UIcon
+        name="i-lucide-arrow-right"
+        class="size-3"
+      />
+    </button>
 
     <SideSection title="Compact">
       <div class="flex flex-col gap-1.5">
@@ -228,6 +248,47 @@ async function compact() {
           @click="compact"
         />
       </div>
+    </SideSection>
+
+    <SideSection
+      v-if="advisor"
+      title="Advisor"
+      :summary="advisorState(advisor.advisors) === 'running' ? (advisor.modelName ?? 'on') : advisorState(advisor.advisors) === 'quota' ? 'out of quota' : advisorState(advisor.advisors) === 'error' ? 'has a problem' : 'on'"
+    >
+      <div
+        v-if="advisor.model"
+        class="kv"
+      >
+        <span>Model</span><span class="truncate">{{ advisor.modelName ?? advisor.model }}</span>
+      </div>
+      <div
+        v-if="advisor.contextWindow"
+        class="kv"
+      >
+        <span>Context</span><span class="num">{{ k(advisor.contextTokens ?? 0) }} of {{ k(advisor.contextWindow) }}</span>
+      </div>
+      <div class="kv">
+        <span>Tokens · spend</span><span class="num">{{ k(advisor.tokens ?? 0) }} · ${{ (advisor.cost ?? 0).toFixed(2) }}</span>
+      </div>
+      <template v-if="advisor.advisors.length > 1">
+        <div
+          v-for="a in advisor.advisors"
+          :key="a.name"
+          class="kv"
+        >
+          <span class="truncate">{{ a.name }}</span><span>{{ ADVISOR_STATUS[a.status] ?? a.status }}</span>
+        </div>
+      </template>
+      <button
+        type="button"
+        class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
+        @click="editGuide"
+      >
+        Edit what it looks for (WATCHDOG.md)<UIcon
+          name="i-lucide-chevron-right"
+          class="size-3.5"
+        />
+      </button>
     </SideSection>
 
     <!-- Cost and context tokens are in the header already; this is the rest of omp's `/session`. -->

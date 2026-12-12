@@ -4,8 +4,10 @@
 // `__init__.py` bold: both are replaced here. Text goes out exactly as typed; only the marks and
 // blocks the composer offers (bold, italic, strikethrough, inline code, code blocks, the two
 // lists) gain their Markdown.
-import { MENTION } from './markdown-visuals'
+import { KEYWORD, LINK, MENTION } from './markdown-visuals'
 import { mentionPieces } from './omp/mentions'
+import { linkPieces } from './omp/mention-kinds'
+import { keywordsIn } from './omp/composer-extras'
 
 /** The parts of TipTap's JSON document this file reads. */
 export interface PmNode {
@@ -90,14 +92,22 @@ export const INPUT_RULES = {
  *  shows as typed. The message itself isn't escaped (omp and the model read it as written), so a
  *  literal `__init__.py`, `<div>`, `# note`, `> quote`, `[x](y)`, `1) one` or a line of `---` is
  *  escaped here, outside code. A mention `chip` accepts becomes inline code marked for its chip
- *  (`OmpCode`, plans/W15 §3.2). */
-export function bubbleMarkdown(text: string, chip?: (path: string) => boolean): string {
+ *  (`OmpCode`, plans/W15 §3.2); so do the links omp's other mentions write and omp's magic
+ *  `keywords` (plans/W42 §3.1, §3.9). */
+export function bubbleMarkdown(text: string, chip?: (path: string) => boolean, keywords: readonly { word: string }[] = []): string {
   let fenced = false
   // Brackets become entities, not `\[`: that is a LaTeX display-maths delimiter in replies'
   // Markdown (utils/markdown-visuals.ts), so `items: [{content}]` would render as a formula.
   const escape = (s: string) => s.replace(/[\\_<>#|]/g, '\\$&').replace(/\[/g, '&#91;').replace(/\]/g, '&#93;')
+  const words = (s: string) => {
+    const found = keywordsIn(s, keywords)
+    if (!found.length) return escape(s)
+    const re = new RegExp(`(?<![\\w-])(${found.map(k => k.word).join('|')})(?![\\w-])`)
+    return s.split(re).map((t, i) => (i % 2 ? `\`${KEYWORD}${t}\`` : escape(t))).join('')
+  }
+  const links = (s: string) => linkPieces(s).map(q => (typeof q === 'string' ? words(q) : `\`${LINK}${q.link}\``)).join('')
   const prose = (s: string) => (chip
-    ? mentionPieces(s).map(p => (typeof p === 'string' ? escape(p) : chip(p.path) && !p.path.includes('`') ? `\`${MENTION}${p.path}\`` : escape(p.raw))).join('')
+    ? mentionPieces(s).map(p => (typeof p === 'string' ? links(p) : chip(p.path) && !p.path.includes('`') ? `\`${MENTION}${p.path}\`` : escape(p.raw))).join('')
     : escape(s))
   return text.split('\n').map((line) => {
     if (line.startsWith('```')) {

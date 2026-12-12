@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; --bad: #b91c1c; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; --bad: #f87171; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); stroke: var(--border); }
+  </style>
+
+  <!-- @ list -->
+  <text class="m s" x="0" y="12">`@` lists every kind omp knows, its order; a row of kinds narrows it.</text>
+  <rect class="card" x="0.5" y="20.5" width="360" height="176" rx="10"/>
+  <text class="f s" x="14" y="40" font-weight="600">All</text><text class="m s" x="44" y="40">Files</text><text class="m s" x="82" y="40">Models</text><text class="m s" x="130" y="40">Chats</text><text class="m s" x="172" y="40">Git</text><text class="m s" x="200" y="40">MCP</text><text class="m s" x="236" y="40">SSH</text><text class="m s" x="268" y="40">Secrets</text>
+  <rect x="8" y="50" width="345" height="22" rx="5" fill="var(--border)" opacity=".5"/>
+  <text class="mono f" x="16" y="65">app/composables/useSession.ts</text><text class="m s" x="300" y="65">file</text>
+  <text class="mono f" x="16" y="89">anthropic/claude-opus</text><text class="m s" x="292" y="89">model</text>
+  <text class="mono f" x="16" y="113">W39 Agents view</text><text class="m s" x="300" y="113">chat</text>
+  <text class="mono f" x="16" y="137">dev</text><text class="m s" x="284" y="137">branch</text>
+  <text class="mono f" x="16" y="161">#412 Terminal view</text><text class="m s" x="300" y="161">pull</text>
+  <text class="mono f" x="16" y="185">build-box</text><text class="m s" x="304" y="185">ssh</text>
+
+  <!-- side question card -->
+  <text class="m s" x="390" y="12">Needs the user: a side question's answer, over the composer.</text>
+  <rect class="card" x="390.5" y="20.5" width="369" height="120" rx="10"/>
+  <text class="m s" x="404" y="40">On the side · not in the conversation</text>
+  <text class="f" x="404" y="62" font-weight="500">? why does the reaper stop idle sessions</text>
+  <text class="f s" x="404" y="84">To free memory: each session is an omp process; after 10</text>
+  <text class="f s" x="404" y="100">minutes without a turn ompi stops it and resumes on demand.</text>
+  <text class="m s" x="404" y="126">Ask more</text><text class="m s" x="470" y="126">Copy</text><text class="m s" x="514" y="126">Send as steering</text><text class="m s" x="730" y="126">×</text>
+
+  <!-- composer with tokens -->
+  <text class="m s" x="0" y="222">Long pastes and pictures as tokens in the text; a keyword's label under it.</text>
+  <rect class="box" x="0.5" y="232.5" width="360" height="150" rx="12"/>
+  <rect class="card" x="14.5" y="244.5" width="44" height="34" rx="6"/><text class="m s" x="22" y="266">#1</text>
+  <text class="f" x="14" y="300">ultrathink: why does this fail? </text>
+  <text class="mono" x="14" y="320" fill="var(--accent)">[Pasted 140 lines #1]</text>
+  <text class="f" x="14" y="340">and see </text><text class="mono" x="66" y="340" fill="var(--accent)">[Image #1]</text>
+  <text class="m s" x="14" y="372">ultrathink · thinks hardest</text>
+
+  <!-- send later + live line -->
+  <text class="m s" x="390" y="168">Live: a message waiting to go.</text>
+  <circle cx="398" cy="190" r="4" fill="var(--accent)"/>
+  <text class="f" x="410" y="194" font-weight="500">1 message at 14:05</text>
+  <text class="m s" x="390" y="222">The send button's menu:</text>
+  <rect class="card" x="390.5" y="232.5" width="200" height="104" rx="8"/>
+  <text class="f s" x="404" y="254">Send later</text>
+  <text class="m s" x="414" y="274">In 30 minutes</text><text class="m s" x="414" y="292">In an hour</text><text class="m s" x="414" y="310">At a time…</text><text class="m s" x="414" y="328">When the usage limit resets</text>
+
+  <!-- continue / retry -->
+  <text class="m s" x="0" y="412">On a stopped or failed turn, in the conversation.</text>
+  <text class="m s" x="0" y="436">Stopped.</text>
+  <rect class="box" x="56.5" y="424.5" width="70" height="22" rx="6"/><text class="f s" x="68" y="440">Continue</text>
+  <text class="s" x="150" y="436" fill="var(--bad)">The model returned an error: overloaded.</text>
+  <rect class="box" x="400.5" y="424.5" width="52" height="22" rx="6"/><text class="f s" x="412" y="440">Retry</text>
+
+  <!-- find bar -->
+  <text class="m s" x="0" y="476">⌘F: a find bar over the conversation.</text>
+  <rect class="card" x="0.5" y="484.5" width="360" height="30" rx="8"/>
+  <text class="f s" x="14" y="504">reaper</text><text class="m s" x="250" y="504">3 of 12</text><text class="m s" x="306" y="504">↑ ↓ ×</text>
+</svg>

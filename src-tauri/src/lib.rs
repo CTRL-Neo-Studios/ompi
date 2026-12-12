@@ -21,6 +21,7 @@ mod perf;
 mod plugins;
 mod sessions;
 mod tern;
+mod terminal;
 mod watch;
 
 use host::Host;
@@ -106,6 +107,7 @@ pub fn run() {
         .manage(commands::Runs::default())
         .manage(commands::Watching::default())
         .manage(nets::Alive::default())
+        .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             nets::heartbeat,
             nets::log_error,
@@ -116,6 +118,11 @@ pub fn run() {
             tern::tern_blocks,
             computer::computer_permissions,
             computer::computer_open_pane,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            terminal::terminal_busy,
             commands::omp_info,
             commands::omp_blob,
             commands::omp_redetect,
@@ -149,6 +156,7 @@ pub fn run() {
             commands::session_delete,
             commands::session_versions,
             commands::plan_read,
+            commands::plan_write,
             commands::session_page,
             commands::plan_save,
             commands::palette_read,

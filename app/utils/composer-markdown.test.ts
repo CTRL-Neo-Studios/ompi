@@ -56,4 +56,6 @@ test('a sent message shows only the composer\'s formatting as formatting', () =>
   // A mention omp read becomes its chip's marked code; the rest stays escaped text, and code is left alone.
   const read = (p: string) => p === 'my_notes.txt'
   expect(bubbleMarkdown('see @my_notes.txt and @other_x.md, `@my_notes.txt`', read)).toBe('see `\u2064my_notes.txt` and @other\\_x.md, `@my_notes.txt`')
+  // So do omp's other mention links and its magic keywords; a keyword inside a word stays text.
+  expect(bubbleMarkdown('ultrathink pr://3 not_ultrathink', read, [{ word: 'ultrathink' }])).toBe('`\u2061ultrathink` `\u2062pr://3` not\\_ultrathink')
 })

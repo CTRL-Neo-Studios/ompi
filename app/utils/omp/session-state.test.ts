@@ -103,6 +103,20 @@ describe('session reducer', () => {
     expect(r.state.commandOutput.map(o => o.text)).toEqual(['Worktree creation failed: Branch \'x\' already exists; pick another name.'])
   })
 
+  test('`/compact` is answered at once and shows Compacting… until it ends, however it ends', () => {
+    const going = run(frames([{ type: 'manual_compaction_start' }]))
+    expect(going.state.compacting).toBe(true)
+    expect(going.state.notices.at(-1)?.text).toBe('Compacting the conversation…')
+    const done = run(frames([{ type: 'manual_compaction_end', result: { summary: 'x' }, aborted: false }]), going.state)
+    expect(done.state.compacting).toBe(false)
+    expect(done.effects).toContainEqual({ type: 'reload' })
+    for (const end of [{ aborted: false, skipped: true, errorMessage: 'Nothing to compact' }, { aborted: false, errorMessage: 'model refused' }, { aborted: true }]) {
+      const r = run(frames([{ type: 'manual_compaction_end', ...end }]), going.state)
+      expect(r.state).toMatchObject({ compacting: false, notices: going.state.notices })
+      expect(r.effects).not.toContainEqual({ type: 'reload' })
+    }
+  })
+
   test('a crash mid-turn ends in exited with nothing live, open or stale', () => {
     const r = run([
       ...started,
@@ -314,5 +328,23 @@ describe('session reducer', () => {
     expect(r.state.widgets).toEqual({ todo: ['1. tests'] })
     expect(r.state.commandOutput.map(c => c.text)).toEqual(['compacted'])
     expect(run(frames([{ type: 'extension_ui_request', id: 's2', method: 'setStatus', statusKey: 'git' }]), r.state).state.statusChips).toEqual({})
+  })
+
+  test('the goal follows omp\'s frames and state; the Advisor\'s and Prewalk\'s changes ask for their state again', () => {
+    const goal = { id: 'g1', objective: 'o', status: 'active', tokensUsed: 10, timeUsedSeconds: 1, createdAt: 1, updatedAt: 1 }
+    let r = run([...started, ...frames([{ type: 'goal_updated', goal, state: { enabled: true, mode: 'active', goal } }])])
+    expect(r.state.goal).toMatchObject({ status: 'active', tokensUsed: 10 })
+    r = run([{ type: 'state', info: { sessionId: 's', isStreaming: false, isCompacting: false, goal: null } as SessionState }], r.state)
+    expect(r.state.goal).toBeUndefined()
+    r = run(frames([
+      { type: 'command_output', text: 'Advisor enabled.' },
+      { type: 'advisor_yielded' },
+      { type: 'notice', level: 'info', message: 'Prewalk: armed for a/b — will switch at the first edit/write once the todo list exists.', source: 'prewalk' },
+      { type: 'command_output', text: 'Prewalk on: switching to a/b at the next edit/write (todo-gated).' },
+      { type: 'command_output', text: 'Advisor setting enabled, but no model is assigned to the \'advisor\' role.' },
+    ]), r.state)
+    expect(r.effects.filter(e => e.type === 'refresh-modes')).toHaveLength(5)
+    expect(r.state.notices.map(n => n.text)).toEqual(['Prewalk: armed for a/b — will switch at the first edit/write once the todo list exists.'])
+    expect(r.state.commandOutput).toEqual([])
   })
 })

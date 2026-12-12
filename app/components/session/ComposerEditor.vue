@@ -10,6 +10,7 @@ import type { Editor } from '@tiptap/core'
 import { INPUT_RULES, plainDoc, plainParagraphs, promptText } from '~/utils/composer-markdown'
 import type { PmNode } from '~/utils/composer-markdown'
 import { fitBefore, mentionTail } from '~/utils/omp/mentions'
+import { collapses } from '~/utils/omp/composer-extras'
 
 const props = defineProps<{ placeholder: string, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
 const emit = defineEmits<{ caret: [before: string] }>()
@@ -108,6 +109,11 @@ const editorProps = {
     }
     const pasted = e.clipboardData?.getData('text/plain') ?? ''
     if (!pasted) return false
+    // A long paste is the composer's to collapse (plans/W42 §3.2).
+    if (collapses(pasted)) {
+      props.onPaste(e)
+      return true
+    }
     if (editor.isActive('codeBlock')) editor.commands.insertContent({ type: 'text', text: pasted })
     else editor.commands.insertContent(plainParagraphs(pasted))
     return true
@@ -126,6 +132,8 @@ defineExpose({
     const tail = mentionTail(after, quoted)
     editor.chain().focus().deleteRange({ from: from - length, to: from + tail }).insertContent(fitBefore(insert, after.slice(tail))).run()
   },
+  /** Put `text` at the caret (a paste's token, a picture's marker). */
+  insert: (text: string) => editorRef.value?.editor?.chain().focus().insertContent(text).run(),
 })
 </script>
 

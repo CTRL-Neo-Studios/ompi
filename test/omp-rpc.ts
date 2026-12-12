@@ -18,14 +18,15 @@ export interface OmpProcess {
 
 export const BRIDGE = join(import.meta.dir, '../src-tauri/resources/ompi-bridge.ts')
 
-export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[] } = {}): Promise<OmpProcess> {
-  const work = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-cwd-')))
+export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[], args?: string[], cwd?: string } = {}): Promise<OmpProcess> {
+  const work = opts.cwd ?? realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-cwd-')))
   const sessions = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-sessions-')))
   const proc = Bun.spawn([
     opts.omp ?? 'omp', '--mode', 'rpc-ui', '--session-dir', sessions,
     ...(opts.model ? ['--model', opts.model] : []),
     '--no-extensions', '--no-skills', '--no-rules', '--no-context-files', '--no-title', '--no-lsp', '--offline',
     ...(opts.extensions ?? []).flatMap(e => ['-e', e]),
+    ...(opts.args ?? []),
   ], { cwd: work, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
 
   const frames: Frame[] = []
@@ -111,7 +112,7 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
         proc.kill()
         return -1
       })])
-      rmSync(work, { recursive: true, force: true })
+      if (!opts.cwd) rmSync(work, { recursive: true, force: true })
       rmSync(sessions, { recursive: true, force: true })
       return code
     },

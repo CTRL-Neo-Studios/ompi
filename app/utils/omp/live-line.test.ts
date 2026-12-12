@@ -20,4 +20,19 @@ describe('live line', () => {
     expect(liveParts({ changed: 0, context: { percent: 84 } })).toEqual([])
     expect(liveParts({ changed: 0, context: { percent: 85 } })).toEqual([{ kind: 'context', text: 'Context 85%' }])
   })
+
+  test('a terminal command the user can\'t see: waiting for input comes first, running after the jobs', () => {
+    expect(liveParts({ changed: 1, jobs: 1, terminal: { name: 'bun', waiting: false } }).map(p => p.text)).toEqual(['1 job running', 'Terminal · bun', '1 file changed'])
+    expect(liveParts({ changed: 0, git: 'Pushing dev', terminal: { name: 'npm', waiting: true } }).map(p => p.text)).toEqual(['Terminal waits for input', 'Pushing dev'])
+  })
+
+  test('messages waiting to be sent later say how many and when the next goes', () => {
+    expect(liveParts({ changed: 0, scheduled: { count: 1, next: '14:05' } }).map(p => p.text)).toEqual(['1 message at 14:05'])
+    expect(liveParts({ changed: 0, scheduled: { count: 3, next: '9:00' } }).map(p => p.text)).toEqual(['3 messages, the next at 9:00'])
+    expect(liveParts({ changed: 0, scheduled: { count: 0, next: '' } })).toEqual([])
+  })
+
+  test('a goal and a loop come before the work they are made of', () => {
+    expect(liveParts({ changed: 1, jobs: 1, git: 'Pushing dev', goal: 'Goal · 1k tokens · 1m', loop: 'Loop · round 2 of 5' }).map(p => p.kind)).toEqual(['goal', 'loop', 'git', 'jobs', 'changes'])
+  })
 })

@@ -8,6 +8,7 @@ import type { FileRead } from './mentions'
 import { reviewOf, taskOutputs } from './review'
 import type { Review } from './review'
 import { titleOf } from './artifacts'
+import { goalEnd } from './modes'
 
 export type Part
   = | { kind: 'text', text: string }
@@ -40,6 +41,9 @@ export interface Siblings {
   ids: string[]
 }
 
+/** A `!cmd` the user ran through omp: what it printed and how it ended. */
+export interface ShellRun { output: string, exitCode?: number, cancelled: boolean, truncated: boolean, /** `!!`: kept out of the model's context. */ excluded: boolean }
+
 export type Item
   = | {
     kind: 'user'
@@ -56,8 +60,13 @@ export type Item
   }
   | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
     /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
-     *  what omp recalled, shown when the row opens. `folder`: the session moved there. */
-  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string }
+     *  what omp recalled, shown when the row opens. `folder`: the session moved there. `shell`: a
+     *  `!cmd` the user ran (plans/W41-terminal.md §3.2), `text` its command. `advice`: an
+     *  advisor's notes (plans/W43-modes.md §3.4). */
+  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string, shell?: ShellRun, advice?: Advice[] }
+
+/** One advisor note: what it says, how much it matters, and which advisor of a roster gave it. */
+export interface Advice { note: string, severity?: 'nit' | 'concern' | 'blocker', advisor?: string }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -199,11 +208,9 @@ function assistantParts(content: readonly ContentBlock[], results: Map<string, T
 function event(e: Entry): { icon: string, text: string, memories?: { id: string, text: string }[] } | undefined {
   switch (e.type) {
     case 'model_change':
-      return { icon: 'i-lucide-cpu', text: `Model: ${e.model}` }
+      return { icon: 'i-lucide-cpu', text: e.role === 'prewalk' ? `Prewalk handed off to ${e.model} at the first edit` : `Model: ${e.model}` }
     case 'thinking_level_change':
       return e.thinkingLevel ? { icon: 'i-lucide-brain', text: `Thinking: ${e.thinkingLevel}` } : undefined
-    case 'mode_change':
-      return { icon: 'i-lucide-map', text: e.mode === 'plan' ? 'Plan mode on' : e.mode === 'none' ? 'Plan mode off' : `Mode: ${e.mode}` }
     case 'compaction':
       return { icon: 'i-lucide-shrink', text: `Context compacted · ${e.tokensBefore.toLocaleString()} tokens before · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}` }
     case 'branch_summary':
@@ -251,6 +258,9 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
   }
   const items: Item[] = []
   let seenMessage = false
+  /** The last mode change on the path, and the last goal end shown (by goal and status). */
+  let lastMode: string | undefined
+  let goalShown: string | undefined
   for (const e of path) {
     // Its id is no entry's: rewind looks past it (`entryAfter`).
     if (e.id === kept?.from) items.push({ kind: 'event', entryId: `${kept.by}:kept`, icon: 'i-lucide-scissors-line-dashed', text: 'Kept from here · the model sees what is above as a summary' })
@@ -264,6 +274,10 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       else if (m.role === 'fileMention') {
         const user = items.at(-1)
         if (user?.kind === 'user') user.read = Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }]))
+      }
+      else if (m.role === 'bashExecution') {
+        seenMessage = true
+        items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-square-terminal', text: m.command, shell: { output: m.output, exitCode: m.exitCode, cancelled: m.cancelled, truncated: m.truncated, excluded: m.excludeFromContext } })
       }
       else if (m.role === 'assistant') {
         seenMessage = true
@@ -286,6 +300,10 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     if (e.type === 'custom_message') {
       if (e.customType === 'async-result') continue
+      if (e.customType === 'advisor') {
+        if (e.details.notes.length) items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-eye', text: 'Advisor', advice: e.details.notes })
+        continue
+      }
       if (e.customType === 'ompi-plugin') {
         const failed = e.details.errors.length > 0
         items.push({ kind: 'event', entryId: e.id, icon: failed ? 'i-lucide-puzzle' : 'i-lucide-plug-zap', text: failed ? `Turned on ${e.details.name}; it didn't load: ${e.details.errors.join('; ')}` : `Turned on ${e.details.name}; it loaded` })
@@ -294,6 +312,18 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       items.push(e.customType === 'session-move'
         ? { kind: 'event', entryId: e.id, icon: 'i-lucide-folder-input', text: `Moved to ${e.details.cwd}`, folder: e.details.cwd }
         : { kind: 'event', entryId: e.id, icon: 'i-lucide-mail', text: e.details.message, from: e.details.from })
+      continue
+    }
+    // Plan mode on and off; a goal journals each change of it, and only its end shows (§3.2).
+    if (e.type === 'mode_change') {
+      const g = e.data?.goal
+      const end = g && goalEnd(g)
+      if (end && goalShown !== `${g.id}:${g.status}`) {
+        goalShown = `${g.id}:${g.status}`
+        items.push({ kind: 'event', entryId: e.id, ...end })
+      }
+      else if (e.mode === 'plan' || (e.mode === 'none' && lastMode === 'plan')) items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-map', text: e.mode === 'plan' ? 'Plan mode on' : 'Plan mode off' })
+      lastMode = e.mode
       continue
     }
     if (!seenMessage && (e.type === 'model_change' || e.type === 'thinking_level_change')) continue

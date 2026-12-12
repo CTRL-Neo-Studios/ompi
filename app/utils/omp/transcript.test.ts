@@ -82,6 +82,23 @@ describe('transcript', () => {
     expect(buildItems(buildTree(parseEntries([recall('r', []), msg('u1', 'r', 'user', 'hi')])), 'u1').map(i => i.kind)).toEqual(['user'])
   })
 
+  test('a goal shows only its end, once; Plan mode off follows only Plan mode; advisor notes and Prewalk\'s handoff are rows', () => {
+    const g = (status: string, used: number) => ({ goal: { id: 'g1', objective: 'o', status, tokensUsed: used, timeUsedSeconds: 60, createdAt: 1, updatedAt: 2 } })
+    const entries = parseEntries([
+      msg('u1', null, 'user', 'x'),
+      { type: 'mode_change', id: 'm1', parentId: 'u1', timestamp: 't', mode: 'goal', data: g('active', 0) },
+      { type: 'mode_change', id: 'm2', parentId: 'm1', timestamp: 't', mode: 'goal_paused', data: g('paused', 5000) },
+      { type: 'mode_change', id: 'm3', parentId: 'm2', timestamp: 't', mode: 'goal', data: g('complete', 9000) },
+      { type: 'mode_change', id: 'm4', parentId: 'm3', timestamp: 't', mode: 'goal', data: g('complete', 9000) },
+      { type: 'mode_change', id: 'm5', parentId: 'm4', timestamp: 't', mode: 'none' },
+      { type: 'custom_message', id: 'a1', parentId: 'm5', timestamp: 't', customType: 'advisor', content: '<advisory/>', display: true, details: { notes: [{ note: 'The index goes first.', severity: 'concern' }, { note: 'Typo', severity: 'nit', advisor: 'style' }] } },
+      { type: 'model_change', id: 'p1', parentId: 'a1', timestamp: 't', model: 'anthropic/claude-haiku-4-5', role: 'prewalk' },
+    ])
+    const items = buildItems(buildTree(entries), 'p1')
+    expect(items.map(i => (i.kind === 'event' ? i.text : i.kind))).toEqual(['user', 'Goal complete · 9k tokens · 1m', 'Advisor', 'Prewalk handed off to anthropic/claude-haiku-4-5 at the first edit'])
+    expect(items[2]).toMatchObject({ advice: [{ severity: 'concern' }, { severity: 'nit', advisor: 'style' }] })
+  })
+
   test('plan mode and labels follow the last entry on the path', () => {
     const entries = parseEntries([
       msg('u1', null, 'user', 'x'),
@@ -146,6 +163,18 @@ describe('transcript', () => {
       { type: 'custom_message', id: 'm1', parentId: 'u1', timestamp: 't', customType: 'session-move', content: 'moved', display: true, details: { fromCwd: '/p', cwd: '/w/x-1' } },
     ])
     expect(buildItems(buildTree(entries), 'm1').at(-1)).toMatchObject({ kind: 'event', text: 'Moved to /w/x-1', folder: '/w/x-1' })
+  })
+
+  test('a !cmd the user ran through omp is a row with its command, output and how it ended', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'hi' }]),
+      msg('b1', 'u1', 'bashExecution', undefined, { command: 'exit 3', output: 'red\n', exitCode: 3, cancelled: false, truncated: false }),
+      msg('b2', 'b1', 'bashExecution', undefined, { command: 'echo quiet', output: 'quiet\n', exitCode: 0, cancelled: false, truncated: false, excludeFromContext: true }),
+    ])
+    expect(buildItems(buildTree(entries), 'b2').slice(1)).toMatchObject([
+      { kind: 'event', entryId: 'b1', text: 'exit 3', shell: { output: 'red\n', exitCode: 3, excluded: false } },
+      { kind: 'event', entryId: 'b2', text: 'echo quiet', shell: { exitCode: 0, excluded: true } },
+    ])
   })
 
   test('the bridge\'s note that the user edited artifacts is a row, whatever message it rode on', () => {

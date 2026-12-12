@@ -8,11 +8,14 @@
 // whether it made one by that name.
 import { ProseCode } from '#components'
 import MentionChip from '~/components/session/MentionChip.vue'
+import LinkChip from '~/components/session/LinkChip.vue'
 import { titleOf } from '~/utils/omp/artifacts'
 import { copyItem, vMenu } from '~/utils/menus'
+import { linkPieces } from '~/utils/omp/mention-kinds'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ math?: string, display?: boolean, mention?: string, artifact?: string }>()
+const props = defineProps<{ math?: string, display?: boolean, mention?: string, artifact?: string, link?: string, keyword?: string }>()
+const linkPiece = computed(() => (props.link === undefined ? undefined : linkPieces(props.link).find(p => typeof p !== 'string')))
 const known = useArtifactKnown()
 const html = ref<string>()
 watch(() => [props.math, props.display] as const, async ([latex, display]) => {
@@ -34,6 +37,14 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
     v-if="mention !== undefined"
     :path="mention"
   />
+  <LinkChip
+    v-else-if="linkPiece && typeof linkPiece !== 'string'"
+    :piece="linkPiece"
+  />
+  <span
+    v-else-if="keyword !== undefined"
+    class="kw"
+  >{{ keyword }}</span>
   <!-- temml's MathML, built from untrusted LaTeX without `trust`, so no links or HTML. -->
   <!-- eslint-disable vue/no-v-html -->
   <span
@@ -68,6 +79,7 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
 
 <style scoped>
 .math.display { display: block; margin: .75em 0; overflow-x: auto; }
+.kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }
 .math :deep(math) { font-size: 1.05em; }
 .art-link { font-weight: 500; color: var(--ui-text-highlighted); text-decoration: underline; text-decoration-color: var(--ui-border-accented); text-underline-offset: 3px; }
 .art-link:hover { text-decoration-color: currentColor; }

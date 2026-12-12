@@ -138,6 +138,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           },
           { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
           { label: 'Show what this session loads', icon: 'i-lucide-layers', onSelect: () => openView('loaded') },
+          { label: 'Show the agents', icon: 'i-lucide-bot', disabled: !s.agents.value.length, onSelect: () => openView('agents') },
+          { label: 'Open the terminal', icon: 'i-lucide-square-terminal', kbds: kbds('terminal'), onSelect: () => openView('terminal') },
           { label: 'Show the repository (Git)', icon: 'i-lucide-git-compare', disabled: !s.caps.value.git, onSelect: () => openView('git') },
           // Git beyond the changes (plans/W33-git-window.md §3.5): the view does each, in its words.
           { label: 'Fetch', icon: 'i-lucide-refresh-cw', disabled: !s.caps.value.git, onSelect: () => openGit('fetch') },

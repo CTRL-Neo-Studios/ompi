@@ -13,10 +13,10 @@
 import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { homedir } from 'node:os'
 import { realpathSync, statSync } from 'node:fs'
-import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 
-const VERSION = 22
+const VERSION = 25
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -32,6 +32,8 @@ Predict the user's next message in this conversation. Reply with that message on
 const PREDICTION_TIMEOUT_MS = 15_000
 /** What tells ompi a side turn's reply is in the session file (W35). */
 const SIDE_PREFIX = 'ompi-side:'
+/** The messages waiting to be sent later, pushed on each change (plans/W42 §3.8). */
+const SCHEDULE_PREFIX = 'ompi-schedule:'
 const DEFAULT_PLAN_URL = 'local://PLAN.md'
 /** The most a git reply carries: omp drops a frame past 1 MiB without a word (plans/W10 §6). */
 const DIFF_MAX = 900_000
@@ -186,6 +188,8 @@ interface SessionManager {
   getEntries?(): Entry[]
   appendMessageToBranch?(message: AgentMessage, parentId: string | null): string
   appendModeChange?(mode: string, data?: object): void
+  /** `cost` is everything, the agents' results included; `subagentCost` their part. */
+  getUsageStatistics?(): { cost: number, subagentCost: number }
 }
 
 /** A changed file as omp's git model lists it (`cli/git-tui/model/state.ts`). */
@@ -254,18 +258,72 @@ interface AgentSession {
   setActiveToolsByName?(names: string[]): Promise<void>
   /** omp's settings, read with its `cfg…` handles (`extensibility/settings`). */
   settings?: unknown
+  /** Registers the agents saved under this session's file as parked, once per stay (omp 19.5). */
+  hydratePersistedSubagents?(): Promise<void>
   /** The session's extension-package lanes, so plugin modules are listed too. */
   effectiveExtensionRoots?: unknown
   /** Where each provider's credential comes from (`auth/cascade.ts`). */
   modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
   /** Reloads skills and slash commands, as omp's `/reload-plugins` does after clearing its plugin caches. */
   refreshSkillsAndCommands?(): Promise<void>
+  /** omp's `/schedule`: inert until started (plans/W42 §3.8). */
+  scheduledPrompts?: {
+    readonly prompts: { id: number, text: string, dueAt: number }[]
+    add(text: string, dueAt: number): { id: number, dueAt: number }
+    cancel(id: number): unknown
+    subscribe(fn: () => void): () => void
+    start(): void
+    stop(): void
+  }
+  resolveRateLimitResetAt?(signal?: AbortSignal): Promise<number | undefined>
+  /** The session's `local://` folder. */
+  readonly localRoot?: string
+  /** omp's saved secrets, by name only (`@s:` mentions, plans/W42 §3.1). */
+  userSecretStore?: Promise<{ listMeta(): Promise<unknown[]> } | undefined>
   /** A side turn on the session's model and context, which its history doesn't keep; `purpose`
    *  journals its reply as a `model_usage` entry (omp's suggestion and recap use it). */
   runEphemeralTurn?(args: { promptText: string, minimizeEffort?: boolean, purpose?: string, signal?: AbortSignal }): Promise<{ replyText: string }>
   /** omp's idle recap (and idle compaction, which ompi's run overlay turns off). */
   enableIdleMaintenance?(options: { isBlocked?: () => boolean, onRecap?: (recap: string) => void }): void
   refreshIdleMaintenance?(): void
+  // ── Modes (plans/W43-modes.md) ──
+  /** omp's goal mode; budgets change only through it (no RPC op). */
+  goalRuntime?: { onBudgetMutated(budget: number | undefined): unknown }
+  /** The role models the plan review offers to carry a plan out, in `cycleOrder`. */
+  getRoleModelCycle?(order: string[]): { models: { role: string, model: { provider: string, id: string, name?: string }, thinkingLevel?: string, explicitThinkingLevel?: boolean }[] } | undefined
+  /** Prewalk's pending handoff; undefined when none is armed. */
+  getPrewalkState?(): { target?: { provider: string, id: string, name?: string }, thinkingLevel?: string } | undefined
+  isAdvisorEnabled?(): boolean
+  getAdvisorStatusOverview?(): { configured: boolean, advisors: { name: string, status: string, yielded?: boolean, backlog?: number, isPaused?: boolean }[] }
+  getAdvisorStats?(): { model?: { provider: string, id: string, name?: string }, contextTokens?: number, contextWindow?: number, tokens?: { total?: number }, cost?: number }
+}
+
+/** How long a loop's condition command may run, as omp's `loop.conditionTimeoutMs` default. */
+const LOOP_CHECK_MS = 30_000
+
+/** A loop's `--until`/`--while` command in `cwd`, through the user's shell (plans/W43 §3.3):
+ *  its exit code, -1 when it ran out of time, and the end of what it printed. */
+function runCheck(command: string, cwd: string): Promise<{ code: number, out: string }> {
+  return new Promise((done) => {
+    const p = spawn(command, { cwd, shell: true, env: QUIET_ENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let out = ''
+    const keep = (b: Buffer) => void (out = (out + b.toString('utf8')).slice(-4000))
+    p.stdout.on('data', keep)
+    p.stderr.on('data', keep)
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      p.kill()
+    }, LOOP_CHECK_MS)
+    p.on('error', (e) => {
+      clearTimeout(timer)
+      done({ code: -1, out: e.message })
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      done({ code: late ? -1 : (code ?? -1), out: late ? `${out}\n(stopped after ${LOOP_CHECK_MS / 1000} s)` : out })
+    })
+  })
 }
 
 /** One thing omp loaded, as its `/extensions` lists it (`extensibility/inventory/types.ts`). */
@@ -284,8 +342,27 @@ interface InventoryItem {
 }
 
 interface AgentRef {
+  id: string
   kind: string
   session: AgentSession | null
+  /** The agent that started it (plans/W39 §2.2); absent for the session's own. */
+  parentId?: string
+  /** `running`, `idle`, `parked` (session closed, transcript kept) or `aborted`. */
+  status?: string
+  sessionFile?: string | null
+  displayName?: string
+  activity?: string
+  lastActivity?: number
+  /** What omp keeps once the agent's session is gone (`registry/agent-registry.ts`). */
+  history?: {
+    rootSessionId?: string
+    agent?: string
+    resolvedModel?: string
+    metrics?: { tokens: number, requests: number, tools: number, cost: number, durationMs: number, contextTokens?: number, contextWindow?: number }
+    outputPath?: string
+    patchPath?: string
+    branchName?: string
+  }
 }
 
 interface CommandContext {
@@ -335,7 +412,7 @@ interface ExtensionApi {
   events?: { on(channel: string, listener: (data: unknown) => void): () => void, emit(channel: string, data: unknown): void }
   on?(event: 'tool_approval_requested', handler: (event: ApprovalRequested, ctx: CommandContext) => void): void
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
-  on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }) => BeforeAgentStart | undefined): void
+  on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }, ctx?: { sessionManager?: { getSessionId?(): string } }) => BeforeAgentStart | undefined): void
   on?(event: 'tool_execution_end' | 'agent_end', handler: (event: unknown, ctx: CommandContext) => void): void
   on?(event: 'session_start', handler: (event: unknown, ctx: CommandContext) => Promise<void>): void
 }
@@ -488,8 +565,22 @@ export default function ompiBridge(pi: ExtensionApi): void {
   let tabsModule: Promise<{ listTabs?(): BrowserTab[] }> | undefined
   const loadTabs = () => (tabsModule ??= import('@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor'))
   // omp's prompt history (`history.db`), which its terminal recalls with ↑ (plans/W35 §3.2).
-  let historyModule: Promise<{ HistoryStorage?: { open(): { getRecent(limit: number, filter?: { cwd?: string }): { prompt: string }[], add(prompt: string, cwd?: string, sessionId?: string): Promise<void> } } }> | undefined
+  let historyModule: Promise<{ HistoryStorage?: { open(): { getRecent(limit: number, filter?: { cwd?: string }): { prompt: string }[], search(query: string, limit: number, filter?: { cwd?: string }): { prompt: string }[], add(prompt: string, cwd?: string, sessionId?: string): Promise<void> } } }> | undefined
   const loadHistory = () => (historyModule ??= import('@oh-my-pi/pi-coding-agent/session/history-storage'))
+  // What ompi's mention list needs from inside omp (plans/W42 §3.1, §6): omp's own engine isn't
+  // among the modules an extension may load, so its kinds are gathered here and in ompi.
+  let mcpModule: Promise<{ MCPManager?: { instance(): { getConnectedServers(): string[], getServerResources(server: string): { resources: { uri: string, name?: string, title?: string, description?: string }[] } | undefined } | undefined } }> | undefined
+  const loadMcp = () => (mcpModule ??= import('@oh-my-pi/pi-coding-agent/mcp/manager'))
+  let secretsModule: Promise<{ isSecretsPasteEnabled?(v: unknown): boolean, cfgSecretsEnabled?: { get(settings: unknown): unknown } }> | undefined
+  const loadSecrets = () => (secretsModule ??= import('@oh-my-pi/pi-coding-agent/secrets/settings'))
+  // omp's magic keywords (`ultrathink`, …), read by the session in any mode (plans/W42 §3.9).
+  let keywordsModule: Promise<{ MAGIC_KEYWORDS?: { id: string, word: string, description: string }[] }> | undefined
+  const loadKeywords = () => (keywordsModule ??= import('@oh-my-pi/pi-coding-agent/modes/magic-keywords'))
+  // omp's agents (plans/W39-agent-hub.md): bringing one back and messaging it as its Agent Hub's chat does.
+  let agentChatModule: Promise<{ sendOperatorMessage?(id: string, text: string, options: { lifecycle: { ensureLive(id: string): Promise<unknown> } }): Promise<string> }> | undefined
+  const loadAgentChat = () => (agentChatModule ??= import('@oh-my-pi/pi-coding-agent/registry/agent-chat'))
+  let lifecycleModule: Promise<{ AgentLifecycleManager?: { global(): { ensureLive(id: string): Promise<unknown> } } }> | undefined
+  const loadLifecycle = () => (lifecycleModule ??= import('@oh-my-pi/pi-coding-agent/registry/agent-lifecycle'))
   // What omp's `/extensions` lists, built by the same function, and the off-list it reads.
   let inventoryModule: Promise<{ loadAllExtensions?(cwd: string | undefined, disabled: string[], roots?: unknown): Promise<InventoryItem[]> }> | undefined
   const loadInventory = () => (inventoryModule ??= import('@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager'))
@@ -590,6 +681,16 @@ export default function ompiBridge(pi: ExtensionApi): void {
     predict: !!s?.runEphemeralTurn,
     recap: !!s?.enableIdleMaintenance,
     history: await loadHistory().then(m => typeof m.HistoryStorage?.open === 'function', () => false),
+    // The Agents view (plans/W39-agent-hub.md): omp's registry, and bringing an agent back.
+    agents: !!pi.pi?.AgentRegistry?.global && await Promise.all([loadAgentChat(), loadLifecycle()]).then(([c, l]) => typeof c.sendOperatorMessage === 'function' && !!l.AgentLifecycleManager, () => false),
+    // The composer (plans/W42-composer.md): sending later, and omp's magic keywords.
+    schedule: !!s?.scheduledPrompts,
+    keywords: await loadKeywords().then(m => Array.isArray(m.MAGIC_KEYWORDS), () => false),
+    // Modes (plans/W43-modes.md): a goal's budget, the Advisor's and Prewalk's state, plan tiers.
+    goal: !!s?.goalRuntime,
+    advisor: typeof s?.getAdvisorStatusOverview === 'function',
+    prewalk: typeof s?.getPrewalkState === 'function',
+    tiers: typeof s?.getRoleModelCycle === 'function',
   })
 
   const planState = (s: AgentSession) => {
@@ -826,11 +927,28 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // A new turn retires the suggestion being written: it would answer the conversation before it.
   pi.on?.('agent_start', stopPredicting)
   // Each prompt into omp's history, as its terminal adds them, so ↑ recalls it in both.
-  pi.on?.('before_agent_start', (e) => {
+  pi.on?.('before_agent_start', (e, ctx) => {
     const ev = e as { reason?: string, prompt?: string }
     if (ev.reason !== 'prompt' || !ev.prompt?.trim()) return
     const sm = main()?.sessionManager
+    // Agents' sessions load the bridge too: their assignments aren't the user's prompts.
+    if (ctx?.sessionManager?.getSessionId?.() !== sm?.getSessionId?.()) return
     void loadHistory().then(m => m.HistoryStorage?.open().add(ev.prompt!, sm?.getCwd?.(), sm?.getSessionId?.())).catch(() => undefined)
+  })
+
+  // Send later (plans/W42-composer.md §3.8): omp's own scheduler, which only its terminal
+  // starts. Started here for the session in front, kept in the session file by omp; each change
+  // goes to ompi as `ompi-schedule:` with the list.
+  let scheduled: { stop(): void, scheduler: unknown } | undefined
+  pi.on?.('session_start', async (_e, ctx) => {
+    const sch = main()?.scheduledPrompts
+    if (!sch || scheduled?.scheduler === sch) return
+    scheduled?.stop()
+    const push = () => ctx.ui.notify(SCHEDULE_PREFIX + JSON.stringify(sch.prompts.map(p => ({ id: p.id, text: p.text, dueAt: p.dueAt }))), 'info')
+    const unsubscribe = sch.subscribe(push)
+    sch.start()
+    push()
+    scheduled = { scheduler: sch, stop: () => (unsubscribe(), sch.stop()) }
   })
 
   const ops: Record<string, Op> = {
@@ -1210,6 +1328,34 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return {}
     },
 
+    /** The session's agents as omp's registry has them: who started each, its kind, and whether
+     *  omp parked it (plans/W39 §3.1). Agents from before a restart are there too, parked. */
+    async agents() {
+      const s = main()
+      await s?.hydratePersistedSubagents?.()
+      const root = s?.sessionManager?.getSessionId?.()
+      const refs = pi.pi?.AgentRegistry?.global?.()?.list?.() ?? []
+      const usage = s?.sessionManager?.getUsageStatistics?.()
+      return {
+        // The process-wide registry keeps earlier sessions' agents too: this session's tree only.
+        agents: refs.filter(r => r.kind !== 'main' && (!root || !r.history?.rootSessionId || r.history.rootSessionId === root)).map(r => ({
+          id: r.id, kind: r.kind, parentId: r.parentId, status: r.status ?? 'running', sessionFile: r.sessionFile ?? undefined,
+          agent: r.history?.agent, model: r.history?.resolvedModel, metrics: r.history?.metrics,
+          outputPath: r.history?.outputPath, patchPath: r.history?.patchPath, branchName: r.history?.branchName,
+        })),
+        spend: usage && { session: usage.cost, agents: usage.subagentCost },
+      }
+    },
+
+    /** A message to an agent as its user; a finished or parked one is brought back first, as omp's
+     *  Agent Hub chat does (plans/W39 §3.2). Answers once it took the message. */
+    async 'agents.message'(a) {
+      const [chat, life] = await Promise.all([loadAgentChat(), loadLifecycle()])
+      if (!chat.sendOperatorMessage || !life.AgentLifecycleManager) throw new Error('this omp version can\'t bring an agent back')
+      await chat.sendOperatorMessage(str(a.id, 'id'), str(a.message, 'message'), { lifecycle: life.AgentLifecycleManager.global() })
+      return {}
+    },
+
     /** omp's idle recap for this session, on from the first call; `blocked` holds it (W35 §3.3). */
     async recap(a, ctx) {
       const s = requireSession()
@@ -1227,6 +1373,130 @@ export default function ompiBridge(pi: ExtensionApi): void {
       if (!m.HistoryStorage) throw new Error('this omp version has no prompt history')
       const cwd = main()?.sessionManager?.getCwd?.()
       return { prompts: m.HistoryStorage.open().getRecent(100, cwd ? { cwd } : {}).map(h => h.prompt) }
+    },
+
+    /** Earlier prompts from this session's folder matching every word of `query`, newest first
+     *  (omp's Ctrl+R; plans/W42 §3.4). */
+    async 'history.search'(a) {
+      const m = await loadHistory()
+      if (!m.HistoryStorage) throw new Error('this omp version has no prompt history')
+      const cwd = main()?.sessionManager?.getCwd?.()
+      return { prompts: m.HistoryStorage.open().search(str(a.query, 'query'), 50, cwd ? { cwd } : {}).map(h => h.prompt) }
+    },
+
+    /** The mention kinds only omp knows (plans/W42 §3.1): its MCP servers' resources, its saved
+     *  secrets' names when secrets are on, and the SSH hosts in `~/.ssh/config`. */
+    async 'mentions.extra'() {
+      const s = requireSession()
+      const [mcp, sec] = await Promise.all([loadMcp().catch(() => ({ MCPManager: undefined })), loadSecrets().catch(() => ({}))])
+      const mgr = mcp.MCPManager?.instance()
+      const resources = (mgr?.getConnectedServers() ?? []).flatMap(server => (mgr!.getServerResources(server)?.resources ?? []).map(r => ({
+        uri: r.uri, label: (r.title ?? r.name ?? r.uri).trim() || r.uri, server,
+      })))
+      const secretsOn = !!sec.isSecretsPasteEnabled?.(sec.cfgSecretsEnabled?.get(s.settings))
+      const secrets = secretsOn ? ((await (await s.userSecretStore)?.listMeta()) ?? []).flatMap(m => (typeof (m as { id?: unknown }).id === 'string' ? [(m as { id: string }).id] : [])) : []
+      // shortcut: hosts from ~/.ssh/config only, wildcards left out; omp's own SSH hosts file isn't read.
+      const config = await readFile(pathJoin(homedir(), '.ssh', 'config'), 'utf8').catch(() => '')
+      const ssh = [...new Set([...config.matchAll(/^\s*Host\s+(.+)$/gim)].flatMap(m => m[1]!.split(/\s+/)).filter(h => h && !/[*?!]/.test(h)))]
+      return { resources, secrets, ssh }
+    },
+
+    /** omp's magic keywords that are on, each with what it does (plans/W42 §3.9). */
+    async keywords() {
+      const s = requireSession()
+      const [{ MAGIC_KEYWORDS }, reg] = await Promise.all([loadKeywords(), loadRegistry()])
+      const on = (key: string) => reg.lookup?.(key)?.get?.(s.settings) !== false
+      if (!MAGIC_KEYWORDS || !on('magicKeywords.enabled')) return { keywords: [] }
+      return { keywords: MAGIC_KEYWORDS.filter(k => on(`magicKeywords.${k.id}`)).map(k => ({ word: k.word, description: k.description })) }
+    },
+
+    /** A long paste saved in the session's `local://` folder, as omp's "Attach as local file"
+     *  does: `paste-<n>.md`, the first free name (plans/W42 §3.2). */
+    async 'paste.save'(a) {
+      const root = requireSession().localRoot
+      if (!root) throw new Error('this omp version has no local:// folder')
+      await mkdir(root, { recursive: true })
+      for (let n = 1; ; n++) {
+        const name = `paste-${n}.md`
+        const file = pathJoin(root, name)
+        if (await stat(file).then(() => true, () => false)) continue
+        await writeFile(file, str(a.text, 'text'))
+        return { url: `local://${name}` }
+      }
+    },
+
+    /** Send `text` later (plans/W42 §3.8): at `dueAt` (epoch ms), or when the usage limit resets. */
+    async 'schedule.add'(a) {
+      const s = requireSession()
+      if (!s.scheduledPrompts) throw new Error('this omp version can\'t send later')
+      const dueAt = a.reset === true ? await s.resolveRateLimitResetAt?.(AbortSignal.timeout(10_000)) : a.dueAt
+      if (typeof dueAt !== 'number') throw new Error('omp doesn\'t know when the usage limit resets')
+      const p = s.scheduledPrompts.add(str(a.text, 'text'), dueAt)
+      return { id: p.id, dueAt: p.dueAt }
+    },
+
+    async 'schedule.cancel'(a) {
+      main()?.scheduledPrompts?.cancel(typeof a.id === 'number' ? a.id : Number(a.id))
+      return {}
+    },
+
+    // ── Modes (plans/W43-modes.md) ──
+    /** The role models a plan can be carried out with, as omp's plan review offers them. */
+    async 'models.cycle'() {
+      const s = requireSession()
+      const order = s.settings && (s.settings as { get?(k: string): unknown }).get?.('cycleOrder')
+      // shortcut: omp's `cycleOrder` default copied; read its setting handle if it ever changes.
+      const c = s.getRoleModelCycle?.(Array.isArray(order) && order.length ? order as string[] : ['smol', 'default', 'slow'])
+      return { tiers: (c?.models ?? []).map(m => ({ role: m.role, provider: m.model.provider, id: m.model.id, name: m.model.name || m.model.id, ...(m.explicitThinkingLevel && m.thinkingLevel ? { thinkingLevel: m.thinkingLevel } : {}) })) }
+    },
+
+    /** A new token budget for the goal, or none (`budget` absent), as omp's `/goal budget`. */
+    async 'goal.budget'(a) {
+      const s = requireSession()
+      if (!s.goalRuntime) throw new Error('this omp version can\'t change a goal\'s budget')
+      const n = typeof a.budget === 'number' && a.budget > 0 ? Math.round(a.budget) : undefined
+      await s.goalRuntime.onBudgetMutated(n)
+      return {}
+    },
+
+    /** What the Advisor and Prewalk are doing (neither is in `get_state`). */
+    async modes() {
+      const s = requireSession()
+      const p = s.getPrewalkState?.()
+      const on = !!s.isAdvisorEnabled?.()
+      const overview = on ? s.getAdvisorStatusOverview?.() : undefined
+      const stats = overview ? s.getAdvisorStats?.() : undefined
+      return {
+        prewalk: p?.target ? { provider: p.target.provider, id: p.target.id, name: p.target.name || p.target.id } : undefined,
+        // On with no runtime: omp found no model for the advisor role.
+        advisor: on
+          ? {
+              advisors: overview?.advisors.length ? overview.advisors.map(x => ({ name: x.name, status: x.status, yielded: !!x.yielded })) : [{ name: 'default', status: 'no_model', yielded: false }],
+              model: stats?.model ? `${stats.model.provider}/${stats.model.id}` : undefined,
+              modelName: stats?.model?.name,
+              contextTokens: stats?.contextTokens,
+              contextWindow: stats?.contextWindow,
+              tokens: stats?.tokens?.total,
+              cost: stats?.cost,
+            }
+          : undefined,
+      }
+    },
+
+    /** Run a loop's stop condition in the session's folder (plans/W43 §3.3). */
+    async 'loop.check'(a, ctx) {
+      return runCheck(str(a.command, 'command'), gitCwd(ctx))
+    },
+
+    /** The user's `WATCHDOG.md`, what every advisor looks for, made empty if missing (§3.4). */
+    async 'advisor.guide'() {
+      // shortcut: the user-level file only; a project's `.omp/WATCHDOG.md` also counts, after it.
+      const file = pathJoin(process.env.PI_CODING_AGENT_DIR || pathJoin(homedir(), '.omp', 'agent'), 'WATCHDOG.md')
+      if (!(await stat(file).catch(() => undefined))) {
+        await mkdir(pathDirname(file), { recursive: true })
+        await writeFile(file, '# What the advisor looks for\n\n')
+      }
+      return { path: file }
     },
 
     /** A custom mode's `instructions`, or Creator Mode with `creator`: the made-plugins folder,

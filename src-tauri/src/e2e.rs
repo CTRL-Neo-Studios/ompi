@@ -60,6 +60,8 @@ struct Server {
     /// Artifact pages, served on their own port (`pages_port`) as the app serves `artifact:`.
     pages: Arc<crate::pages::Pages>,
     pages_port: u16,
+    /// The page's terminals (plans/W41-terminal.md), as the app keeps them.
+    terminals: crate::terminal::Terminals,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +128,7 @@ pub async fn serve(opts: Options) -> Result<(), String> {
         configs: vec![roles_file.to_string_lossy().into_owned()],
         pages,
         pages_port,
+        terminals: Default::default(),
     });
 
     let listener = TcpListener::bind(("127.0.0.1", opts.port)).await.map_err(|e| e.to_string())?;
@@ -315,6 +318,27 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "no_project_files" => to_value(crate::noproject::files(&s.data, &arg::<String>(&args, "path")?)?),
         "no_project_remove" => to_value(crate::noproject::remove(&s.data, &arg::<String>(&args, "path")?)?),
         "made_root" => to_value(crate::made::root(&s.data)?.to_string_lossy()),
+        "terminal_open" => {
+            let id: u64 = arg(&args, "output")?;
+            let out = out.clone();
+            // Bytes go as base64, the exit as JSON; the page's IPC stand-in turns them back.
+            let channel = Channel::new(move |body| {
+                let frame = match body {
+                    InvokeResponseBody::Raw(bytes) => format!(r#"{{"channel":{id},"bytes":"{}"}}"#, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)),
+                    InvokeResponseBody::Json(json) => format!(r#"{{"channel":{id},"message":{json}}}"#),
+                };
+                let _ = out.send(frame);
+                Ok(())
+            });
+            to_value(crate::terminal::open(&s.terminals, &arg::<String>(&args, "cwd")?, arg(&args, "cols")?, arg(&args, "rows")?, channel)?)
+        }
+        "terminal_write" => to_value(crate::terminal::write(&s.terminals, arg(&args, "id")?, &arg::<String>(&args, "data")?)?),
+        "terminal_resize" => to_value(crate::terminal::resize(&s.terminals, arg(&args, "id")?, arg(&args, "cols")?, arg(&args, "rows")?)?),
+        "terminal_close" => {
+            crate::terminal::close(&s.terminals, arg(&args, "id")?);
+            Ok(Value::Null)
+        }
+        "terminal_busy" => to_value(crate::terminal::busy(&s.terminals, &arg::<Vec<u32>>(&args, "ids")?)),
         "made_read" => to_value(crate::made::read(&s.data, &arg::<String>(&args, "path")?)?),
         "made_link" => to_value(crate::made::link(&s.data, &arg::<String>(&args, "path")?).await?),
         "made_remove" => to_value(crate::made::remove(&s.data, &arg::<String>(&args, "path")?)?),
@@ -402,6 +426,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "session_delete" => to_value(commands::session_delete(arg(&args, "file")?).await?),
         "session_versions" => to_value(commands::session_versions(arg(&args, "file")?, arg(&args, "others")?).await?),
         "plan_read" => to_value(commands::plan_read(arg(&args, "file")?, arg(&args, "slug")?).await?),
+        "plan_write" => to_value(commands::plan_write(arg(&args, "file")?, arg(&args, "slug")?, arg(&args, "content")?).await?),
         "omp_blob" => to_value(commands::omp_blob(arg(&args, "hash")?).await?),
         "session_page" => {
             let agent = crate::omp::get().await?.info.agent_dir.clone();

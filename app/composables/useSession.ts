@@ -6,6 +6,7 @@ import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { z } from 'zod'
 import { agentFileFacts, agentsFromItems, isActive, mergeAgents, mergeMail, withFileFacts } from '~/utils/omp/agents'
 import type { AgentFileFacts } from '~/utils/omp/agents'
+import { Roster } from '~/utils/omp/roster'
 import { createBridge } from '~/utils/omp/bridge'
 import { fit } from '~/utils/omp/fit'
 import { parseFrame } from '~/utils/omp/frames'
@@ -18,9 +19,11 @@ import type { HostApi, Policy } from '~/utils/omp/host'
 import { errorText, logError } from '~/utils/background'
 import { perfEnabled, perfSpan } from '~/utils/perf'
 import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
-import type { Effect, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
-import { EntriesPage, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
+import type { Effect, Modes, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
+import { EntriesPage, Goal, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
+import { afterCheck, loopStep } from '~/utils/omp/modes'
+import type { Loop, LoopSpec } from '~/utils/omp/modes'
 import { GitDiff, GitStatus, RunResult, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
@@ -63,12 +66,24 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false), agents: z.boolean().catch(false), schedule: z.boolean().catch(false), keywords: z.boolean().catch(false), goal: z.boolean().catch(false), advisor: z.boolean().catch(false), prewalk: z.boolean().catch(false), tiers: z.boolean().catch(false) }),
   /** Computer use on for this session (omp's `computer.enabled`, or `/computer`, plans/W36). */
   computer: z.boolean().catch(false),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
+const ModesReply = z.object({
+  prewalk: z.object({ provider: z.string(), id: z.string(), name: z.string() }).optional().catch(undefined),
+  advisor: z.object({
+    advisors: z.array(z.object({ name: z.string(), status: z.string(), yielded: z.boolean().catch(false) })).catch([]),
+    model: z.string().optional(),
+    modelName: z.string().optional(),
+    contextTokens: z.number().optional(),
+    contextWindow: z.number().optional(),
+    tokens: z.number().optional(),
+    cost: z.number().optional(),
+  }).optional().catch(undefined),
+})
 /** omp's memory as the bridge reports it (plans/W9 §3.2). `model`: sharpshooter's, as omp's
  *  diagnosis names it ("unavailable" when none resolves). `cacheDirs`: where recall by meaning
  *  downloads to. */
@@ -104,6 +119,8 @@ const Breakdown = z.object({
 
 /** Compaction and branch summaries answer only when they have finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
+/** A `!cmd` longer than this belongs in the terminal; omp's own run is stopped by Esc. */
+const SHELL_TIMEOUT_MS = 10 * 60_000
 /** A commit runs git's hooks and a written message waits on a model: both outlast the bridge's
  *  30 s. Writing one took about 13 s with a local model (plans/W10 §6). */
 const GIT_WAIT_MS = 3 * 60_000
@@ -145,7 +162,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Set when only the newest part of the history is loaded: all of it is too large, or the
    *  older pages couldn't be read (`error`). */
   const partial = ref<{ shown: number, error?: string }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false, agents: false, schedule: false, keywords: false, goal: false, advisor: false, prewalk: false, tiers: false })
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
@@ -192,6 +209,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  (opening an old untitled session must not spend one). */
   let promptedHere = false
   let visible = true
+  /** What the host is told: a session with a message waiting to go is kept running as a shown
+   *  one is, so its message goes at its time (plans/W42 §3.8, W42.D5). */
+  const shownToHost = () => visible || core.value.scheduled.length > 0
+  watch(() => core.value.scheduled.length > 0, () => {
+    if (handle.value !== undefined) void api.setVisible(handle.value, shownToHost()).catch(() => undefined)
+  })
 
   const tree = computed(() => buildTree(entries.value))
   /** Items keep their identity across syncs (see `buildItems`), so only changed ones re-render. */
@@ -498,6 +521,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         case 'log':
           logError(eff.text)
           break
+        case 'refresh-modes':
+          refreshModes()
+          break
         case 'then':
           await runEffects(dispatch(eff.event))
           break
@@ -525,8 +551,91 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const activeAgents = stableList(() => agents.value.filter(isActive))
   /** The agent whose own conversation is shown in place of the session's. */
   const openAgent = ref<string>()
-  /** The agent picked out in the sidebar's Agents list. */
+  /** A `!cmd` runs through omp (plans/W41-terminal.md §3.2). */
+  const shellRunning = ref(false)
+  /** The agent picked out in the sidebar's Agents view. */
   const agentPick = ref<string>()
+  /** omp's record of the agents, as last read for the Agents view (plans/W39-agent-hub.md). */
+  const roster = shallowRef<Roster>({ agents: [] })
+  /** omp's magic keywords that are on (plans/W42 §3.9), read once. */
+  const keywordList = shallowRef<{ word: string, description: string }[]>([])
+  /** The list of messages waiting to be sent later, opened from the live line (§3.8). */
+  const scheduledOpen = ref(false)
+  /** The goal's or the loop's controls over the composer, opened from the live line (plans/W43). */
+  const modeOpen = ref(false)
+
+  // ── Modes (plans/W43-modes.md) ─────────────────────────────────────────────────────────
+
+  /** What the Advisor and Prewalk are doing, asked again after each change omp reports; one
+   *  ask at a time, the newest change winning. */
+  let modesAsked: Promise<void> | undefined
+  let modesAgain = false
+  function refreshModes(): void {
+    if (handle.value === undefined || !(caps.value.advisor || caps.value.prewalk)) return
+    if (modesAsked) return void (modesAgain = true)
+    modesAsked = bridge.call('modes', {}, ModesReply)
+      .then(m => void dispatch({ type: 'modes', modes: m as Modes }), (e: unknown) => logError(`Couldn't read the Advisor's and Prewalk's state: ${errorText(e)}`))
+      .finally(() => {
+        modesAsked = undefined
+        if (modesAgain) {
+          modesAgain = false
+          refreshModes()
+        }
+      })
+  }
+
+  /** omp's answer to a `goal` command, which sends no `goal_updated` of its own for it. */
+  async function goalOp(op: 'create' | 'pause' | 'resume' | 'drop', args: Record<string, unknown> = {}): Promise<void> {
+    await ready()
+    const r = await api.request(need(), { type: 'goal', op, ...args }, z.object({ goal: Goal.nullable() }))
+    dispatch({ type: 'goal', goal: r.goal })
+  }
+
+  /** The loop ompi runs for omp, which has none over RPC (§3.3, W43.D2). The composer says
+   *  whether a draft is being written: a round waits for it, as omp's terminal does.
+   *  shortcut: kept in this page only; a reload of the window ends the loop. */
+  const loop = ref<Loop>()
+  const drafting = ref(false)
+  let loopTimer: ReturnType<typeof setTimeout> | undefined
+  let loopBusy = false
+  watch(() => [loop.value, core.value.activity, core.value.settled, drafting.value, core.value.dialogs.length, core.value.pendingPrompt, core.value.info?.queuedMessages] as const, () => {
+    clearTimeout(loopTimer)
+    const l = loop.value
+    const q = core.value.info?.queuedMessages
+    if (!l || l.paused || loopBusy || core.value.activity !== 'idle' || !core.value.settled || drafting.value || core.value.dialogs.length || core.value.pendingPrompt || q?.steering.length || q?.followUp.length) return
+    // As omp's terminal: a moment after the session goes quiet.
+    loopTimer = setTimeout(() => void loopRound(), 800)
+  })
+  async function loopRound(): Promise<void> {
+    const l = loop.value
+    if (!l || l.paused) return
+    loopBusy = true
+    try {
+      let next = loopStep(l, Date.now())
+      if (next.do === 'check') {
+        const kind = l.spec.stop.kind as 'until' | 'while'
+        const r = await bridge.call('loop.check', { command: next.command }, z.object({ code: z.number(), out: z.string().catch('') }))
+        next = afterCheck(kind, next.command, r.code, r.out)
+      }
+      // Stopped or started again while the condition ran.
+      if (loop.value !== l) return
+      if (next.do === 'stop') {
+        loop.value = undefined
+        notify(next.failed ? 'error' : 'info', next.why)
+        return
+      }
+      if (l.spec.compact) await api.request(need(), { type: 'compact' }, undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
+      loop.value = { ...l, rounds: l.rounds + 1 }
+      await prompt(l.spec.prompt)
+    }
+    catch (e) {
+      if (loop.value) loop.value = { ...loop.value, paused: true }
+      notify('error', `The loop paused: ${errorText(e)}`)
+    }
+    finally {
+      loopBusy = false
+    }
+  }
 
   /** omp keeps an agent's conversation beside the session's: `<session>/<agent id>.jsonl`. */
   function agentFile(id: string): string | undefined {
@@ -618,8 +727,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     })
   }
 
+  /** Stop the turn, or the `!cmd` running instead of one. */
   async function abort(): Promise<void> {
-    await api.request(need(), { type: 'abort' })
+    // Stopping a turn pauses the loop, as Escape does in omp's terminal (§3.3).
+    if (loop.value && !loop.value.paused) loop.value = { ...loop.value, paused: true }
+    await api.request(need(), { type: shellRunning.value ? 'abort_bash' : 'abort' })
   }
 
   /** Abort a running turn and wait for it to end: omp refuses to move in the tree while busy. */
@@ -654,7 +766,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     return api.readPlan(sessionFile.value, slug)
   }
 
-  async function approvePlan(mode: ApproveMode): Promise<void> {
+  /** `tier`: the model to carry it out with (plans/W43 §3.6), switched to just before the
+   *  message that starts it, as omp's terminal does after leaving plan mode. */
+  async function approvePlan(mode: ApproveMode, tier?: { provider: string, id: string, thinkingLevel?: string }): Promise<void> {
     const p = pendingPlan.value
     if (!p) return
     const planText = await readPendingPlan()
@@ -681,14 +795,22 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       throw back ? e : new Error(`${errorText(e)} Plan mode couldn't be put back, so it is off.`)
     }
     applyPlanState({ enabled: false })
+    const carry = async () => {
+      const now = state.value
+      if (tier && (tier.provider !== now?.model?.provider || tier.id !== now.model.id)) await api.request(need(), { type: 'set_model', provider: tier.provider, modelId: tier.id })
+      if (tier?.thinkingLevel && tier.thinkingLevel !== now?.thinkingLevel) await api.request(need(), { type: 'set_thinking_level', level: tier.thinkingLevel })
+      if (tier) await refreshState()
+    }
     if (mode === 'new') {
       await api.refreshFile(need())
       // The state names the new file, which the history is read from.
       await refreshState()
       await reloadEntries()
+      await carry()
       return prompt(`Implement this approved plan:\n\n${planText}`)
     }
     await syncEntries()
+    await carry()
     await prompt('Implement the approved plan.')
   }
 
@@ -830,7 +952,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         // A reloaded webview finds its process still running: take the scope it runs with.
         if (opened.reattached) scope.value = opened.scope
         await api.attach(own, raw => void enqueue(raw))
-        if (!visible) await api.setVisible(own, false)
+        if (!shownToHost()) await api.setVisible(own, false)
         startStage.value = 'session'
         // None of these needs another's answer, so they share the round trips. The bridge
         // answers `/ompi` prompts; without it omp would send them to the model as the user's
@@ -849,6 +971,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         ])
         caps.value = { ...hello.capabilities, goto: true, label: true }
         dispatch({ type: 'computer', on: hello.computer })
+        refreshModes()
         dispatch({ type: 'commands', commands: commands.commands })
         // Jobs running before a reload keep running; their pushes only say what changed.
         if (caps.value.jobs) {
@@ -1011,7 +1134,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Shown or hidden in the UI. Hidden idle sessions are stopped after a while, then resumed. */
     async setVisible(v: boolean): Promise<void> {
       visible = v
-      if (handle.value !== undefined) await api.setVisible(handle.value, v)
+      if (handle.value !== undefined) await api.setVisible(handle.value, shownToHost())
     },
     async stop(): Promise<void> {
       if (handle.value !== undefined) await api.close(handle.value)
@@ -1037,6 +1160,23 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await ready()
       await api.request(need(), { type: 'follow_up', message })
     },
+    /** A `!cmd` through omp's `bash` (plans/W41-terminal.md §3.2): it shows as sent at once, and
+     *  as omp saved it, with its output, once done. `exclude` keeps it out of the model's context. */
+    async shell(command: string, exclude: boolean): Promise<void> {
+      if (handle.value === undefined && !startPromise) await start()
+      await ready()
+      dispatch({ type: 'prompted', text: `${exclude ? '!!' : '!'}${command}` })
+      shellRunning.value = true
+      try {
+        await api.request(need(), { type: 'bash', command, excludeFromContext: exclude }, undefined, { timeoutMs: SHELL_TIMEOUT_MS })
+      }
+      finally {
+        shellRunning.value = false
+        dispatch({ type: 'prompted' })
+        await reloadEntries()
+      }
+    },
+    shellRunning: computed(() => shellRunning.value),
     abort: afterStart(abort),
     /** Answer an open dialog; build `answer` with utils/omp/requests. */
     async answer(dialog: Dialog, response: Answer): Promise<void> {
@@ -1107,13 +1247,111 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),
+    // ── The composer (plans/W42-composer.md) ──
+    /** The mention kinds only omp knows: MCP resources, saved secrets' names, SSH hosts (§3.1). */
+    mentionExtras: afterStart(async () => bridge.call('mentions.extra', {}, z.object({
+      resources: z.array(z.object({ uri: z.string(), label: z.string(), server: z.string() })).catch([]),
+      secrets: z.array(z.string()).catch([]),
+      ssh: z.array(z.string()).catch([]),
+    }))),
+    /** Earlier prompts from this project matching every word of `query`, newest first (§3.4). */
+    searchHistory: afterStart(async (query: string) => (caps.value.history ? (await bridge.call('history.search', { query }, z.object({ prompts: z.array(z.string()) }))).prompts : [])),
+    /** Read omp's magic keywords that are on, each with omp's description of it (§3.9). */
+    keywords: afterStart(async () => {
+      if (caps.value.keywords) keywordList.value = (await bridge.call('keywords', {}, z.object({ keywords: z.array(z.object({ word: z.string(), description: z.string().catch('') })) }))).keywords
+    }),
+    keywordList,
+    scheduledOpen,
+    modeOpen,
+    /** A long paste saved in the session's `local://` folder; its `local://paste-N.md` (§3.2). */
+    savePaste: afterStart(async (text: string) => (await bridge.call('paste.save', { text }, z.object({ url: z.string() }))).url),
+    /** Messages waiting to be sent later (§3.8). */
+    scheduled: view('scheduled'),
+    /** Send `text` at `dueAt` (epoch ms), or when the usage limit resets (`'reset'`). */
+    scheduleSend: afterStart(async (text: string, when: number | 'reset') => {
+      await bridge.call('schedule.add', when === 'reset' ? { text, reset: true } : { text, dueAt: when }, z.object({ id: z.number(), dueAt: z.number() }))
+    }),
+    cancelScheduled: afterStart(async (id: number) => void await bridge.call('schedule.cancel', { id }, z.object({}))),
+    /** The side question over the composer (§3.7). */
+    btw: view('btw'),
+    /** Ask on the side, beside the conversation; `followUp` continues that question's topic. */
+    askSide: afterStart(async (question: string, followUp?: string) => {
+      await api.request(need(), { type: 'btw', question, inject: true, ...(followUp ? { recordId: followUp } : {}) })
+    }),
+    /** Close the side answer's card, stopping it if it still runs. */
+    closeSide(): void {
+      const s = core.value.btw
+      if (s?.status === 'running' && handle.value !== undefined) void api.request(need(), { type: 'btw_cancel', recordId: s.id }).catch(() => undefined)
+      dispatch({ type: 'side-closed' })
+    },
+    /** Earlier side questions, newest first. */
+    sideHistory: afterStart(async () => (await api.request(need(), { type: 'get_btw_history' }, z.object({ records: z.array(z.object({ id: z.string(), question: z.string(), answer: z.string().catch(''), status: z.string().catch('') })).catch([]) }))).records),
+    /** Carry on a turn the user stopped (omp's `resume`, §3.6). */
+    resumeTurn: afterStart(async () => void await api.request(need(), { type: 'resume' })),
+    // ── Modes (plans/W43-modes.md) ──
+    /** omp's goal, while there is one (§3.2). */
+    goal: view('goal'),
+    /** Work towards `objective` until omp says it is done, within `budget` tokens if given. */
+    startGoal: afterStart((objective: string, budget?: number) => goalOp('create', { objective, ...(budget ? { token_budget: budget } : {}) })),
+    pauseGoal: afterStart(() => goalOp('pause')),
+    resumeGoal: afterStart(() => goalOp('resume')),
+    dropGoal: afterStart(() => goalOp('drop')),
+    /** A new token budget for the goal, or none. */
+    setGoalBudget: afterStart(async (budget?: number) => {
+      await bridge.call('goal.budget', budget ? { budget } : {}, z.object({}))
+      const r = await api.request(need(), { type: 'goal', op: 'get' }, z.object({ goal: Goal.nullable() }))
+      dispatch({ type: 'goal', goal: r.goal })
+    }),
+    /** The loop ompi runs (§3.3). */
+    loop: computed(() => loop.value),
+    /** The composer has a draft (or not): a loop's next round waits for it. */
+    setDrafting(on: boolean): void {
+      drafting.value = on
+    },
+    /** Send `spec.prompt` now, and again after each turn until its stop says so. */
+    async startLoop(spec: LoopSpec): Promise<void> {
+      await ready()
+      loop.value = { spec, startedAt: Date.now(), rounds: 1, paused: false }
+      await prompt(spec.prompt).catch((e: unknown) => {
+        loop.value = undefined
+        throw e
+      })
+    },
+    stopLoop(): void {
+      loop.value = undefined
+    },
+    resumeLoop(): void {
+      if (loop.value) loop.value = { ...loop.value, paused: false }
+    },
+    /** What the Advisor and Prewalk are doing (§3.4, §3.5). */
+    modes: view('modes'),
+    /** The Advisor on or off for this session, as omp's `/advisor`. */
+    setAdvisor: afterStart(async (on: boolean) => void await api.request(need(), { type: 'prompt', message: `/advisor ${on ? 'on' : 'off'}` })),
+    /** The user's `WATCHDOG.md`, made if missing: what the Advisor looks for. */
+    advisorGuide: afterStart(async () => (await bridge.call('advisor.guide', {}, z.object({ path: z.string() }))).path),
+    /** Plan on this model, then hand off to `model` (`provider/id`) at the first edit; `off` disarms. */
+    setPrewalk: afterStart(async (model: string | 'off') => void await api.request(need(), { type: 'prompt', message: `/prewalk ${model}` })),
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,
     currentMode: computed<Mode>(() => (planning.value ? (mode.value.plan ? mode.value : PLAN) : (mode.value.plan ? BUILD : mode.value))),
     setMode: afterStart(setMode),
     readPendingPlan,
+    /** The plan proposed since the last message whose review was closed unanswered (plan mode
+     *  left meanwhile), by its file; `reviewPlan` opens it again (plans/W43 §3.6). */
+    reviewablePlan: computed(() => (caps.value.plan && !pendingPlan.value ? proposedPlanOnPath(tree.value, leafId.value)?.planFilePath : undefined)),
+    reviewPlan: afterStart(async () => {
+      const plan = proposedPlanOnPath(tree.value, leafId.value)
+      if (!plan) return
+      if (!planning.value) await setPlanning(true, plan.planFilePath)
+      dispatch({ type: 'plan-proposed', plan })
+    }),
     approvePlan: afterStart(approvePlan),
+    /** The role models a plan can be carried out with, in omp's order (plans/W43 §3.6); `[]`
+     *  from an omp that can't say. */
+    planTiers: afterStart(async () => (caps.value.tiers
+      ? (await bridge.call('models.cycle', {}, z.object({ tiers: z.array(z.object({ role: z.string(), provider: z.string(), id: z.string(), name: z.string(), thinkingLevel: z.string().optional() })) }))).tiers
+      : [])),
     /** Close the review and send the user's comments; the model revises and proposes again. */
     async refinePlan(note: string): Promise<void> {
       await ready()
@@ -1271,10 +1509,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         return p.success ? [p.data] : []
       })
     },
-    async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<void> {
+    /** Take a message out of the queue; its pictures come back, for Edit (plans/W42 §3.5). */
+    async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<ImageBlock[]> {
       await ready()
-      await api.request(need(), { type: 'remove_queued_message', message, queue })
+      const r = await api.request(need(), { type: 'remove_queued_message', message, queue }, z.object({ images: z.array(z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })).optional().catch(undefined) }))
       await refreshState()
+      return r.images ?? []
     },
     reloadEntries: afterStart(reloadEntries),
 
@@ -1293,6 +1533,18 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     async steerAgent(id: string, message: string): Promise<void> {
       await ready()
       await api.request(need(), { type: 'steer_subagent', subagentId: id, message })
+    },
+    roster,
+    /** Read omp's record of this session's agents again: who started each, whether it is parked,
+     *  what it wrote (plans/W39-agent-hub.md). Stays empty from an omp that can't say. */
+    loadRoster: afterStart(async (): Promise<void> => {
+      if (caps.value.agents) roster.value = await bridge.call('agents', {}, Roster)
+    }),
+    /** Message an agent as its user; one that finished, or that omp parked, works again
+     *  (W39.D3). omp says why when it can't bring one back. */
+    async messageAgent(id: string, message: string): Promise<void> {
+      await ready()
+      await bridge.call('agents.message', { id, message }, z.object({}))
     },
     /** Stop one running agent. */
     async stopAgent(id: string): Promise<void> {

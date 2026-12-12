@@ -14,7 +14,7 @@ import type { Frame } from './frames'
 import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
 import { ProposeDetails } from './schema'
-import type { Dialog, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
+import type { Dialog, Goal, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
 import { todosOf } from './todos'
 import type { TodoPhase } from './todos'
 import { JOBS_PREFIX, jobOutput, jobsOf } from './jobs'
@@ -38,6 +38,17 @@ export interface Notice {
   text: string
   /** A web page omp asks the user to open (a sign-in), offered as a button, never opened unasked. */
   url?: string
+}
+
+/** A message waiting to be sent later (omp's scheduler, plans/W42 §3.8). */
+export interface Scheduled { id: number, text: string, dueAt: number }
+/** A side question and its answer (omp's `btw`, plans/W42 §3.7). `closed`: the user closed its
+ *  card; omp's later records of it leave it closed. */
+export interface SideAnswer { id: string, question: string, answer: string, status: string, inject?: string, error?: string, closed?: boolean }
+/** What the Advisor and Prewalk are doing, as the bridge reads them (plans/W43 §3.4, §3.5). */
+export interface Modes {
+  prewalk?: { provider: string, id: string, name: string }
+  advisor?: { advisors: { name: string, status: string, yielded: boolean }[], model?: string, modelName?: string, contextTokens?: number, contextWindow?: number, tokens?: number, cost?: number }
 }
 
 export interface SessionCore {
@@ -84,6 +95,13 @@ export interface SessionCore {
   pluginErrors: string[]
   /** Kinds of frame omp sent that ompi knows but couldn't read, each said once (W26.D8). */
   unread: string[]
+  /** Messages waiting to be sent later, as omp's scheduler holds them (plans/W42 §3.8). */
+  scheduled: Scheduled[]
+  /** The side question shown over the composer, its answer as it streams (plans/W42 §3.7). */
+  btw?: SideAnswer
+  /** omp's goal, while there is one (plans/W43 §3.2). */
+  goal?: Goal
+  modes: Modes
   seq: number
 }
 
@@ -113,6 +131,11 @@ export type SessionEvent
     | { type: 'titling', on: boolean }
     /** What the bridge says of computer use when the session starts. */
     | { type: 'computer', on: boolean }
+    /** The side question's card was closed. */
+    | { type: 'side-closed' }
+    /** omp's answer to a `goal` command: the goal, or `null` once dropped. */
+    | { type: 'goal', goal: Goal | null }
+    | { type: 'modes', modes: Modes }
 
 export type Effect
   /** Fetch new entries (awaited before the next effect). */
@@ -132,6 +155,8 @@ export type Effect
     | { type: 'find-plan' }
     /** Write this to ompi's log. */
     | { type: 'log', text: string }
+    /** Ask the bridge again what the Advisor and Prewalk are doing. */
+    | { type: 'refresh-modes' }
     /** Dispatch this event once the effects before it are done. */
     | { type: 'then', event: SessionEvent }
 
@@ -150,6 +175,8 @@ const ACCESS_PREFIX = 'ompi-access:'
 const VIEW_PREFIX = 'ompi-view:'
 /** A suggestion or a recap is journaled in the session file (plans/W35, `composer-side.ts`). */
 const SIDE_PREFIX = 'ompi-side:'
+/** The bridge's list of messages waiting to be sent later (plans/W42 §3.8). */
+const SCHEDULE_PREFIX = 'ompi-schedule:'
 /** omp's answer to `/forget-approvals`, which ompi sends from its menus: a notice, not text above
  *  the composer. */
 const FORGOTTEN = /^Remembered approvals forgotten/
@@ -158,6 +185,9 @@ const FORGOTTEN = /^Remembered approvals forgotten/
 const MOVED = /^Moved to (worktree )?\//
 /** omp's answer to `/computer`: the switch shows it (plans/W36 §3.1). */
 const COMPUTER = /^Computer use (enabled|disabled) for this session\./
+/** omp's answers to `/advisor on|off` and `/prewalk`: the switch and the model button show them,
+ *  a missing advisor model included (plans/W43 §3.4, §3.5); Prewalk's notices say the rest. */
+const MODE_REPORT = /^(Advisor (enabled|disabled)\.|Advisor setting enabled, but no model|Prewalk (on|off|restarted|reset):)/
 
 export function initialCore(): SessionCore {
   return {
@@ -181,6 +211,8 @@ export function initialCore(): SessionCore {
     planning: false,
     seq: 0,
     bridgeResults: 0,
+    scheduled: [],
+    modes: {},
   }
 }
 
@@ -215,12 +247,18 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
       return step({ ...s, titling: e.on })
     case 'computer':
       return step({ ...s, computer: e.on })
+    case 'side-closed':
+      return step(s.btw ? { ...s, btw: { ...s.btw, closed: true } } : s)
+    case 'goal':
+      return step({ ...s, goal: e.goal ?? undefined })
+    case 'modes':
+      return step({ ...s, modes: e.modes })
     case 'prompted':
       return step({ ...s, pendingPrompt: e.text === undefined ? undefined : { text: e.text, images: e.images ?? [] } })
     case 'answered':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== e.dialogId) })
     case 'state':
-      return step({ ...s, info: e.info, todos: e.info.todoPhases ?? s.todos })
+      return step({ ...s, info: e.info, todos: e.info.todoPhases ?? s.todos, ...(e.info.goal !== undefined && { goal: e.info.goal ?? undefined }) })
     case 'jobs':
       return step({ ...s, jobs: e.jobs })
     case 'commands':
@@ -286,6 +324,7 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       if (s.titling && TITLE_REPORT.test(f.text)) return step({ ...s, titling: false })
       if (FORGOTTEN.test(f.text)) return step(notice(s, 'info', stripAnsi(f.text)))
       if (MOVED.test(f.text)) return step(s)
+      if (MODE_REPORT.test(f.text)) return step(s, { type: 'refresh-modes' })
       const computer = COMPUTER.exec(f.text)
       if (computer) return step({ ...s, computer: computer[1] === 'enabled' })
       const seq = s.seq + 1
@@ -310,8 +349,17 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return step({ ...notice(s, 'error', `${what}: ${f.error}`), pluginErrors: [...s.pluginErrors, `${f.extensionPath}: ${f.error}`] })
     }
     case 'notice':
-      // omp's info notices are mostly MCP mount chatter; surface our own and real problems.
+      // omp's info notices are mostly MCP mount chatter; surface our own, Prewalk's steps
+      // (plans/W43 §3.5), and real problems.
+      if (f.source === 'prewalk') return step(notice(s, f.level, f.message), { type: 'refresh-modes' })
       return step(f.source === 'ompi' || f.level !== 'info' ? notice(s, f.level, f.message) : s)
+    case 'goal_updated':
+      return step({ ...s, goal: f.goal ?? undefined })
+    case 'advisor_yielded':
+    case 'advisor_cost_changed':
+    case 'advisor_catchup_start':
+    case 'advisor_catchup_end':
+      return step(s, { type: 'refresh-modes' })
     // omp compacts on its own when the context passes its threshold. Say so both times: the
     // conversation the model sees changes, and nothing else on screen would show why.
     case 'auto_compaction_start':
@@ -320,6 +368,19 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       const next = { ...s, compacting: false }
       return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : f.aborted ? next : notice(next, 'info', 'Context compacted'), { type: 'reload' })
     }
+    // The user asked for it (`/compact`, Compact now): answer at once, and keep Compacting… up
+    // while it works. How it ended is omp's line in the conversation ("Compacted. Tokens: …",
+    // "Nothing to compact…", "… failed: …"), so it isn't said twice.
+    case 'manual_compaction_start':
+      return step(notice({ ...s, compacting: true }, 'info', 'Compacting the conversation…'))
+    case 'manual_compaction_end':
+      return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' } as const] : []))
+    // A side question (plans/W42 §3.7): omp's record each time its state changes, the answer's
+    // text in between. Only the question asked here is followed.
+    case 'btw_record':
+      return step({ ...s, btw: { id: f.record.id, question: f.record.question, answer: f.record.answer, status: f.record.status, inject: f.record.inject, error: f.record.error, closed: s.btw?.id === f.record.id && s.btw.closed } })
+    case 'btw_delta':
+      return step(s.btw?.id === f.recordId ? { ...s, btw: { ...s.btw, answer: s.btw.answer + f.delta } } : s)
     case 'auto_retry_start':
       return step({ ...s, retry: `Retrying (${f.attempt}/${f.maxAttempts}) in ${Math.round(f.delayMs / 1000)} s: ${f.errorMessage}` })
     case 'auto_retry_end':
@@ -344,6 +405,10 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
       if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
       if (f.message.startsWith(SIDE_PREFIX)) return step(s, { type: 'sync' })
+      if (f.message.startsWith(SCHEDULE_PREFIX)) {
+        const list = parseJson(f.message.slice(SCHEDULE_PREFIX.length))
+        return step(Array.isArray(list) ? { ...s, scheduled: list.filter((p): p is Scheduled => typeof p?.id === 'number' && typeof p.text === 'string' && typeof p.dueAt === 'number') } : s)
+      }
       if (f.message.startsWith(VIEW_PREFIX)) {
         const m = parseJson(f.message.slice(VIEW_PREFIX.length)) as { plugin?: unknown, data?: unknown, open?: unknown } | undefined
         return typeof m?.plugin === 'string' ? step(s, { type: 'view', plugin: m.plugin, data: m.data, open: typeof m.open === 'string' ? m.open : undefined }) : step(s)

@@ -573,13 +573,23 @@ pub fn delete_empty(agent_dir: &str, idle: Duration) -> usize {
         .count()
 }
 
-/// Read a plan artifact: `<stem>/local/<slug>-plan.md`.
-pub fn read_plan(agent_dir: &str, file: &str, slug: &str) -> Result<String, String> {
+/// A plan artifact's path, `<stem>/local/<slug>-plan.md`; the slug can't name a path.
+fn plan_path(agent_dir: &str, file: &str, slug: &str) -> Result<PathBuf, String> {
     if slug.is_empty() || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(format!("invalid plan slug {slug:?}"));
     }
-    let path = owned_session_file(agent_dir, file)?.with_extension("").join("local").join(format!("{slug}-plan.md"));
+    Ok(owned_session_file(agent_dir, file)?.with_extension("").join("local").join(format!("{slug}-plan.md")))
+}
+
+pub fn read_plan(agent_dir: &str, file: &str, slug: &str) -> Result<String, String> {
+    let path = plan_path(agent_dir, file, slug)?;
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The plan as the user edited it in review, written over omp's file.
+pub fn write_plan(agent_dir: &str, file: &str, slug: &str, content: &str) -> Result<(), String> {
+    let path = plan_path(agent_dir, file, slug)?;
+    std::fs::write(&path, content).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -850,6 +860,9 @@ mod tests {
         std::fs::write(d.path.join("sessions/-proj/a/local/add-hello-plan.md"), "1. step").unwrap();
         assert_eq!(read_plan(&agent, &f.to_string_lossy(), "add-hello").unwrap(), "1. step");
         assert!(read_plan(&agent, &f.to_string_lossy(), "../../x").is_err());
+        write_plan(&agent, &f.to_string_lossy(), "add-hello", "2. edited").unwrap();
+        assert_eq!(read_plan(&agent, &f.to_string_lossy(), "add-hello").unwrap(), "2. edited");
+        assert!(write_plan(&agent, &f.to_string_lossy(), "../../x", "y").is_err());
     }
 
     #[test]

@@ -99,6 +99,18 @@ export const host = {
   computerPermissions: () => invoke<ComputerPermissions>('computer_permissions'),
   /** System Settings at the pane that grants `pane`. */
   computerOpenPane: (pane: 'screen' | 'accessibility') => invoke('computer_open_pane', { pane }),
+  /** Start the user's shell on a terminal in `cwd` (plans/W41-terminal.md). `onOutput` gets its
+   *  bytes, then `{ exit }` once the shell has ended. Resolves with the terminal's id. */
+  terminalOpen: (cwd: string, cols: number, rows: number, onOutput: (m: Uint8Array | { exit: number }) => void) => {
+    const output = new Channel<ArrayBuffer | { exit: number }>()
+    output.onmessage = m => onOutput(m instanceof ArrayBuffer ? new Uint8Array(m) : m)
+    return invoke<number>('terminal_open', { cwd, cols, rows, output })
+  },
+  terminalWrite: (id: number, data: string) => invoke('terminal_write', { id, data }),
+  terminalResize: (id: number, cols: number, rows: number) => invoke('terminal_resize', { id, cols, rows }),
+  terminalClose: (id: number) => invoke('terminal_close', { id }),
+  /** What runs in front of each terminal's shell, by name; null while the shell waits. */
+  terminalBusy: (ids: number[]) => invoke<(string | null)[]>('terminal_busy', { ids }),
   /** Store an API key for a provider omp's `/login` doesn't offer (`omp auth import`; the key
    *  goes over stdin). Sessions started afterwards use it; open ones don't (plans/W8 §6). */
   ompAuthKey: (provider: string, key: string) => invoke('omp_auth_key', { provider, key }),
@@ -198,6 +210,7 @@ export const host = {
   /** How `others`, the rest of `file`'s conversation, leave it (plans/W29 §3.2). */
   sessionVersions: (file: string, others: string[]) => invoke<Version[]>('session_versions', { file, others }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),
+  writePlan: (file: string, slug: string, content: string) => invoke('plan_write', { file, slug, content }),
   /** Complete entry lines of a session file read backwards from byte `before` (default: its end),
    *  up to `maxBytes` (default 4 MiB, at least one line). `start` is where the first returned
    *  line begins (the next older page's `before`; 0 means nothing older); `size` the file's

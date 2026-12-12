@@ -46,6 +46,14 @@ export function routeSlash(text: string, hasAttachments: boolean, fromOmp: reado
   return TUI_ONLY.has(name) ? local : { kind: 'send' }
 }
 
+/** omp's `!cmd` (plans/W41-terminal.md §3.2): a shell command run through omp, its output in the
+ *  conversation and the model's context; `!!cmd` keeps it out of the context. Undefined for any
+ *  other message, and with attachments, which go to omp as a message. */
+export function shellCommand(text: string, hasAttachments: boolean): { command: string, exclude: boolean } | undefined {
+  const m = /^(!!?)(?!!)\s*(\S[\s\S]*)$/.exec(text.trim())
+  return m && !hasAttachments ? { command: m[2]!.trim(), exclude: m[1] === '!!' } : undefined
+}
+
 /** Suggestions for a `/partial` the user is typing; undefined when the text is not one. */
 export function slashSuggestions(text: string, fromOmp: readonly SlashCommand[], limit = 12): SlashCommand[] | undefined {
   const m = /^\/(\S*)$/.exec(text)

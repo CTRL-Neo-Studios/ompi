@@ -21,12 +21,12 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 | # | Feature | Status | Plan |
 |---|---|---|---|
 | 1 | Ompi Artifacts | Built: A0–A5; W14, artifacts as tools the user edits (editing by hand, the document editor, comments, the grid, page, image and code tools); W19, rows, tiles and the catalog. Left: printing and the clipboard checked in the built app (`plans/W14-artifacts.md` §6 (n)) | `plans/ARTIFACTS.md`, `plans/W14-artifacts.md`, `plans/W19-artifact-fold.md` |
-| 2 | Computer use | Not started | none yet |
-| 3 | Hub | Not started | none yet |
-| 4 | Collab | Not started | none yet |
+| 2 | Computer use | Built as W36: the switch, cards in words, the live line with Stop, Settings › Computer use. Left: §2's "Missing" | `plans/W36-computer-use.md` |
+| 3 | Hub | Built as W39: the Agents view, messaging a finished or parked agent. Left: §3's "Missing" not covered by W39 (see the plan's §6) | `plans/W39-agent-hub.md` |
+| 4 | Collab | Not started; whether it works over RPC is unchecked | none yet |
 | 5 | Sessions | Not started; scope needs the user's word | none yet |
-| 6 | Composer: `@` mentions, pastes, suggestions | Not started | none yet |
-| 7 | Everything else in omp's docs (144 entries, §7) | Cataloged only | none yet |
+| 6 | Composer: `@` mentions, pastes, suggestions | Built: W15 (files), W35 (the suggestion, the recap, ↑ ↓), W42 (every other kind of `@`, pastes, picture markers, Ctrl+R, side questions, Send later, keywords, find). Left: §6.1's "Missing" | `plans/W15-mentions.md`, `plans/W35-empty-composer.md`, `plans/W42-composer.md` |
+| 7 | Everything else in omp's docs (144 entries, §7) | Built in part: jobs and to-dos, W5 (what is loaded), W8 (accounts), W9 (memory), W10, W17 and W33 (git, review), W11 (approvals), W16 (worktrees), W34 (the browser), W41 (`!cmd`, a terminal), W42 (§7.2's composer rows), W43 (§7.3, modes: all but Vibe, Autoresearch and Ratchet) | each row says |
 
 ## 1. Ompi Artifacts
 
@@ -67,6 +67,8 @@ Built as W36 ([plans/W36-computer-use.md](../plans/W36-computer-use.md)).
   Settings (they are in omp settings); `@computer` in a prompt; computer use for subagents.
 
 ## 3. Hub
+
+Built as W39 ([plans/W39-agent-hub.md](../plans/W39-agent-hub.md)): the Agents view.
 
 - **In omp:** Agent Hub is the terminal view for the session's subagents: a live roster with
   status (running, idle, parked, aborted), parent, model, current task, cost, time, requests,
@@ -135,8 +137,12 @@ terminal UI (6 December 2026).
   Tab, a click; a folder opens inside. A sent message keeps its mentions in place as chips saying
   what omp did with each (lines, a folder's entries, too large, binary, not read in a steer).
   The paperclip and dropping still attach files as chips above the text.
-- **Missing:** the terminal's other kinds after `@` (models, chats, git refs, MCP, SSH, secrets),
-  which do nothing over RPC; a mention as a chip while it is being written (W15.D3); `@~/` and
+- **Built as W42 ([plans/W42-composer.md](../plans/W42-composer.md)):** the terminal's other
+  kinds join the list with a scopes row (models, chats, git, pull requests and issues,
+  integrations, SSH, secrets), gathered by ompi because omp's engine can't be loaded from an
+  extension; a pick writes omp's own text (`^provider/id`, `pr://3`, `git://branch/main`…), and
+  the sent message shows these as chips.
+- **Missing:** omp's full list of preludes; a mention as a chip while it is being written (W15.D3); `@~/` and
   `@/` listing folders outside the project; line ranges (`@a.ts:12-40`), which omp
   doesn't resolve over RPC. omp reads mentions only in a message that starts a turn, so a steer's
   or a follow-up's mentions, the paperclip's included, are paths only.
@@ -148,8 +154,8 @@ terminal UI (6 December 2026).
   pasted.
 - **In ompi today:** done in part. Pasting an image attaches it as a thumbnail above the text
   (`onPaste`, with a fallback to the native clipboard when WebKit hides a screenshot).
-- **Missing:** the inline `#N` marker, so the text can say where each image belongs.
-  **Not checked:** how omp sends the marker (a text token in the prompt, or only in its editor).
+- **Built as W42:** each picture has its number, and pasting one writes `[Image #N]` where the
+  caret is. omp gets the marker as plain text; it doesn't bind it to the picture.
 
 ### 6.3 Pasting long text
 
@@ -158,12 +164,10 @@ terminal UI (6 December 2026).
   - **Attach as local file:** saved as `local://paste-<number>.md`, which the prompt references;
   - **Paste inline:** collapsed to an inline chip;
   - **Insert as editable text:** the raw text, uncollapsed.
-- **In ompi today:** a paste goes into the text as typed (the `paste-50k` workload measures it).
-- **Missing:** the choice and the collapsed chips. **Not checked:** the line or size threshold
-  that triggers it, its settings (`paste.*` exists in omp's settings, keys not documented), how
-  each option appears in the prompt omp receives, and whether ompi can have omp write the
-  `local://paste-<number>.md` file or must write it into the session's `local/` folder itself
-  (the RPC prompt has no attachment field for text).
+- **Built as W42:** a paste of more than 10 lines or 1,000 characters folds to a token
+  (`[Pasted 309 lines #1]`), expanded when sent; at 100 lines omp's choice opens (a block, a file
+  in the session as `local://paste-N.md` written through the bridge, inline, editable text).
+  omp's defaults; shortcut: its `paste.*` settings aren't read.
 
 ### 6.4 A suggested next prompt, taken with Tab
 
@@ -255,23 +259,23 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Edit a queued message | A key pulls the last queued message back into the prompt. | Queued messages can be removed. | "Edit" on a queued message. |
-| Continue or retry | `.` or `c` continues after an interrupt; `/retry` (RPC) reruns a failed turn. | "Retry" on a user message resends it as a new branch. | Continue and Retry on an interrupted or failed turn. |
+| Edit a queued message | A key pulls the last queued message back into the prompt. | Built as W42: Edit on a queued message (button and menu) takes it back into the composer with its pictures. | — |
+| Continue or retry | `.` or `c` continues after an interrupt; `/retry` (RPC) reruns a failed turn. | Built as W42: Continue on a stopped turn (RPC `resume`), Retry on a failed one (`/retry`). | — |
 | Pause everything | `/pause` freezes the main agent, subagents and advisor until resumed. | "TUI only". | A pause and resume control. |
-| Side questions | `/btw <question>`, or a leading `?`, asks against the current context without touching the transcript, even mid-turn; the answer can be copied, followed up, branched from, or sent in as steering. Bare `/btw` lists earlier ones. | "TUI only"; `?` is not recognised. | A side-question panel and its history. |
+| Side questions | `/btw <question>`, or a leading `?`, asks against the current context without touching the transcript, even mid-turn; the answer can be copied, followed up, branched from, or sent in as steering. Bare `/btw` lists earlier ones. | Built as W42: `?q` and `/btw q` answered in a card over the composer, streaming; Ask more, Copy, Send as steering, and Earlier for the history. | Branching from an answer. |
 | A background tangent | `/tan <work>` starts a full background agent with the conversation as context. | "TUI only". | The command; the agent would show in the Agents list. |
-| Run a command yourself | `!cmd` runs in your shell and adds the output to the conversation; `!!` keeps it out. `$code` and `$$` do the same in the Python kernel. | Nothing: the text goes to the model as a prompt. | The prefixes, a row for what you ran, cancel. |
-| Send later | `/schedule <2h30m, 14:05 or reset> <prompt>`; `list`; `cancel`. `reset` waits for the usage limit. | Nothing, and the command is sent as a prompt (§8). | "Send later" on the composer and a list of what is pending. Not checked: whether a schedule fires after ompi's idle reaper has stopped omp. |
+| Run a command yourself | `!cmd` runs in your shell and adds the output to the conversation; `!!` keeps it out. `$code` and `$$` do the same in the Python kernel. | Built as W41: `!cmd` and `!!cmd` through omp's `bash`, shown as rows; a terminal of one's own in the sidebar. | `$code` and `$$`. |
+| Send later | `/schedule <2h30m, 14:05 or reset> <prompt>`; `list`; `cancel`. `reset` waits for the usage limit. | Built as W42: Send later by the send button (in 30 minutes, an hour, 2 hours, at a time, when the usage limit resets) through omp's scheduler; "1 message at 14:05" on the live line opens the list with Cancel; omp is kept running while one waits. | — |
 | Force a tool | `/force <tool> [prompt]` (RPC). | Sent as typed. | Optional: a tool picker for the next message. |
-| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | ↑ and ↓ in an empty composer recall this project's prompts from omp's own history, newest first, up to 100, with "2 of 100" by the composer; prompts sent from ompi are added to it, so omp's terminal recalls them too (W35). | Search (Ctrl+R). |
+| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | ↑ and ↓ in an empty composer recall this project's prompts from omp's own history (W35); Ctrl+R searches them with omp's search (W42). | A cleared draft back with Up. |
 | Double Escape | On an empty prompt: rewind, open the tree, or nothing (`doubleEscapeAction`). | Escape stops a turn or dismisses a request. | The shortcut. |
-| Model tags | `^opus`, `^slow:high` in a prompt name a model for a delegated step; `^` opens a picker. | Nothing. | `^` completion. Not checked: whether the plain text works over RPC. |
-| Issue and PR references | `#123` completes to an issue or PR; `pr://`, `issue://` in prompts. | Plain text. | Completion, and links in the transcript. |
-| Magic keywords | `ultrathink`, `chillax`, `orchestrate`, `workflowz`, `jevify` add hidden instructions; the prompt marks a recognised one. | Raw keys for the switches. | The mark in the composer and on the sent message. |
+| Model tags | `^opus`, `^slow:high` in a prompt name a model for a delegated step; `^` opens a picker. | Built as W42: `^` lists the models and writes `^provider/id`. | Thinking levels after the model. |
+| Issue and PR references | `#123` completes to an issue or PR; `pr://`, `issue://` in prompts. | Built as W42: `#` lists them (from `gh`), and a sent `pr://N` is a chip that opens the pull request in Git. | — |
+| Magic keywords | `ultrathink`, `chillax`, `orchestrate`, `workflowz`, `jevify` add hidden instructions; the prompt marks a recognised one. | Built as W42: a line under the text names each one and what it does; the sent message tints it. | — |
 | `/skill:` mid-sentence | Works anywhere in the prompt. | The `/` menu only opens at the start. | Completion mid-sentence. |
 | Templates answered aside | A prompt template with `side: true` is answered outside the transcript. | Templates show in the `/` menu; no aside handling. | The aside answer. |
 | Talking to agents | `@agent message` from the main prompt; `@` also finds live omp sessions on the machine (`task.crossInstance`). | An opened agent can be steered while it runs. | `@agent` from the main composer; a picker of live sessions. |
-| Find in the transcript | A key searches the transcript; others jump to the previous or next prompt you sent. | Nothing found (searched `findInPage`, `searchTranscript`). The Tree panel searches turns. | Find, and jump between your prompts. |
+| Find in the transcript | A key searches the transcript; others jump to the previous or next prompt you sent. | Built as W42: ⌘F finds in the conversation ("3 of 4", Enter and ⇧Enter); ⌥⌘↑ and ⌥⌘↓ jump between your prompts. | Filling the field from the selection. |
 | Dictation | Hold a key to record and transcribe (`stt.*`, local or cloud models, `omp setup speech`). | Nothing. | A microphone button with its states; model, language and submit settings. |
 | Live voice | `/live`: a call with the model (mute, end, a voice to pick). | "TUI only". | A call panel. |
 | Replies read aloud | `speech.*` (which messages, voice, speed). | Raw keys. | A switch in the session; voice and speed. |
@@ -282,16 +286,16 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Which mode is on | The status line names it: Plan, Goal, Loop, Vibe, Prewalk, paused. | Plan and ompi's own modes in the composer's mode menu. | One indicator for every mode. |
-| Plan review | Notes on a line or section, editing the plan, deleting a section and undo, copy, a choice of which model carries it out, context use shown on "keep context". `/plan-review` reopens it. | The plan, one comments box, Approve (here, new session, compact), Refine, Save (`PlanReview.vue`). `/plan-review` is "TUI only". | Notes anchored to text; editing before approval; the model choice; reopening a closed review. |
-| Plan paused | `/plan` goes active, paused, off. | On and off. | The paused state, if wanted. |
-| Goal mode | `/goal <objective>`; `set`, `show`, `pause`, `resume`, `drop`, `budget <N>`; states active, paused, budget-limited, completed; tokens used and time. `/guided-goal` interviews first. | "TUI only". | A goal chip (objective, state, tokens against budget, time) with its controls. Not checked: `goal.continuationModes` defaults to interactive only and lists `rpc` as a value ompi may need. |
-| Loop mode | `/loop [count or duration] [--while or --until '<cmd>'] [prompt]` resends a prompt after every turn. | "TUI only". | A setup form; an indicator with what is left; stop. |
+| Which mode is on | The status line names it: Plan, Goal, Loop, Vibe, Prewalk, paused. | Built as W43: the Mode button names Prewalk, Goal or Loop over the chosen mode, in the warning colour while paused. | Vibe. |
+| Plan review | Notes on a line or section, editing the plan, deleting a section and undo, copy, a choice of which model carries it out, context use shown on "keep context". `/plan-review` reopens it. | Built as W43: notes on selected text (sent in omp's feedback format), editing the plan before approval, "Carry it out with" omp's role models, and Review the plan on the stopped turn after the review was closed. | Deleting a section; notes beside their text; context use on "keep context". |
+| Plan paused | `/plan` goes active, paused, off. | omp 19.5 has no paused plan state any more (W43 §2.2). | — |
+| Goal mode | `/goal <objective>`; `set`, `show`, `pause`, `resume`, `drop`, `budget <N>`; states active, paused, budget-limited, completed; tokens used and time. `/guided-goal` interviews first. | Built as W43: Mode › Goal… (objective, budget); "Goal · 12.4k of 50k tokens · 6m" on the live line, opening Pause, Resume, Change budget, Drop; a row when it ends. omp goes on by itself (`rpc` added to `goal.continuationModes` by ompi's overlay). | `/guided-goal`. |
+| Loop mode | `/loop [count or duration] [--while or --until '<cmd>'] [prompt]` resends a prompt after every turn. | Built as W43, driven by ompi (omp has none over RPC): Mode › Loop… (rounds, time, until or while a command succeeds, or never; compacting between rounds); "Loop · round 3 of 10" on the live line with Resume and Stop. | `loop.mode: reset`; a loop surviving a reload of the window. |
 | Autoresearch | `/autoresearch <goal>` (RPC): benchmark, change, measure, in a loop on its own branch, with a dashboard. | Sent as typed; extension widgets show as plain lines. | The dashboard; start, stop, clear; a warning that it resets the worktree. |
 | Ratchet | `/ratchet` (RPC) builds an evaluation for a model-driven flow and improves the flow against it, after three approvals. | Sent as typed. | Unknown until tried; the approvals may arrive as ordinary dialogs. |
 | Vibe mode | `/vibe`: the session directs persistent worker sessions; leaving kills them. | "TUI only". | The mode, a workers list, the kill count on leaving. |
-| Prewalk | `/prewalk [into]`, `restart`, `off` (RPC): plan on one model, switch to a faster one at the first edit. `prewalk.auto` lets a judge model decide per task. | Sent as typed; raw keys. | Armed or used shown by the model button; arm, cancel, restart; the settings as a group. |
-| Advisor | `/advisor on`, `off`, `status`, `dump`, `configure` (RPC): a second model reviews each turn. `WATCHDOG.md` sets what it looks for; `WATCHDOG.yml` holds several advisors. | The `advisor` model role in Settings › Models. | A switch and status in the session; its transcript; the tuning keys as a group; editing `WATCHDOG.md`; the roster editor. |
+| Prewalk | `/prewalk [into]`, `restart`, `off` (RPC): plan on one model, switch to a faster one at the first edit. `prewalk.auto` lets a judge model decide per task. | Built as W43: a Prewalk switch in the model popover; "→ smol" on the model button while armed; omp's notices; the handoff as a row. | Choosing the target; `restart`; `prewalk.auto` and the settings as a group. |
+| Advisor | `/advisor on`, `off`, `status`, `dump`, `configure` (RPC): a second model reviews each turn. `WATCHDOG.md` sets what it looks for; `WATCHDOG.yml` holds several advisors. | Built as W43: an Advisor switch in the session's controls, its state in its colour; notes as cards in the conversation (Nit, Concern, Blocker); Session › Advisor (model, context, tokens, spend, each advisor) with "Edit what it looks for" opening `WATCHDOG.md`. | Its transcript; the tuning keys as a group; the roster editor (`WATCHDOG.yml`); "held" on a note. |
 
 ### 7.4 Sessions and the tree
 

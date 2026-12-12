@@ -165,6 +165,20 @@ export interface BridgeCapabilities {
   recap: boolean
   /** The bridge can read omp's prompt history (plans/W35 §3.2). */
   history: boolean
+  /** The bridge can read omp's record of the agents and bring a finished one back (plans/W39). */
+  agents: boolean
+  /** The bridge started omp's scheduler: messages can be sent later (plans/W42 §3.8). */
+  schedule: boolean
+  /** The bridge can list omp's magic keywords (plans/W42 §3.9). */
+  keywords: boolean
+  /** A goal's budget can change through the bridge (plans/W43 §3.2). */
+  goal: boolean
+  /** The bridge can say what the Advisor is doing (plans/W43 §3.4). */
+  advisor: boolean
+  /** The bridge can say whether Prewalk is armed (plans/W43 §3.5). */
+  prewalk: boolean
+  /** The bridge can list the role models a plan can be carried out with (plans/W43 §3.6). */
+  tiers: boolean
 }
 
 export interface ContextBreakdown {

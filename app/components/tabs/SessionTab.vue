@@ -6,6 +6,7 @@ import { clockText, doingOf } from '~/utils/omp/agents'
 import { jobMs, jobTitle } from '~/utils/omp/jobs'
 import { todoSummary } from '~/utils/omp/todos'
 import { liveParts } from '~/utils/omp/live-line'
+import { goalLine, loopLine } from '~/utils/omp/modes'
 import type { LiveKind } from '~/utils/omp/live-line'
 import { computerAtWork, toolTexts, windowApps } from '~/utils/omp/computer'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -15,6 +16,7 @@ import { baseName } from '~/utils/paths'
 
 const props = defineProps<{ tab: Tab }>()
 const tabs = useTabs()
+const terminals = useTerminals()
 const ws = useWorkspaces()
 const ui = useUi()
 const toast = useToast()
@@ -36,6 +38,9 @@ const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () =>
 defineShortcuts(chordMap('Session', {
   model: ifActive(() => ui.modelPickerRequest.value++),
   plan: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
+  find: ifActive(() => transcript.value?.find()),
+  prevPrompt: ifActive(() => transcript.value?.prompt(-1)),
+  nextPrompt: ifActive(() => transcript.value?.prompt(1)),
 }))
 
 const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>('slot')
@@ -80,10 +85,10 @@ async function onTuiCommand(name: string, args: string) {
     case 'status':
       openView('loaded')
       return
-    // omp's Agent Hub; ompi keeps the agents in Overview › Agents.
+    // omp's Agent Hub: ompi's Agents view (plans/W39-agent-hub.md).
     case 'hub':
     case 'subagents':
-      openView('overview')
+      openView('agents')
       return
     case 'queue':
       if (args) await s.followUp(args)
@@ -126,7 +131,7 @@ useEventListener(scroller, 'scroll', () => {
   const el = scroller.value
   if (el) awayFromEnd.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
 }, { passive: true })
-const transcript = useTemplateRef<{ toNewest: () => Promise<void> }>('transcript')
+const transcript = useTemplateRef<{ toNewest: () => Promise<void>, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
 // The transcript knows its window; another view (the empty session's) scrolls as a page does.
 const scrollToEnd = () => transcript.value ? void transcript.value.toNewest() : scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
 
@@ -142,7 +147,7 @@ const crew = computed(() => {
 function showCrew() {
   const s = session.value
   if (!s.activeAgents.value.some(a => a.id === s.agentPick.value)) s.agentPick.value = crew.value?.lead.id
-  openView('overview')
+  openView('agents')
 }
 
 // Where omp compacts, in percent of the window, for the live line's context part. The point comes
@@ -182,6 +187,16 @@ const turnChanged = computed(() => {
   const t = session.value.turnChanges.value
   return t.from !== undefined && t.from === staleTurn.value ? [] : t.files
 })
+/** Messages waiting to be sent later: how many, and the next one's time (plans/W42 §3.8). */
+const scheduledNext = computed(() => {
+  const list = session.value.scheduled.value
+  if (!list.length) return undefined
+  const next = new Date(Math.min(...list.map(p => p.dueAt)))
+  const today = next.toDateString() === new Date().toDateString()
+  return { count: list.length, next: next.toLocaleString([], { weekday: today ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }
+})
+/** A loop by time counts down on its line (plans/W43 §3.3). */
+const loopNow = useNow({ interval: 15_000 })
 /** The live line above the composer (plans/W12-focus.md §3.1): what is in progress, each part
  *  opening its detail. An open agent's own view takes the place instead. */
 const live = computed(() => (session.value.openAgent.value
@@ -193,6 +208,10 @@ const live = computed(() => (session.value.openAgent.value
       agents: crew.value && { running: crew.value.running, total: crew.value.total },
       todo: todoSummary(session.value.todos.value),
       jobs: session.value.jobs.value.running.length,
+      terminal: terminals.live(session.value),
+      scheduled: scheduledNext.value,
+      goal: session.value.goal.value && goalLine(session.value.goal.value),
+      loop: session.value.loop.value && loopLine(session.value.loop.value, loopNow.value.getTime()),
       changed: turnChanged.value.length,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
     })))
@@ -210,6 +229,10 @@ const lead = computed(() => {
 })
 const PART: Record<LiveKind, { icon: string, title: string }> = {
   computer: { icon: 'i-lucide-mouse-pointer-2', title: 'omp is sending input to your desktop' },
+  terminal: { icon: 'i-lucide-square-terminal', title: 'Show the terminal' },
+  goal: { icon: 'i-lucide-target', title: 'Show the goal' },
+  loop: { icon: 'i-lucide-repeat', title: 'Show the loop' },
+  scheduled: { icon: 'i-lucide-clock', title: 'Show what goes later' },
   git: { icon: 'i-lucide-git-branch', title: 'Show Git' },
   agents: { icon: '', title: 'Show the agents' },
   todo: { icon: 'i-lucide-list-checks', title: 'Show the to-do list' },
@@ -220,7 +243,9 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
 function openPart(kind: LiveKind) {
   if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
-  if (kind === 'git') return openView('git')
+  if (kind === 'scheduled') return void (session.value.scheduledOpen.value = !session.value.scheduledOpen.value)
+  if (kind === 'goal' || kind === 'loop') return void (session.value.modeOpen.value = !session.value.modeOpen.value)
+  if (kind === 'git' || kind === 'terminal') return openView(kind)
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')
   // The panel may mount now; each session has one, so the section is the one that is shown.
