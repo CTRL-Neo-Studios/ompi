@@ -11,6 +11,7 @@ import McpSection from '~/components/settings/McpSection.vue'
 import MemorySection from '~/components/settings/MemorySection.vue'
 import ModelsSection from '~/components/settings/ModelsSection.vue'
 import NotificationsSection from '~/components/settings/NotificationsSection.vue'
+import ComputerSection from '~/components/settings/ComputerSection.vue'
 import OmpSection from '~/components/settings/OmpSection.vue'
 import PluginsSection from '~/components/settings/PluginsSection.vue'
 import ProjectsSection from '~/components/settings/ProjectsSection.vue'
@@ -30,6 +31,7 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'projects', label: 'Projects', icon: 'i-lucide-folder', component: ProjectsSection },
   { id: 'accounts', label: 'Accounts', icon: 'i-lucide-key-round', component: AccountsSection },
   { id: 'models', label: 'Models', icon: 'i-lucide-cpu', component: ModelsSection },
+  { id: 'computer', label: 'Computer use', icon: 'i-lucide-mouse-pointer-2', component: ComputerSection },
   { id: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit', component: MemorySection },
   { id: 'mcp', label: 'MCP servers', icon: 'i-lucide-plug', component: McpSection },
   { id: 'plugins', label: 'Plugins', icon: 'i-lucide-package', component: PluginsSection },
@@ -54,6 +56,14 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'appearance', row: 'artifacts-make', label: 'Artifacts on request', words: 'artifact page document stage instruction system prompt ask make file' },
   { section: 'appearance', row: 'sidebar-projects', label: 'Recent projects', words: 'sidebar projects count how many recent home' },
   { section: 'appearance', row: 'composer-markdown', label: 'Format Markdown as you type', words: 'composer prompt markdown bold italic code list format editor rich text' },
+  { section: 'appearance', row: 'composer-suggest', label: 'Suggest my next message', words: 'composer suggestion prediction tab autocomplete placeholder next prompt' },
+  { section: 'appearance', row: 'composer-recap', label: 'Recap after a pause', words: 'recap summary idle pause away where things stand' },
+  { section: 'appearance', row: 'browser-live', label: 'Show omp\'s browser live', words: 'browser page picture in picture pip live tern web view' },
+  { section: 'computer', row: 'computer-enabled', label: 'Computer use in new sessions', words: 'computer use desktop control screen click type mouse keyboard' },
+  { section: 'computer', row: 'computer-takeover', label: 'Bringing a window forward', words: 'computer takeover foreground focus pointer keyboard background' },
+  { section: 'computer', row: 'computer-display', label: 'Screen', words: 'computer display monitor screenshot' },
+  { section: 'computer', row: 'computer-screen', label: 'Screen Recording', words: 'computer permission privacy screen recording capture macos' },
+  { section: 'computer', row: 'computer-accessibility', label: 'Accessibility', words: 'computer permission privacy accessibility input macos' },
   { section: 'notifications', row: 'needs-input', label: 'When a session needs your answer', words: 'notify alert question approval' },
   { section: 'notifications', row: 'finished', label: 'When a session finishes its turn', words: 'notify alert done' },
   { section: 'modes', row: '', label: 'Modes', words: 'instructions system prompt custom mode build plan' },

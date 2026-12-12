@@ -4,6 +4,7 @@ import type { FormInput, HtmlForm, HtmlFormData } from './form'
 import { fieldQuestions, formData, parseHtmlForm } from './form'
 import type { ApprovalDialog } from './live'
 import type { AskQuestion, Dialog } from './schema'
+import { computerAsk, computerCall } from './computer'
 
 export type { ApprovalDialog }
 export type ChoiceKind = 'approve' | 'approve-session' | 'remember' | 'deny' | 'other'
@@ -101,8 +102,12 @@ const folderEnd = (path: string): string => {
   return parts.length > 2 ? `…${sep}${parts.slice(-2).join(sep)}` : path
 }
 
-/** `subject` is the call's one-line subject (command or path), when the call is known. */
-export function approvalView(d: ApprovalDialog, subject?: string): ApprovalView {
+/** omp's confirmation before it takes the foreground (`computer.control.acquire`). */
+const CONTROL_ASK = 'Allow foreground computer control?'
+
+/** `subject` is the call's one-line subject (command or path), when the call is known; `apps`
+ *  names windows by id, for a computer call (plans/W36 §3.2). */
+export function approvalView(d: ApprovalDialog, subject?: string, apps?: ReadonlyMap<string, string>): ApprovalView {
   const lines = d.title.split('\n')
   if (d.options.includes(GUARD_ALLOW)) {
     const paths = lines.find(l => l.startsWith('Outside the workspace: '))?.slice('Outside the workspace: '.length)
@@ -128,7 +133,7 @@ export function approvalView(d: ApprovalDialog, subject?: string): ApprovalView 
   for (const c of choices) if (c.kind === 'deny') actions.push({ label: 'Deny', answer: c.value, dismiss: true })
   actions.sort((a, b) => Number(!!b.primary) - Number(!!a.primary))
   return {
-    what: (tool && ASKS[tool]) ?? (tool ? `Let omp use ${tool}?` : lines[0] ?? 'Allow this?'),
+    what: tool === 'computer' ? computerAsk(computerCall(approvalDetail(d)), apps) : (tool && ASKS[tool]) ?? (tool ? `Let omp use ${tool}?` : lines[0] ?? 'Allow this?'),
     detail: approvalDetail(d) || subject || '',
     actions,
     remember,
@@ -224,6 +229,8 @@ export function dialogView(d: Dialog, checkedOut?: string): DialogView {
       return { kind: 'choice', title: TITLES[d.title] ?? d.title, options }
     }
     case 'confirm':
+      // omp asking for the keyboard and mouse (`computer.control.acquire`, plans/W36 §3.2).
+      if (d.title === CONTROL_ASK) return { kind: 'confirm', title: 'omp wants to take the keyboard and mouse', message: `${(d.message ?? '').split('\n\n')[0]}\n\nFor this task only. Esc on your keyboard, or Stop, takes them back.` }
       return { kind: 'confirm', title: d.title, message: d.message }
     case 'input':
       return { kind: 'text', title: d.title, multiline: false, placeholder: d.placeholder, prefill: '' }

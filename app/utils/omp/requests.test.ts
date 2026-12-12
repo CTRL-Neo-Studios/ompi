@@ -23,6 +23,14 @@ describe('approvals', () => {
 })
 
 describe('approval cards', () => {
+  test('a computer call says what it will do in which app; omp asking for the controls says so (W36)', () => {
+    const title = `Allow tool: computer\nArguments:\n${JSON.stringify({ chain: [{ method: 'window', args: ['24209'] }, { method: 'click', args: [640, 401] }], action: 'call' }, null, 2)}`
+    const v = approvalView(approval(['Approve', 'Deny'], title), undefined, new Map([['24209', 'Tern']]))
+    expect(v.what).toBe('Click in Tern at 640, 401?')
+    expect(v.detail).toStartWith('Arguments:')
+    expect(dialogView({ id: 'c', method: 'confirm', title: 'Allow foreground computer control?', message: 'drag the slider\n\nFor this task only. Use the host interrupt to stop and revoke control.' }))
+      .toEqual({ kind: 'confirm', title: 'omp wants to take the keyboard and mouse', message: 'drag the slider\n\nFor this task only. Esc on your keyboard, or Stop, takes them back.' })
+  })
   test('omp approvals read as a question with Allow once first and Deny last', () => {
     const v = approvalView(approval(['Approve', 'Approve bash for this session', 'Deny']))
     expect([v.what, v.detail]).toEqual(['Run this command?', 'rm -rf build'])

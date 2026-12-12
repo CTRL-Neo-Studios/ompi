@@ -7,8 +7,10 @@ import { jobMs, jobTitle } from '~/utils/omp/jobs'
 import { todoSummary } from '~/utils/omp/todos'
 import { liveParts } from '~/utils/omp/live-line'
 import type { LiveKind } from '~/utils/omp/live-line'
+import { computerAtWork, toolTexts, windowApps } from '~/utils/omp/computer'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { background, errorText } from '~/utils/background'
+import { copyItem, vMenu } from '~/utils/menus'
 import { baseName } from '~/utils/paths'
 
 const props = defineProps<{ tab: Tab }>()
@@ -185,6 +187,8 @@ const turnChanged = computed(() => {
 const live = computed(() => (session.value.openAgent.value
   ? []
   : liveParts({
+      // omp sending input to the desktop now, and the app it acts in (plans/W36 §3.3).
+      computer: computerAtWork(session.value.live.value.tools.values(), windowApps(toolTexts(session.value.live.value.tools.values()))),
       git: session.value.gitWork.value,
       agents: crew.value && { running: crew.value.running, total: crew.value.total },
       todo: todoSummary(session.value.todos.value),
@@ -205,6 +209,7 @@ const lead = computed(() => {
   }
 })
 const PART: Record<LiveKind, { icon: string, title: string }> = {
+  computer: { icon: 'i-lucide-mouse-pointer-2', title: 'omp is sending input to your desktop' },
   git: { icon: 'i-lucide-git-branch', title: 'Show Git' },
   agents: { icon: '', title: 'Show the agents' },
   todo: { icon: 'i-lucide-list-checks', title: 'Show the to-do list' },
@@ -213,6 +218,7 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
   context: { icon: 'i-lucide-gauge', title: 'Show the context' },
 }
 function openPart(kind: LiveKind) {
+  if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
   if (kind === 'git') return openView('git')
   // The changed files are in the Git view, folded until asked for; this part asks for them.
@@ -378,6 +384,18 @@ watch(
           :class="session.partial.value ? 'pb-4 sm:pb-6' : 'pt-[calc(var(--ui-header-height)+1.75rem)] pb-4 sm:pb-6'"
           @rewind="askRewind"
         />
+        <!-- omp's recap after a pause (plans/W35 §3.3): Reference, gone with the next message. -->
+        <p
+          v-if="session.side.value.recap && !session.streaming.value"
+          v-menu="() => [copyItem('Copy recap', session.side.value.recap!)]"
+          class="recap"
+        >
+          <UIcon
+            name="i-lucide-history"
+            class="mt-0.5 size-4 shrink-0"
+          />
+          <span>{{ session.side.value.recap }}</span>
+        </p>
 
         <div
           v-for="c in session.commandOutput.value.slice(-3)"
@@ -482,6 +500,16 @@ watch(
                   {{ p.text }}
                 </template>
               </button>
+              <!-- Stop: omp's interrupt releases held keys and buttons and the controls (W36.D4). -->
+              <UButton
+                v-if="p.kind === 'computer'"
+                label="Stop"
+                size="xs"
+                color="neutral"
+                variant="outline"
+                class="shrink-0"
+                @click="session.abort()"
+              />
             </template>
             <small v-if="lead?.time"><span class="num">{{ lead.time }}</span></small>
           </div>
@@ -502,6 +530,8 @@ watch(
                 @click="scrollToEnd"
               />
             </Transition>
+            <!-- omp's page, live, over the conversation while a turn works in it (W34). -->
+            <BrowserPip :session="session" />
             <RequestSlot
               ref="slot"
               :session="session"
@@ -537,4 +567,5 @@ watch(
 .crew .part:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 4px; }
 @keyframes crew-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .crew { animation: none; } }
+.recap { display: flex; gap: 8px; margin-top: -8px; font-size: 13px; font-style: italic; color: var(--ui-text-muted); }
 </style>

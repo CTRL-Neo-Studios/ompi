@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --warn: #b45309; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --warn: #f59e0b; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .a { fill: var(--accent); } .s { font-size: 11.5px; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); stroke: var(--border); }
+  </style>
+
+  <!-- 1. The card, in words -->
+  <text class="m s" x="0" y="12">Needs the user: a computer call that changes something asks, in words, naming the app.</text>
+  <rect class="card" x="0.5" y="22.5" width="759" height="92" rx="12"/>
+  <circle cx="20" cy="44" r="4" fill="var(--warn)"/>
+  <text class="f" x="32" y="48" font-weight="600">Type “Format Document” into Code?</text>
+  <text class="m s" x="32" y="68">After pressing ⌘⇧P in the same window. omp types in the background; Code stays behind your app.</text>
+  <rect class="box" x="32.5" y="80.5" width="92" height="24" rx="6"/><text class="f s" x="44" y="97">Allow once ↵</text>
+  <rect class="box" x="132.5" y="80.5" width="140" height="24" rx="6"/><text class="f s" x="144" y="97">Allow for this session</text>
+  <rect class="box" x="280.5" y="80.5" width="60" height="24" rx="6"/><text class="f s" x="292" y="97">Deny</text>
+  <text class="m s" x="700" y="97" text-anchor="end">Details ›</text>
+
+  <!-- 2. The controls request -->
+  <text class="m s" x="0" y="140">Needs the user: omp asking for the keyboard and mouse.</text>
+  <rect class="card" x="0.5" y="150.5" width="759" height="70" rx="12"/>
+  <circle cx="20" cy="172" r="4" fill="var(--warn)"/>
+  <text class="f" x="32" y="176" font-weight="600">omp wants to take the keyboard and mouse: “drag the slider in Photos”</text>
+  <rect class="box" x="32.5" y="188.5" width="60" height="24" rx="6"/><text class="f s" x="44" y="205">Allow</text>
+  <rect class="box" x="100.5" y="188.5" width="60" height="24" rx="6"/><text class="f s" x="112" y="205">Deny</text>
+  <text class="m s" x="176" y="205">Esc on your keyboard takes them back.</text>
+
+  <!-- 3. Live line and the switch -->
+  <text class="m s" x="0" y="248">Live: while omp sends input, one line by the composer with Stop. The switch sits with the session's controls.</text>
+  <circle cx="14" cy="270" r="4" class="a"/>
+  <text class="f" x="26" y="274" font-weight="500">omp is using the computer</text>
+  <text class="m" x="196" y="274">· Code</text>
+  <rect class="box" x="246.5" y="260.5" width="54" height="22" rx="6"/><text class="f s" x="259" y="276">Stop</text>
+  <rect class="card" x="0.5" y="290.5" width="759" height="70" rx="12"/>
+  <text class="d" x="18" y="320">Ask omp to do something…</text>
+  <text class="m s" x="18" y="346">Build ⌄    Claude Opus · high ⌄</text>
+  <rect class="box" x="216.5" y="333.5" width="122" height="20" rx="10"/>
+  <circle cx="230" cy="343.5" r="4" class="a"/>
+  <text class="f s" x="240" y="347">Computer use: on</text>
+  <text class="m s" x="740" y="347" text-anchor="end">Edits allowed</text>
+
+  <!-- 4. Settings -->
+  <text class="m s" x="0" y="390">Reference: Settings › Computer use. omp's own keys; the permissions are ompi's, which launches omp.</text>
+  <rect class="card" x="0.5" y="400.5" width="759" height="112" rx="12"/>
+  <text class="f" x="18" y="426">Computer use in new sessions</text><text class="m s" x="740" y="426" text-anchor="end">Off</text>
+  <text class="f" x="18" y="452">Taking over</text><text class="m s" x="740" y="452" text-anchor="end">When it must, briefly · Never</text>
+  <text class="f" x="18" y="478">Screen Recording</text><text class="m s" x="140" y="478">ompi has it</text>
+  <text class="f" x="18" y="502">Accessibility</text><text class="m s" x="140" y="502">Missing: omp can look but not click or type</text>
+  <rect class="box" x="604.5" y="488.5" width="136" height="20" rx="6"/><text class="f s" x="614" y="503">Open System Settings</text>
+</svg>

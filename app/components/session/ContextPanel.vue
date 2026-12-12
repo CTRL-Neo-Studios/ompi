@@ -151,6 +151,13 @@ function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quie
   }
   // A browser row names its tab: show that tab while omp has it.
   if (v === 'browser' && arg && browserTabs.value.some(t => t.name === arg)) return show(browserKey(arg))
+  // A live page (W34) names its block: its tab may be newer than the list.
+  if (v === 'browser' && arg?.startsWith('#')) {
+    void loadTabs().then(() => {
+      const t = browserTabs.value.find(t => t.targetId === arg.slice(1))
+      if (t) show(browserKey(t.name))
+    })
+  }
   if (v === 'outline' && arg) pick.value = { entryId: arg, seq }
   // `git:<what>` asks the Git view for a part or an action (`openGit`); a path shows that file.
   if (v === 'git' && arg?.startsWith('git:')) gitAsk.value = { what: arg.slice(4), seq }
@@ -369,6 +376,8 @@ defineShortcuts(chordMap('Sidebar', {
       <BrowserTabView
         :tab="t"
         :shot="session.browser.value.shots[t.name]"
+        :handle="session.handle.value"
+        :active="shown === browserKey(t.name)"
         @reveal="emit('reveal', $event)"
       />
     </div>

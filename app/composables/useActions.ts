@@ -37,6 +37,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   const report = useReport()()
   const move = useMoveSession()
   const pluginViews = usePluginViews()
+  const livePages = useLivePages()
 
   const insert = (text: string) => {
     u.composerInsert.value = { text, seq: (u.composerInsert.value?.seq ?? 0) + 1 }
@@ -121,6 +122,15 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           { label: 'Change model…', icon: 'i-lucide-cpu', kbds: kbds('model'), onSelect: () => u.modelPickerRequest.value++ },
           { label: 'Go to message…', icon: 'i-lucide-text-search', kbds: kbds('goToMessage'), children: promptItems(s.items.value) },
           { label: 'Show the outline', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') },
+          // The page omp acted in last, live in its sidebar tab (plans/W34-browser-pip.md §3.4); else the Browser view.
+          {
+            label: 'Show omp\'s browser',
+            icon: 'i-lucide-globe',
+            onSelect: () => {
+              const page = livePages.of(s.handle.value)[0]
+              openView('browser', page && `#${page.block}`)
+            },
+          },
           {
             label: 'Access scope',
             icon: 'i-lucide-shield',

@@ -2,10 +2,12 @@
 // work in progress, each part shown only while it is true, in a fixed order.
 import type { TodoSummary } from './todos'
 
-export type LiveKind = 'git' | 'agents' | 'todo' | 'jobs' | 'changes' | 'context'
+export type LiveKind = 'computer' | 'git' | 'agents' | 'todo' | 'jobs' | 'changes' | 'context'
 export interface LivePart { kind: LiveKind, text: string }
 
 export interface LiveInput {
+  /** omp is sending input to the desktop: the app it acts in, "" when unnamed (plans/W36 §3.3). */
+  computer?: string
   /** What the Git view is doing that takes a while: "Pushing dev" (plans/W33 §3). */
   git?: string
   /** Agents working, of how many the calls started. */
@@ -27,6 +29,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export function liveParts(s: LiveInput): LivePart[] {
   const parts: LivePart[] = []
+  // First: it's the user's own pointer and keyboard.
+  if (s.computer !== undefined) parts.push({ kind: 'computer', text: s.computer ? `omp is using the computer · ${s.computer}` : 'omp is using the computer' })
   if (s.git) parts.push({ kind: 'git', text: s.git })
   if (s.agents?.running) parts.push({ kind: 'agents', text: `${s.agents.running} of ${plural(s.agents.total, 'agent')} running` })
   if (s.todo?.open) parts.push({ kind: 'todo', text: `${s.todo.done} of ${s.todo.total} done` })

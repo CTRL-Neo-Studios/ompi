@@ -16,6 +16,7 @@ describe('parseSettings', () => {
       transcript: { tools: 'expanded', thinking: 'folded', work: true, working: 'segments', rail: true },
       notifications: { needsInput: true, finished: true },
       artifacts: { make: true },
+      browser: { live: true },
       sidebar: { projects: 12, deleteEmpty: true },
       composer: { markdown: true },
       updates: { channel: 'auto' },

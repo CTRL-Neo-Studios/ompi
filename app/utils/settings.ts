@@ -94,6 +94,10 @@ export interface Settings {
     /** omp is told to make artifacts (plans/ARTIFACTS.md §3.2). */
     make: boolean
   }
+  browser: {
+    /** omp's pages show live in ompi's window (plans/W34-browser-pip.md, W34.D7). */
+    live: boolean
+  }
   sidebar: {
     /** How many of the most recently active projects the sidebar lists (QoL1 §3.2). */
     projects: number
@@ -120,6 +124,7 @@ export const DEFAULT_SETTINGS: Settings = {
   transcript: { tools: 'preview', thinking: 'folded', work: true, working: 'segments', rail: false },
   notifications: { needsInput: true, finished: false },
   artifacts: { make: true },
+  browser: { live: true },
   sidebar: { projects: 12, deleteEmpty: true },
   composer: { markdown: false },
   updates: { channel: 'auto' },
@@ -165,6 +170,9 @@ const Schema = z.object({
   artifacts: z.object({
     make: field(z.boolean(), d.artifacts.make),
   }).catch(d.artifacts),
+  browser: z.object({
+    live: field(z.boolean(), d.browser.live),
+  }).catch(d.browser),
   sidebar: z.object({
     projects: field(z.number().int().min(SIDEBAR_PROJECTS.min).max(SIDEBAR_PROJECTS.max), d.sidebar.projects),
     deleteEmpty: field(z.boolean(), d.sidebar.deleteEmpty),
@@ -181,5 +189,5 @@ const Schema = z.object({
  *  preset a later version removed) doesn't reset everything else. */
 export function parseSettings(raw: unknown): Settings {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  return Schema.parse({ appearance: obj.appearance ?? {}, transcript: obj.transcript ?? {}, notifications: obj.notifications ?? {}, artifacts: obj.artifacts ?? {}, sidebar: obj.sidebar ?? {}, composer: obj.composer ?? {}, updates: obj.updates ?? {} }) as Settings
+  return Schema.parse({ appearance: obj.appearance ?? {}, transcript: obj.transcript ?? {}, notifications: obj.notifications ?? {}, artifacts: obj.artifacts ?? {}, browser: obj.browser ?? {}, sidebar: obj.sidebar ?? {}, composer: obj.composer ?? {}, updates: obj.updates ?? {} }) as Settings
 }

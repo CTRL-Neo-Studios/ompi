@@ -76,6 +76,9 @@ export interface SessionCore {
   bridgeResults: number
   /** ompi asked omp for a title (`/rename`); its one-line report is not shown as command output. */
   titling: boolean
+  /** Computer use is on for this session (omp's `/computer`, plans/W36 §3.1); undefined until
+   *  the bridge or omp says. */
+  computer?: boolean
   /** Plugin failures since the process started (`extension_error`), as `path: error`
    *  (plans/W24-creator-mode.md §3.3). */
   pluginErrors: string[]
@@ -108,6 +111,8 @@ export type SessionEvent
     /** ompi sent `/rename` to title the session. */
     /** ompi asked omp for a title (`on`), or the request failed. */
     | { type: 'titling', on: boolean }
+    /** What the bridge says of computer use when the session starts. */
+    | { type: 'computer', on: boolean }
 
 export type Effect
   /** Fetch new entries (awaited before the next effect). */
@@ -143,12 +148,16 @@ const TITLE_REPORT = /^(Session renamed to |Could not generate a session title|R
 const ACCESS_PREFIX = 'ompi-access:'
 /** What a plugin's extension sends its view, through the bridge. */
 const VIEW_PREFIX = 'ompi-view:'
+/** A suggestion or a recap is journaled in the session file (plans/W35, `composer-side.ts`). */
+const SIDE_PREFIX = 'ompi-side:'
 /** omp's answer to `/forget-approvals`, which ompi sends from its menus: a notice, not text above
  *  the composer. */
 const FORGOTTEN = /^Remembered approvals forgotten/
 /** omp's report of a `/wt` or `/move` that worked: the `session-move` row says it (plans/W16
  *  §3.1), and it is there after a reload, which this text isn't. Refusals still show. */
 const MOVED = /^Moved to (worktree )?\//
+/** omp's answer to `/computer`: the switch shows it (plans/W36 §3.1). */
+const COMPUTER = /^Computer use (enabled|disabled) for this session\./
 
 export function initialCore(): SessionCore {
   return {
@@ -204,6 +213,8 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
       return step({ ...s, live: emptyLive(), pendingPrompt: undefined })
     case 'titling':
       return step({ ...s, titling: e.on })
+    case 'computer':
+      return step({ ...s, computer: e.on })
     case 'prompted':
       return step({ ...s, pendingPrompt: e.text === undefined ? undefined : { text: e.text, images: e.images ?? [] } })
     case 'answered':
@@ -275,6 +286,8 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       if (s.titling && TITLE_REPORT.test(f.text)) return step({ ...s, titling: false })
       if (FORGOTTEN.test(f.text)) return step(notice(s, 'info', stripAnsi(f.text)))
       if (MOVED.test(f.text)) return step(s)
+      const computer = COMPUTER.exec(f.text)
+      if (computer) return step({ ...s, computer: computer[1] === 'enabled' })
       const seq = s.seq + 1
       return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text: stripAnsi(f.text) }] })
     }
@@ -330,6 +343,7 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
     case 'notify':
       if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
+      if (f.message.startsWith(SIDE_PREFIX)) return step(s, { type: 'sync' })
       if (f.message.startsWith(VIEW_PREFIX)) {
         const m = parseJson(f.message.slice(VIEW_PREFIX.length)) as { plugin?: unknown, data?: unknown, open?: unknown } | undefined
         return typeof m?.plugin === 'string' ? step(s, { type: 'view', plugin: m.plugin, data: m.data, open: typeof m.open === 'string' ? m.open : undefined }) : step(s)

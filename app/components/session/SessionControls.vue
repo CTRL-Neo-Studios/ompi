@@ -4,6 +4,7 @@
 // access level, always visible. Full access shows in the warning colour.
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
+import { host } from '~/utils/omp/host'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ attach: [] }>()
@@ -69,6 +70,29 @@ const scopeItems = computed(() => [
     ? [[{ label: 'Forget remembered approvals', description: 'Files and folders allowed with Remember…, in every project', icon: 'i-lucide-eraser', onSelect: () => void run('forget approvals', () => props.session.prompt('/forget-approvals')) }]]
     : []),
 ])
+
+// --- computer use (plans/W36-computer-use.md §3.1): this session only, as omp's `/computer`.
+
+const hasComputer = computed(() => props.session.commands.value.some(c => c.name === 'computer'))
+async function toggleComputer() {
+  const on = !props.session.computer.value
+  await run('switch computer use', () => props.session.setComputer(on))
+  if (!on) return
+  // On with a permission missing: say which, and where it is granted.
+  const p = await host.computerPermissions().catch(() => undefined)
+  const missing = p?.platform === 'macos' ? [p.screen ? '' : 'Screen Recording', p.accessibility ? '' : 'Accessibility'].filter(Boolean) : []
+  if (!missing.length) return
+  toast.add({
+    title: `ompi doesn't have ${missing.join(' or ')}`,
+    description: 'omp can\'t fully see or work your windows until macOS allows ompi.',
+    color: 'warning',
+    icon: 'i-lucide-mouse-pointer-2',
+    actions: [{ label: 'Open Settings', onClick: () => {
+      ui.settingsSection.value = 'computer'
+      tabs.open({ kind: 'settings' })
+    } }],
+  })
+}
 
 const mode = computed(() => props.session.currentMode.value)
 const modeItems = computed(() => [
@@ -199,6 +223,24 @@ const modeItems = computed(() => [
       :title="t"
       class="chip max-w-40 truncate"
     />
+
+    <UTooltip
+      v-if="hasComputer"
+      :text="session.computer.value ? 'Computer use is on: omp can see and work your windows. Click to turn it off for this session.' : 'Computer use is off. Click to let omp see and work your windows in this session.'"
+    >
+      <button
+        type="button"
+        class="pick"
+        :class="{ 'text-primary': session.computer.value }"
+        :aria-pressed="!!session.computer.value"
+        aria-label="Computer use"
+        :disabled="session.handle.value === undefined"
+        @click="toggleComputer"
+      >
+        <UIcon name="i-lucide-mouse-pointer-2" />
+        <span v-if="session.computer.value">Computer</span>
+      </button>
+    </UTooltip>
 
     <UDropdownMenu
       :items="scopeItems"

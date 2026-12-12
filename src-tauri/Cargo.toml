@@ -34,7 +34,7 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-store = "2.5.1"
-tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt"] }
+tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt", "net"] }
 base64 = "0.22"
 notify = "9"
 # omp's usage history (`stats.db`), read-only. Bundled so it never depends on a system SQLite.
@@ -48,5 +48,15 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2.4.0"
 
+# omp's browser as web views in ompi's window (plans/W34-browser-pip.md, `src/tern/mac.rs`).
+# The same crates and versions wry already builds the main web view with.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSError", "NSDictionary", "NSValue", "NSGeometry", "NSData", "NSProcessInfo", "NSRange", "NSObjCRuntime", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSWindow", "NSResponder", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSPasteboard", "NSAppearance", "NSGraphics"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKUserScript", "WKContentWorld", "WKScriptMessage", "WKScriptMessageHandler", "WKFrameInfo", "WKNavigation", "WKNavigationDelegate", "WKNavigationAction", "WKNavigationResponse", "WKUIDelegate", "WKWindowFeatures", "WKWebsiteDataStore", "WKSnapshotConfiguration", "WKPreferences", "block2", "objc2-app-kit"] }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread"] }
+

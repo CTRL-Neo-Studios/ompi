@@ -3131,9 +3131,14 @@ name = "ompi"
 version = "0.1.0-alpha.5"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "futures-util",
  "log",
  "notify",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "parking_lot",
  "reqwest",
  "rusqlite",
