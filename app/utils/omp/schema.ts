@@ -66,6 +66,16 @@ export const Message = z.union([
     files: z.array(z.object({ path: z.string(), content: z.string().catch(''), lineCount: z.number().optional(), skippedReason: z.string().optional(), image: z.unknown().optional() })
       .transform(f => ({ path: f.path, kind: readKind(f), lines: f.lineCount }))).catch([]),
   }),
+  // A `!cmd` the user ran through omp (plans/W41-terminal.md §3.2).
+  z.object({
+    role: z.literal('bashExecution'),
+    command: z.string(),
+    output: z.string().catch(''),
+    exitCode: z.number().optional().catch(undefined),
+    cancelled: z.boolean().catch(false),
+    truncated: z.boolean().catch(false),
+    excludeFromContext: z.boolean().catch(false),
+  }),
   z.object({ role: z.string() }).transform(m => ({ role: 'other' as const, originalRole: m.role })),
 ])
 export type Message = z.infer<typeof Message>

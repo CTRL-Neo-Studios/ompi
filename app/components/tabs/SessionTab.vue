@@ -15,6 +15,7 @@ import { baseName } from '~/utils/paths'
 
 const props = defineProps<{ tab: Tab }>()
 const tabs = useTabs()
+const terminals = useTerminals()
 const ws = useWorkspaces()
 const ui = useUi()
 const toast = useToast()
@@ -193,6 +194,7 @@ const live = computed(() => (session.value.openAgent.value
       agents: crew.value && { running: crew.value.running, total: crew.value.total },
       todo: todoSummary(session.value.todos.value),
       jobs: session.value.jobs.value.running.length,
+      terminal: terminals.live(session.value),
       changed: turnChanged.value.length,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
     })))
@@ -210,6 +212,7 @@ const lead = computed(() => {
 })
 const PART: Record<LiveKind, { icon: string, title: string }> = {
   computer: { icon: 'i-lucide-mouse-pointer-2', title: 'omp is sending input to your desktop' },
+  terminal: { icon: 'i-lucide-square-terminal', title: 'Show the terminal' },
   git: { icon: 'i-lucide-git-branch', title: 'Show Git' },
   agents: { icon: '', title: 'Show the agents' },
   todo: { icon: 'i-lucide-list-checks', title: 'Show the to-do list' },
@@ -220,7 +223,7 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
 function openPart(kind: LiveKind) {
   if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
-  if (kind === 'git') return openView('git')
+  if (kind === 'git' || kind === 'terminal') return openView(kind)
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')
   // The panel may mount now; each session has one, so the section is the one that is shown.

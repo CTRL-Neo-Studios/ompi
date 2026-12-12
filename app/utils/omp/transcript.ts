@@ -40,6 +40,9 @@ export interface Siblings {
   ids: string[]
 }
 
+/** A `!cmd` the user ran through omp: what it printed and how it ended. */
+export interface ShellRun { output: string, exitCode?: number, cancelled: boolean, truncated: boolean, /** `!!`: kept out of the model's context. */ excluded: boolean }
+
 export type Item
   = | {
     kind: 'user'
@@ -56,8 +59,9 @@ export type Item
   }
   | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
     /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
-     *  what omp recalled, shown when the row opens. `folder`: the session moved there. */
-  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string }
+     *  what omp recalled, shown when the row opens. `folder`: the session moved there. `shell`: a
+     *  `!cmd` the user ran (plans/W41-terminal.md §3.2), `text` its command. */
+  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string, shell?: ShellRun }
 
 /** Tool calls on the active path that have no result yet, oldest first. After a webview reload
  *  these are the only record of a call waiting on approval: the live turn starts empty. */
@@ -264,6 +268,10 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       else if (m.role === 'fileMention') {
         const user = items.at(-1)
         if (user?.kind === 'user') user.read = Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }]))
+      }
+      else if (m.role === 'bashExecution') {
+        seenMessage = true
+        items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-square-terminal', text: m.command, shell: { output: m.output, exitCode: m.exitCode, cancelled: m.cancelled, truncated: m.truncated, excluded: m.excludeFromContext } })
       }
       else if (m.role === 'assistant') {
         seenMessage = true

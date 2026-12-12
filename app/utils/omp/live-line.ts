@@ -2,7 +2,7 @@
 // work in progress, each part shown only while it is true, in a fixed order.
 import type { TodoSummary } from './todos'
 
-export type LiveKind = 'computer' | 'git' | 'agents' | 'todo' | 'jobs' | 'changes' | 'context'
+export type LiveKind = 'computer' | 'terminal' | 'git' | 'agents' | 'todo' | 'jobs' | 'changes' | 'context'
 export interface LivePart { kind: LiveKind, text: string }
 
 export interface LiveInput {
@@ -14,7 +14,9 @@ export interface LiveInput {
   agents?: { running: number, total: number }
   todo?: TodoSummary
   jobs?: number
-  /** Files the latest turn changed. */
+  /** A command running in a terminal the user doesn't see, and whether it seems to wait for
+   *  input (plans/W41-terminal.md §3). */
+  terminal?: { name: string, waiting: boolean }
   changed: number
   /** Context used, and where omp compacts (both in percent of the window); `compactAt` is absent
    *  when omp doesn't compact on its own or it isn't known. */
@@ -31,10 +33,13 @@ export function liveParts(s: LiveInput): LivePart[] {
   const parts: LivePart[] = []
   // First: it's the user's own pointer and keyboard.
   if (s.computer !== undefined) parts.push({ kind: 'computer', text: s.computer ? `omp is using the computer · ${s.computer}` : 'omp is using the computer' })
+  // A command waiting on the user comes next; one running is work like a job's.
+  if (s.terminal?.waiting) parts.push({ kind: 'terminal', text: 'Terminal waits for input' })
   if (s.git) parts.push({ kind: 'git', text: s.git })
   if (s.agents?.running) parts.push({ kind: 'agents', text: `${s.agents.running} of ${plural(s.agents.total, 'agent')} running` })
   if (s.todo?.open) parts.push({ kind: 'todo', text: `${s.todo.done} of ${s.todo.total} done` })
   if (s.jobs) parts.push({ kind: 'jobs', text: `${plural(s.jobs, 'job')} running` })
+  if (s.terminal && !s.terminal.waiting) parts.push({ kind: 'terminal', text: `Terminal · ${s.terminal.name}` })
   if (s.changed) parts.push({ kind: 'changes', text: `${plural(s.changed, 'file')} changed` })
   const c = s.context
   if (c && c.percent >= (c.compactAt === undefined ? NO_POINT : c.compactAt - NEAR)) {

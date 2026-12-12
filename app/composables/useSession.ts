@@ -105,6 +105,8 @@ const Breakdown = z.object({
 
 /** Compaction and branch summaries answer only when they have finished. */
 const COMPACT_TIMEOUT_MS = 10 * 60_000
+/** A `!cmd` longer than this belongs in the terminal; omp's own run is stopped by Esc. */
+const SHELL_TIMEOUT_MS = 10 * 60_000
 /** A commit runs git's hooks and a written message waits on a model: both outlast the bridge's
  *  30 s. Writing one took about 13 s with a local model (plans/W10 §6). */
 const GIT_WAIT_MS = 3 * 60_000
@@ -526,6 +528,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const activeAgents = stableList(() => agents.value.filter(isActive))
   /** The agent whose own conversation is shown in place of the session's. */
   const openAgent = ref<string>()
+  /** A `!cmd` runs through omp (plans/W41-terminal.md §3.2). */
+  const shellRunning = ref(false)
   /** The agent picked out in the sidebar's Agents view. */
   const agentPick = ref<string>()
   /** omp's record of the agents, as last read for the Agents view (plans/W39-agent-hub.md). */
@@ -621,8 +625,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     })
   }
 
+  /** Stop the turn, or the `!cmd` running instead of one. */
   async function abort(): Promise<void> {
-    await api.request(need(), { type: 'abort' })
+    await api.request(need(), { type: shellRunning.value ? 'abort_bash' : 'abort' })
   }
 
   /** Abort a running turn and wait for it to end: omp refuses to move in the tree while busy. */
@@ -1040,6 +1045,23 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await ready()
       await api.request(need(), { type: 'follow_up', message })
     },
+    /** A `!cmd` through omp's `bash` (plans/W41-terminal.md §3.2): it shows as sent at once, and
+     *  as omp saved it, with its output, once done. `exclude` keeps it out of the model's context. */
+    async shell(command: string, exclude: boolean): Promise<void> {
+      if (handle.value === undefined && !startPromise) await start()
+      await ready()
+      dispatch({ type: 'prompted', text: `${exclude ? '!!' : '!'}${command}` })
+      shellRunning.value = true
+      try {
+        await api.request(need(), { type: 'bash', command, excludeFromContext: exclude }, undefined, { timeoutMs: SHELL_TIMEOUT_MS })
+      }
+      finally {
+        shellRunning.value = false
+        dispatch({ type: 'prompted' })
+        await reloadEntries()
+      }
+    },
+    shellRunning: computed(() => shellRunning.value),
     abort: afterStart(abort),
     /** Answer an open dialog; build `answer` with utils/omp/requests. */
     async answer(dialog: Dialog, response: Answer): Promise<void> {

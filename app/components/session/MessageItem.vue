@@ -218,8 +218,45 @@ async function arm(e: Event) {
 </script>
 
 <template>
+  <!-- A `!cmd` the user ran through omp (plans/W41-terminal.md §3.2): the command and what it printed. -->
   <div
-    v-if="item.kind === 'event'"
+    v-if="item.kind === 'event' && item.shell"
+    class="shrun my-1 flex flex-col transition-opacity duration-200 ease-out"
+    :class="{ 'opacity-30': dropped }"
+  >
+    <div class="flex items-center gap-2 text-xs text-dimmed">
+      <UIcon
+        name="i-lucide-square-terminal"
+        class="size-3.5 shrink-0"
+      />
+      <code class="min-w-0 flex-1 truncate font-mono text-[12.5px] text-highlighted">$ {{ item.text }}</code>
+      <span
+        v-if="item.shell.cancelled"
+        class="shrink-0"
+      >Stopped</span>
+      <span
+        v-else-if="item.shell.exitCode"
+        class="shrink-0 text-error"
+      >Exit {{ item.shell.exitCode }}</span>
+      <span
+        v-if="item.shell.excluded"
+        class="shrink-0"
+        title="Run with !!: omp's model doesn't see it"
+      >Not in the model's context</span>
+    </div>
+    <pre
+      v-if="item.shell.output.trim()"
+      class="shell-out"
+    >{{ item.shell.output.replace(/\n$/, '') }}</pre>
+    <p
+      v-if="item.shell.truncated"
+      class="mt-1 text-xs text-dimmed"
+    >
+      Cut short: omp kept the end of the output.
+    </p>
+  </div>
+  <div
+    v-else-if="item.kind === 'event'"
     class="flex flex-col transition-opacity duration-200 ease-out"
     :class="{ 'opacity-30': dropped }"
   >
@@ -540,6 +577,8 @@ async function arm(e: Event) {
 </template>
 
 <style scoped>
+.shrun { padding: 8px 10px; border: 1px solid var(--ui-border); border-radius: 8px; }
+.shell-out { margin-top: 6px; max-height: 320px; overflow: auto; font: 12px/1.5 var(--font-mono); white-space: pre; color: var(--ui-text-muted); }
 /* The actions float in the gap under the message instead of taking a row of their own
    (UI-POLISH F1), 5 px clear of it; messages sit 28 px apart and the row appears on hover. */
 .acts {

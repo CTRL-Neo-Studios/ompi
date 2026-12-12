@@ -51,6 +51,8 @@
     "@tauri-apps/plugin-updater": "~2.14.1",
     "@type32/codemirror-rich-obsidian-editor": "^0.5.0",
     "@vueuse/nuxt": "15.1.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "beautiful-mermaid": "^1.1.3",
     "codemirror": "^6.0.2",
     "comark": "0.10.0",

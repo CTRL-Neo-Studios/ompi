@@ -20,4 +20,9 @@ describe('live line', () => {
     expect(liveParts({ changed: 0, context: { percent: 84 } })).toEqual([])
     expect(liveParts({ changed: 0, context: { percent: 85 } })).toEqual([{ kind: 'context', text: 'Context 85%' }])
   })
+
+  test('a terminal command the user can\'t see: waiting for input comes first, running after the jobs', () => {
+    expect(liveParts({ changed: 1, jobs: 1, terminal: { name: 'bun', waiting: false } }).map(p => p.text)).toEqual(['1 job running', 'Terminal · bun', '1 file changed'])
+    expect(liveParts({ changed: 0, git: 'Pushing dev', terminal: { name: 'npm', waiting: true } }).map(p => p.text)).toEqual(['Terminal waits for input', 'Pushing dev'])
+  })
 })

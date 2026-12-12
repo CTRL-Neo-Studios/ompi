@@ -1,6 +1,6 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { needsArgs, routeSlash, slashSuggestions, typedCommand } from './slash'
+import { needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from './slash'
 
 describe('slash commands', () => {
   test('TUI-only and ompi commands stay local; everything else goes to omp', () => {
@@ -62,5 +62,13 @@ describe('slash commands', () => {
     expect(typedCommand('## Code Review Request\n\n### Mode\n\nReviewing uncommitted changes (staged + unstaged)\n\n…')).toBe('/review')
     expect(typedCommand('## Code Review Request\n\nMode: custom instructions.\n…')).toBe('/review')
     expect(typedCommand('## Code Review Request: please look at this')).toBeUndefined()
+  })
+
+  test('!cmd runs a command through omp, !!cmd keeps it out of the context; a bare ! or !!, or attachments, is a message', () => {
+    expect(shellCommand('!git status', false)).toEqual({ command: 'git status', exclude: false })
+    expect(shellCommand('  !! ls -la\n', false)).toEqual({ command: 'ls -la', exclude: true })
+    expect(shellCommand('! echo "a!b"', false)).toEqual({ command: 'echo "a!b"', exclude: false })
+    for (const text of ['!', '!!', '!!!', 'hi !ls']) expect(shellCommand(text, false)).toBeUndefined()
+    expect(shellCommand('!ls', true)).toBeUndefined()
   })
 })

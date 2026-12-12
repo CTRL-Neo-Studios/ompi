@@ -99,6 +99,18 @@ export const host = {
   computerPermissions: () => invoke<ComputerPermissions>('computer_permissions'),
   /** System Settings at the pane that grants `pane`. */
   computerOpenPane: (pane: 'screen' | 'accessibility') => invoke('computer_open_pane', { pane }),
+  /** Start the user's shell on a terminal in `cwd` (plans/W41-terminal.md). `onOutput` gets its
+   *  bytes, then `{ exit }` once the shell has ended. Resolves with the terminal's id. */
+  terminalOpen: (cwd: string, cols: number, rows: number, onOutput: (m: Uint8Array | { exit: number }) => void) => {
+    const output = new Channel<ArrayBuffer | { exit: number }>()
+    output.onmessage = m => onOutput(m instanceof ArrayBuffer ? new Uint8Array(m) : m)
+    return invoke<number>('terminal_open', { cwd, cols, rows, output })
+  },
+  terminalWrite: (id: number, data: string) => invoke('terminal_write', { id, data }),
+  terminalResize: (id: number, cols: number, rows: number) => invoke('terminal_resize', { id, cols, rows }),
+  terminalClose: (id: number) => invoke('terminal_close', { id }),
+  /** What runs in front of each terminal's shell, by name; null while the shell waits. */
+  terminalBusy: (ids: number[]) => invoke<(string | null)[]>('terminal_busy', { ids }),
   /** Store an API key for a provider omp's `/login` doesn't offer (`omp auth import`; the key
    *  goes over stdin). Sessions started afterwards use it; open ones don't (plans/W8 §6). */
   ompAuthKey: (provider: string, key: string) => invoke('omp_auth_key', { provider, key }),

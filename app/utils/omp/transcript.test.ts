@@ -148,6 +148,18 @@ describe('transcript', () => {
     expect(buildItems(buildTree(entries), 'm1').at(-1)).toMatchObject({ kind: 'event', text: 'Moved to /w/x-1', folder: '/w/x-1' })
   })
 
+  test('a !cmd the user ran through omp is a row with its command, output and how it ended', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', [{ type: 'text', text: 'hi' }]),
+      msg('b1', 'u1', 'bashExecution', undefined, { command: 'exit 3', output: 'red\n', exitCode: 3, cancelled: false, truncated: false }),
+      msg('b2', 'b1', 'bashExecution', undefined, { command: 'echo quiet', output: 'quiet\n', exitCode: 0, cancelled: false, truncated: false, excludeFromContext: true }),
+    ])
+    expect(buildItems(buildTree(entries), 'b2').slice(1)).toMatchObject([
+      { kind: 'event', entryId: 'b1', text: 'exit 3', shell: { output: 'red\n', exitCode: 3, excluded: false } },
+      { kind: 'event', entryId: 'b2', text: 'echo quiet', shell: { exitCode: 0, excluded: true } },
+    ])
+  })
+
   test('the bridge\'s note that the user edited artifacts is a row, whatever message it rode on', () => {
     const note = (id: string, parentId: string, customType: string, details?: object) => ({ type: 'custom_message', id, parentId, timestamp: 't', customType, content: 'note', display: false, details })
     const entries = parseEntries([

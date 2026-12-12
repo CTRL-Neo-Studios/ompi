@@ -64,6 +64,12 @@ defineShortcuts({
     prevView: always(() => tabs.cycle(-1)),
     sidebar: always(() => (ui.sidebarCollapsed.value = !ui.sidebarCollapsed.value)),
     details: always(() => hasDetails.value && (ui.sidePanelOpen.value = !ui.sidePanelOpen.value)),
+    // The session's terminal (plans/W41-terminal.md): shown, or the sidebar closed again.
+    terminal: always(() => {
+      if (!tabs.activeSession.value) return
+      if (viewNow.value === 'terminal') ui.sidePanelOpen.value = false
+      else openView('terminal')
+    }),
     settings: always(() => tabs.open({ kind: 'settings' })),
     newSession: always(() => {
       const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
@@ -109,8 +115,9 @@ watch(
 // plans/W10-git.md §3.1), the Artifacts view at 360 (two columns of tiles, plans/W19 §3.4). While
 // artifacts are open in tabs every tab has one width, the stage's, about half the window at first
 // (plans/ARTIFACTS.md §3.4, W20.D3). The chat keeps at least CHAT_MIN.
-const VIEW_MIN: Partial<Record<SideView, number>> = { artifact: 360 }
-const VIEW_START: Partial<Record<SideView, number>> = { git: 440, artifacts: 360 }
+const VIEW_MIN: Partial<Record<SideView, number>> = { artifact: 360, terminal: 360 }
+// A terminal wants room for 80 columns.
+const VIEW_START: Partial<Record<SideView, number>> = { git: 440, artifacts: 360, terminal: 560 }
 const LIST_WIDTH = 272
 const CHAT_MIN = 400
 const viewWidths = useLocalStorage<Partial<Record<SideView, number>>>('ompi:view-widths', {})

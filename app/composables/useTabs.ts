@@ -336,6 +336,8 @@ export function useTabs(): Tabs {
       if (i < 0) return
       const tab = tabs.value[i]!
       const s = sessions.get(id)
+      // Its terminals end with it, after asking if a command still runs (plans/W41 §3.1).
+      if (s && !(await useTerminals().closeAll(s))) return
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.

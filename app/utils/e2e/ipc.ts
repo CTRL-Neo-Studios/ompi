@@ -15,6 +15,7 @@ const HOST_COMMANDS = new Set([
   'plugin_search', 'plugin_package', 'plugin_install', 'marketplace_list', 'marketplace_add', 'marketplace_refresh', 'marketplace_remove', 'marketplace_upgrade', 'plugin_updates',
   'no_project_root', 'no_project_new', 'no_project_files', 'no_project_remove',
   'made_root', 'made_read', 'made_link', 'made_remove', 'plugin_view_page',
+  'terminal_open', 'terminal_write', 'terminal_resize', 'terminal_close', 'terminal_busy',
 ])
 
 type Args = Record<string, unknown>
@@ -51,11 +52,13 @@ export async function installE2eIpc(url: string): Promise<void> {
   const channels = new Map<number, number>()
 
   ws.onmessage = (e: MessageEvent<string>) => {
-    const msg = JSON.parse(e.data) as Partial<Reply> & { event?: string, payload?: unknown, channel?: number, message?: unknown }
+    const msg = JSON.parse(e.data) as Partial<Reply> & { event?: string, payload?: unknown, channel?: number, message?: unknown, bytes?: string }
     if (msg.channel !== undefined) {
       const index = channels.get(msg.channel) ?? 0
       channels.set(msg.channel, index + 1)
-      window.__TAURI_INTERNALS__.runCallback(msg.channel, { index, message: msg.message })
+      // A terminal's raw bytes come as base64 (`e2e.rs`); Tauri hands raw channel messages over as an ArrayBuffer.
+      const message = msg.bytes === undefined ? msg.message : Uint8Array.from(atob(msg.bytes), c => c.charCodeAt(0)).buffer
+      window.__TAURI_INTERNALS__.runCallback(msg.channel, { index, message })
     }
     else if (msg.event) {
       void emit(msg.event, msg.payload)
@@ -84,10 +87,11 @@ export async function installE2eIpc(url: string): Promise<void> {
   mockIPC(async (cmd, payload) => {
     const args = (payload ?? {}) as Args
     if (HOST_COMMANDS.has(cmd)) {
-      if (cmd === 'session_attach') {
-        const channel = args.channel as ChannelLike
+      if (cmd === 'session_attach' || cmd === 'terminal_open') {
+        const key = cmd === 'session_attach' ? 'channel' : 'output'
+        const channel = args[key] as ChannelLike
         channels.set(channel.id, 0)
-        return call(cmd, { ...args, channel: channel.id })
+        return call(cmd, { ...args, [key]: channel.id })
       }
       return call(cmd, args)
     }

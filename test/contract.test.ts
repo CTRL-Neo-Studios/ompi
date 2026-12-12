@@ -65,6 +65,13 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     z.object({ commands: z.array(SlashCommand) }).parse(await data({ type: 'get_available_commands' }))
   })
 
+  test('!cmd runs through omp\'s bash and is saved as ompi reads it (plans/W41 §3.2)', async () => {
+    await data({ type: 'bash', command: 'echo contract; exit 4', excludeFromContext: true })
+    const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
+    const run = entries.flatMap(e => (e.type === 'message' && e.message.role === 'bashExecution' ? [e.message] : [])).at(-1)
+    expect(run).toMatchObject({ command: 'echo contract; exit 4', output: 'contract\n', exitCode: 4, excludeFromContext: true })
+  })
+
   test('set_label and navigate_tree are native', async () => {
     const first = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)[0]!
     await data({ type: 'set_label', entryId: first.id, label: 'contract' })

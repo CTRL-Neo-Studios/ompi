@@ -5,8 +5,10 @@
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
+import { kbds } from '~/utils/shortcuts'
 
 const props = defineProps<{ session: Session }>()
+const { getKbdKey } = useKbd()
 const emit = defineEmits<{ attach: [] }>()
 const toast = useToast()
 const modes = useModes()
@@ -239,6 +241,18 @@ const modeItems = computed(() => [
       >
         <UIcon name="i-lucide-mouse-pointer-2" />
         <span v-if="session.computer.value">Computer</span>
+      </button>
+    </UTooltip>
+
+    <!-- The session's terminal (plans/W41-terminal.md); what runs in it shows on the live line. -->
+    <UTooltip :text="`Terminal in this session's folder (${kbds('terminal').map(getKbdKey).join('')})`">
+      <button
+        type="button"
+        class="pick"
+        aria-label="Terminal"
+        @click="openView('terminal')"
+      >
+        <UIcon name="i-lucide-square-terminal" />
       </button>
     </UTooltip>
 

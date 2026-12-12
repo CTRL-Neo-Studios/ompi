@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 470" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); stroke: var(--border); }
+  </style>
+
+  <text class="m s" x="0" y="12">Reference: the terminal panel under the conversation, opened with ⌃` or the button by the composer.</text>
+  <rect class="box" x="0.5" y="22.5" width="520" height="440" rx="12"/>
+  <text class="d" x="24" y="56">… the conversation …</text>
+  <rect class="d" x="24" y="68" width="300" height="8" rx="4" opacity=".35"/>
+  <rect class="d" x="24" y="84" width="240" height="8" rx="4" opacity=".35"/>
+
+  <!-- composer -->
+  <rect class="card" x="16.5" y="110.5" width="488" height="62" rx="12"/>
+  <text class="d" x="32" y="136">Ask omp to do something…</text>
+  <text class="m s" x="32" y="160">Build · claude-opus</text>
+  <rect class="box" x="420.5" y="146.5" width="72" height="20" rx="6"/><text class="f s" x="430" y="160">Terminal</text>
+
+  <!-- panel -->
+  <rect class="card" x="16.5" y="186.5" width="488" height="262" rx="10"/>
+  <line x1="16" y1="214" x2="504" y2="214" stroke="var(--border)"/>
+  <text class="f s" x="30" y="205" font-weight="600">zsh</text>
+  <text class="m s" x="64" y="205">bun run dev</text>
+  <text class="m s" x="150" y="205">+</text>
+  <text class="m s" x="404" y="205">Send to omp</text>
+  <text class="m s" x="488" y="205">×</text>
+  <text class="mono" x="30" y="238"><tspan fill="var(--ok)">~/ompi</tspan> <tspan class="f">git status</tspan></text>
+  <text class="mono m" x="30" y="256">On branch dev</text>
+  <text class="mono m" x="30" y="274">Changes not staged for commit:</text>
+  <text class="mono" x="30" y="292" fill="var(--accent)">	modified:   app/utils/omp/roster.ts</text>
+  <text class="mono" x="30" y="314"><tspan fill="var(--ok)">~/ompi</tspan> <tspan class="f">bun test app/utils</tspan></text>
+  <text class="mono m" x="30" y="332"> 120 pass</text>
+  <text class="mono m" x="30" y="350"> 0 fail</text>
+  <text class="mono" x="30" y="372"><tspan fill="var(--ok)">~/ompi</tspan> <tspan class="f">▍</tspan></text>
+
+  <!-- right side: live line -->
+  <text class="m s" x="548" y="40">Live: panel closed, a command still running.</text>
+  <circle cx="556" cy="62" r="4" fill="var(--accent)"/>
+  <text class="f" x="568" y="66" font-weight="500">Terminal</text>
+  <text class="m" x="630" y="66">· bun run dev</text>
+  <text class="m s" x="548" y="90">A click opens the panel.</text>
+
+  <text class="m s" x="548" y="130">Needs the user: it waits for input.</text>
+  <circle cx="556" cy="152" r="4" fill="var(--accent)"/>
+  <text class="f" x="568" y="156" font-weight="500">Terminal waits for input</text>
+
+  <text class="m s" x="548" y="196">One-off, in the composer:</text>
+  <rect class="card" x="548.5" y="206.5" width="210" height="34" rx="8"/>
+  <text class="mono f" x="560" y="228">!git log --oneline -5</text>
+  <text class="m s" x="548" y="258">Runs through omp; the output is in</text>
+  <text class="m s" x="548" y="274">the conversation. !! keeps it out of</text>
+  <text class="m s" x="548" y="290">the model's context.</text>
+</svg>

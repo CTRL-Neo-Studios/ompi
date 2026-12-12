@@ -14,7 +14,7 @@ import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
 import { recallStep } from '~/utils/omp/composer-side'
-import { needsArgs, routeSlash, slashSuggestions, typedCommand } from '~/utils/omp/slash'
+import { needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from '~/utils/omp/slash'
 import { fitBefore, mentionAt, mentionTail, mentionText, rankFiles } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
 import { baseName, inside, join, parentOf, sameFolder } from '~/utils/paths'
@@ -151,7 +151,19 @@ async function send(mode: 'send' | 'followUp') {
     }
     return
   }
-  const route = routeSlash(raw, files.value.length > 0 || images.value.length > 0, s.commands.value)
+  const attached = files.value.length > 0 || images.value.length > 0
+  const bang = shellCommand(raw, attached)
+  if (bang) {
+    text.value = ''
+    try {
+      await s.shell(bang.command, bang.exclude)
+    }
+    catch (e) {
+      toast.add({ title: 'Couldn\'t run the command', description: errorText(e), color: 'error' })
+    }
+    return
+  }
+  const route = routeSlash(raw, attached, s.commands.value)
   if (route.kind === 'local') {
     emit('tuiCommand', route.name, route.args)
     text.value = ''
@@ -241,7 +253,7 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     void send(e.metaKey || e.ctrlKey ? 'followUp' : 'send')
   }
-  else if (e.key === 'Escape' && props.session.streaming.value) {
+  else if (e.key === 'Escape' && (props.session.streaming.value || props.session.shellRunning.value)) {
     e.preventDefault()
     props.session.abort().catch((err: unknown) => toast.add({ title: 'Couldn\'t stop the turn', description: errorText(err), color: 'error' }))
   }
@@ -349,7 +361,7 @@ watch([recapHeld, () => props.session.caps.value.recap, () => props.session.hand
   if (on && h !== undefined) void props.session.holdRecap(held).catch(() => undefined)
 }, { immediate: true })
 
-const status = computed(() => (props.session.streaming.value ? 'streaming' : 'ready'))
+const status = computed(() => (props.session.streaming.value || props.session.shellRunning.value ? 'streaming' : 'ready'))
 const { getKbdKey, macOS } = useKbd()
 const placeholder = computed(() =>
   suggestion.value
