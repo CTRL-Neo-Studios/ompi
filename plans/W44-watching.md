@@ -1,6 +1,6 @@
 # W44 — Seeing what omp is doing — plan
 
-Written 12 December 2026. Status: decisions agreed as proposed (12 December); building.
+Written 12 December 2026. Status: built 12 December; seen in the harness with gemma (§6).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 12 December, choosing the backlog's §7.1 ("Seeing what omp is doing",
 `sidenotes/missing-features.md`). The user's notes: `sidenotes/ui-ux/watching-the-work.md`.
@@ -201,4 +201,39 @@ user editing the to-do list; security scans' own view; GitLab beyond words and C
 
 ## 6. Findings
 
-None yet. W44.0 fills this.
+**The probe (W44.0, Claude Haiku, omp 19.5.1).** Recorded in `test/fixtures/w44-tools.json`.
+
+- `bash` details: `exitCode`, `access` (`read`, `write`, `run`), `wallTimeMs`, `timeoutSeconds`.
+  A command that wrote files gave no `changes[]`, so the changed files under a shell row are
+  read when omp sends them and were not seen. The cut output wasn't reached either: the text
+  ends with `[exit code N]`.
+- `eval` details: `cells[] {code, language, output, status, exitCode, durationMs}`.
+- `web_search` details: `response {provider, answer, sources[{title, url, publishedDate}]}`.
+- A named service: `details.service {name, state, ready, timedOut, pid}`.
+- An extension can't import omp's packages (`@oh-my-pi/pi-coding-agent/...` fails to resolve),
+  so `launch/services.ts` is out of reach. The bridge reaches services through the agent's own
+  tools instead:
+  - `read proc://` lists them (`details.proc.daemons[]`);
+  - `read proc://<name>` gives the log;
+  - `write proc://<name>/kill` stops one.
+  - Restart is stop, wait until it is gone, then `bash` with its name and command again; its
+    readiness check isn't known, so it isn't waited on.
+- These calls ran through omp's approval gate, so pressing Stop asked "Write proc://web/kill?".
+  The bridge now runs the tool inside the gate's wrapper (`ExtensionToolWrapper.tool`): the
+  click is the approval. A tool's failed result is the op's error.
+- The `lsp` status action works through the bridge. A session started with `--no-lsp` has no
+  `lsp` tool, and Session › Language servers stays hidden.
+- Not reached: an edit's diagnostics, `ttsr_triggered`, a usage limit. Their rows are built
+  from omp's types and tested on recorded shapes.
+
+**In the harness (gemma4, 12 December).**
+
+- A failing shell call reads "exit 3" in red; opened, its command and output.
+- Code reads with its purpose; opened, the code highlighted, then its output.
+- A named service: "Started web · ready" on its row, "1 service running" by the composer, and
+  the live line opens Session › Services with its log. Restart (new pid) and Stop work without
+  asking. Services are per omp process, so each session lists its own.
+- The header's switch hides finished tool calls in the session; Settings › Appearance › Tool
+  calls offers Hidden.
+- Not seen: web search sources, a debugger, a CI card, pull request cards, a stream rule, a
+  fallback, a compaction's summary and Stop, a usage limit, language servers.

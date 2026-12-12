@@ -86,7 +86,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 25, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 26, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -300,6 +300,14 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('modes')).toMatchObject({ ok: true })
     expect(await omp.bridge('loop.check', { command: 'exit 1' })).toMatchObject({ ok: true, code: 1 })
     expect(await omp.bridge('loop.check', { command: 'echo done' })).toMatchObject({ ok: true, code: 0, out: 'done\n' })
+  })
+
+  test('services, language servers and the usage reset through the agent\'s own tools (plans/W44)', async () => {
+    expect(await omp.bridge('services')).toMatchObject({ ok: true, services: [] })
+    // The contract's omp runs with `--no-lsp`: no servers, and no error for it.
+    expect(await omp.bridge('lsp.status')).toMatchObject({ ok: true })
+    expect(await omp.bridge('usage.resetAt')).toMatchObject({ ok: true })
+    expect(await omp.bridge('service.log', { name: 'nothing-here' })).toMatchObject({ ok: false })
   })
 
   test('after /move the bridge works in the new folder, and the move\'s entry parses', async () => {

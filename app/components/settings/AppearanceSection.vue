@@ -9,8 +9,8 @@ import { vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { BUILT_IN, COLOUR_FIELDS, accentColour, isBuiltIn, paletteFile, readPaletteFile } from '~/utils/palettes'
 import type { Palette } from '~/utils/palettes'
-import { ACCENTS, FOLDS, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, WORKING } from '~/utils/settings'
-import type { Accent, Fold, Layout, DayNight } from '~/utils/settings'
+import { ACCENTS, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, TOOL_FOLDS, WORKING } from '~/utils/settings'
+import type { Accent, Layout, DayNight, ToolFold } from '~/utils/settings'
 import { configArg } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
 import type { OmpConfigEntry } from '~/utils/omp/types'
@@ -288,7 +288,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="fold-tools"
         label="Tool calls"
-        description="Diffs and output under each call. Preview shows an edit's first lines and folds other output unless the call failed."
+        description="Diffs and output under each call. Preview shows an edit's first lines and folds other output unless the call failed. Hidden shows only what omp writes, once its work is done; the conversation's header can hide them for one session."
       >
         <div
           class="seg"
@@ -296,14 +296,14 @@ function menuOf(p: Palette): MenuItems {
           aria-label="Tool calls"
         >
           <button
-            v-for="f in FOLDS"
+            v-for="f in TOOL_FOLDS"
             :key="f.value"
             type="button"
             role="radio"
             :title="f.description"
             :aria-checked="transcript.tools === f.value"
             :class="{ on: transcript.tools === f.value }"
-            @click="save(update('transcript', { tools: f.value as Fold }))"
+            @click="save(update('transcript', { tools: f.value as ToolFold }))"
           >
             {{ f.label }}
           </button>

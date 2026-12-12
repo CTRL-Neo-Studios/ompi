@@ -21,6 +21,9 @@ const report = useReport()()
 
 const view = computed(() => tabs.active.value)
 const session = computed(() => tabs.activeSession.value)
+// Tool calls hidden in this session, over Settings (plans/W44 §3.11).
+const { settings } = useSettings()
+const toolsHidden = computed(() => session.value?.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
 const project = computed(() => (session.value ? ws.byPath(session.value.target.cwd) : undefined))
 const title = computed(() => (view.value ? useTabTitle(view.value.id) : ''))
 const file = computed(() => session.value?.sessionFile.value ?? (view.value?.kind === 'session' ? view.value.target.file : undefined))
@@ -305,6 +308,21 @@ const readout = computed(() => {
         class="size-3.5"
       />Compacting…
     </span>
+    <UTooltip
+      v-if="session"
+      :text="toolsHidden ? 'Tool calls hidden in this session: only what omp writes shows. Click to show them.' : 'Hide tool calls in this session: only what omp writes'"
+    >
+      <UButton
+        :icon="toolsHidden ? 'i-lucide-wrench' : 'i-lucide-text'"
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        class="text-muted"
+        :aria-pressed="toolsHidden"
+        aria-label="Hide tool calls"
+        @click="session.toolsHidden.value = !toolsHidden"
+      />
+    </UTooltip>
     <UTooltip
       v-if="session && readout"
       text="Tokens in context · cost so far. Opens the session's details."

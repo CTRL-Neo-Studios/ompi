@@ -468,8 +468,7 @@ defineShortcuts(chordMap('Sidebar', {
       <div
         v-if="visited.has('git')"
         v-show="view === 'git'"
-        v-fade-edges
-        class="body"
+        class="body git-body"
       >
         <GitPanel
           :session="session"
@@ -488,6 +487,8 @@ defineShortcuts(chordMap('Sidebar', {
 .vhead { display: flex; align-items: center; gap: 4px; padding: 6px 12px 10px 8px; }
 .body { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
 .term-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 10px; }
+/* The Git view scrolls its changes itself, so its commit box can stay at the foot (W45). */
+.git-body { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 /* The tab shown keeps its whole name; the others give way, down to their icons, then the strip
    scrolls (W20.D8). */
 .strip { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }

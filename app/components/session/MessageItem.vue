@@ -321,10 +321,20 @@ async function arm(e: Event) {
         :title="item.kind === 'event' ? item.folder : undefined"
       >{{ moved }}</span>
       <span v-else>{{ item.from ? `${item.from}: ${item.text}` : item.text }}</span>
+      <!-- What the row opens to: a compaction's summary, problems a server found (plans/W44). -->
+      <button
+        v-if="item.more"
+        type="button"
+        class="shrink-0 underline decoration-dotted underline-offset-2 hover:text-default"
+        :aria-expanded="memoriesOpen"
+        @click="memoriesOpen = !memoriesOpen"
+      >
+        {{ memoriesOpen ? 'Hide' : item.more.label }}
+      </button>
       <div class="fade-rule to-right flex-1" />
     </div>
     <ul
-      v-if="memoriesOpen"
+      v-if="memoriesOpen && item.memories?.length"
       class="mx-auto mb-2 flex max-w-prose flex-col gap-1.5 text-sm text-muted"
     >
       <li
@@ -357,6 +367,17 @@ async function arm(e: Event) {
         />
       </li>
     </ul>
+    <template v-if="memoriesOpen && item.more">
+      <OmpMarkdown
+        v-if="item.more.markdown"
+        :value="item.more.text"
+        class="mx-auto mb-2 max-h-96 w-full max-w-prose overflow-y-auto rounded-lg bg-elevated/50 px-3 py-2 text-sm text-muted *:my-1.5"
+      />
+      <pre
+        v-else
+        class="mx-auto mb-2 max-w-prose overflow-x-auto rounded-lg bg-elevated/50 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted"
+      >{{ item.more.text }}</pre>
+    </template>
   </div>
 
   <div
@@ -472,8 +493,14 @@ async function arm(e: Event) {
         :parts="item.parts"
         :under="under"
       />
+      <!-- Stopped on a usage limit (plans/W44 §3.10): when it resets and what to do, in place of the error. -->
+      <UsageLimit
+        v-if="item.limited && isNewest"
+        :session="session"
+        :error="item.error ?? ''"
+      />
       <div
-        v-if="item.error"
+        v-else-if="item.error"
         class="flex items-start gap-2"
       >
         <UAlert

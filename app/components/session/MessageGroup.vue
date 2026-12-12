@@ -37,9 +37,15 @@ const stepKey = (s: Item) => (s.kind === 'event' ? `ev-${s.entryId}` : s.entryId
 const unfinished = computed(() => !!props.live || !!props.going)
 
 const { settings } = useSettings()
-const chunks = computed<Chunk[]>(() => (settings.value.transcript.work
-  ? workRuns(props.group.steps)
-  : props.group.steps.map((_, index) => ({ kind: 'step', index }))))
+/** Only what the model writes, once a run of work is done (plans/W44 §3.11): this session's
+ *  choice in the header, else Settings. */
+const hidden = computed(() => props.session.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
+const chunks = computed<Chunk[]>(() => {
+  if (hidden.value) return workRuns(props.group.steps).filter(c => c.kind !== 'run' || (unfinished.value && c.to === props.group.steps.length))
+  return settings.value.transcript.work
+    ? workRuns(props.group.steps)
+    : props.group.steps.map((_, index) => ({ kind: 'step', index }))
+})
 type Run = Extract<Chunk, { kind: 'run' }>
 /** Runs, and parts of a working run, the user opened, by their first step. */
 const opened = ref<Record<string, boolean>>({})

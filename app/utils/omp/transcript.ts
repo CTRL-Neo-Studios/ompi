@@ -58,12 +58,17 @@ export type Item
     siblings: Siblings
     time: string
   }
-  | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, aborted: boolean, siblings: Siblings, time: string }
+  /** `limited`: the turn failed on a usage or rate limit (plans/W44 §3.10). */
+  | { kind: 'assistant', entryId: string, parts: Part[], model: string, error?: string, limited?: boolean, aborted: boolean, siblings: Siblings, time: string }
     /** `from`: the event is a message another agent sent (`text` is what it said). `memories`:
      *  what omp recalled, shown when the row opens. `folder`: the session moved there. `shell`: a
      *  `!cmd` the user ran (plans/W41-terminal.md §3.2), `text` its command. `advice`: an
-     *  advisor's notes (plans/W43-modes.md §3.4). */
-  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string, shell?: ShellRun, advice?: Advice[] }
+     *  advisor's notes (plans/W43-modes.md §3.4). `more`: text the row opens to, under `label`
+     *  (a compaction's summary, a language server's problems; plans/W44 §3.5, §3.9). */
+  | { kind: 'event', entryId: string, icon: string, text: string, from?: string, memories?: { id: string, text: string }[], folder?: string, shell?: ShellRun, advice?: Advice[], more?: More }
+
+/** What a row opens to: Markdown (a summary) or plain lines. */
+export interface More { label: string, text: string, markdown?: boolean }
 
 /** One advisor note: what it says, how much it matters, and which advisor of a roster gave it. */
 export interface Advice { note: string, severity?: 'nit' | 'concern' | 'blocker', advisor?: string }
@@ -205,16 +210,31 @@ function assistantParts(content: readonly ContentBlock[], results: Map<string, T
   return parts
 }
 
-function event(e: Entry): { icon: string, text: string, memories?: { id: string, text: string }[] } | undefined {
+const k = (n: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n).toLowerCase()
+/** How omp's compaction methods read (plans/W44 §3.9); one it adds later reads as compacted. */
+const COMPACTED: Record<string, string> = { remote: 'Compacted remotely', snapcompact: 'Snapcompacted', handoff: 'Handed off', soft: 'Compacted', spotlight: 'Compacted to the essentials', shake: 'Shook out heavy content', smolscan: 'Compacted' }
+
+function event(e: Entry): { icon: string, text: string, memories?: { id: string, text: string }[], more?: More } | undefined {
   switch (e.type) {
     case 'model_change':
-      return { icon: 'i-lucide-cpu', text: e.role === 'prewalk' ? `Prewalk handed off to ${e.model} at the first edit` : `Model: ${e.model}` }
+      if (e.role === 'prewalk') return { icon: 'i-lucide-cpu', text: `Prewalk handed off to ${e.model} at the first edit` }
+      // omp's switch to a fallback model, and its revert (the same role, no `fallback`).
+      if (e.role === 'fallback') return { icon: 'i-lucide-arrow-left-right', text: e.fallback ? `Switched to ${e.model}${e.fallback.reason ? `: ${e.fallback.reason}` : ''}` : `Back on ${e.model}` }
+      return { icon: 'i-lucide-cpu', text: `Model: ${e.model}` }
     case 'thinking_level_change':
       return e.thinkingLevel ? { icon: 'i-lucide-brain', text: `Thinking: ${e.thinkingLevel}` } : undefined
-    case 'compaction':
-      return { icon: 'i-lucide-shrink', text: `Context compacted · ${e.tokensBefore.toLocaleString()} tokens before · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}` }
+    case 'compaction': {
+      const tokens = e.tokensAfter === undefined ? `${k(e.tokensBefore)} tokens before` : `${k(e.tokensBefore)} → ${k(e.tokensAfter)} tokens`
+      return {
+        icon: 'i-lucide-shrink',
+        text: `${(e.method && COMPACTED[e.method]) || 'Context compacted'} · ${tokens} · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}`,
+        ...(e.summary.trim() && { more: { label: 'Read the summary', text: e.summary, markdown: true } }),
+      }
+    }
     case 'branch_summary':
-      return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch' }
+      return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch', ...(e.summary.trim() && { more: { label: 'Read it', text: e.summary, markdown: true } }) }
+    case 'ttsr_injection':
+      return e.injectedRules.length ? { icon: 'i-lucide-scroll-text', text: `${e.injectedRules.length === 1 ? 'Rule' : 'Rules'} applied: ${e.injectedRules.join(', ')} · omp dropped the reply and tried again` } : undefined
     case 'custom': {
       if (e.customType !== 'memory_recall') return undefined
       const n = e.data.memories.length
@@ -287,6 +307,8 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
           parts: assistantParts(m.content, results),
           model: m.model,
           error: m.stopReason === 'error' ? (m.errorMessage ?? 'The model returned an error.') : undefined,
+          // shortcut: providers word it differently; the status, else their usual words.
+          ...(m.stopReason === 'error' && (m.errorStatus === 429 || /usage limit|rate.?limit|quota|too many requests/i.test(m.errorMessage ?? '')) && { limited: true }),
           aborted: m.stopReason === 'aborted',
           siblings: siblingsOf(tree, e),
           time: e.timestamp,
@@ -300,6 +322,10 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     if (e.type === 'custom_message') {
       if (e.customType === 'async-result') continue
+      if (e.customType === 'lsp-late-diagnostic') {
+        for (const f of e.details.files) items.push({ kind: 'event', entryId: `${e.id}:${f.path}`, icon: f.errored ? 'i-lucide-circle-x' : 'i-lucide-triangle-alert', text: `Problems in ${f.path}: ${f.summary}`, ...(f.messages.length && { more: { label: 'Show them', text: f.messages.join('\n') } }) })
+        continue
+      }
       if (e.customType === 'advisor') {
         if (e.details.notes.length) items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-eye', text: 'Advisor', advice: e.details.notes })
         continue

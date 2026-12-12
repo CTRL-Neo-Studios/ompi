@@ -16,7 +16,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 
-const VERSION = 25
+const VERSION = 26
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -296,7 +296,15 @@ interface AgentSession {
   isAdvisorEnabled?(): boolean
   getAdvisorStatusOverview?(): { configured: boolean, advisors: { name: string, status: string, yielded?: boolean, backlog?: number, isPaused?: boolean }[] }
   getAdvisorStats?(): { model?: { provider: string, id: string, name?: string }, contextTokens?: number, contextWindow?: number, tokens?: { total?: number }, cost?: number }
+  /** A tool as the agent calls it: services and language servers are reached through `read`,
+   *  `write`, `bash` and `lsp`, as omp offers no RPC for them (plans/W44 §3.3, §3.5). */
+  getToolByName?(name: string): { execute(id: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<{ content?: { type: string, text?: string }[], details?: Record<string, unknown>, isError?: boolean }> } | undefined
 }
+
+/** A service as `read proc://` reports it (`details.proc.daemons`). */
+interface Daemon { key: string, state: string, pids?: number[], startedAt?: number, readyAt?: number, restartCount?: number, command?: string }
+/** The command a service was started with: omp runs it through its worker shell, after ` -- `. */
+const serviceCommand = (c: string | undefined) => (c && c.includes(' -- ') ? c.slice(c.indexOf(' -- ') + 4) : c)
 
 /** How long a loop's condition command may run, as omp's `loop.conditionTimeoutMs` default. */
 const LOOP_CHECK_MS = 30_000
@@ -556,6 +564,19 @@ export default function ompiBridge(pi: ExtensionApi): void {
     return s
   }
 
+  /** Runs one of the agent's own tools (plans/W44 §3.3, §3.5); a failed call is an error. The
+   *  user's click is the approval, so it runs inside omp's approval wrapper
+   *  (`ExtensionToolWrapper.tool`); asking "Write proc://web/kill?" after they pressed Stop
+   *  would ask twice.
+   *  shortcut: the wrapper's field is private in omp's types; falls back to the wrapper, which asks. */
+  const runTool = async (name: string, id: string, params: Record<string, unknown>) => {
+    const t = requireSession().getToolByName?.(name)
+    if (!t) throw new Error(`this session has no ${name} tool`)
+    const r = await ((t as typeof t & { tool?: typeof t }).tool ?? t).execute(id, params)
+    if (r.isError) throw new Error((r.content ?? []).map(c => c.text ?? '').join('\n') || `${name} failed`)
+    return r
+  }
+
   // Loaded on first use. Dynamic on purpose: a static import of this omp internal would stop
   // the whole bridge from loading if a future omp moves it. omp only resolves literal specifiers.
   let contextModule: Promise<{ computeSessionContextBreakdown?(s: AgentSession, o: object): ContextBreakdown }> | undefined
@@ -691,6 +712,8 @@ export default function ompiBridge(pi: ExtensionApi): void {
     advisor: typeof s?.getAdvisorStatusOverview === 'function',
     prewalk: typeof s?.getPrewalkState === 'function',
     tiers: typeof s?.getRoleModelCycle === 'function',
+    // Seeing what omp is doing (plans/W44-watching.md): services and language servers.
+    tools: typeof s?.getToolByName === 'function',
   })
 
   const planState = (s: AgentSession) => {
@@ -1486,6 +1509,64 @@ export default function ompiBridge(pi: ExtensionApi): void {
     /** Run a loop's stop condition in the session's folder (plans/W43 §3.3). */
     async 'loop.check'(a, ctx) {
       return runCheck(str(a.command, 'command'), gitCwd(ctx))
+    },
+
+    // ── Seeing what omp is doing (plans/W44-watching.md) ──
+    /** When the account can send again (epoch ms), as omp works it out for its scheduler. */
+    async 'usage.resetAt'() {
+      return { at: await requireSession().resolveRateLimitResetAt?.(AbortSignal.timeout(10_000)) }
+    },
+
+    /** The project's services (§3.3), as `read proc://` lists them. */
+    async services() {
+      const r = await runTool('read', 'ompi-services', { path: 'proc://' })
+      const daemons = ((r.details?.proc as { daemons?: Daemon[] } | undefined)?.daemons ?? [])
+      return { services: daemons.map(d => ({ name: d.key, state: d.state, pids: d.pids ?? [], startedAt: d.startedAt, readyAt: d.readyAt, restarts: d.restartCount ?? 0, command: serviceCommand(d.command) })) }
+    },
+
+    /** The end of a service's log. */
+    async 'service.log'(a) {
+      const r = await runTool('read', 'ompi-service-log', { path: `proc://${str(a.name, 'name')}` })
+      const log = (r.details?.proc as { log?: string } | undefined)?.log ?? ''
+      return { log: log.slice(-4000) }
+    },
+
+    async 'service.stop'(a) {
+      await runTool('write', 'ompi-service-stop', { path: `proc://${str(a.name, 'name')}/kill`, content: '' })
+      return {}
+    },
+
+    /** Stop a service and start its command again under its name; omp's own restart isn't
+     *  offered over RPC. shortcut: its readiness check isn't known here, so it isn't waited on. */
+    async 'service.restart'(a) {
+      const name = str(a.name, 'name')
+      const r = await runTool('read', 'ompi-services', { path: 'proc://' })
+      const d = ((r.details?.proc as { daemons?: Daemon[] } | undefined)?.daemons ?? []).find(x => x.key === name)
+      const command = serviceCommand(d?.command)
+      if (!command) throw new Error(`omp doesn't say how ${name} was started`)
+      await runTool('write', 'ompi-service-stop', { path: `proc://${name}/kill`, content: '' })
+      // The kill returns before the process is gone; starting at once can find its port taken.
+      for (let i = 0; i < 25; i++) {
+        const now = await runTool('read', 'ompi-services', { path: 'proc://' })
+        const left = ((now.details?.proc as { daemons?: Daemon[] } | undefined)?.daemons ?? []).find(x => x.key === name)
+        if (!left || ['exited', 'failed', 'stopped', 'crashed', 'killed'].includes(left.state)) break
+        await new Promise(resolve => setTimeout(resolve, 200))
+      }
+      await runTool('bash', 'ompi-service-start', { command, name })
+      return {}
+    },
+
+    /** omp's language servers and their state, as its `lsp` tool reports them (§3.5); `text`
+     *  is omp's own report, absent when the session runs without them. */
+    async 'lsp.status'() {
+      if (!requireSession().getToolByName?.('lsp')) return {}
+      const r = await runTool('lsp', 'ompi-lsp-status', { action: 'status' })
+      return { text: (r.content ?? []).map(c => c.text ?? '').join('\n') }
+    },
+
+    async 'lsp.reload'() {
+      await runTool('lsp', 'ompi-lsp-reload', { action: 'reload' })
+      return {}
     },
 
     /** The user's `WATCHDOG.md`, what every advisor looks for, made empty if missing (§3.4). */

@@ -7,6 +7,7 @@ import { jobMs, jobTitle } from '~/utils/omp/jobs'
 import { todoSummary } from '~/utils/omp/todos'
 import { liveParts } from '~/utils/omp/live-line'
 import { goalLine, loopLine } from '~/utils/omp/modes'
+import { isRunning } from '~/utils/omp/servers'
 import type { LiveKind } from '~/utils/omp/live-line'
 import { computerAtWork, toolTexts, windowApps } from '~/utils/omp/computer'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -208,6 +209,7 @@ const live = computed(() => (session.value.openAgent.value
       agents: crew.value && { running: crew.value.running, total: crew.value.total },
       todo: todoSummary(session.value.todos.value),
       jobs: session.value.jobs.value.running.length,
+      services: session.value.services.value.filter(isRunning).length,
       terminal: terminals.live(session.value),
       scheduled: scheduledNext.value,
       goal: session.value.goal.value && goalLine(session.value.goal.value),
@@ -237,6 +239,7 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
   agents: { icon: '', title: 'Show the agents' },
   todo: { icon: 'i-lucide-list-checks', title: 'Show the to-do list' },
   jobs: { icon: '', title: 'Show the jobs' },
+  services: { icon: 'i-lucide-server', title: 'Show the services' },
   changes: { icon: 'i-lucide-file-diff', title: 'Show the changed files' },
   context: { icon: 'i-lucide-gauge', title: 'Show the context' },
 }
@@ -443,6 +446,7 @@ watch(
           variant="subtle"
           icon="i-lucide-shrink"
           description="Compacting context…"
+          :actions="[{ label: 'Stop', color: 'neutral', variant: 'outline', onClick: () => background(() => session.abort(), m => toast.add({ title: 'Couldn\'t stop compacting', description: m, color: 'error' })) }]"
         />
         <UAlert
           v-if="session.loadingPlugin.value"

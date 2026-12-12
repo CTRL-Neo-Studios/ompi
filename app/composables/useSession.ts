@@ -24,6 +24,8 @@ import { EntriesPage, Goal, Model, PickerResult, PickerRow, SessionPage, Session
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import { afterCheck, loopStep } from '~/utils/omp/modes'
 import type { Loop, LoopSpec } from '~/utils/omp/modes'
+import { isRunning, parseLspStatus } from '~/utils/omp/servers'
+import type { Service } from '~/utils/omp/servers'
 import { GitDiff, GitStatus, RunResult, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
 import type { Answer } from '~/utils/omp/requests'
@@ -66,12 +68,13 @@ export type Session = ReturnType<typeof createSession>
 
 const PlanReply = z.object({ plan: z.object({ enabled: z.boolean(), planFilePath: z.string().optional() }) })
 const Hello = PlanReply.extend({
-  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false), agents: z.boolean().catch(false), schedule: z.boolean().catch(false), keywords: z.boolean().catch(false), goal: z.boolean().catch(false), advisor: z.boolean().catch(false), prewalk: z.boolean().catch(false), tiers: z.boolean().catch(false) }),
+  capabilities: z.object({ plan: z.boolean().catch(false), editAssistant: z.boolean().catch(false), context: z.boolean().catch(false), modes: z.boolean().catch(false), browser: z.boolean().catch(false), jobs: z.boolean().catch(false), inventory: z.boolean().catch(false), keyProviders: z.boolean().catch(false), memory: z.boolean().catch(false), git: z.boolean().catch(false), files: z.boolean().catch(false), plugins: z.boolean().catch(false), creator: z.boolean().catch(false), predict: z.boolean().catch(false), recap: z.boolean().catch(false), history: z.boolean().catch(false), agents: z.boolean().catch(false), schedule: z.boolean().catch(false), keywords: z.boolean().catch(false), goal: z.boolean().catch(false), advisor: z.boolean().catch(false), prewalk: z.boolean().catch(false), tiers: z.boolean().catch(false), tools: z.boolean().catch(false) }),
   /** Computer use on for this session (omp's `computer.enabled`, or `/computer`, plans/W36). */
   computer: z.boolean().catch(false),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
+const ServiceRow = z.object({ name: z.string(), state: z.string(), pids: z.array(z.number()).catch([]), startedAt: z.number().optional(), readyAt: z.number().optional(), restarts: z.number().catch(0), command: z.string().optional() })
 const ModesReply = z.object({
   prewalk: z.object({ provider: z.string(), id: z.string(), name: z.string() }).optional().catch(undefined),
   advisor: z.object({
@@ -162,7 +165,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Set when only the newest part of the history is loaded: all of it is too large, or the
    *  older pages couldn't be read (`error`). */
   const partial = ref<{ shown: number, error?: string }>()
-  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false, agents: false, schedule: false, keywords: false, goal: false, advisor: false, prewalk: false, tiers: false })
+  const caps = ref<BridgeCapabilities>({ plan: false, goto: false, editAssistant: false, label: false, context: false, modes: false, browser: false, jobs: false, inventory: false, keyProviders: false, memory: false, git: false, files: false, plugins: false, creator: false, predict: false, recap: false, history: false, agents: false, schedule: false, keywords: false, goal: false, advisor: false, prewalk: false, tiers: false, tools: false })
   /** The last `gitStatus` read. A dialog that needs the branch reads it here: a bridge call
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
@@ -563,6 +566,27 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const scheduledOpen = ref(false)
   /** The goal's or the loop's controls over the composer, opened from the live line (plans/W43). */
   const modeOpen = ref(false)
+
+  // ── Seeing what omp is doing (plans/W44-watching.md) ───────────────────────────────────
+
+  /** The project's services (§3.3), read when the session goes quiet and, while one runs, every
+   *  half minute: one may stop between turns. */
+  const services = shallowRef<Service[]>([])
+  let servicesAsked: Promise<void> | undefined
+  function refreshServices(): Promise<void> {
+    if (handle.value === undefined || !caps.value.tools) return Promise.resolve()
+    return (servicesAsked ??= bridge.call('services', {}, z.object({ services: z.array(ServiceRow).catch([]) }))
+      .then((r) => { services.value = r.services }, (e: unknown) => logError(`Couldn't list the services: ${errorText(e)}`))
+      .finally(() => { servicesAsked = undefined }))
+  }
+  watch(() => core.value.activity, a => a === 'idle' && void refreshServices())
+  let servicesTimer: ReturnType<typeof setInterval> | undefined
+  watch(() => services.value.some(isRunning), (on) => {
+    clearInterval(servicesTimer)
+    if (on) servicesTimer = setInterval(() => void refreshServices(), 30_000)
+  })
+  /** Tool calls hidden in this session only (§3.11); undefined follows Settings. */
+  const toolsHidden = ref<boolean>()
 
   // ── Modes (plans/W43-modes.md) ─────────────────────────────────────────────────────────
 
@@ -1331,6 +1355,30 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     advisorGuide: afterStart(async () => (await bridge.call('advisor.guide', {}, z.object({ path: z.string() }))).path),
     /** Plan on this model, then hand off to `model` (`provider/id`) at the first edit; `off` disarms. */
     setPrewalk: afterStart(async (model: string | 'off') => void await api.request(need(), { type: 'prompt', message: `/prewalk ${model}` })),
+    // ── Seeing what omp is doing (plans/W44-watching.md) ──
+    /** The project's services (§3.3). */
+    services: computed(() => services.value),
+    refreshServices: afterStart(refreshServices),
+    serviceLog: afterStart(async (name: string) => (await bridge.call('service.log', { name }, z.object({ log: z.string() }))).log),
+    stopService: afterStart(async (name: string) => {
+      await bridge.call('service.stop', { name }, z.object({}))
+      await refreshServices()
+    }),
+    restartService: afterStart(async (name: string) => {
+      await bridge.call('service.restart', { name }, z.object({}), RUN_WAIT_MS)
+      await refreshServices()
+    }),
+    /** omp's language servers and their state (§3.5); `[]` when the session runs without them. */
+    languageServers: afterStart(async () => (caps.value.tools ? parseLspStatus((await bridge.call('lsp.status', {}, z.object({ text: z.string().optional() }))).text ?? '') : [])),
+    reloadLanguageServers: afterStart(async () => void await bridge.call('lsp.reload', {}, z.object({}), RUN_WAIT_MS)),
+    /** When the usage limit resets (epoch ms): omp's state for Claude, else its own reckoning. */
+    usageResetAt: afterStart(async (): Promise<number | undefined> => {
+      const s = core.value.info?.usageLimit?.resetsAtSec
+      if (s) return s * 1000
+      return (await bridge.call('usage.resetAt', {}, z.object({ at: z.number().optional() }))).at
+    }),
+    /** Tool calls hidden in this session only, over Settings; undefined follows them. */
+    toolsHidden,
     /** The chosen mode; omp's plan mode, which the agent can also leave, decides between
      *  a planning and a non-planning one. */
     mode,

@@ -19,12 +19,17 @@ const props = defineProps<{ parts: Part[], streaming?: boolean, under?: boolean 
 
 type Segment = { kind: 'tools', calls: ToolView[] } | Exclude<Part, { kind: 'tool' }>
 
+// Tool calls hidden (plans/W44 §3.11): a finished one goes; one running, or a question, stays.
+const { settings } = useSettings()
+const session = useSessionHere()
+const hidden = computed(() => session?.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
 const segments = computed(() => {
   const out: Segment[] = []
   for (const p of props.parts) {
     const last = out.at(-1)
     // A thinking block with no text (models that think silently) would show an empty "Thought".
     if (p.kind === 'thinking' && !p.text.trim()) continue
+    if (p.kind === 'tool' && hidden.value && p.call.status !== 'running' && p.call.name !== 'ask') continue
     if (p.kind !== 'tool') out.push(p)
     else if (last?.kind === 'tools') last.calls.push(p.call)
     else out.push({ kind: 'tools', calls: [p.call] })
@@ -36,7 +41,6 @@ const live = (i: number) => props.streaming && i === segments.value.length - 1
 
 // A thought's row shows as many of its lines as Settings › Appearance › Thinking says: one, a
 // few, or all. While it streams it shows in full, and folds again when it ends (`ThoughtFold`).
-const { settings } = useSettings()
 const lines = computed(() => (({ folded: 'one', preview: 'few', expanded: 'all' }) as const)[settings.value.transcript.thinking])
 const opened = ref<Record<number, boolean>>({})
 /** A block of calls is set in under the thought it follows: one in this message, or `under`,

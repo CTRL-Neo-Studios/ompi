@@ -52,11 +52,12 @@ export interface Motion {
 }
 
 /** Advance by `dt` seconds. Energy eases toward `busy` (faster on the way down); the clock runs
- *  about five times faster at full energy than at rest. */
+ *  about four times faster at full energy than at rest, where it drifts just fast enough to read
+ *  as moving. */
 export function advance(m: Motion, busy: boolean, dt: number): Motion {
   const target = busy ? 1 : 0
   const energy = m.energy + (target - m.energy) * Math.min(1, dt * (busy ? 2.5 : 5))
-  return { energy, clock: m.clock + dt * (0.012 + 0.05 * energy) }
+  return { energy, clock: m.clock + dt * (0.02 + 0.06 * energy) }
 }
 
 /** sRGB bytes to [hue degrees, saturation 0–1, lightness 0–1]. */

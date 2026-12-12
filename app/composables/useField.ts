@@ -9,7 +9,7 @@
 // A patch behind a streaming reply was a fourth place; it read as the field leaking into the
 // transcript and was removed (6 December 2026).
 // It drifts slowly at rest (the one standing exception to "motion answers a state change") and
-// runs about five times faster, slightly brighter, while a reply streams. The loop stops while the
+// runs about four times faster, slightly brighter, while a reply streams. The loop stops while the
 // window is hidden, while it is in the background with nothing streaming, and with reduced motion
 // (the clock stops there: a still frame, redrawn only to follow the layout).
 //

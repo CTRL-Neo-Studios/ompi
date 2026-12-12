@@ -35,6 +35,10 @@ export const FOLDS = [
   { value: 'expanded', label: 'Expanded', description: 'All of it' },
 ] as const
 export type Fold = typeof FOLDS[number]['value']
+/** The tool call setting's choices: the folds, and hidden, where only what the model writes
+ *  shows once a run of work is done (omp's `display.toolActivity: hidden`, plans/W44 §3.11). */
+export const TOOL_FOLDS = [...FOLDS, { value: 'hidden', label: 'Hidden', description: 'Only what omp writes; its work shows while it runs' }] as const
+export type ToolFold = typeof TOOL_FOLDS[number]['value']
 
 /** How much of a thought shows before you open it: the same three, as a thought's row reads
  *  them (plans/W32-work-rows.md W32.D6). */
@@ -74,7 +78,7 @@ export interface Settings {
   appearance: { layout: Layout, mode: DayNight, day: string, night: string, accent: Accent }
   transcript: {
     /** Diffs and output under tool calls. In Preview, output stays folded unless the call failed. */
-    tools: Fold
+    tools: ToolFold
     /** The model's thinking: how many of a thought's lines its row shows. */
     thinking: Fold
     /** Runs of thinking and tool calls fold under one head (plans/W18-fold.md). */
@@ -157,7 +161,7 @@ const Schema = z.object({
     accent: field(z.enum(ACCENTS), d.appearance.accent),
   })).catch(d.appearance),
   transcript: z.object({
-    tools: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.tools),
+    tools: field(z.enum(TOOL_FOLDS.map(f => f.value) as [ToolFold, ...ToolFold[]]), d.transcript.tools),
     thinking: field(z.enum(FOLDS.map(f => f.value) as [Fold, ...Fold[]]), d.transcript.thinking),
     work: field(z.boolean(), d.transcript.work),
     working: field(z.enum(WORKING.map(w => w.value) as [Working, ...Working[]]), d.transcript.working),

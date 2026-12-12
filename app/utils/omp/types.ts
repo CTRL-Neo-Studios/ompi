@@ -179,6 +179,8 @@ export interface BridgeCapabilities {
   prewalk: boolean
   /** The bridge can list the role models a plan can be carried out with (plans/W43 §3.6). */
   tiers: boolean
+  /** The bridge can run the agent's own tools: services and language servers (plans/W44). */
+  tools: boolean
 }
 
 export interface ContextBreakdown {
