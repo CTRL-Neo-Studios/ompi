@@ -36,6 +36,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
+| W49 | More in tabs: a commit opens as a sidebar tab of its own (History stays the list), with its whole message, the branches and tags that hold it, its parents, the request it came in and its checks; then a file's change through "Open in a tab", and an issue as a request's tab is. Asked for by the user on 12 December, commits first. Planned; decisions waiting | [plans/W49-more-in-tabs.md](plans/W49-more-in-tabs.md) |
 
 ## Later
 

@@ -91,12 +91,19 @@ async function changeBase(b: string): Promise<void> {
   if (b === x.baseRefName) return
   if (await repo.ask({ title: `Merge into ${b} instead?`, description: `#${N} would merge ${x.headRefName} into ${b}, not ${x.baseRefName}. Its commits and files are compared with ${b} from then on.`, action: 'Change' })) await edit(`change where #${N} merges`, ['pr', 'edit', N, '--base', b])
 }
+/** The state, as a badge before the line that says who merges what (§3.2). */
+const BADGE: Record<PullState, { label: string, color: 'success' | 'neutral' | 'info' | 'error', icon: string }> = {
+  open: { label: 'Open', color: 'success', icon: 'i-lucide-git-pull-request' },
+  draft: { label: 'Draft', color: 'neutral', icon: 'i-lucide-git-pull-request-draft' },
+  merged: { label: 'Merged', color: 'info', icon: 'i-lucide-git-merge' },
+  closed: { label: 'Closed', color: 'error', icon: 'i-lucide-git-pull-request-closed' },
+}
 const stateLine = computed(() => {
   const x = p.value!
   const who = x.author?.login ?? 'Someone'
-  if (x.state === 'MERGED') return `Merged · ${who}'s ${x.headRefName} into`
-  if (x.state === 'CLOSED') return `Closed · ${who} wanted to merge ${x.headRefName} into`
-  return `${x.isDraft ? 'Draft' : 'Open'} · ${who} wants to merge ${x.headRefName} into`
+  if (x.state === 'MERGED') return `${who}'s ${x.headRefName} into`
+  if (x.state === 'CLOSED') return `${who} wanted to merge ${x.headRefName} into`
+  return `${who} wants to merge ${x.headRefName} into`
 })
 
 // Merge… (W33 §3.1): the ways the repository allows, and "delete the branch after".
@@ -304,14 +311,22 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
           <button
             v-else
             type="button"
-            class="title text-left text-sm text-highlighted"
+            class="title text-left text-base font-semibold text-highlighted"
             :title="open ? 'Change the title' : undefined"
             :disabled="!open"
             @click="startTitle"
           >
-            <span class="num text-muted">#{{ p.number }}</span> {{ p.title }}
+            <span class="num font-normal text-muted">#{{ p.number }}</span> {{ p.title }}
           </button>
           <p class="flex flex-wrap items-center gap-1 text-xs text-muted">
+            <UBadge
+              :label="BADGE[pullState(p)].label"
+              :color="BADGE[pullState(p)].color"
+              :icon="BADGE[pullState(p)].icon"
+              variant="subtle"
+              size="sm"
+              class="me-1"
+            />
             {{ stateLine }}
             <UDropdownMenu
               v-if="open && bases.length"
@@ -336,7 +351,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
           </p>
         </div>
 
-        <div class="-ms-2 flex flex-wrap items-center gap-1">
+        <div class="flex flex-wrap items-center gap-1.5">
           <UPopover
             v-if="open"
             v-model:open="mergeOpen"
@@ -346,8 +361,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
               label="Merge…"
               icon="i-lucide-git-merge"
               size="xs"
-              variant="ghost"
-              color="neutral"
+              color="primary"
               :disabled="repo.busy.value || !methods.length"
             />
             <template #content>
@@ -384,7 +398,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             <UButton
               label="Approve"
               icon="i-lucide-check"
-              variant="ghost"
+              variant="outline"
               color="neutral"
               :disabled="repo.busy.value"
               @click="startReview('approve')"
@@ -395,7 +409,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             >
               <UButton
                 icon="i-lucide-chevron-down"
-                variant="ghost"
+                variant="outline"
                 color="neutral"
                 aria-label="Other reviews"
                 :disabled="repo.busy.value"
@@ -409,7 +423,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             <UButton
               label="Check out"
               icon="i-lucide-git-branch"
-              variant="ghost"
+              variant="outline"
               color="neutral"
               :disabled="repo.busy.value"
               @click="checkOut"
@@ -420,13 +434,22 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             >
               <UButton
                 icon="i-lucide-chevron-down"
-                variant="ghost"
+                variant="outline"
                 color="neutral"
                 aria-label="Other ways to check out"
                 :disabled="repo.busy.value"
               />
             </UDropdownMenu>
           </UFieldGroup>
+          <UButton
+            v-if="!open"
+            label="Open on GitHub"
+            icon="i-lucide-external-link"
+            size="xs"
+            variant="outline"
+            color="neutral"
+            @click="openUrl(p.url)"
+          />
           <UDropdownMenu
             :items="moreItems"
             :content="{ align: 'start' }"
@@ -452,73 +475,77 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Details"
             :summary="detailsLine"
           >
-            <GitPullDetails
-              :repo="repo"
-              :pull="p"
-              :editable="open"
-              :edit="edit"
-            />
+            <div class="card">
+              <GitPullDetails
+                :repo="repo"
+                :pull="p"
+                :editable="open"
+                :edit="edit"
+              />
+            </div>
           </SideSection>
 
           <SideSection
             title="Description"
             open
           >
-            <form
-              v-if="bodyDraft !== undefined"
-              class="flex flex-col gap-2"
-              @submit.prevent="saveBody"
-            >
-              <UTextarea
-                v-model="bodyDraft"
-                aria-label="Description"
-                :rows="6"
-                :maxrows="24"
-                autoresize
-                autofocus
-                class="w-full"
-                @keydown.meta.enter.prevent="saveBody"
-                @keydown.esc.prevent="bodyDraft = undefined"
-              />
-              <div class="flex justify-end gap-1">
+            <div class="card">
+              <form
+                v-if="bodyDraft !== undefined"
+                class="flex flex-col gap-2"
+                @submit.prevent="saveBody"
+              >
+                <UTextarea
+                  v-model="bodyDraft"
+                  aria-label="Description"
+                  :rows="6"
+                  :maxrows="24"
+                  autoresize
+                  autofocus
+                  class="w-full"
+                  @keydown.meta.enter.prevent="saveBody"
+                  @keydown.esc.prevent="bodyDraft = undefined"
+                />
+                <div class="flex justify-end gap-1">
+                  <UButton
+                    label="Cancel"
+                    size="xs"
+                    variant="ghost"
+                    color="neutral"
+                    @click="bodyDraft = undefined"
+                  />
+                  <UButton
+                    type="submit"
+                    label="Save"
+                    size="xs"
+                    :loading="repo.busy.value"
+                  />
+                </div>
+              </form>
+              <template v-else>
+                <OmpMarkdown
+                  v-if="p.body.trim()"
+                  :value="p.body"
+                  class="text-sm *:my-2 *:first:mt-0 *:last:mb-0"
+                />
+                <p
+                  v-else
+                  class="side-note"
+                >
+                  No description.
+                </p>
                 <UButton
-                  label="Cancel"
+                  v-if="open"
+                  label="Edit"
+                  icon="i-lucide-pencil"
                   size="xs"
                   variant="ghost"
                   color="neutral"
-                  @click="bodyDraft = undefined"
+                  class="-ms-2 mt-1"
+                  @click="bodyDraft = p.body"
                 />
-                <UButton
-                  type="submit"
-                  label="Save"
-                  size="xs"
-                  :loading="repo.busy.value"
-                />
-              </div>
-            </form>
-            <template v-else>
-              <OmpMarkdown
-                v-if="p.body.trim()"
-                :value="p.body"
-                class="text-sm *:my-2 *:first:mt-0 *:last:mb-0"
-              />
-              <p
-                v-else
-                class="side-note"
-              >
-                No description.
-              </p>
-              <UButton
-                v-if="open"
-                label="Edit"
-                icon="i-lucide-pencil"
-                size="xs"
-                variant="ghost"
-                color="neutral"
-                class="-ms-2 mt-1"
-                @click="bodyDraft = p.body"
-              />
-            </template>
+              </template>
+            </div>
           </SideSection>
 
           <SideSection
@@ -526,7 +553,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Checks"
             :summary="String(checks.length)"
           >
-            <div class="flex flex-col">
+            <div class="card list">
               <div
                 v-for="(c, i) in checks"
                 :key="i"
@@ -560,72 +587,74 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             :summary="String(talk.length)"
             :open="talk.length > 0"
           >
-            <p
-              v-if="!talk.length"
-              class="side-note"
-            >
-              Nobody has said anything yet.
-            </p>
-            <div
-              v-for="(t, i) in talk"
-              :key="t.id ?? i"
-              v-menu="() => (t.mine && t.id ? commentMenu(t) : [])"
-              class="mb-3 flex flex-col gap-1"
-            >
-              <p class="flex items-center gap-1 text-xs text-muted">
-                <span class="text-highlighted">{{ t.mine ? 'You' : t.who }}</span>{{ t.verdict ? ` · ${t.verdict}` : '' }}{{ t.when ? ` · ${ago(t.when)}` : '' }}
-                <UDropdownMenu
-                  v-if="t.mine && t.id"
-                  :items="commentMenu(t)"
-                  :content="{ align: 'end' }"
-                >
-                  <UButton
-                    icon="i-lucide-ellipsis"
-                    size="xs"
-                    variant="ghost"
-                    color="neutral"
-                    class="ms-auto -my-1"
-                    aria-label="Your comment"
-                  />
-                </UDropdownMenu>
-              </p>
-              <form
-                v-if="editing && editing.id === t.id"
-                class="flex flex-col gap-2"
-                @submit.prevent="saveComment"
+            <div class="card">
+              <p
+                v-if="!talk.length"
+                class="side-note"
               >
-                <UTextarea
-                  v-model="editing.text"
-                  aria-label="Your comment"
-                  :rows="3"
-                  :maxrows="16"
-                  autoresize
-                  autofocus
-                  class="w-full"
-                  @keydown.meta.enter.prevent="saveComment"
-                  @keydown.esc.prevent="editing = undefined"
+                Nobody has said anything yet.
+              </p>
+              <div
+                v-for="(t, i) in talk"
+                :key="t.id ?? i"
+                v-menu="() => (t.mine && t.id ? commentMenu(t) : [])"
+                class="talk flex flex-col gap-1"
+              >
+                <p class="flex items-center gap-1 text-xs text-muted">
+                  <span class="text-highlighted">{{ t.mine ? 'You' : t.who }}</span>{{ t.verdict ? ` · ${t.verdict}` : '' }}{{ t.when ? ` · ${ago(t.when)}` : '' }}
+                  <UDropdownMenu
+                    v-if="t.mine && t.id"
+                    :items="commentMenu(t)"
+                    :content="{ align: 'end' }"
+                  >
+                    <UButton
+                      icon="i-lucide-ellipsis"
+                      size="xs"
+                      variant="ghost"
+                      color="neutral"
+                      class="ms-auto -my-1"
+                      aria-label="Your comment"
+                    />
+                  </UDropdownMenu>
+                </p>
+                <form
+                  v-if="editing && editing.id === t.id"
+                  class="flex flex-col gap-2"
+                  @submit.prevent="saveComment"
+                >
+                  <UTextarea
+                    v-model="editing.text"
+                    aria-label="Your comment"
+                    :rows="3"
+                    :maxrows="16"
+                    autoresize
+                    autofocus
+                    class="w-full"
+                    @keydown.meta.enter.prevent="saveComment"
+                    @keydown.esc.prevent="editing = undefined"
+                  />
+                  <div class="flex justify-end gap-1">
+                    <UButton
+                      label="Cancel"
+                      size="xs"
+                      variant="ghost"
+                      color="neutral"
+                      @click="editing = undefined"
+                    />
+                    <UButton
+                      type="submit"
+                      label="Save"
+                      size="xs"
+                      :disabled="!editing.text.trim()"
+                    />
+                  </div>
+                </form>
+                <OmpMarkdown
+                  v-else-if="t.text.trim()"
+                  :value="t.text"
+                  class="text-sm *:my-2 *:first:mt-0 *:last:mb-0"
                 />
-                <div class="flex justify-end gap-1">
-                  <UButton
-                    label="Cancel"
-                    size="xs"
-                    variant="ghost"
-                    color="neutral"
-                    @click="editing = undefined"
-                  />
-                  <UButton
-                    type="submit"
-                    label="Save"
-                    size="xs"
-                    :disabled="!editing.text.trim()"
-                  />
-                </div>
-              </form>
-              <OmpMarkdown
-                v-else-if="t.text.trim()"
-                :value="t.text"
-                class="text-sm *:my-2 *:first:mt-0 *:last:mb-0"
-              />
+              </div>
             </div>
           </SideSection>
 
@@ -633,7 +662,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Commits"
             :summary="String(p.commits.length)"
           >
-            <div class="flex flex-col">
+            <div class="card list">
               <div
                 v-for="c in p.commits"
                 :key="c.oid"
@@ -656,7 +685,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Files"
             :summary="String(p.changedFiles ?? p.files.length)"
           >
-            <div class="flex flex-col">
+            <div class="card list">
               <template
                 v-for="f in p.files"
                 :key="f.path"
@@ -807,7 +836,15 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 .title:not(:disabled):hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .base { display: inline-flex; align-items: center; gap: 2px; border-radius: 4px; color: var(--ui-text-highlighted); }
 .base:hover { text-decoration: underline; }
-.row { display: flex; align-items: center; margin: 0 -8px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
+.row { display: flex; align-items: center; margin: 0 -4px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
 .row:hover, .row.on { background: var(--ui-bg-elevated); }
-.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 2px 8px; text-align: left; }
+.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 3px 4px; text-align: left; }
+/* What the request holds, on raised cards: the panel's colour on the sidebar's ground, so the
+   content reads as the thing in focus and the headings above as its labels. */
+.card { padding: 10px 12px; border-radius: 12px; background: var(--ui-bg); box-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 0 0 1px rgb(0 0 0 / .03); }
+:root.dark .card { box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 0 0 1px rgb(255 255 255 / .04); }
+.card.list { padding: 4px 8px; }
+.talk + .talk { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ui-border-muted); }
+/* A description's own headings stay below the request's title. */
+.card :deep(:is(h1, h2, h3, h4)) { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
 </style>

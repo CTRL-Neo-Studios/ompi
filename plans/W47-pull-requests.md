@@ -233,3 +233,12 @@ repository:
   base was known, which Reka refuses.
 - Not seen: an open request (none in this repository), so its title and description editing,
   the base menu and the marks; checks re-read every 30 s.
+
+**Elevation (the user, 12 December: "the lack of elevation… can't tell what's the focus").** The
+tab had everything on the sidebar's ground at one weight, and a description's own `# Summary`
+drew larger than the request's title. Now: the title is bold and larger, the state is a badge
+(Open, Draft, Merged, Closed) before who merges what, Merge is the one solid button, the other
+actions are outlined, and a merged or closed request gets Open on GitHub beside ⋯. Details,
+Description, Checks, Conversation, Commits and Files sit on raised cards (the panel's colour on
+the ground, a faint shadow) under their headings, and headings inside a description are held to
+the body's size. Seen in the harness on #8.
