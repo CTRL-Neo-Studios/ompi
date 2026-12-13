@@ -42,6 +42,9 @@ Status: an idea, not agreed work. No `W` number, nothing started. It may be drop
 **Chosen, 9 December 2026:** the user liked C, sidebar tabs. It became W20, together with omp's
 browser tabs: `plans/W20-sidebar-tabs.md`. A and B stay here as ideas.
 
+**13 December 2026:** the user proposed A in a new form, a quiet strip across the top with the
+sidebar's tabs moved to a strip of icons: W58, [projects-and-shell.md](projects-and-shell.md) §3.
+
 ## Previews
 
 The three shapes are drawn in `plans/mockups/ui-direction.html`, on top of the old mockup: serve
