@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A pull request, issue or merge request omp read, and the worktree a `pr_checkout` made, as a
-// card (plans/W44-watching.md §3.8): its title, state, author and link, Show in Git for a pull
-// request; for a checkout, the worktree's path and "Open a session there".
+// card (plans/W44-watching.md §3.8): its title, state, author and link, Show for a pull request
+// (its tab, plans/W47); for a checkout, the worktree's path and "Open a session there".
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
 import { copyItem, vMenu } from '~/utils/menus'
@@ -21,7 +21,7 @@ const checkout = computed(() => checkoutOf(props.call))
 const ICON = { pr: 'i-lucide-git-pull-request', issue: 'i-lucide-circle-dot', mr: 'i-lucide-git-merge' }
 const NOUN = { pr: 'Pull request', issue: 'Issue', mr: 'Merge request' }
 const STATE_COLOR: Record<string, 'success' | 'error' | 'neutral' | 'info'> = { open: 'success', opened: 'success', closed: 'error', merged: 'info' }
-const showInGit = computed(() => item.value?.kind === 'pr' && !!session?.caps.value.git)
+const showTab = computed(() => item.value?.kind === 'pr' && !!session?.caps.value.git)
 
 function openThere(path: string): void {
   const w = ws.byPath(path)
@@ -71,11 +71,11 @@ function menu(): MenuItems {
     </div>
     <div class="acts">
       <button
-        v-if="showInGit"
+        v-if="showTab"
         type="button"
-        @click="openGit(`pull:${item.number}`)"
+        @click="openPull(item.number)"
       >
-        Show in Git
+        Show
       </button>
       <button
         v-if="item.url"
@@ -83,7 +83,7 @@ function menu(): MenuItems {
         :title="item.url"
         @click="openUrl(item.url).catch(report('open the page'))"
       >
-        Open
+        {{ showTab ? 'On GitHub' : 'Open' }}
       </button>
     </div>
   </div>

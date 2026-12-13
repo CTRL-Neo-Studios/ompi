@@ -1,6 +1,6 @@
 // bun test app/utils/omp/repo.test.ts
 import { describe, expect, test } from 'bun:test'
-import { checksLine, checksOf, deleteBranchQuestion, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, lanes, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, takeSide, tracking } from './repo'
+import { Pull, checksLine, checksOf, conversation, deleteBranchQuestion, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, takeSide, tracking, waitsOn } from './repo'
 import type { Branch, Commit } from './repo'
 
 const R = (code: number, err: string, out = '') => ({ code, out, err, cut: false })
@@ -121,5 +121,24 @@ describe('repo', () => {
     const b: Branch = { ref: 'refs/heads/x', name: 'x', kind: 'local', sha: 'a', ahead: 0, behind: 0, gone: false, current: false, date: 0, subject: '' }
     expect(deleteBranchQuestion(b, 2).description).toBe('2 commits are on x and no other branch: they go with it.')
     expect(deleteBranchQuestion({ ...b, kind: 'remote', name: 'origin/feature/x' }, 0).title).toBe('Delete feature/x on origin?')
+  })
+
+  test('a request tab: list edits, its state, when it waits on the user, and whose comments are theirs (W47)', () => {
+    expect(listEdit('label', ['bug', 'ui'], ['ui', 'docs', 'parser'])).toEqual(['--add-label', 'docs,parser', '--remove-label', 'bug'])
+    expect(listEdit('reviewer', ['kai'], ['kai'])).toEqual([])
+    const base = Pull.parse({
+      number: 7, title: 'T', state: 'OPEN', isDraft: false, author: { login: 'ana' }, headRefName: 'h', baseRefName: 'main', updatedAt: '', body: '', url: '',
+      reviews: [], commits: [], additions: 0, deletions: 0,
+      comments: [{ id: 'IC_1', author: { login: 'kai' }, body: 'hi', createdAt: '2026-12-12T10:00:00Z', viewerDidAuthor: false }, { id: 'IC_2', author: { login: 'ana' }, body: 'yo', createdAt: '2026-12-12T11:00:00Z', viewerDidAuthor: true }],
+      reviewRequests: [{ __typename: 'User', login: 'lee' }],
+    })
+    expect(pullState(base)).toBe('open')
+    expect(pullState({ ...base, isDraft: true })).toBe('draft')
+    expect(pullState({ ...base, state: 'MERGED' })).toBe('merged')
+    expect(waitsOn(base, 'lee')).toBe(true)
+    expect(waitsOn(base, 'ana')).toBe(false)
+    expect(waitsOn({ ...base, reviewDecision: 'CHANGES_REQUESTED' }, 'ana')).toBe(true)
+    expect(waitsOn({ ...base, state: 'CLOSED', reviewDecision: 'CHANGES_REQUESTED' }, 'ana')).toBe(false)
+    expect(conversation(base).map(t => [t.who, t.id, t.mine])).toEqual([['kai', 'IC_1', false], ['ana', 'IC_2', true]])
   })
 })

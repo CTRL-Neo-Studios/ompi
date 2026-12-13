@@ -12,7 +12,7 @@ import { errorText } from '~/utils/background'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { discardQuestion, fileNote, hunkPatch, removeWorktreeQuestion } from '~/utils/omp/git'
-import type { GitDiff, GitFile, GitStatus, HunkAction, Worktree } from '~/utils/omp/git'
+import type { GitDiff, GitFile, HunkAction, Worktree } from '~/utils/omp/git'
 import { STASH_FORMAT, dropStashQuestion, operationArgs, parseStashes, takeSide } from '~/utils/omp/repo'
 import type { Stash } from '~/utils/omp/repo'
 import { baseName, inside, join, sameFolder, tilde } from '~/utils/paths'
@@ -25,11 +25,13 @@ const overlay = useOverlay()
 const toast = useToast()
 const ui = useUi()
 
-const status = ref<GitStatus>()
+const { repo: r, status, readers } = sessionRepo(props.session)
 const error = ref('')
 const loading = ref(false)
 const repo = computed(() => (status.value?.repo ? status.value : undefined))
-const r = useRepo(props.session, status, load)
+// This view's read is the repository's read after an action, while it is mounted.
+readers.add(load)
+onUnmounted(() => readers.delete(load))
 /** The commit box sits at the foot, outside the scrolled part, on Changes (W45). */
 const docked = computed(() => props.session.caps.value.git && !error.value && !!repo.value && r.part.value === 'changes')
 /** A file row's height: the lists render only the rows in view (`VirtualRows`). */
@@ -138,12 +140,9 @@ function askOmpToResolve(f: GitFile): void {
 // The parts (W33 §3.2), and what the palette or another view asked for (`openGit`).
 const PARTS: { value: GitPart, label: string }[] = [{ value: 'changes', label: 'Changes' }, { value: 'history', label: 'History' }, { value: 'pulls', label: 'Pull requests' }]
 const changedCount = computed(() => (repo.value ? new Set([...repo.value.staged, ...repo.value.unstaged].map(f => f.path)).size : 0))
-/** A part's tab; on the part shown, it leads back from a commit or a request to the list. */
+/** A part's tab; on the part shown, it leads back from a commit to the list. */
 function choosePart(p: GitPart): void {
-  if (r.part.value === p) {
-    r.commit.value = undefined
-    r.pull.value = undefined
-  }
+  if (r.part.value === p) r.commit.value = undefined
   r.part.value = p
 }
 const conflicted = computed(() => repo.value?.unstaged.filter(f => f.kind === 'conflicted').length ?? 0)
@@ -152,10 +151,8 @@ watch(() => props.ask?.seq, () => {
   if (w === 'changes' || w === 'history' || w === 'pulls') {
     r.part.value = w
     if (w === 'history') r.commit.value = undefined
-    if (w === 'pulls') r.pull.value = undefined
   }
   else if (w?.startsWith('history:')) r.showHistory({ path: inside(repo.value?.root ?? '', w.slice(8)) || w.slice(8) })
-  else if (w?.startsWith('pull:')) r.openPull(Number(w.slice(5)))
 }, { immediate: true })
 const confirm = (q: { title: string, description: string, action: string }) => overlay.create(ConfirmModal, { destroyOnClose: true }).open(q).result
 /** A rename is two paths in the index: the new one and the one it left. */
@@ -727,7 +724,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
     <!-- The commit box stays at the foot while the changes scroll above it (W45). -->
     <div
       v-if="docked"
-      class="dock"
+      class="dock-card"
     >
       <form
         v-if="sections.length"
@@ -901,9 +898,4 @@ const worktreeMenu = (w: Worktree): MenuItems => [
 .chev.open { rotate: 90deg; }
 /* Fixed, so the lists can window their rows (`ROW`). */
 .git-scroll .row { height: 24px; }
-/* The commit box: the composer's shape at a lower voice (W45). A soft fill without an edge; the
-   list above fades into it (`v-fade-edges`), so no rule parts the two. */
-.dock { display: flex; flex: none; flex-direction: column; gap: 4px; margin: 0 8px 10px; padding: 6px 12px 8px; border-radius: 12px; background: var(--ui-bg-muted); }
-:root[data-preset="default"] .dock { background: color-mix(in srgb, var(--ui-bg-elevated) 70%, transparent); box-shadow: inset 0 1px 0 #ffffffa0; }
-:root[data-preset="default"].dark .dock { box-shadow: inset 0 1px 0 #ffffff14; }
 </style>

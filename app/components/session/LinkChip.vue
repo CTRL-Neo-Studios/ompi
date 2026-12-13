@@ -20,7 +20,7 @@ const pull = computed(() => /^pr:\/\/(\d+)$/.exec(props.piece.link)?.[1])
 const opens = computed(() => !!pull.value || !!chat.value)
 
 function go(): void {
-  if (pull.value) return openGit(`pull:${Number(pull.value)}`)
+  if (pull.value) return openPull(Number(pull.value))
   const s = chat.value
   if (!s) return
   const w = ws.byPath(s.cwd)

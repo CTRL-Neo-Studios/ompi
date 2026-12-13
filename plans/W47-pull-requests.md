@@ -1,6 +1,7 @@
 # W47 — Pull requests in tabs — plan
 
-Written 12 December 2026. Status: proposed; the decisions (§4) wait for the user.
+Written 12 December 2026. Status: built 12 December; reading seen in the harness against this
+repository's requests; the changing actions not run (W47.D8, §6).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 12 December: "view, create, edit, delete, etc. pull requests. BUT —
 pull requests uses the sidebar tabs system, as in one pull request can be opened as one tab.
@@ -164,7 +165,7 @@ changed reads it again when the row ends.
 
 W47.D7 decides whether any of these come with W47 or wait in the backlog.
 
-## 4. Decisions (proposed, waiting for the user)
+## 4. Decisions (agreed with the user, 12 December, as proposed; D8 the other way)
 
 | # | Question | Proposed | The other way |
 |---|---|---|---|
@@ -175,7 +176,7 @@ W47.D7 decides whether any of these come with W47 or wait in the backlog.
 | W47.D5 | Staying current | When shown, after actions, on refresh and focus; every 30 s while a shown tab's checks run | No timer: only on those events |
 | W47.D6 | Remembered | Open tabs while the app runs (W20.D10) | Saved with the session, back after a restart |
 | W47.D7 | Other things as tabs (§3.9) | Not in W47; a backlog row "More in tabs", commits first | Commits in W47 too (they share a request's Commits) |
-| W47.D8 | Trying it against GitHub | A scratch repository of the user's, named by them, where W47.0 opens, edits, comments on, closes and reopens a request | Only reading, against this repository's requests; the changing actions not run, as W33 left them |
+| W47.D8 | Trying it against GitHub | Only reading, against this repository's requests; the changing actions not run, as W33 left them. The user chose this over a scratch repository | A scratch repository where W47.0 opens, edits, comments on, closes and reopens a request |
 
 ## 5. Phases
 
@@ -193,4 +194,42 @@ Copilot reviews; projects.
 
 ## 6. Findings
 
-None yet. W47.0 fills this.
+**The probe, reading only (W47.D8, `gh` 2.103, 12 December).** Against `cli/cli` and this
+repository:
+
+- The new fields have the shapes the tab reads: `assignees[] {login}`, `labels[] {name, color,
+  description}`, `milestone` or `null`, `reviewRequests[] {__typename, login}` (a team has
+  `name`), `latestReviews[] {author, state}`, `closingIssuesReferences[] {number, url}`.
+- A comment carries `id` (`IC_…`) and `viewerDidAuthor`, so the tab knows the user's own comments
+  without asking who they are; `gh api user --jq .login` gives the login for the marks.
+- Not run, by W47.D8: every `gh pr edit` flag, `gh pr comment`, editing and deleting a comment
+  through `gh api graphql`, `gh pr ready --undo`, `gh pr close --comment --delete-branch`,
+  `gh pr reopen`, `gh pr create` with reviewers and labels. They are written from `gh`'s help
+  and GitHub's API.
+
+**What was built.**
+
+- `sessionRepo` makes one repository handle per session, shared by the Git view and request
+  tabs; the Git view's full read is the read after an action while it is mounted. `openPull`
+  replaces `openGit('pull:N')` at every way in: the list, the head's line, `pr://` links, the
+  request card (its Show), `github` rows.
+- Request tabs sit in the sidebar's list of opened tabs with artifacts (`/pull/<n>`, `/pull/new`),
+  so they share its cap, now eight, its order and its keys.
+- `GitPull.vue` is the tab; `GitPullDetails.vue` the pickers, read only while the request is
+  open; `GitPullNew.vue` the new request. The commit box's style became `.dock-card` in
+  `main.css`, shared with the comment box.
+
+**In the harness (12 December), the workspace pointed at this repository, reading only.**
+
+- All nine of its requests listed; #8 and #9 opened as tabs (from a row and from the head's
+  "#9 merged"), each with the merged icon and its title in the strip; the Git view stayed the
+  list.
+- #8: the title, state and actions stayed at the top while the rest scrolled; Details listed a
+  team asked to review, the assignee and labels in GitHub's colours, its pickers disabled on a
+  merged request; Files opened README.md's change; the comment box sat at the foot.
+- New pull request opened a tab with the form written from the branch; with a word typed,
+  closing the tab asked "Throw the new pull request away?", and Throw away closed it.
+- Found and fixed on the way: the new request's base menu was given an empty item before the
+  base was known, which Reka refuses.
+- Not seen: an open request (none in this repository), so its title and description editing,
+  the base menu and the marks; checks re-read every 30 s.

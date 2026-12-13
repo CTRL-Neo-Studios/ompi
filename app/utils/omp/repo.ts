@@ -399,21 +399,53 @@ export const PullRow = z.object({
   statusCheckRollup: z.array(Check).nullish(),
 })
 export type PullRow = z.infer<typeof PullRow>
-export const PULL_FIELDS = `${PR_LIST_FIELDS},body,url,mergeable,reviews,comments,commits,files,changedFiles,additions,deletions`
+export const PULL_FIELDS = `${PR_LIST_FIELDS},body,url,mergeable,reviews,comments,commits,files,changedFiles,additions,deletions,assignees,labels,milestone,reviewRequests,latestReviews,closingIssuesReferences`
+const Label = z.object({ name: z.string(), color: z.string().optional(), description: z.string().nullish() }).passthrough()
+export type Label = z.infer<typeof Label>
 export const Pull = PullRow.extend({
   body: z.string(),
   url: z.string(),
   mergeable: z.string().nullish(),
   reviews: z.array(z.object({ author: Who, state: z.string(), body: z.string(), submittedAt: z.string().nullish() }).passthrough()),
-  comments: z.array(z.object({ author: Who, body: z.string(), createdAt: z.string() }).passthrough()),
+  /** `id` names a comment to GitHub, for editing or deleting it (W47 §2.3). */
+  comments: z.array(z.object({ id: z.string().optional(), author: Who, body: z.string(), createdAt: z.string(), viewerDidAuthor: z.boolean().optional() }).passthrough()),
   commits: z.array(z.object({ oid: z.string(), messageHeadline: z.string(), committedDate: z.string(), authors: z.array(z.object({ login: z.string().nullish(), name: z.string().nullish() }).passthrough()) }).passthrough()),
   files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number() })).nullish(),
   additions: z.number(),
   deletions: z.number(),
   /** How many files it changes; `files` stops at 100. */
   changedFiles: z.number().optional(),
+  assignees: z.array(z.object({ login: z.string() }).passthrough()).default([]),
+  labels: z.array(Label).default([]),
+  milestone: z.object({ number: z.number().optional(), title: z.string() }).passthrough().nullish(),
+  /** Reviews asked for and not yet given: a person (`login`) or a team (`name`). */
+  reviewRequests: z.array(z.object({ login: z.string().optional(), name: z.string().optional() }).passthrough()).default([]),
+  latestReviews: z.array(z.object({ author: Who, state: z.string() }).passthrough()).default([]),
+  closingIssuesReferences: z.array(z.object({ number: z.number(), url: z.string().optional() }).passthrough()).default([]),
 })
 export type Pull = z.infer<typeof Pull>
+
+/** A request's state as its tab shows it (W47 §3.6). */
+export type PullState = 'open' | 'draft' | 'merged' | 'closed'
+export const pullState = (p: PullRow): PullState => (p.state === 'MERGED' ? 'merged' : p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open')
+/** The request waits on the user `me` (W47 §3, a tab's mark): their review is asked for, or it
+ *  is theirs, open, and has changes requested or a check failing. */
+export function waitsOn(p: Pull, me: string): boolean {
+  if (p.reviewRequests.some(r => r.login === me)) return true
+  if (p.author?.login !== me || p.state !== 'OPEN') return false
+  return p.reviewDecision === 'CHANGES_REQUESTED' || checksOf(p.statusCheckRollup).some(c => c.state === 'fail')
+}
+/** `gh pr edit` arguments that take a list from `before` to `after`: `--add-<what>` and
+ *  `--remove-<what>`, comma-separated; none when nothing changed. */
+export function listEdit(what: 'label' | 'reviewer' | 'assignee', before: string[], after: string[]): string[] {
+  const add = after.filter(x => !before.includes(x))
+  const drop = before.filter(x => !after.includes(x))
+  return [...(add.length ? [`--add-${what}`, add.join(',')] : []), ...(drop.length ? [`--remove-${what}`, drop.join(',')] : [])]
+}
+/** GitHub's own calls for a comment that isn't the user's last: `gh pr comment` edits and
+ *  deletes only that one (W47 §2.3). */
+export const editCommentArgs = (id: string, body: string): string[] => ['api', 'graphql', '-f', 'query=mutation($id: ID!, $body: String!) { updateIssueComment(input: {id: $id, body: $body}) { issueComment { id } } }', '-f', `id=${id}`, '-f', `body=${body}`]
+export const deleteCommentArgs = (id: string): string[] => ['api', 'graphql', '-f', 'query=mutation($id: ID!) { deleteIssueComment(input: {id: $id}) { clientMutationId } }', '-f', `id=${id}`]
 export const RepoInfo = z.object({
   nameWithOwner: z.string(),
   url: z.string(),
@@ -472,11 +504,12 @@ export function pullLine(p: PullRow): string {
     checksLine(checksOf(p.statusCheckRollup)),
   ].filter(Boolean).join(' · ')
 }
-/** Reviews and comments in the order they came. */
-export function conversation(p: Pull): { who: string, when: string, text: string, verdict?: string }[] {
+/** Reviews and comments in the order they came; a comment keeps its `id`, and `mine` when the
+ *  user wrote it, for Edit and Delete (W47 §3.2). */
+export function conversation(p: Pull): { who: string, when: string, text: string, verdict?: string, id?: string, mine?: boolean }[] {
   return [
     ...p.reviews.filter(r => r.body || r.state !== 'COMMENTED').map(r => ({ who: r.author?.login ?? 'someone', when: r.submittedAt ?? '', text: r.body, verdict: REVIEW[r.state] ?? (r.state === 'COMMENTED' ? undefined : r.state.toLowerCase()) })),
-    ...p.comments.map(c => ({ who: c.author?.login ?? 'someone', when: c.createdAt, text: c.body })),
+    ...p.comments.map(c => ({ who: c.author?.login ?? 'someone', when: c.createdAt, text: c.body, id: c.id, mine: c.viewerDidAuthor })),
   ].sort((a, b) => a.when.localeCompare(b.when))
 }
 

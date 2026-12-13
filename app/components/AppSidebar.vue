@@ -3,7 +3,8 @@
 // Home, then the most recently active projects (as many as Settings › Appearance › Sidebar says,
 // plus any with a session open; Home has the rest), each a folder of its conversations, one row
 // each however many files hold it, none indented (plans/W29 §3.1), Settings at the foot. A
-// session shows a spinner while it runs and a dot while it waits for the user.
+// session shows a spinner while it runs, a dot while it waits for the user, and "Finished" while
+// a turn it ended unseen, with the user in another session, waits to be read (W48).
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
@@ -19,6 +20,7 @@ import { conversations, shortAgo, sizeText } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 import type { ShortcutId } from '~/utils/shortcuts'
+import { unread } from '~/composables/useNotifier'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -69,6 +71,8 @@ interface Row {
   active: boolean
   running: boolean
   waiting: boolean
+  /** Its turn finished while the user was in another session, and it hasn't been opened since (W48). */
+  unread: boolean
   /** Agents working in it (the task tool's); they can outlast the turn that started them. */
   agents: number
 }
@@ -91,7 +95,7 @@ const projects = computed(() =>
       const viewIds = files.map(f => openFiles.value.get(f.file)).filter(v => v !== undefined)
       const st = files.map(f => tabs.liveStatus(f.file)).find(Boolean) ?? viewIds.map(v => tabs.statusOf(v)).find(Boolean)
       const agents = Math.max(0, ...viewIds.map(v => tabs.statusOf(v).agents))
-      return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming || agents > 0, waiting: !!st?.needsInput, agents }
+      return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming || agents > 0, waiting: !!st?.needsInput, unread: files.some(f => unread.has(f.file)), agents }
     }
     // A row stands for every file of its conversation: it is current while any of them is open.
     const rows = (n: SessionNode): Row[] => {
@@ -410,7 +414,7 @@ onBeforeUnmount(() => unregister?.())
                 />
                 <span
                   class="label"
-                  :class="{ 'font-medium text-highlighted': r.waiting }"
+                  :class="{ 'font-medium text-highlighted': r.waiting || r.unread }"
                 >{{ r.label ?? 'Untitled' }}</span>
                 <UIcon
                   v-if="r.meta.cwd !== p.w.path && ws.worktreeOf(r.meta.cwd)"
@@ -440,6 +444,11 @@ onBeforeUnmount(() => unregister?.())
                   class="size-1.5 shrink-0 rounded-full bg-warning"
                   title="Waiting for you"
                 />
+                <span
+                  v-else-if="r.unread"
+                  class="done group-hover:invisible group-has-data-[state=open]:invisible"
+                  title="Finished while you were elsewhere"
+                >Finished</span>
                 <small
                   v-else
                   class="num group-hover:invisible group-has-data-[state=open]:invisible"
@@ -580,6 +589,8 @@ onBeforeUnmount(() => unregister?.())
 .item > .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item > small { font-size: 12px; color: var(--ui-text-dimmed); }
 .copies { flex: none; font-size: 11px; color: var(--ui-text-dimmed); }
+/* Like an unread mark: the accent's tint, small, in the place of the time. */
+.done { flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--ui-primary); background: color-mix(in srgb, var(--ui-primary) 14%, transparent); }
 /* Rows with a hover menu: the "…" replaces the time on the right. */
 .row { position: relative; }
 .row > .item { padding-right: 30px; }

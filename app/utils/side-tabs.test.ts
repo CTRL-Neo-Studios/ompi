@@ -20,14 +20,14 @@ describe('sidebar tabs', () => {
     list = openArtifact(list, a('0.md'), 10)
     list = openArtifact(list, a('new.md'), 11)
     expect(list).toHaveLength(MAX_OPEN)
-    expect(names(list)).toEqual(['0.md', '2.md', '3.md', '4.md', '5.md', 'new.md'])
+    expect(names(list)).toEqual(['0.md', ...Array.from({ length: MAX_OPEN - 2 }, (_, i) => `${i + 2}.md`), 'new.md'])
   })
 
   test('a tab opened behind the one shown never closes the one shown', () => {
     let list: OpenArtifact[] = []
     for (let i = 0; i < MAX_OPEN; i++) list = openArtifact(list, a(`${i}.md`), i)
     list = openArtifact(list, a('new.md'), 10, '0.md')
-    expect(names(list)).toEqual(['0.md', '2.md', '3.md', '4.md', '5.md', 'new.md'])
+    expect(names(list)).toEqual(['0.md', ...Array.from({ length: MAX_OPEN - 2 }, (_, i) => `${i + 2}.md`), 'new.md'])
   })
 
   test('closing shows the next tab, else the previous, else the view', () => {

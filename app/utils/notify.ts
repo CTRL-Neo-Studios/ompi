@@ -26,3 +26,9 @@ export function notificationFor(prev: HostStatus | undefined, next: HostStatus, 
   }
   return undefined
 }
+
+/** A session finished its turn while the user was in another one (W48): its row says so until
+ *  they open it. The window's focus doesn't count: the session in front is seen on coming back. */
+export function finishedUnseen(prev: HostStatus | undefined, next: HostStatus, frontHandle: number | undefined): boolean {
+  return prev?.phase === 'streaming' && next.phase === 'idle' && !next.needsInput && !!next.sessionFile && next.handle !== frontHandle
+}

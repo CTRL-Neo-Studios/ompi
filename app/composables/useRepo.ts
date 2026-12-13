@@ -1,7 +1,9 @@
-// What the Git view's parts share (plans/W33-git-window.md §3): git and gh through the bridge,
-// the branches, which part is shown, and how an action runs. An action that changes files waits
-// while omp works in the repository (D4); one git refuses over uncommitted changes offers to put
-// them aside and bring them back (D5); one that stops on conflicts sends the user to Changes.
+// What the Git view and pull request tabs share (plans/W33-git-window.md §3,
+// plans/W47-pull-requests.md §3.7): git and gh through the bridge, the branches, which part is
+// shown, and how an action runs. One per session (`sessionRepo`), so a request's tab works with
+// the Git view never opened. An action that changes files waits while omp works in the
+// repository (D4); one git refuses over uncommitted changes offers to put them aside and bring
+// them back (D5); one that stops on conflicts sends the user to Changes.
 import { computed, ref, shallowRef } from 'vue'
 import type { Ref } from 'vue'
 import ConfirmModal from '~/components/ConfirmModal.vue'
@@ -22,7 +24,28 @@ export interface ActOptions {
   live?: string
 }
 
-export function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: () => Promise<void>) {
+/** The session's repository handle, made when first asked for. `readers` are the views that
+ *  read the repository again after an action (the Git view's full read); with none, the status
+ *  and branches are read here. */
+const repos = new WeakMap<Session, { repo: Repo, status: Ref<GitStatus | undefined>, readers: Set<() => Promise<void>> }>()
+export function sessionRepo(session: Session) {
+  let got = repos.get(session)
+  if (!got) {
+    const status = ref<GitStatus>()
+    const readers = new Set<() => Promise<void>>()
+    const reload = async (): Promise<void> => {
+      if (readers.size) return void await Promise.all([...readers].map(f => f()))
+      status.value = await session.gitStatus()
+      await repo.loadRefs()
+    }
+    const repo = useRepo(session, status, reload)
+    got = { repo, status, readers }
+    repos.set(session, got)
+  }
+  return got
+}
+
+function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: () => Promise<void>) {
   const toast = useToast()
   const overlay = useOverlay()
   const tabs = useTabs()
@@ -38,10 +61,9 @@ export function useRepo(session: Session, status: Ref<GitStatus | undefined>, re
   }
 
   const part = ref<GitPart>('changes')
-  /** History's filter, and the commit or request opened in a part's place. */
+  /** History's filter, and the commit opened in its place. */
   const filter = ref<LogFilter>({ ...ALL_BRANCHES })
   const commit = ref<string>()
-  const pull = ref<number>()
   function showHistory(f: Partial<LogFilter> = {}): void {
     filter.value = { ...ALL_BRANCHES, ...f }
     commit.value = undefined
@@ -51,13 +73,8 @@ export function useRepo(session: Session, status: Ref<GitStatus | undefined>, re
     commit.value = sha
     part.value = 'history'
   }
-  function openPull(n: number): void {
-    pull.value = n
-    part.value = 'pulls'
-  }
-  /** Back from a commit or a request to its list. */
+  /** Back from a commit to History's list. */
   const closeCommit = (): void => void (commit.value = undefined)
-  const closePull = (): void => void (pull.value = undefined)
   /** The remote a branch with no upstream goes to: origin, else the first there is. */
   async function remote(): Promise<string | undefined> {
     const all = (await run.git(['remote'])).split('\n').filter(Boolean)
@@ -68,6 +85,8 @@ export function useRepo(session: Session, status: Ref<GitStatus | undefined>, re
   const github = shallowRef<{ info: RepoInfo } | { trouble: string }>()
   /** The current branch's request, for the head's second line. */
   const branchPull = shallowRef<PullRow>()
+  /** The user's GitHub login: whose comments are theirs, whose review is asked for (W47). */
+  const me = shallowRef<string>()
   async function loadGithub(): Promise<void> {
     if (!root.value) return
     try {
@@ -78,7 +97,16 @@ export function useRepo(session: Session, status: Ref<GitStatus | undefined>, re
       branchPull.value = undefined
       return
     }
-    await loadBranchPull()
+    await Promise.all([loadBranchPull(), run.gh(['api', 'user', '--jq', '.login']).then(out => (me.value = out.trim() || undefined), () => {})])
+  }
+  /** The repository and GitHub read, for a request's tab opened before the Git view was. One read
+   *  at a time: tabs opening together share it. */
+  let readying: Promise<void> | undefined
+  function ready(): Promise<void> {
+    return readying ??= (async () => {
+      if (!status.value) await reload().catch(() => {})
+      if (root.value && !github.value) await loadGithub()
+    })().finally(() => (readying = undefined))
   }
   async function loadBranchPull(): Promise<void> {
     if (!github.value || 'trouble' in github.value || !cur.value) return void (branchPull.value = undefined)
@@ -169,6 +197,6 @@ export function useRepo(session: Session, status: Ref<GitStatus | undefined>, re
   const asked = { seq: 0 }
   /** Bumped by the view's refresh: the parts that read GitHub read it again. */
   const tick = ref(0)
-  return { session, run, root, refs, cur, loadRefs, part, filter, commit, pull, showHistory, openCommit, openPull, closeCommit, closePull, remote, github, branchPull, loadGithub, loadBranchPull, ompWorking, ask, busy, act, report, refresh, asked, tick }
+  return { session, run, root, refs, cur, loadRefs, part, filter, commit, showHistory, openCommit, openPull, closeCommit, remote, github, branchPull, me, loadGithub, loadBranchPull, ready, ompWorking, ask, busy, act, report, refresh, asked, tick }
 }
 export type Repo = ReturnType<typeof useRepo>

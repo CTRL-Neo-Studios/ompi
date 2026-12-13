@@ -1,9 +1,10 @@
-// The artifacts open in a session's sidebar tabs (plans/W20-sidebar-tabs.md §3.2), in the order
-// they were opened. Each remembers when it was last shown, so the cap closes the one shown
-// longest ago.
+// What the user opened in a session's sidebar tabs (plans/W20-sidebar-tabs.md §3.2): artifacts by
+// name, and pull requests (plans/W47-pull-requests.md, W47.D4) by a key with a `/`, which an
+// artifact's name can't have. In the order they were opened. Each remembers when it was last
+// shown, so the cap closes the one shown longest ago.
 
-/** Artifacts open at once (W20.D4). */
-export const MAX_OPEN = 6
+/** Tabs the user opened, at once (W20.D4, W47.D4). */
+export const MAX_OPEN = 8
 
 export interface OpenArtifact {
   name: string

@@ -255,6 +255,13 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 
+/* A box to write in at the foot of a sidebar view: the composer's shape at a lower voice (the Git
+   view's commit box, a pull request's comment; plans/W45, W47). A soft fill without an edge; what
+   scrolls above fades into it (`v-fade-edges`), so no rule parts the two. */
+.dock-card { display: flex; flex: none; flex-direction: column; gap: 4px; margin: 0 8px 10px; padding: 6px 12px 8px; border-radius: 12px; background: var(--ui-bg-muted); }
+:root[data-preset="default"] .dock-card { background: color-mix(in srgb, var(--ui-bg-elevated) 70%, transparent); box-shadow: inset 0 1px 0 #ffffffa0; }
+:root[data-preset="default"].dark .dock-card { box-shadow: inset 0 1px 0 #ffffff14; }
+
 /* A rule that fades out at both ends, for dividers with a label in the middle. */
 .fade-rule { height: 1px; background: linear-gradient(to right, transparent, var(--ui-border-accented) 40%, var(--ui-border-accented) 60%, transparent); }
 .fade-rule.from-left { background: linear-gradient(to right, transparent, var(--ui-border-accented)); }
