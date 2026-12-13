@@ -3,9 +3,10 @@
 Written 13 December 2026 from the user's words and two pictures. The words are kept whole in §5,
 with the answers the user gave the same day to the first questions.
 
-Status: asked for, not planned and not started. On the roadmap under **Later** as W56–W59. Each
-gets a plan, with its decisions, before any of it is built. §1–§4 are how the words were read;
-where the reading is a guess, it is under "To settle".
+Status: nothing started. W58 and W56 are planned, in that order (`plans/W58-shell.md`,
+`plans/W56-projects.md`), their decisions waiting; W57 and W59 are on the roadmap under **Later**,
+not planned. §1–§4 are how the words were read; where the reading is a guess, it is under "To
+settle", and a plan's decisions take over from there.
 
 ## 1. Projects (W56)
 
@@ -110,8 +111,7 @@ shape A).
 **To settle.**
 
 - Whether the top strip shows with one tab, or only once there are two.
-- Where the fold button sits, and what folding leaves: read as the panel folding away and the
-  strip of icons staying, so a click on a switcher opens the panel again.
+- Where the fold button sits. Folding hides the panel and leaves the strip (settled 13 December).
 - Marks on a tab's icon when it waits on the user, as W20's tabs have now.
 - The left panel's width and whether it still folds away.
 

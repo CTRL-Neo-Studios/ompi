@@ -43,15 +43,14 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing planned | |
+| W58 | A new shell: quiet tabs across the top that fade at the ends, one per open session, Home and Settings; the conversation's panel the only one in the foreground; the right panel's views and open tabs as a strip of icons at its edge, always there, in place of the view menu, and folding leaves the strip. The user's answer to the tabs exploration. Asked for on 13 December. Planned; decisions waiting | [plans/W58-shell.md](plans/W58-shell.md) |
+| W56 | Projects: a project holds several folders, and a session in it can read and work in all of them; a folder alone is a project of one; each folder can carry tags, free words omp is told, that say what it is there for in that project. Asked for by the user on 13 December. Planned; decisions waiting; after W58 | [plans/W56-projects.md](plans/W56-projects.md) |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| W56 | Projects: a project holds several folders, and a session in it can read and work in all of them; a folder alone is a project of one; each folder can carry tags, free words omp is told, that say what it is there for in that project. Asked for by the user on 13 December. Not planned ([sidenotes/projects-and-shell.md](sidenotes/projects-and-shell.md) §1) |
-| W57 | A better branch dropdown, after a JetBrains IDE's: one search over branches and actions, groups for Recent, Local and Remote, each branch with what it follows and a menu to the side. Asked for by the user on 13 December. Not planned (the same note, §2) |
-| W58 | A new shell: quiet tabs across the top that fade at the ends; the conversation's panel the only one in the foreground, the left and right panels in the background; the right panel's views and open tabs as a strip of icons at its edge, always there, in place of the view dropdown, with a button to fold the panel. The user's answer to the tabs exploration. Asked for on 13 December. Not planned (the same note, §3) |
+| W57 | A better branch dropdown, after a JetBrains IDE's: one search over branches and actions, groups for Recent, Local and Remote, each branch with what it follows and a menu to the side. Asked for by the user on 13 December. Not planned ([sidenotes/projects-and-shell.md](sidenotes/projects-and-shell.md) §2) |
 | W59 | A living composer: a dot-matrix animation in the composer that breathes when idle, follows the caret and the selection, gets excited at typing, and has its own motion for a run going on, finished, failed and stopped; playing around the pointer is experimental and optional. Asked for by the user on 13 December. Not planned (the same note, §4) |
 
 ## Done
