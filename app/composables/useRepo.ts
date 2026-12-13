@@ -61,20 +61,12 @@ function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: (
   }
 
   const part = ref<GitPart>('changes')
-  /** History's filter, and the commit opened in its place. */
+  /** History's filter. A commit opens in a tab of its own (`openCommit`, W49). */
   const filter = ref<LogFilter>({ ...ALL_BRANCHES })
-  const commit = ref<string>()
   function showHistory(f: Partial<LogFilter> = {}): void {
     filter.value = { ...ALL_BRANCHES, ...f }
-    commit.value = undefined
     part.value = 'history'
   }
-  function openCommit(sha: string): void {
-    commit.value = sha
-    part.value = 'history'
-  }
-  /** Back from a commit to History's list. */
-  const closeCommit = (): void => void (commit.value = undefined)
   /** The remote a branch with no upstream goes to: origin, else the first there is. */
   async function remote(): Promise<string | undefined> {
     const all = (await run.git(['remote'])).split('\n').filter(Boolean)
@@ -197,6 +189,6 @@ function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: (
   const asked = { seq: 0 }
   /** Bumped by the view's refresh: the parts that read GitHub read it again. */
   const tick = ref(0)
-  return { session, run, root, refs, cur, loadRefs, part, filter, commit, showHistory, openCommit, openPull, closeCommit, remote, github, branchPull, me, loadGithub, loadBranchPull, ready, ompWorking, ask, busy, act, report, refresh, asked, tick }
+  return { session, run, root, refs, cur, loadRefs, part, filter, showHistory, remote, github, branchPull, me, loadGithub, loadBranchPull, ready, ompWorking, ask, busy, act, report, refresh, asked, tick }
 }
 export type Repo = ReturnType<typeof useRepo>

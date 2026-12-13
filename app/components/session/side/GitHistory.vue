@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // History (plans/W33-git-window.md §3.1 "History", §3.2): a search box with Filter beside it and
 // the filter's chips, then the commits a page at a time, two lines each, the graph a narrow
-// margin at their left. A commit opened takes the list's place (GitCommit); the list stays as
-// it was under it, so going back is instant.
+// margin at their left. A commit opens in a sidebar tab of its own (plans/W49-more-in-tabs.md
+// §3.1); the list stays as it is.
 import type { Repo } from '~/composables/useRepo'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
@@ -10,11 +10,11 @@ import { vMenu } from '~/utils/menus'
 import { PAGE, filterChips, hashLike, lanes, logArgs, parseLog } from '~/utils/omp/repo'
 import type { Commit, LogFilter } from '~/utils/omp/repo'
 import { shortAgo } from '~/utils/sessions'
-import GitCommit, { useCommitActions } from './GitCommit.vue'
+import { useCommitActions } from './GitCommit.vue'
 
 const props = defineProps<{ session: Session, repo: Repo }>()
 const a = useCommitActions(props.session, props.repo)
-const { filter, commit } = props.repo
+const { filter } = props.repo
 
 const commits = shallowRef<Commit[]>([])
 const done = ref(false)
@@ -73,7 +73,7 @@ watchDebounced(text, async (raw) => {
   const t = raw.trim()
   if (hashLike(t)) {
     const sha = (await a.git(['rev-parse', '--verify', '--quiet', `${t}^{commit}`]).catch(() => '')).trim()
-    if (sha) return props.repo.openCommit(sha)
+    if (sha) return openCommit(sha)
   }
   filter.value.text = t || undefined
 }, { debounce: 300 })
@@ -110,15 +110,7 @@ const REF_ICON: Record<string, string> = { local: 'i-lucide-git-branch', remote:
 
 <template>
   <div>
-    <GitCommit
-      v-if="commit"
-      :session="session"
-      :repo="repo"
-      :sha="commit"
-      :track="track(commit)"
-    />
     <div
-      v-show="!commit"
       class="flex flex-col gap-2"
     >
       <div class="flex items-center gap-1">
@@ -246,7 +238,7 @@ const REF_ICON: Record<string, string> = { local: 'i-lucide-git-branch', remote:
           class="crow"
           :style="{ height: `${ROW}px` }"
           :title="c.subject"
-          @click="repo.openCommit(c.sha)"
+          @click="openCommit(c.sha)"
         >
           <svg
             class="shrink-0"

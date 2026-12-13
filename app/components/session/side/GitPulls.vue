@@ -123,7 +123,7 @@ const canCreate = computed(() => !!cur.value && !!info.value?.defaultBranchRef &
           <button
             type="button"
             class="pick flex-col items-start! gap-0!"
-            @click="repo.openPull(p.number)"
+            @click="openPull(p.number)"
           >
             <span class="w-full truncate"><span class="num text-muted">#{{ p.number }}</span> {{ p.title }}</span>
             <span class="flex w-full items-center gap-1.5 text-xs text-dimmed">

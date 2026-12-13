@@ -176,7 +176,7 @@ const line = computed(() => [props.status.operation || props.status.detached || 
         v-if="pr"
         type="button"
         class="hover:text-highlighted"
-        @click="repo.openPull(pr.n)"
+        @click="openPull(pr.n)"
       >
         {{ pr.text }}
       </button>

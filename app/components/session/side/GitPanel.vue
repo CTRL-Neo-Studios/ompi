@@ -140,18 +140,12 @@ function askOmpToResolve(f: GitFile): void {
 // The parts (W33 §3.2), and what the palette or another view asked for (`openGit`).
 const PARTS: { value: GitPart, label: string }[] = [{ value: 'changes', label: 'Changes' }, { value: 'history', label: 'History' }, { value: 'pulls', label: 'Pull requests' }]
 const changedCount = computed(() => (repo.value ? new Set([...repo.value.staged, ...repo.value.unstaged].map(f => f.path)).size : 0))
-/** A part's tab; on the part shown, it leads back from a commit to the list. */
-function choosePart(p: GitPart): void {
-  if (r.part.value === p) r.commit.value = undefined
-  r.part.value = p
-}
+/** A part's tab. */
+const choosePart = (p: GitPart): void => void (r.part.value = p)
 const conflicted = computed(() => repo.value?.unstaged.filter(f => f.kind === 'conflicted').length ?? 0)
 watch(() => props.ask?.seq, () => {
   const w = props.ask?.what
-  if (w === 'changes' || w === 'history' || w === 'pulls') {
-    r.part.value = w
-    if (w === 'history') r.commit.value = undefined
-  }
+  if (w === 'changes' || w === 'history' || w === 'pulls') r.part.value = w
   else if (w?.startsWith('history:')) r.showHistory({ path: inside(repo.value?.root ?? '', w.slice(8)) || w.slice(8) })
 }, { immediate: true })
 const confirm = (q: { title: string, description: string, action: string }) => overlay.create(ConfirmModal, { destroyOnClose: true }).open(q).result

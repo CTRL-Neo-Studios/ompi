@@ -5,8 +5,9 @@ import type { Ref } from 'vue'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md); `pull` a pull
- *  request's tab, by its number or `new` (plans/W47-pull-requests.md). */
-export type SideView = 'overview' | 'agents' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'terminal' | 'artifact' | 'plugin-view' | 'pull'
+ *  request's tab, by its number or `new` (plans/W47-pull-requests.md); `commit`, `diff` and
+ *  `issue` a commit's, a file's change's and an issue's (plans/W49-more-in-tabs.md). */
+export type SideView = 'overview' | 'agents' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'terminal' | 'artifact' | 'plugin-view' | 'pull' | 'commit' | 'diff' | 'issue'
 /** Settings' sections (`SettingsTab`). */
 export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 
@@ -83,6 +84,14 @@ export type GitAsk = 'changes' | 'history' | 'pulls' | 'branches' | 'new-branch'
 export const openGit = (what: GitAsk): void => openView('git', `git:${what}`)
 /** Open a pull request's tab, or a new request's (plans/W47-pull-requests.md §3.1, §3.3). */
 export const openPull = (n: number | 'new'): void => openView('pull', String(n))
+/** Open a commit's tab (plans/W49-more-in-tabs.md §3.1). */
+export const openCommit = (sha: string): void => openView('commit', sha)
+/** Where a file's change is (W49 §3.2): the working tree, the index, a commit, a pull request. */
+export type DiffWhere = 'unstaged' | 'staged' | `c:${string}` | `p:${number}`
+/** Open a file's change in a tab of its own; `path` is from the repository's top. */
+export const openDiff = (where: DiffWhere, path: string): void => openView('diff', `${where}/${path}`)
+/** Open an issue's tab (W49 §3.3). */
+export const openIssue = (n: number): void => openView('issue', String(n))
 
 /** What a jump to an entry does once there: open the message's editor (MessageItem), or ask to
  *  rewind to it (the transcript's preview). */

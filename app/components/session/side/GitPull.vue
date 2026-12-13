@@ -250,13 +250,10 @@ const commentMenu = (t: { id?: string, text: string }): MenuItems => [
   [{ label: 'Delete…', icon: 'i-lucide-trash', color: 'error' as const, onSelect: () => void deleteComment(t.id!) }],
 ]
 
-/** A commit opens in History when it is here; otherwise on GitHub. */
-async function openCommit(oid: string): Promise<void> {
+/** A commit opens in its tab when it is here (W49 §3.1); otherwise on GitHub. */
+async function showCommit(oid: string): Promise<void> {
   const here = await repo.run.git(['cat-file', '-e', `${oid}^{commit}`]).then(() => true, () => false)
-  if (here) {
-    repo.openCommit(oid)
-    openView('git')
-  }
+  if (here) openCommit(oid)
   else await openUrl(`${p.value!.url}/commits/${oid}`)
 }
 
@@ -671,7 +668,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
                 <button
                   type="button"
                   class="pick flex-col items-start! gap-0!"
-                  @click="openCommit(c.oid)"
+                  @click="showCommit(c.oid)"
                 >
                   <span class="w-full truncate">{{ c.messageHeadline }}</span>
                   <span class="w-full truncate text-xs text-dimmed">{{ c.authors[0]?.login ?? c.authors[0]?.name ?? 'someone' }} · {{ ago(c.committedDate) }} · <span class="num">{{ c.oid.slice(0, 7) }}</span></span>
@@ -691,6 +688,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
                 :key="f.path"
               >
                 <div
+                  v-menu="() => [[{ label: 'Open in a tab', icon: 'i-lucide-panel-top-open', onSelect: () => openDiff(`p:${props.number}`, f.path) }, copyItem('Copy path', f.path)]]"
                   class="row"
                   :class="{ on: file?.path === f.path }"
                 >
