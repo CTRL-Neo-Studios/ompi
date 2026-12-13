@@ -1,6 +1,6 @@
 // bun test app/utils/omp/repo.test.ts
 import { describe, expect, test } from 'bun:test'
-import { Pull, checksLine, checksOf, conversation, deleteBranchQuestion, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, takeSide, tracking, waitsOn } from './repo'
+import { Issue, Pull, checksLine, checksOf, conversation, deleteBranchQuestion, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, issueState, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, takeSide, tracking, waitsOn } from './repo'
 import type { Branch, Commit } from './repo'
 
 const R = (code: number, err: string, out = '') => ({ code, out, err, cut: false })
@@ -140,5 +140,16 @@ describe('repo', () => {
     expect(waitsOn({ ...base, reviewDecision: 'CHANGES_REQUESTED' }, 'ana')).toBe(true)
     expect(waitsOn({ ...base, state: 'CLOSED', reviewDecision: 'CHANGES_REQUESTED' }, 'ana')).toBe(false)
     expect(conversation(base).map(t => [t.who, t.id, t.mine])).toEqual([['kai', 'IC_1', false], ['ana', 'IC_2', true]])
+  })
+
+  test('an issue reads as gh gives it, its state and its comments in order (W49)', () => {
+    const i = Issue.parse({
+      number: 790, title: 'Tabs read as one space', state: 'CLOSED', stateReason: 'COMPLETED', author: { login: 'kai' }, body: '', url: 'u', createdAt: '',
+      comments: [{ id: 'IC_2', author: { login: 'ana' }, body: 'fixed', createdAt: '2026-12-12T11:00:00Z', viewerDidAuthor: true }, { id: 'IC_1', author: { login: 'kai' }, body: 'seen', createdAt: '2026-12-12T10:00:00Z' }],
+      closedByPullRequestsReferences: [{ number: 812, url: 'p' }],
+    })
+    expect(issueState(i)).toBe('closed')
+    expect(i.labels).toEqual([])
+    expect(conversation(i).map(t => [t.who, t.mine])).toEqual([['kai', undefined], ['ana', true]])
   })
 })

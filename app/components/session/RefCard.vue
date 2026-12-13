@@ -21,7 +21,8 @@ const checkout = computed(() => checkoutOf(props.call))
 const ICON = { pr: 'i-lucide-git-pull-request', issue: 'i-lucide-circle-dot', mr: 'i-lucide-git-merge' }
 const NOUN = { pr: 'Pull request', issue: 'Issue', mr: 'Merge request' }
 const STATE_COLOR: Record<string, 'success' | 'error' | 'neutral' | 'info'> = { open: 'success', opened: 'success', closed: 'error', merged: 'info' }
-const showTab = computed(() => item.value?.kind === 'pr' && !!session?.caps.value.git)
+/** A pull request or an issue opens in its sidebar tab (plans/W47, W49 §3.3). */
+const showTab = computed(() => (item.value?.kind === 'pr' || item.value?.kind === 'issue') && !!session?.caps.value.git)
 
 function openThere(path: string): void {
   const w = ws.byPath(path)
@@ -73,7 +74,7 @@ function menu(): MenuItems {
       <button
         v-if="showTab"
         type="button"
-        @click="openPull(item.number)"
+        @click="item.kind === 'issue' ? openIssue(item.number) : openPull(item.number)"
       >
         Show
       </button>

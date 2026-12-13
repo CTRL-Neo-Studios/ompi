@@ -8,7 +8,7 @@ import { errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import type { GitDiff } from '~/utils/omp/git'
-import { COMMIT_FORMAT, githubSlug, parseCommit, parseNumstat, resetQuestion } from '~/utils/omp/repo'
+import { COMMIT_FORMAT, checksOf, githubSlug, parseCommit, parseNumstat, resetQuestion } from '~/utils/omp/repo'
 import type { CommitFile } from '~/utils/omp/repo'
 import { baseName } from '~/utils/paths'
 
@@ -84,47 +84,95 @@ export function useCommitActions(session: Session, repo: Repo) {
 </script>
 
 <script setup lang="ts">
-// One commit, opened in History's place (plans/W33-git-window.md §3.1 "A commit", §3.2): a
-// line back to History; its subject, hash, author, date and message; its actions in one line,
-// the less used in a menu; its files with counts, and the chosen file's change under them, drawn
-// as Changes draws a diff, without the staging actions.
+// One commit in a sidebar tab of its own (plans/W49-more-in-tabs.md §3.1, after
+// plans/W33-git-window.md §3.1 "A commit"). At the top, kept there: its subject, hash, author,
+// date, whether it is to push or to pull, and its actions. Below, scrolled, on cards: its whole
+// message, the branches and tags that hold it, its parents (each opening its own tab), the pull
+// request it came in and its checks (GitHub's, when there is a GitHub), and its files with the
+// chosen file's change under them. Read when first shown; where it is, again as branches move.
 
-/** `track`: "to push" or "to pull", when the commit is either. */
-const props = defineProps<{ session: Session, repo: Repo, sha: string, track?: string }>()
-const a = useCommitActions(props.session, props.repo)
-const { commit } = props.repo
+const props = defineProps<{ session: Session, sha: string, active: boolean }>()
+const emit = defineEmits<{ look: [look: { title: string }] }>()
+const { repo } = sessionRepo(props.session)
+const a = useCommitActions(props.session, repo)
 
 const info = shallowRef<ReturnType<typeof parseCommit>>()
 const files = shallowRef<CommitFile[]>([])
 const error = ref('')
-const expanded = ref(false)
 const chosen = ref<CommitFile>()
 const diff = shallowRef<GitDiff>()
 const diffError = ref('')
+const parents = shallowRef<{ sha: string, subject: string }[]>([])
+const pull = shallowRef<{ number: number, title: string }>()
+const checkRuns = shallowRef<Parameters<typeof checksOf>[0]>([])
 
-watch(() => props.sha, async (sha) => {
-  info.value = chosen.value = diff.value = undefined
-  files.value = []
-  expanded.value = false
+let read = false
+async function load(): Promise<void> {
+  read = true
   try {
+    await repo.ready()
     const [head, numstat] = await Promise.all([
-      a.git(['show', '-s', `--format=${COMMIT_FORMAT}`, sha]),
-      a.git(['show', '--format=', '--numstat', '-z', '-M', '--diff-merges=first-parent', sha]),
+      a.git(['show', '-s', `--format=${COMMIT_FORMAT}`, props.sha]),
+      a.git(['show', '--format=', '--numstat', '-z', '-M', '--diff-merges=first-parent', props.sha]),
     ])
-    if (sha !== props.sha) return
     info.value = parseCommit(head)
     files.value = parseNumstat(numstat)
     error.value = ''
+    emit('look', { title: subject.value })
   }
   catch (e) {
-    if (sha === props.sha) error.value = errorText(e)
+    error.value = errorText(e)
+    return
   }
-}, { immediate: true })
+  const ps = info.value.parents
+  void (ps.length ? a.git(['show', '-s', '--format=%H%x00%s', ...ps]) : Promise.resolve(''))
+    .then(out => (parents.value = out.split('\n').filter(Boolean).map((l) => {
+      const [sha = '', subject = ''] = l.split('\0')
+      return { sha, subject }
+    })), () => {})
+  void loadPlace()
+  // GitHub's view of it, when there is one: the request it came in, and its checks. A commit
+  // GitHub doesn't have yet answers with an error, which means neither.
+  if (repo.github.value && 'info' in repo.github.value) {
+    void repo.run.gh(['api', `repos/{owner}/{repo}/commits/${props.sha}/pulls`, '--jq', '[.[] | {number, title}][0]'])
+      .then(out => (pull.value = out.trim() && out.trim() !== 'null' ? JSON.parse(out) : undefined), () => {})
+    void repo.run.gh(['api', `repos/{owner}/{repo}/commits/${props.sha}/check-runs`, '--jq', '[.check_runs[] | {name, status: (.status | ascii_upcase), conclusion: (.conclusion // "" | ascii_upcase), detailsUrl: .html_url}]'])
+      .then(out => (checkRuns.value = JSON.parse(out)), () => {})
+  }
+}
+watch(() => props.active, on => on && !read && void load(), { immediate: true })
+
+// Where it is: the branches and tags that hold it, and whether it waits to be pushed or pulled.
+const on = shallowRef<string[]>([])
+const tags = shallowRef<string[]>([])
+const track = ref<string>()
+async function loadPlace(): Promise<void> {
+  const lines = (out: string) => out.split('\n').map(s => s.trim()).filter(s => s && !s.endsWith('/HEAD'))
+  const up = repo.cur.value?.upstream
+  const inside = (ref: string) => a.git(['merge-base', '--is-ancestor', props.sha, ref]).then(() => true, () => false)
+  const [b, t, inHead, inUp] = await Promise.all([
+    a.git(['branch', '-a', '--contains', props.sha, '--format=%(refname:short)']).then(lines, () => []),
+    a.git(['tag', '--contains', props.sha]).then(lines, () => []),
+    inside('HEAD'),
+    up ? inside(up) : Promise.resolve(true),
+  ])
+  on.value = b
+  tags.value = t
+  track.value = inHead && !inUp ? 'to push' : inUp && !inHead && up ? 'to pull' : undefined
+}
+watch(() => repo.refs.value.branches.map(b => `${b.ref} ${b.sha}`).join('\n'), () => read && info.value && void loadPlace())
 
 const subject = computed(() => info.value?.message.split('\n', 1)[0] ?? '')
 const body = computed(() => info.value?.message.slice(subject.value.length).trim() ?? '')
 const it = computed(() => info.value && { sha: info.value.sha, parents: info.value.parents, subject: subject.value })
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const checks = computed(() => checksOf(checkRuns.value))
+const CHECK = {
+  pass: { icon: 'i-lucide-circle-check', class: 'text-success' },
+  fail: { icon: 'i-lucide-circle-x', class: 'text-error' },
+  pending: { icon: 'i-lucide-loader-circle', class: 'text-warning' },
+  skip: { icon: 'i-lucide-circle-slash', class: 'text-dimmed' },
+}
 
 /** Output the bridge cuts (about 900 KB) is too large to draw. */
 const CUT = 900_000
@@ -144,149 +192,259 @@ async function show(f: CommitFile): Promise<void> {
 const toggle = (f: CommitFile) => (chosen.value?.path === f.path ? (chosen.value = diff.value = undefined) : void show(f))
 const dir = (p: string) => /^.*[\\/]/.exec(p)?.[0].slice(0, -1) ?? ''
 const fileMenu = (f: CommitFile): MenuItems => [
-  [{ label: 'Show history', icon: 'i-lucide-history', onSelect: () => props.repo.showHistory({ path: f.path }) }, copyItem('Copy path', f.path)],
+  [{ label: 'Open in a tab', icon: 'i-lucide-panel-top-open', onSelect: () => openDiff(`c:${props.sha}`, f.path) }],
+  [{ label: 'Show history', icon: 'i-lucide-history', onSelect: () => {
+    repo.showHistory({ path: f.path })
+    openView('git')
+  } }, copyItem('Copy path', f.path)],
 ]
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-    <UButton
-      icon="i-lucide-chevron-left"
-      label="History"
-      size="xs"
-      variant="link"
-      color="neutral"
-      class="-ms-1.5 self-start px-0"
-      @click="commit = undefined"
-    />
+  <div class="tab-pane">
     <p
       v-if="error"
-      class="text-xs text-error"
+      class="mx-3.5 text-xs text-error"
     >
       {{ error }}
     </p>
     <template v-else-if="info && it">
-      <div class="flex flex-col gap-1">
-        <p class="text-sm font-semibold">
-          {{ subject }}
-        </p>
-        <p class="text-xs text-muted">
-          <span class="num">{{ info.sha.slice(0, 7) }}</span> · {{ info.author }} · {{ when(info.date) }}<template v-if="track">
-            · {{ track }}
-          </template>
-        </p>
-        <p
-          v-if="body"
-          class="whitespace-pre-wrap text-xs text-muted"
-          :class="{ 'line-clamp-2': !expanded }"
-        >
-          {{ body }}
-        </p>
-        <UButton
-          v-if="body && !expanded && (body.split('\n').length > 2 || body.length > 160)"
-          label="more"
-          size="xs"
-          variant="link"
-          color="neutral"
-          class="self-start px-0"
-          @click="expanded = true"
-        />
-      </div>
-
-      <div class="flex flex-wrap items-center gap-1">
-        <UButton
-          label="Revert"
-          size="xs"
-          variant="outline"
-          :disabled="repo.busy.value"
-          @click="a.revert(it)"
-        />
-        <UButton
-          label="New branch here…"
-          size="xs"
-          variant="outline"
-          :disabled="repo.busy.value"
-          @click="a.newBranch(it)"
-        />
-        <UButton
-          label="Review…"
-          size="xs"
-          variant="outline"
-          :disabled="session.streaming.value"
-          @click="a.review(it)"
-        />
-        <UDropdownMenu :items="a.more(it)">
+      <!-- What it is and what can be done to it stay at the top (§3.1). -->
+      <div class="tab-top">
+        <div class="flex flex-col gap-0.5">
+          <p class="text-base font-semibold text-highlighted">
+            {{ subject }}
+          </p>
+          <p class="text-xs text-muted">
+            <span class="num">{{ info.sha.slice(0, 7) }}</span> · {{ info.author }} · {{ when(info.date) }}<template v-if="track">
+              · {{ track }}
+            </template>
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
           <UButton
-            icon="i-lucide-ellipsis"
+            label="Revert"
             size="xs"
-            variant="ghost"
-            aria-label="More actions"
+            variant="outline"
+            color="neutral"
+            :disabled="repo.busy.value"
+            @click="a.revert(it)"
           />
-        </UDropdownMenu>
+          <UButton
+            label="New branch here…"
+            size="xs"
+            variant="outline"
+            color="neutral"
+            :disabled="repo.busy.value"
+            @click="a.newBranch(it)"
+          />
+          <UButton
+            label="Review…"
+            size="xs"
+            variant="outline"
+            color="neutral"
+            :disabled="session.streaming.value"
+            @click="a.review(it)"
+          />
+          <UDropdownMenu :items="a.more(it)">
+            <UButton
+              icon="i-lucide-ellipsis"
+              size="xs"
+              variant="ghost"
+              color="neutral"
+              aria-label="More actions"
+            />
+          </UDropdownMenu>
+        </div>
       </div>
 
-      <section>
-        <div class="side-sec">
-          Files <span class="num">· {{ files.length }}</span>
-        </div>
-        <div class="flex flex-col">
-          <div
-            v-for="f in files"
-            :key="f.path"
-            v-menu="() => fileMenu(f)"
-            class="row"
-            :class="{ on: chosen === f }"
-          >
-            <button
-              type="button"
-              class="pick"
-              :title="f.origPath ? `${f.origPath} → ${f.path}` : f.path"
-              :aria-expanded="chosen === f"
-              @click="toggle(f)"
-            >
-              <span class="min-w-0 flex-1 truncate">{{ baseName(f.path) }} <span class="text-dimmed">{{ dir(f.path) }}</span></span>
-              <span
-                v-if="f.additions !== undefined"
-                class="num shrink-0 text-xs"
-              ><span class="text-success">+{{ f.additions }}</span> <span class="text-error">−{{ f.deletions }}</span></span>
-              <span
-                v-else
-                class="shrink-0 text-xs text-muted"
-              >binary</span>
-            </button>
-          </div>
-        </div>
-      </section>
+      <div
+        v-fade-edges
+        class="tab-scroll"
+      >
+        <div class="flex flex-col gap-4">
+          <section v-if="body">
+            <div class="side-sec">
+              Message
+            </div>
+            <p class="tab-card text-sm whitespace-pre-wrap">
+              {{ body }}
+            </p>
+          </section>
 
-      <section v-if="chosen">
-        <div class="side-sec truncate">
-          {{ chosen.path }}
+          <section>
+            <div class="side-sec">
+              On
+            </div>
+            <div class="tab-card flex flex-col gap-1 text-sm">
+              <p v-if="on.length">
+                <span
+                  v-for="(b, i) in on"
+                  :key="b"
+                ><span class="text-highlighted">{{ b }}</span><span
+                  v-if="i < on.length - 1"
+                  class="text-dimmed"
+                > · </span></span>
+              </p>
+              <p
+                v-else
+                class="text-muted"
+              >
+                Not on any branch.
+              </p>
+              <p
+                v-if="tags.length"
+                class="text-xs text-muted"
+              >
+                Tagged {{ tags.join(', ') }}
+              </p>
+            </div>
+          </section>
+
+          <section v-if="parents.length">
+            <div class="side-sec">
+              {{ parents.length > 1 ? 'Parents' : 'Parent' }}
+            </div>
+            <div class="tab-card list">
+              <div
+                v-for="(c, i) in parents"
+                :key="c.sha"
+                class="row"
+              >
+                <button
+                  type="button"
+                  class="pick"
+                  :title="i === 0 && parents.length > 1 ? 'The branch it was merged into' : undefined"
+                  @click="openCommit(c.sha)"
+                >
+                  <span class="num shrink-0 text-muted">{{ c.sha.slice(0, 7) }}</span>
+                  <span class="min-w-0 flex-1 truncate">{{ c.subject }}</span>
+                  <span
+                    v-if="i === 0 && parents.length > 1"
+                    class="shrink-0 text-xs text-dimmed"
+                  >merged into</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="pull">
+            <div class="side-sec">
+              Pull request
+            </div>
+            <div class="tab-card list">
+              <div class="row">
+                <button
+                  type="button"
+                  class="pick"
+                  @click="openPull(pull.number)"
+                >
+                  <UIcon
+                    name="i-lucide-git-pull-request"
+                    class="size-3.5 shrink-0 text-dimmed"
+                  />
+                  <span class="num shrink-0 text-muted">#{{ pull.number }}</span>
+                  <span class="min-w-0 flex-1 truncate">{{ pull.title }}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <SideSection
+            v-if="checks.length"
+            title="Checks"
+            :summary="String(checks.length)"
+          >
+            <div class="tab-card list">
+              <div
+                v-for="(c, i) in checks"
+                :key="i"
+                class="row"
+              >
+                <button
+                  type="button"
+                  class="pick"
+                  :disabled="!c.url"
+                  :title="c.url ? 'Open its run' : undefined"
+                  @click="c.url && openUrl(c.url)"
+                >
+                  <UIcon
+                    :name="CHECK[c.state].icon"
+                    class="size-3.5 shrink-0"
+                    :class="CHECK[c.state].class"
+                  />
+                  <span class="min-w-0 flex-1 truncate">{{ c.name }}</span>
+                </button>
+              </div>
+            </div>
+          </SideSection>
+
+          <section>
+            <div class="side-sec">
+              Files <span class="num">· {{ files.length }}</span>
+            </div>
+            <div class="tab-card list">
+              <template
+                v-for="f in files"
+                :key="f.path"
+              >
+                <div
+                  v-menu="() => fileMenu(f)"
+                  class="row"
+                  :class="{ on: chosen === f }"
+                >
+                  <button
+                    type="button"
+                    class="pick"
+                    :title="f.origPath ? `${f.origPath} → ${f.path}` : f.path"
+                    :aria-expanded="chosen === f"
+                    @click="toggle(f)"
+                  >
+                    <span class="min-w-0 flex-1 truncate">{{ baseName(f.path) }} <span class="text-dimmed">{{ dir(f.path) }}</span></span>
+                    <span
+                      v-if="f.additions !== undefined"
+                      class="num shrink-0 text-xs"
+                    ><span class="text-success">+{{ f.additions }}</span> <span class="text-error">−{{ f.deletions }}</span></span>
+                    <span
+                      v-else
+                      class="shrink-0 text-xs text-muted"
+                    >binary</span>
+                  </button>
+                </div>
+                <div
+                  v-if="chosen === f"
+                  class="my-1"
+                >
+                  <p
+                    v-if="diffError"
+                    class="text-xs text-error"
+                  >
+                    {{ diffError }}
+                  </p>
+                  <GitDiff
+                    v-else-if="diff"
+                    :diff="diff"
+                  />
+                  <USkeleton
+                    v-else
+                    class="h-24 w-full"
+                  />
+                </div>
+              </template>
+            </div>
+          </section>
         </div>
-        <p
-          v-if="diffError"
-          class="text-xs text-error"
-        >
-          {{ diffError }}
-        </p>
-        <GitDiff
-          v-else-if="diff"
-          :diff="diff"
-        />
-        <USkeleton
-          v-else
-          class="h-24 w-full"
-        />
-      </section>
+      </div>
     </template>
     <USkeleton
       v-else
-      class="h-24 w-full"
+      class="mx-3.5 h-24"
     />
   </div>
 </template>
 
 <style scoped>
-.row { display: flex; align-items: center; margin: 0 -8px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
+.row { display: flex; align-items: center; margin: 0 -4px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
 .row:hover, .row.on { background: var(--ui-bg-elevated); }
-.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 2px 8px; text-align: left; }
+.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 3px 4px; text-align: left; }
 </style>

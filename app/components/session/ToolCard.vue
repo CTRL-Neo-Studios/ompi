@@ -119,7 +119,8 @@ function contextMenu(): MenuItems {
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
-    ...(v.commits ? [{ label: 'Open Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git') }, ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
+    // A commit omp made opens in its tab (plans/W49 §3.1).
+    ...(v.commits ? [...v.commits.map(c => ({ label: v.commits!.length > 1 ? `Show “${c.subject}”` : 'Show commit', icon: 'i-lucide-git-commit-horizontal', onSelect: () => openCommit(c.sha) })), ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
     // A pull request omp opened, updated or checked out opens in its tab (plans/W47 §3.8).
     ...(v.pull && session?.caps.value.git ? [{ label: `Show pull request #${v.pull}`, icon: 'i-lucide-git-pull-request', onSelect: () => openPull(v.pull!) }] : []),
     // The files an edit or write changed, each opening on its diff in the Git view (plans/W10 §3.4).

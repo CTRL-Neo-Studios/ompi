@@ -31,12 +31,12 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W46 | The composer's dot field drifts faster at rest; it looked static. Asked for by the user on 12 December. Changed; not yet seen in the app | `app/utils/field.ts` |
 | W48 | A session that finished its turn while the user was in another says "Finished" in its sidebar row, its name in bold, like an unread mark, until it is opened. Asked for by the user on 12 December. Built; seen in the harness (a turn ended with Home in front; opening the session cleared it). Kept while the app runs | `app/composables/useNotifier.ts`, `app/components/AppSidebar.vue` |
 | W47 | Pull requests in tabs: each request opens as a sidebar tab of its own, from every way in (the list, the branch's line, `pr://` links, the request card, `github` rows); in it, editing the title, description, base, reviewers, assignees, labels, milestone and draft, commenting and editing or deleting one's own comments, closing with a comment and reopening, beside W33's merge, review and check out; a new request written in a tab. Asked for by the user on 12 December, with the note that sidebar tabs are underused. Built 12 December; reading seen in the harness against this repository's merged requests; the changing actions not run (W47.D8) and an open request not yet seen | [plans/W47-pull-requests.md](plans/W47-pull-requests.md) |
+| W49 | More in tabs: a commit opens as a sidebar tab of its own (History stays the list), with its whole message, the branches and tags that hold it, its parents, the request it came in and its checks; a file's change opens in a tab through "Open in a tab", with the hunk actions in the working tree; an issue opens as a request's tab is. Asked for by the user on 12 December, commits first. Built 12 December; commits and file changes seen in the harness; issue tabs not seen and their writes not run | [plans/W49-more-in-tabs.md](plans/W49-more-in-tabs.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W49 | More in tabs: a commit opens as a sidebar tab of its own (History stays the list), with its whole message, the branches and tags that hold it, its parents, the request it came in and its checks; then a file's change through "Open in a tab", and an issue as a request's tab is. Asked for by the user on 12 December, commits first. Planned; decisions waiting | [plans/W49-more-in-tabs.md](plans/W49-more-in-tabs.md) |
 
 ## Later
 

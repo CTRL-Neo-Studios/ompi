@@ -276,7 +276,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 </script>
 
 <template>
-  <div class="pull-pane">
+  <div class="tab-pane">
     <p
       v-if="error && !p"
       class="mx-3.5 text-xs text-error"
@@ -289,7 +289,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
     />
     <template v-else>
       <!-- The title, the state and the actions stay at the top (§3.2). -->
-      <div class="pull-top">
+      <div class="tab-top">
         <div class="flex flex-col gap-0.5">
           <form
             v-if="titleDraft !== undefined"
@@ -465,17 +465,18 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 
       <div
         v-fade-edges
-        class="pull-scroll"
+        class="tab-scroll"
       >
         <div class="flex flex-col gap-4">
           <SideSection
             title="Details"
             :summary="detailsLine"
           >
-            <div class="card">
+            <div class="tab-card">
               <GitPullDetails
                 :repo="repo"
                 :pull="p"
+                kind="pr"
                 :editable="open"
                 :edit="edit"
               />
@@ -486,7 +487,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Description"
             open
           >
-            <div class="card">
+            <div class="tab-card">
               <form
                 v-if="bodyDraft !== undefined"
                 class="flex flex-col gap-2"
@@ -550,7 +551,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Checks"
             :summary="String(checks.length)"
           >
-            <div class="card list">
+            <div class="tab-card list">
               <div
                 v-for="(c, i) in checks"
                 :key="i"
@@ -584,7 +585,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             :summary="String(talk.length)"
             :open="talk.length > 0"
           >
-            <div class="card">
+            <div class="tab-card">
               <p
                 v-if="!talk.length"
                 class="side-note"
@@ -659,7 +660,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Commits"
             :summary="String(p.commits.length)"
           >
-            <div class="card list">
+            <div class="tab-card list">
               <div
                 v-for="c in p.commits"
                 :key="c.oid"
@@ -682,7 +683,7 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
             title="Files"
             :summary="String(p.changedFiles ?? p.files.length)"
           >
-            <div class="card list">
+            <div class="tab-card list">
               <template
                 v-for="f in p.files"
                 :key="f.path"
@@ -827,9 +828,6 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 </template>
 
 <style scoped>
-.pull-pane { display: flex; min-height: 0; flex: 1; flex-direction: column; }
-.pull-top { display: flex; flex: none; flex-direction: column; gap: 10px; padding: 0 14px 12px; }
-.pull-scroll { min-height: 0; flex: 1; overflow-y: auto; padding: 4px 14px 16px; }
 .title { border-radius: 4px; }
 .title:not(:disabled):hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .base { display: inline-flex; align-items: center; gap: 2px; border-radius: 4px; color: var(--ui-text-highlighted); }
@@ -837,12 +835,5 @@ const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 .row { display: flex; align-items: center; margin: 0 -4px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
 .row:hover, .row.on { background: var(--ui-bg-elevated); }
 .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 3px 4px; text-align: left; }
-/* What the request holds, on raised cards: the panel's colour on the sidebar's ground, so the
-   content reads as the thing in focus and the headings above as its labels. */
-.card { padding: 10px 12px; border-radius: 12px; background: var(--ui-bg); box-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 0 0 1px rgb(0 0 0 / .03); }
-:root.dark .card { box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 0 0 1px rgb(255 255 255 / .04); }
-.card.list { padding: 4px 8px; }
 .talk + .talk { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ui-border-muted); }
-/* A description's own headings stay below the request's title. */
-.card :deep(:is(h1, h2, h3, h4)) { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
 </style>

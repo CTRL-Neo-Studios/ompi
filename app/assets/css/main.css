@@ -262,6 +262,19 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 :root[data-preset="default"] .dock-card { background: color-mix(in srgb, var(--ui-bg-elevated) 70%, transparent); box-shadow: inset 0 1px 0 #ffffffa0; }
 :root[data-preset="default"].dark .dock-card { box-shadow: inset 0 1px 0 #ffffff14; }
 
+/* A Git tab in the sidebar (a pull request, a commit, a file's change, an issue; plans/W47,
+   W49): what it is and its actions kept at the top, the rest scrolling under them. What it holds
+   sits on raised cards, the panel's colour on the sidebar's ground, so the content reads as the
+   thing in focus and the headings above as its labels. */
+.tab-pane { display: flex; min-height: 0; flex: 1; flex-direction: column; }
+.tab-top { display: flex; flex: none; flex-direction: column; gap: 10px; padding: 0 14px 12px; }
+.tab-scroll { min-height: 0; flex: 1; overflow-y: auto; padding: 4px 14px 16px; }
+.tab-card { padding: 10px 12px; border-radius: 12px; background: var(--ui-bg); box-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 0 0 1px rgb(0 0 0 / .03); }
+:root.dark .tab-card { box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 0 0 1px rgb(255 255 255 / .04); }
+.tab-card.list { padding: 4px 8px; }
+/* Headings inside what it holds (a description's own `# Summary`) stay below its title. */
+.tab-card :is(h1, h2, h3, h4) { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
+
 /* A rule that fades out at both ends, for dividers with a label in the middle. */
 .fade-rule { height: 1px; background: linear-gradient(to right, transparent, var(--ui-border-accented) 40%, var(--ui-border-accented) 60%, transparent); }
 .fade-rule.from-left { background: linear-gradient(to right, transparent, var(--ui-border-accented)); }

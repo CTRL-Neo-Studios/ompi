@@ -11,14 +11,15 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { BrowserTab, Session } from '~/composables/useSession'
 import { viewHandled } from '~/composables/useUi'
-import type { SideView } from '~/composables/useUi'
+import type { DiffWhere, SideView } from '~/composables/useUi'
 import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import { openArtifact, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
 import { revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import type { PullState } from '~/utils/omp/repo'
+import type { IssueState, PullState } from '~/utils/omp/repo'
+import { baseName } from '~/utils/paths'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 
 const props = defineProps<{ session: Session }>()
@@ -56,13 +57,22 @@ const pluginViews = usePluginViews()
 const openViews = ref<string[]>([])
 const viewTabs = computed(() => openViews.value.flatMap(k => pluginViews.byKey(k) ?? []))
 
-/** A pull request's tab key (plans/W47-pull-requests.md §3.6): `/pull/<number>` or `/pull/new`.
- *  It sits in `staged` with the artifacts, so it shares their cap, order and keys (W47.D4). */
+/** A Git tab's key (plans/W47-pull-requests.md §3.6, plans/W49-more-in-tabs.md §3.4):
+ *  `/pull/<n>` or `/pull/new`, `/commit/<sha>`, `/diff/<where>/<path>`, `/issue/<n>`. They sit in
+ *  `staged` with the artifacts, so they share their cap, order and keys (W47.D4, W49.D2). */
+const GIT_TAB = /^\/(pull|commit|diff|issue)\/(.+)$/s
+const gitTab = (key: string) => {
+  const m = GIT_TAB.exec(key)
+  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue', arg: m[2]! } : undefined
+}
 const PULL = '/pull/'
-const isPull = (key: string) => key.startsWith(PULL)
-const pullNumber = (key: string) => Number(key.slice(PULL.length)) || undefined
-/** What each request's tab shows, as its content last read it. */
-const pullLooks = reactive(new Map<string, { title: string, state: PullState }>())
+const pullNumber = (key: string) => (key.startsWith(PULL) ? Number(key.slice(PULL.length)) || undefined : undefined)
+/** A file's change's key, split: where it is, and its path (`where` has no `/`). */
+const diffOf = (arg: string) => ({ where: arg.slice(0, arg.indexOf('/')) as DiffWhere, path: arg.slice(arg.indexOf('/') + 1) })
+const WHERE = (w: DiffWhere) => (w === 'unstaged' ? 'not staged' : w === 'staged' ? 'staged' : w.startsWith('c:') ? `in ${w.slice(2, 9)}` : `in #${w.slice(2)}`)
+/** What each Git tab shows, as its content last read it: a title, and a request's or an issue's
+ *  state. */
+const looks = reactive(new Map<string, { title?: string, state?: PullState | IssueState }>())
 const PULL_ICON: Record<PullState | 'new', { icon: string, class: string, word: string }> = {
   open: { icon: 'i-lucide-git-pull-request', class: 'text-success', word: 'open' },
   draft: { icon: 'i-lucide-git-pull-request-draft', class: 'text-dimmed', word: 'draft' },
@@ -70,12 +80,23 @@ const PULL_ICON: Record<PullState | 'new', { icon: string, class: string, word: 
   closed: { icon: 'i-lucide-git-pull-request-closed', class: 'text-error', word: 'closed' },
   new: { icon: 'i-lucide-git-pull-request-create', class: '', word: 'not yet created' },
 }
-const pullLook = (key: string) => PULL_ICON[pullNumber(key) ? pullLooks.get(key)?.state ?? 'open' : 'new']
-/** A tab's name in the strip. */
-function tabTitle(key: string): string {
-  if (!isPull(key)) return titleOf(key)
-  const n = pullNumber(key)
-  return n ? `#${n} ${pullLooks.get(key)?.title ?? ''}`.trim() : 'New pull request'
+const ISSUE_ICON: Record<IssueState, { icon: string, class: string, word: string }> = {
+  open: { icon: 'i-lucide-circle-dot', class: 'text-success', word: 'open' },
+  closed: { icon: 'i-lucide-circle-check', class: 'text-violet-500', word: 'closed' },
+}
+/** A tab's icon, its icon's colour, its name in the strip, and the word its tooltip adds. */
+function tabLook(key: string): { icon: string, class: string, title: string, word?: string } {
+  const t = gitTab(key)
+  if (!t) return { icon: KIND_ICON[kindOf(key)], class: '', title: titleOf(key) }
+  const l = looks.get(key)
+  if (t.kind === 'pull') {
+    const n = pullNumber(key)
+    return { ...PULL_ICON[n ? (l?.state as PullState | undefined) ?? 'open' : 'new'], title: n ? `#${n} ${l?.title ?? ''}`.trim() : 'New pull request' }
+  }
+  if (t.kind === 'issue') return { ...ISSUE_ICON[(l?.state as IssueState | undefined) ?? 'open'], title: `#${t.arg} ${l?.title ?? ''}`.trim() }
+  if (t.kind === 'commit') return { icon: 'i-lucide-git-commit-horizontal', class: '', title: `${t.arg.slice(0, 7)} ${l?.title ?? ''}`.trim(), word: 'commit' }
+  const d = diffOf(t.arg)
+  return { icon: 'i-lucide-file-diff', class: '', title: `${baseName(d.path)} · ${WHERE(d.where)}`, word: d.path }
 }
 /** The new request's draft has text: closing its tab asks first (W47 §3.3). */
 const newDirty = ref(false)
@@ -135,14 +156,14 @@ function show(key: string, quiet = false): void {
     return
   }
   const file = props.session.sessionFile.value
-  if (!isPull(key) && !file) return
-  staged.value = openArtifact(staged.value, { name: key, path: isPull(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined)
+  if (!gitTab(key) && !file) return
+  staged.value = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined)
   if (!quiet) shown.value = key
 }
 /** Artifacts whose stage has something waiting on the user (a page's errors, omp's comments):
  *  their tabs are marked. A stage says so again when it mounts. */
 const needs = reactive(new Set<string>())
-/** Close an artifact's or a request's tab. omp's browser tabs are omp's to close (W20.D6). */
+/** Close an artifact's or a Git tab. omp's browser tabs are omp's to close (W20.D6). */
 async function close(name: string): Promise<void> {
   if (name === `${PULL}new` && newDirty.value && !(await overlay.create(ConfirmModal, { destroyOnClose: true }).open({ title: 'Throw the new pull request away?', description: 'What you wrote for it goes.', action: 'Throw away' }).result)) return
   if (name.startsWith(VIEW_TAB)) {
@@ -151,7 +172,7 @@ async function close(name: string): Promise<void> {
     return
   }
   needs.delete(name)
-  pullLooks.delete(name)
+  looks.delete(name)
   if (name === `${PULL}new`) newDirty.value = false
   if (shown.value === name) {
     const next = shownAfterClose(staged.value, name)
@@ -184,8 +205,8 @@ function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quie
     if (arg) show(arg, quiet)
     return
   }
-  if (v === 'pull') {
-    if (arg) show(PULL + arg, quiet)
+  if (v === 'pull' || v === 'commit' || v === 'diff' || v === 'issue') {
+    if (arg) show(`/${v}/${arg}`, quiet)
     return
   }
   if (v === 'plugin-view') {
@@ -280,7 +301,7 @@ defineShortcuts(chordMap('Sidebar', {
           v-menu="() => tabMenu(a.name, a.path || undefined)"
           class="side-tab"
           :class="{ on: shown === a.name }"
-          :title="needs.has(a.name) ? `${tabTitle(a.name)} · waiting on you` : isPull(a.name) ? `${tabTitle(a.name)} · ${pullLook(a.name).word}` : tabTitle(a.name)"
+          :title="needs.has(a.name) ? `${tabLook(a.name).title} · waiting on you` : tabLook(a.name).word ? `${tabLook(a.name).title} · ${tabLook(a.name).word}` : tabLook(a.name).title"
         >
           <button
             type="button"
@@ -291,16 +312,16 @@ defineShortcuts(chordMap('Sidebar', {
           >
             <span class="relative flex shrink-0">
               <UIcon
-                :name="isPull(a.name) ? pullLook(a.name).icon : KIND_ICON[kindOf(a.name)]"
+                :name="tabLook(a.name).icon"
                 class="size-3.5"
-                :class="isPull(a.name) ? pullLook(a.name).class : undefined"
+                :class="tabLook(a.name).class"
               />
               <span
                 v-if="needs.has(a.name)"
                 class="mark"
               />
             </span>
-            <span class="min-w-0 truncate">{{ tabTitle(a.name) }}</span>
+            <span class="min-w-0 truncate">{{ tabLook(a.name).title }}</span>
             <span
               v-if="needs.has(a.name)"
               class="sr-only"
@@ -312,7 +333,7 @@ defineShortcuts(chordMap('Sidebar', {
             color="neutral"
             variant="ghost"
             class="tab-close"
-            :aria-label="`Close ${tabTitle(a.name)}`"
+            :aria-label="`Close ${tabLook(a.name).title}`"
             @click="close(a.name)"
           />
         </div>
@@ -404,7 +425,7 @@ defineShortcuts(chordMap('Sidebar', {
       :key="a.name"
     >
       <ArtifactStage
-        v-if="!isPull(a.name)"
+        v-if="!gitTab(a.name)"
         v-show="shown === a.name"
         class="min-h-0 flex-1"
         :session="session"
@@ -413,7 +434,7 @@ defineShortcuts(chordMap('Sidebar', {
         :active="shown === a.name"
         @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
       />
-      <!-- A pull request's tab scrolls itself, its title and actions kept at the top (W47 §3.2). -->
+      <!-- A Git tab scrolls itself, what it is and its actions kept at the top (W47 §3.2, W49). -->
       <div
         v-else
         v-show="shown === a.name"
@@ -424,14 +445,36 @@ defineShortcuts(chordMap('Sidebar', {
           :session="session"
           :number="pullNumber(a.name)!"
           :active="shown === a.name"
-          @look="l => pullLooks.set(a.name, l)"
+          @look="l => looks.set(a.name, l)"
           @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
         />
         <GitPullNew
-          v-else
+          v-else-if="a.name === `${PULL}new`"
           :session="session"
           @dirty="on => (newDirty = on)"
           @created="created"
+        />
+        <GitCommit
+          v-else-if="gitTab(a.name)?.kind === 'commit'"
+          :session="session"
+          :sha="gitTab(a.name)!.arg"
+          :active="shown === a.name"
+          @look="l => looks.set(a.name, l)"
+        />
+        <GitDiffTab
+          v-else-if="gitTab(a.name)?.kind === 'diff'"
+          :session="session"
+          :where="diffOf(gitTab(a.name)!.arg).where"
+          :path="diffOf(gitTab(a.name)!.arg).path"
+          :active="shown === a.name"
+        />
+        <GitIssue
+          v-else
+          :session="session"
+          :number="Number(gitTab(a.name)!.arg)"
+          :active="shown === a.name"
+          @look="l => looks.set(a.name, l)"
+          @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
         />
       </div>
     </template>

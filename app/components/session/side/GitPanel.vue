@@ -305,6 +305,7 @@ const menuOf = (f: GitFile, staged: boolean): MenuItems => [
       ]
     : [],
   ...(mine.value.has(sameFolder(f.path)) ? [[{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', mine.value.get(sameFolder(f.path))!) }]] : []),
+  [{ label: 'Open in a tab', icon: 'i-lucide-panel-top-open', onSelect: () => openDiff(staged ? 'staged' : 'unstaged', f.path) }],
   [
     ...(f.kind === 'untracked' || f.kind === 'added' ? [] : [{ label: 'Show history', icon: 'i-lucide-history', onSelect: () => r.showHistory({ path: f.path }) }]),
     ...(f.kind === 'deleted' ? [] : [revealItem(absolute(f))]),

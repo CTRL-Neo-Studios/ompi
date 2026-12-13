@@ -446,6 +446,28 @@ export function listEdit(what: 'label' | 'reviewer' | 'assignee', before: string
  *  deletes only that one (W47 §2.3). */
 export const editCommentArgs = (id: string, body: string): string[] => ['api', 'graphql', '-f', 'query=mutation($id: ID!, $body: String!) { updateIssueComment(input: {id: $id, body: $body}) { issueComment { id } } }', '-f', `id=${id}`, '-f', `body=${body}`]
 export const deleteCommentArgs = (id: string): string[] => ['api', 'graphql', '-f', 'query=mutation($id: ID!) { deleteIssueComment(input: {id: $id}) { clientMutationId } }', '-f', `id=${id}`]
+
+// Issues (plans/W49-more-in-tabs.md §3.3), as a request's tab reads a request.
+export const ISSUE_FIELDS = 'number,title,state,stateReason,author,body,url,createdAt,comments,assignees,labels,milestone,closedByPullRequestsReferences'
+export const Issue = z.object({
+  number: z.number(),
+  title: z.string(),
+  state: z.string(),
+  stateReason: z.string().nullish(),
+  author: Who,
+  body: z.string(),
+  url: z.string(),
+  createdAt: z.string(),
+  comments: Pull.shape.comments,
+  assignees: Pull.shape.assignees,
+  labels: Pull.shape.labels,
+  milestone: Pull.shape.milestone,
+  /** The pull requests that close it when they merge. */
+  closedByPullRequestsReferences: z.array(z.object({ number: z.number(), url: z.string().optional() }).passthrough()).default([]),
+})
+export type Issue = z.infer<typeof Issue>
+export type IssueState = 'open' | 'closed'
+export const issueState = (i: Issue): IssueState => (i.state === 'CLOSED' ? 'closed' : 'open')
 export const RepoInfo = z.object({
   nameWithOwner: z.string(),
   url: z.string(),
@@ -504,11 +526,11 @@ export function pullLine(p: PullRow): string {
     checksLine(checksOf(p.statusCheckRollup)),
   ].filter(Boolean).join(' · ')
 }
-/** Reviews and comments in the order they came; a comment keeps its `id`, and `mine` when the
- *  user wrote it, for Edit and Delete (W47 §3.2). */
-export function conversation(p: Pull): { who: string, when: string, text: string, verdict?: string, id?: string, mine?: boolean }[] {
+/** Reviews (a request's) and comments in the order they came; a comment keeps its `id`, and
+ *  `mine` when the user wrote it, for Edit and Delete (W47 §3.2). */
+export function conversation(p: Pick<Pull, 'comments'> & { reviews?: Pull['reviews'] }): { who: string, when: string, text: string, verdict?: string, id?: string, mine?: boolean }[] {
   return [
-    ...p.reviews.filter(r => r.body || r.state !== 'COMMENTED').map(r => ({ who: r.author?.login ?? 'someone', when: r.submittedAt ?? '', text: r.body, verdict: REVIEW[r.state] ?? (r.state === 'COMMENTED' ? undefined : r.state.toLowerCase()) })),
+    ...(p.reviews ?? []).filter(r => r.body || r.state !== 'COMMENTED').map(r => ({ who: r.author?.login ?? 'someone', when: r.submittedAt ?? '', text: r.body, verdict: REVIEW[r.state] ?? (r.state === 'COMMENTED' ? undefined : r.state.toLowerCase()) })),
     ...p.comments.map(c => ({ who: c.author?.login ?? 'someone', when: c.createdAt, text: c.body, id: c.id, mine: c.viewerDidAuthor })),
   ].sort((a, b) => a.when.localeCompare(b.when))
 }

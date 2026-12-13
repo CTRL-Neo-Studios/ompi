@@ -1,6 +1,7 @@
 # W49 — More in tabs — plan
 
-Written 12 December 2026. Status: proposed; the decisions (§4) wait for the user.
+Written 12 December 2026. Status: built 12 December; commits and file changes seen in the
+harness; issue tabs not seen (this repository has none) and their writes not run (§6).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 12 December: "Plan 'More in tabs' next, starting with commits", after
 noticing that "the sidebar tabs system is a fair bit underused" (W47). Catalog: §7.7 "More in
@@ -113,7 +114,7 @@ Drawn in [mockups/W49-more-in-tabs.svg](mockups/W49-more-in-tabs.svg).
 - Tab names: `abc1234 subject`, `parser.ts · staged`, `#790 title`; shortened as W20's are.
 - Closing a commit's or a file's tab asks nothing; nothing is lost.
 
-## 4. Decisions (proposed, waiting for the user)
+## 4. Decisions (agreed with the user, 12 December, as proposed)
 
 | # | Question | Proposed | The other way |
 |---|---|---|---|
@@ -139,4 +140,43 @@ issues; comments on lines.
 
 ## 6. Findings
 
-None yet. W49.0 fills this.
+**The probe, reading only (W49.0, 12 December).** On this repository (215 commits):
+
+- `git branch -a --contains` and `git tag --contains` answer in about 30 ms each.
+- `gh api repos/{owner}/{repo}/commits/<sha>/pulls` names the request a commit came in (#9 for
+  a W43 commit); `…/check-runs` gives `name`, `status`, `conclusion`, `html_url`, which the tab
+  turns into what `checksOf` reads.
+- `gh issue view --json` has `stateReason`, `closedByPullRequestsReferences`, and comments with
+  `id` and `viewerDidAuthor`, as a request's (shapes read from `cli/cli`). This repository has
+  no issues.
+
+**What was built.**
+
+- `openCommit`, `openDiff` and `openIssue` (`useUi`) open tabs keyed `/commit/<sha>`,
+  `/diff/<where>/<path>` and `/issue/<n>`; `ContextPanel` handles every Git tab (requests
+  too) by its key, sharing the cap of eight, with one look per kind (`tabLook`).
+- `GitCommit.vue` is the commit's tab; History lost its in-place commit and stays the list. The
+  repository handle lost `commit`, `openCommit`, `closeCommit` and `openPull`: the shared
+  openers do it.
+- `GitDiffTab.vue` is a file's change in a tab, with Changes' hunk actions where the change is
+  in the working tree; "Open in a tab" is in Changes', a commit's and a request's file menus.
+- `GitIssue.vue` is an issue's tab; `GitPullDetails.vue` serves requests and issues (`kind`).
+  An issue opens from `issue://` links, W44's card (its Show) and a request's "Closes #N".
+- The tabs' layout and raised cards became `.tab-pane`, `.tab-top`, `.tab-scroll` and
+  `.tab-card` in `main.css`, shared by requests, commits, file changes and issues.
+- A `git` or `/commit` tool row's menu has "Show commit" in place of "Open Git".
+
+**In the harness (12 December), the workspace given 30 commits of this repository, reading
+only.**
+
+- A W43 commit opened from History as a tab named `1bb4c0c feat: Give ompi omp's mod…`, with
+  its whole message, On origin/dev, its parent, the request it came in (#9), Checks · 4 and
+  Files · 38; History stayed the list.
+- Its parent opened as a third tab from the Parent line.
+- `plans/W43-modes.md` from its files opened through "Open in a tab" as `W43-modes.md · in
+  1bb4c0c`.
+- An unstaged file from Changes opened as `file-2.ts · not staged` with its hunk's Throw away
+  and Stage; Stage staged it (git agreed) and the tab said "Nothing of this file is left
+  unstaged."
+- Not seen: an issue's tab (no issues here); a commit tab's checks failing or running; the
+  issue writes, which are not run (W49.D4).
