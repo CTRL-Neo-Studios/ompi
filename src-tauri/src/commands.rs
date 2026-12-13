@@ -2,7 +2,7 @@
 
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, made, market, noproject, omp, ompcfg, plugins, sessions, watch};
+use crate::{artifacts, made, market, noproject, omp, ompcfg, plugins, search, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -122,6 +122,23 @@ pub async fn omp_config_set(key: String, value: String) -> Res<serde_json::Value
 #[tauri::command]
 pub async fn dir_bytes(paths: Vec<String>) -> u64 {
     tokio::task::spawn_blocking(move || ompcfg::dir_bytes(&paths)).await.unwrap_or(0)
+}
+
+/// Which of `paths` are folders: the composer puts a dropped or pasted folder in as its path,
+/// and attaches a file.
+#[tauri::command]
+pub fn folders(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().map(|p| Path::new(p).is_dir()).collect()
+}
+
+/// What was copied in Finder or File Explorer, as paths; none when the clipboard holds no files.
+/// The web view only hands a paste the files' names.
+#[tauri::command]
+pub fn clipboard_files() -> Vec<String> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.get().file_list())
+        .map(|l| l.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+        .unwrap_or_default()
 }
 
 /// Store an API key for `provider` through `omp auth import`, the key on stdin.
@@ -468,6 +485,43 @@ pub async fn session_list(delete_empty: bool) -> Res<Vec<sessions::SessionMeta>>
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Pin or unpin a session in omp's `session-pins.json` (plans/W50-sessions.md §3.3).
+#[tauri::command]
+pub async fn session_pin(id: String, pinned: bool) -> Res<()> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || sessions::pin(&agent, &id, pinned)).await.map_err(|e| e.to_string())?
+}
+
+/// The sessions that said `query`, newest first, at most `limit` (plans/W50-sessions.md §3.1).
+/// The first search reads the whole store.
+#[tauri::command]
+pub async fn session_search(query: String, limit: usize) -> Res<Vec<search::SearchHit>> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || search::search(&agent, &query, limit)).await.map_err(|e| e.to_string())
+}
+
+/// A session's prompts and replies as Markdown, for the clipboard.
+#[tauri::command]
+pub async fn session_text(file: String) -> Res<String> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || search::text(&agent, &file)).await.map_err(|e| e.to_string())?
+}
+
+/// How much omp's store takes, and what `omp gc` would do (plans/W50-sessions.md §3.6).
+#[tauri::command]
+pub async fn storage_report() -> Res<sessions::StorageReport> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    let gc = omp_json("gc", &["gc", "--json", "--agent-dir", &agent], 120).await?;
+    tokio::task::spawn_blocking(move || sessions::storage(&agent, gc)).await.map_err(|e| e.to_string())
+}
+
+/// Run `omp gc --apply`: deletes unused blobs and archives cold sessions; what it did.
+#[tauri::command]
+pub async fn storage_clean() -> Res<serde_json::Value> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    omp_json("gc", &["gc", "--apply", "--json", "--agent-dir", &agent], 600).await
 }
 
 #[derive(Deserialize)]

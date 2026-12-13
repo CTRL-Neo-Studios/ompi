@@ -28,6 +28,11 @@ test('a conversation that went back sixteen times is one row, opening its newest
   expect(rows[0]!.copies).toEqual([])
 })
 
+test('a pinned conversation lists first, pinned by any of its files', () => {
+  const rows = conversations([meta('new', 9), meta('old', 1, null, 'Old'), meta('older', 0, null, 'Older'), meta('b', 2, 'older', null, { pinned: true })])
+  expect(rows.map(n => [n.meta.file, n.pinned])).toEqual([['b', true], ['new', false], ['old', false]])
+})
+
 test('a fork names its origin however the path is spelled', () => {
   const rows = conversations([meta('C:\\s\\a.jsonl', 1), meta('C:\\s\\b.jsonl', 2, 'c:/s/a.jsonl')])
   expect(rows.map(n => [n.meta.file, n.versions.map(v => v.file)])).toEqual([['C:\\s\\b.jsonl', ['C:\\s\\a.jsonl']]])

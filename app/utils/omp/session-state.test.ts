@@ -103,6 +103,14 @@ describe('session reducer', () => {
     expect(r.state.commandOutput.map(o => o.text)).toEqual(['Worktree creation failed: Branch \'x\' already exists; pick another name.'])
   })
 
+  test('omp\'s answer to a Share button goes to the button, once; a /share the user typed stays in the conversation', () => {
+    const link = { type: 'command_output', text: 'Share URL: https://my.omp.sh/s/a#k' }
+    const r = run([{ type: 'sharing', on: true }, ...frames([link, link])])
+    expect(r.state.reports).toEqual(['Share URL: https://my.omp.sh/s/a#k'])
+    expect(r.state.sharing).toBe(false)
+    expect(r.state.commandOutput.map(o => o.text)).toEqual(['Share URL: https://my.omp.sh/s/a#k'])
+  })
+
   test('`/compact` is answered at once and shows Compacting… until it ends, however it ends', () => {
     const going = run(frames([{ type: 'manual_compaction_start' }]))
     expect(going.state.compacting).toBe(true)

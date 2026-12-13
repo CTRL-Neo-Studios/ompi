@@ -187,6 +187,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const jobLines = view('jobLines')
   const notices = view('notices')
   const commandOutput = view('commandOutput')
+  const reports = view('reports')
   const commands = view('commands')
   const planning = view('planning')
   const planFilePath = view('planFilePath')
@@ -751,6 +752,35 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     })
   }
 
+  /** Send `/share` and wait for omp's answer (plans/W50-sessions.md §3.2). Not through
+   *  `prompt`: the command a button sends isn't the user's message. A failure throws in omp's words. */
+  async function share(timeoutMs = 120_000): Promise<string> {
+    const from = reports.value.length
+    dispatch({ type: 'sharing', on: true })
+    await api.request(need(), { type: 'prompt', message: '/share' }).catch((e: unknown) => {
+      dispatch({ type: 'sharing', on: false })
+      throw e
+    })
+    // omp may answer before its reply to the request arrives.
+    const got = reports.value.length > from
+      ? reports.value[from]!
+      : await new Promise<string>((resolve, reject) => {
+          const stop = watch(() => reports.value.length, (n) => {
+            if (n <= from) return
+            clearTimeout(timer)
+            stop()
+            resolve(reports.value[from]!)
+          })
+          const timer = setTimeout(() => {
+            stop()
+            dispatch({ type: 'sharing', on: false })
+            reject(new Error('omp didn\'t answer in time.'))
+          }, timeoutMs)
+        })
+    if (got.startsWith('Failed')) throw new Error(got.replace(/^Failed to share session: /, ''))
+    return got
+  }
+
   /** Stop the turn, or the `!cmd` running instead of one. */
   async function abort(): Promise<void> {
     // Stopping a turn pauses the loop, as Escape does in omp's terminal (§3.3).
@@ -1100,6 +1130,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     jobLines,
     notices,
     commandOutput,
+    share,
     commands,
     caps,
     planning,

@@ -24,7 +24,7 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 | 2 | Computer use | Built as W36: the switch, cards in words, the live line with Stop, Settings › Computer use. Left: §2's "Missing" | `plans/W36-computer-use.md` |
 | 3 | Hub | Built as W39: the Agents view, messaging a finished or parked agent. Left: §3's "Missing" not covered by W39 (see the plan's §6) | `plans/W39-agent-hub.md` |
 | 4 | Collab | Not started; whether it works over RPC is unchecked | none yet |
-| 5 | Sessions | Not started; scope needs the user's word | none yet |
+| 5 | Sessions | Built as W50 (12 December): search by what was said (the palette), export as a page, share a link and copy as text, pins, moving a closed session, unfinished marks, Settings › Storage. Left out: importing Claude Code or Codex sessions, `--restore`, `/clear` and `/fresh`, a list of archived sessions | `plans/W50-sessions.md` |
 | 6 | Composer: `@` mentions, pastes, suggestions | Built: W15 (files), W35 (the suggestion, the recap, ↑ ↓), W42 (every other kind of `@`, pastes, picture markers, Ctrl+R, side questions, Send later, keywords, find). Left: §6.1's "Missing" | `plans/W15-mentions.md`, `plans/W35-empty-composer.md`, `plans/W42-composer.md` |
 | 7 | Everything else in omp's docs (144 entries, §7) | Built in part: jobs and to-dos, W5 (what is loaded), W8 (accounts), W9 (memory), W10, W17 and W33 (git, review), W11 (approvals), W16 (worktrees), W34 (the browser), W41 (`!cmd`, a terminal), W42 (§7.2's composer rows), W43 (§7.3, modes: all but Vibe, Autoresearch and Ratchet), W44 (§7.1, seeing what omp is doing: all but commands that need typing) | each row says |
 
@@ -301,13 +301,13 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Pins | `/pin`, `/unpin` (RPC) keep a session at the top of the list. | Nothing. | Pin on a session row; pinned first. |
-| Unfinished sessions | The picker marks interrupted, aborted and error. | Running and waiting marks only (`SessionMeta` has no such field). | The marks. |
+| Pins | `/pin`, `/unpin` (RPC) keep a session at the top of the list. | **Done** (W50): Pin and Unpin on a session's row, title and the palette, in omp's `session-pins.json`; pinned first in its project and Home, with a pin. | omp's lock on the file isn't taken. |
+| Unfinished sessions | The picker marks interrupted, aborted and error. | **Done** (W50): a closed session's row says Failed, Stopped, Cut off or No reply in place of its age. | — |
 | Unsaved session | `--no-session`. | Conversations without a project (W23): an empty folder each, saved, deleted by hand or with Delete all…. `--no-session` not used: an idle process ompi stops would lose it. | A conversation that leaves no file at all. |
 | A session whose folder is gone | omp offers to re-root it. | ompi starts omp in the recorded folder. | Noticing, and offering a folder. |
 | Generate a title | `/rename` with no title (RPC). | Rename by typing. | "Generate name". |
 | `/delete` typed | Deletes the session and starts a new one. | "TUI only", though the sidebar can delete. | Route it to ompi's delete. |
-| Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Move to another folder… (the palette, an open session's row, `/move` typed bare): a folder dialog, then `/move`; the session follows, with a row "Moved to …" (W16, [plans/W16-worktrees.md](../plans/W16-worktrees.md)). | `omp mv`; moving a closed session from its row. |
+| Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Move to another folder… (the palette, `/move` typed bare) and, since W50, Move to another project… on any session's row: a folder dialog, then `/move`, in a background omp for a closed session; the session follows, with a row "Moved to …" (W16, [plans/W16-worktrees.md](../plans/W16-worktrees.md)). | `omp mv`. |
 | Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Move to a new worktree… (the palette, an open session's row, `/wt` typed bare) asks for the branch and says what goes along; the session follows and lists under its project with a branch mark; This session has a Folder line; the Git view lists the repository's worktrees with Open a session there and Remove… (W16). | `worktree.onStart` and `onExit` (they act only in omp's terminal); `omp worktree clear` across repositories; merging a worktree's branch back. |
 | More folders in a live session | `/add-dir`, `/remove-dir`, `/dirs` (RPC). | A per-project list passed at start; no editor for it found. | The session's folders with add and remove. |
 | Move between machines | `omp session pack`, `unpack`, `moved`; `omp session lease` says whether a running omp owns a session. | Nothing. | Export and import a bundle; "in use elsewhere" before resuming. |
@@ -315,7 +315,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Fork a session file | `omp --fork <file>`. | Nothing. | "Open a copy of a session file…". |
 | The session's scratch files | `/local [name]` opens a `local://` file. | The Artifacts tab covers `local/artifacts/` only. | A browser for the rest. |
 | Trace | `/trace` (RPC) opens the session's trace in omp's dashboard. | Nothing. | A link. |
-| Storage cleanup | `omp gc` reports, `--apply` cleans; `gc.*` keys. | Raw keys. | A Storage section with the report and Apply. |
+| Storage cleanup | `omp gc` reports, `--apply` cleans; `gc.*` keys. | **Done** (W50): Settings › Storage, the sizes, `omp gc`'s report in words, Clean up, and the archive and blob keys. | The stale, compress and strip keys; a list of archived sessions (W50.D7). |
 | Profiles | `--profile <name>`: separate sign-ins, sessions, settings and caches. | Nothing; one data folder. | A profile switcher. |
 | Restart | `/restart` restarts omp and resumes the session and its subagents. | "TUI only". | "Restart this session", also needed after extension changes. |
 | Rewind | Into a new session, with Undo. | In place, with a preview and confirmation. | Undo; a decision on which behaviour `/rewind` has. |

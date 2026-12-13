@@ -71,6 +71,10 @@ export interface SessionCore {
   widgets: Record<string, string[]>
   notices: Notice[]
   commandOutput: { id: number, text: string }[]
+  /** ompi's Share sent `/share` and waits for omp's answer (plans/W50-sessions.md §3.2), which
+   *  goes to `reports`, not a row; a `/share` typed by the user is answered in the conversation. */
+  sharing: boolean
+  reports: string[]
   commands: SlashCommand[]
   /** Last `get_state`, with `session_info_update` titles applied. */
   info?: SessionState
@@ -126,6 +130,8 @@ export type SessionEvent
     | { type: 'notice', level: Notice['level'], text: string }
     /** A prompt was sent from idle; `undefined` text clears it (the send failed). */
     | { type: 'prompted', text?: string, images?: ImageBlock[] }
+    /** ompi's Share sent `/share` (`on`), or the send failed or went unanswered. */
+    | { type: 'sharing', on: boolean }
     /** ompi sent `/rename` to title the session. */
     /** ompi asked omp for a title (`on`), or the request failed. */
     | { type: 'titling', on: boolean }
@@ -183,6 +189,8 @@ const FORGOTTEN = /^Remembered approvals forgotten/
 /** omp's report of a `/wt` or `/move` that worked: the `session-move` row says it (plans/W16
  *  §3.1), and it is there after a reload, which this text isn't. Refusals still show. */
 const MOVED = /^Moved to (worktree )?\//
+/** omp's answer to `/share`, worked or failed. */
+export const SHARED = /^(Share URL: |Failed to share session: )/
 /** omp's answer to `/computer`: the switch shows it (plans/W36 §3.1). */
 const COMPUTER = /^Computer use (enabled|disabled) for this session\./
 /** omp's answers to `/advisor on|off` and `/prewalk`: the switch and the model button show them,
@@ -203,6 +211,8 @@ export function initialCore(): SessionCore {
     widgets: {},
     notices: [],
     commandOutput: [],
+    sharing: false,
+    reports: [],
     titling: false,
     pluginErrors: [],
     unread: [],
@@ -255,6 +265,8 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
       return step({ ...s, modes: e.modes })
     case 'prompted':
       return step({ ...s, pendingPrompt: e.text === undefined ? undefined : { text: e.text, images: e.images ?? [] } })
+    case 'sharing':
+      return step({ ...s, sharing: e.on })
     case 'answered':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== e.dialogId) })
     case 'state':
@@ -324,6 +336,7 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       if (s.titling && TITLE_REPORT.test(f.text)) return step({ ...s, titling: false })
       if (FORGOTTEN.test(f.text)) return step(notice(s, 'info', stripAnsi(f.text)))
       if (MOVED.test(f.text)) return step(s)
+      if (s.sharing && SHARED.test(f.text)) return step({ ...s, sharing: false, reports: [...s.reports, stripAnsi(f.text)] })
       if (MODE_REPORT.test(f.text)) return step(s, { type: 'refresh-modes' })
       const computer = COMPUTER.exec(f.text)
       if (computer) return step({ ...s, computer: computer[1] === 'enabled' })

@@ -5,6 +5,9 @@
 
 /** A paste this long becomes a token in the text, its content kept aside. */
 export const collapses = (text: string): boolean => text.split('\n').length > 10 || text.length > 1000
+/** A paste of files copied in Finder or File Explorer: the web view gives their names only, so
+ *  their paths come from the native clipboard. */
+export const holdsFiles = (dt: DataTransfer | null | undefined): boolean => !!dt && (dt.types.includes('Files') || dt.types.includes('text/uri-list'))
 /** From this many lines, omp asks how to attach it (its `paste.largeMenuThreshold` default).
  *  shortcut: omp's default, not the user's setting; read the setting if anyone changes it. */
 export const PASTE_MENU_LINES = 100

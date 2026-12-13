@@ -10,7 +10,7 @@ import type { Editor } from '@tiptap/core'
 import { INPUT_RULES, plainDoc, plainParagraphs, promptText } from '~/utils/composer-markdown'
 import type { PmNode } from '~/utils/composer-markdown'
 import { fitBefore, mentionTail } from '~/utils/omp/mentions'
-import { collapses } from '~/utils/omp/composer-extras'
+import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
 const props = defineProps<{ placeholder: string, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
 const emit = defineEmits<{ caret: [before: string] }>()
@@ -99,11 +99,12 @@ const editorProps = {
     return e.defaultPrevented
   },
   // Pasted text is always text, a paragraph per line (in a code block, as it is): never parsed as
-  // Markdown, so pasted code arrives as it was. Images go to the composer.
+  // Markdown, so pasted code arrives as it was. Images and files copied in the file manager go to
+  // the composer.
   handlePaste: (_view: unknown, e: ClipboardEvent) => {
     const editor = editorRef.value?.editor
     if (!editor) return false
-    if ([...(e.clipboardData?.items ?? [])].some(i => i.type.startsWith('image/'))) {
+    if (holdsFiles(e.clipboardData) || [...(e.clipboardData?.items ?? [])].some(i => i.type.startsWith('image/'))) {
       props.onPaste(e)
       return true
     }

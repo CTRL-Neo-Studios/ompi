@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .xs { font-size: 10.5px; }
+    .box { fill: none; stroke: var(--border); } .card { fill: var(--surface); }
+  </style>
+
+  <!-- sidebar -->
+  <text class="m s" x="0" y="14">The sidebar: pinned first, unfinished marked.</text>
+  <rect class="box" x="0.5" y="24.5" width="260" height="232" rx="10"/>
+  <text class="f s" x="14" y="48">▢ ompi</text>
+  <text class="f s" x="30" y="72">📌 Release checklist</text><text class="d xs" x="222" y="72">2d</text>
+  <text class="f s" x="30" y="96">Fix the parser on tabs</text><text class="d xs" x="222" y="96">5m</text>
+  <text class="f s" x="30" y="120">Plan the Git window</text><text class="xs" x="200" y="120" fill="var(--bad)">Failed</text>
+  <text class="f s" x="30" y="144">Probe omp's agents</text><text class="d xs" x="196" y="144">Stopped</text>
+  <text class="f s" x="30" y="168">Write the README</text><text class="d xs" x="198" y="168">Cut off</text>
+  <text class="f s" x="30" y="192">Ask about tabs</text><text class="d xs" x="192" y="192">No reply</text>
+  <text class="f s" x="14" y="222">▢ tub</text>
+  <text class="f s" x="30" y="244">Signing identity</text><text class="d xs" x="222" y="244">1w</text>
+
+  <!-- row menu -->
+  <text class="m s" x="290" y="14">A session's menu.</text>
+  <rect class="box" x="290.5" y="24.5" width="230" height="232" rx="10"/>
+  <text class="f s" x="306" y="50">Rename</text>
+  <text class="f s" x="306" y="74">Pin</text>
+  <text class="f s" x="306" y="98">Move to another project…</text>
+  <line x1="300" y1="110" x2="510" y2="110" stroke="var(--border)"/>
+  <text class="f s" x="306" y="132">Export as a page…</text>
+  <text class="f s" x="306" y="156">Share a link…</text>
+  <text class="f s" x="306" y="180">Copy as text</text>
+  <line x1="300" y1="192" x2="510" y2="192" stroke="var(--border)"/>
+  <text class="f s" x="306" y="214">Show in Finder</text>
+  <text class="s" x="306" y="238" fill="var(--bad)">Delete…</text>
+
+  <!-- share dialog -->
+  <text class="m s" x="550" y="14">Needs the user: what sharing does, first.</text>
+  <rect class="box" x="550.5" y="24.5" width="349" height="150" rx="10"/>
+  <text class="f" x="566" y="50" font-weight="600">Share "Fix the parser on tabs"?</text>
+  <text class="m s" x="566" y="74">An encrypted copy goes to my.omp.sh. Anyone with</text>
+  <text class="m s" x="566" y="90">the link can read it. Secrets are redacted.</text>
+  <rect x="790" y="136" width="96" height="26" rx="6" fill="var(--fg)" opacity=".85"/><text class="s" x="822" y="153" fill="var(--surface)">Share</text>
+  <text class="f s" x="730" y="153">Cancel</text>
+
+  <!-- palette search -->
+  <text class="m s" x="0" y="296">The palette, as you type: what was said in any session.</text>
+  <rect class="box" x="0.5" y="306.5" width="520" height="220" rx="10"/>
+  <text class="f" x="16" y="334">⌕ release signing</text>
+  <line x1="10" y1="346" x2="510" y2="346" stroke="var(--border)"/>
+  <text class="d xs" x="16" y="368">IN CONVERSATIONS</text>
+  <text class="f s" x="16" y="390">Signing identity</text><text class="d xs" x="140" y="390">tub · 1w</text>
+  <text class="m s" x="16" y="408">…the <tspan class="f" font-weight="600">release</tspan> is <tspan class="f" font-weight="600">signing</tspan> with a self-signed identity so…</text>
+  <text class="f s" x="16" y="434">Release checklist</text><text class="d xs" x="140" y="434">ompi · 2d</text>
+  <text class="m s" x="16" y="452">…check the <tspan class="f" font-weight="600">signing</tspan> step before each <tspan class="f" font-weight="600">release</tspan>…</text>
+  <text class="d xs" x="16" y="480">OPEN SESSION</text>
+  <text class="f s" x="16" y="500">Release checklist</text>
+
+  <!-- storage -->
+  <text class="m s" x="550" y="200">Settings › Storage.</text>
+  <rect class="card" x="550" y="210" width="350" height="316" rx="12"/>
+  <text class="f s" x="566" y="236">Sessions</text><text class="m s" x="830" y="236">2.4 GB</text>
+  <text class="f s" x="566" y="260">Pictures</text><text class="m s" x="830" y="260">114 MB</text>
+  <text class="f s" x="566" y="284">Archive</text><text class="m s" x="840" y="284">0 MB</text>
+  <line x1="562" y1="298" x2="888" y2="298" stroke="var(--border)"/>
+  <text class="f s" x="566" y="320">Clean up would</text>
+  <text class="m s" x="566" y="340">· remove 160 pictures nobody uses, 69 MB</text>
+  <text class="m s" x="566" y="358">· archive 7 sessions older than 30 days</text>
+  <text class="m s" x="566" y="376">  (kept compressed in ~/.omp/archive)</text>
+  <rect x="566" y="390" width="84" height="24" rx="6" fill="var(--fg)" opacity=".85"/><text class="s" x="580" y="406" fill="var(--surface)">Clean up</text>
+  <line x1="562" y1="430" x2="888" y2="430" stroke="var(--border)"/>
+  <text class="f s" x="566" y="452">Archive sessions older than</text><text class="m s" x="810" y="452">30 days</text>
+  <text class="f s" x="566" y="476">Keep the newest overall</text><text class="m s" x="830" y="476">20</text>
+  <text class="f s" x="566" y="500">Keep the newest per folder</text><text class="m s" x="830" y="500">10</text>
+</svg>

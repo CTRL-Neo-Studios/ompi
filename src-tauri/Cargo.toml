@@ -29,6 +29,9 @@ log = "0.4"
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-log = "2.10.2"
 tauri-plugin-clipboard-manager = "2.5.0"
+# Files copied in Finder or File Explorer (`clipboard_files`): the clipboard plugin's own arboard,
+# already built for it, so nothing new is compiled.
+arboard = { version = "3.6", default-features = false }
 tauri-plugin-os = "2.4.0"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-opener = "2.7.3"

@@ -108,12 +108,16 @@ function projectMenu(): MenuItems {
 }
 function titleMenu(): MenuItems {
   const versions = file.value && project.value ? conversationOf(project.value.sessions, file.value)?.versions.length : 0
+  const meta = file.value ? ws.sessions.value.find(m => m.file === file.value) : undefined
   return [
     ...(canRename.value ? [{ label: 'Rename…', icon: 'i-lucide-pencil', onSelect: rename }] : []),
     copyItem('Copy title', title.value),
     ...(versions ? [{ label: 'Show versions', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') }] : []),
+    // Pin, export, share, copy (plans/W50-sessions.md §3.2).
+    ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
   ]
 }
+const tools = useSessionTools()
 
 // Tokens in context and the session's cost so far, refreshed whenever a turn ends.
 const cost = ref<number>()

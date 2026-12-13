@@ -287,6 +287,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "omp_config_list" => to_value(commands::omp_config_list().await?),
         "omp_config_set" => to_value(commands::omp_config_set(arg(&args, "key")?, arg(&args, "value")?).await?),
         "dir_bytes" => to_value(commands::dir_bytes(arg(&args, "paths")?).await),
+        "folders" => to_value(commands::folders(arg(&args, "paths")?)),
+        "clipboard_files" => to_value(commands::clipboard_files()),
         "memory_list" => to_value(commands::memory_list(arg(&args, "db")?).await?),
         "omp_config_reset" => to_value(commands::omp_config_reset(arg(&args, "key")?).await?),
         "omp_auth_key" => to_value(commands::omp_auth_key(arg(&args, "provider")?, arg(&args, "key")?).await?),
@@ -365,6 +367,11 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             to_value(format!("http://127.0.0.1:{}/{token}", s.pages_port))
         }
         "session_live" => to_value(commands::live_sessions(host)),
+        "session_pin" => to_value(commands::session_pin(arg(&args, "id")?, arg(&args, "pinned")?).await?),
+        "session_search" => to_value(commands::session_search(arg(&args, "query")?, arg(&args, "limit")?).await?),
+        "session_text" => to_value(commands::session_text(arg(&args, "file")?).await?),
+        "storage_report" => to_value(commands::storage_report().await?),
+        "storage_clean" => to_value(commands::storage_clean().await?),
         // Only sessions under the e2e workspace: the page never sees the user's real projects.
         "session_list" => {
             // Never deletes: the store may be the user's own.
