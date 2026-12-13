@@ -202,6 +202,43 @@ pub(super) fn pdf(mtm: MainThreadMarker, block: u64, width: f64, height: f64) ->
     Ok(rx)
 }
 
+/// The most pixels a full-page picture has on its longest side, as Chromium caps it; a taller
+/// page is drawn smaller.
+const FULL_MAX: f64 = 16_384.0;
+
+/// `capture` with `full`: the whole document (`doc`, CSS pixels), or `rect` of it in document
+/// coordinates. WebKit's PDF of the page (screen styles, not print) is drawn at the asked scale, so
+/// nothing is resized or scrolled and the page doesn't reflow.
+pub(super) fn full_capture(mtm: MainThreadMarker, block: u64, doc: (f64, f64), req: &Value) -> Result<oneshot::Receiver<Answer>, Fail> {
+    let web = web_of(block)?;
+    let (vw, vh) = with_slot(block, |s| Ok(s.viewport))?;
+    let r = &req["rect"];
+    let rect = match (r["x"].as_f64(), r["y"].as_f64(), r["width"].as_f64(), r["height"].as_f64()) {
+        (Some(x), Some(y), Some(w), Some(h)) if w > 0.0 && h > 0.0 => NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)),
+        // The document's own width: past it is the scroll bar, which the PDF leaves white.
+        _ => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(if doc.0 > 0.0 { doc.0 } else { vw }, doc.1.max(vh))),
+    };
+    let asked = req["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+    let scale = asked.min(FULL_MAX / rect.size.width.max(rect.size.height));
+    let png = req["format"].as_str() == Some("png");
+    let quality = req["quality"].as_f64().unwrap_or(80.0).clamp(1.0, 100.0) / 100.0;
+    let config = unsafe { WKPDFConfiguration::new(mtm) };
+    unsafe { config.setRect(rect) };
+    let (tx, rx) = once();
+    let done = RcBlock::new(move |data: *mut NSData, error: *mut NSError| {
+        let a = match (unsafe { data.as_ref() }, unsafe { error.as_ref() }) {
+            (Some(d), _) => NSImage::initWithData(<NSImage as objc2::AllocAnyThread>::alloc(), d)
+                .and_then(|image| encode(&image, (rect.size.width * scale, rect.size.height * scale), png, quality))
+                .ok_or_else(|| Fail::new("failed", "the page drew no frame")),
+            (None, Some(e)) => Err(Fail::new("failed", e.localizedDescription().to_string())),
+            _ => Err(Fail::new("failed", "the page drew no frame")),
+        };
+        answer(&tx, a);
+    });
+    unsafe { web.createPDFWithConfiguration_completionHandler(Some(&config), &done) };
+    Ok(rx)
+}
+
 // ── Downloads ─────────────────────────────────────────────────────────────────────────────
 
 struct Download {

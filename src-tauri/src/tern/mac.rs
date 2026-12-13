@@ -12,7 +12,7 @@ use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSEvent,
-    NSEventModifierFlags, NSEventType, NSImage, NSImageCompressionFactor, NSPasteboard, NSPasteboardTypeString, NSView,
+    NSEventModifierFlags, NSEventType, NSGraphicsContext, NSImage, NSImageCompressionFactor, NSPasteboard, NSPasteboardTypeString, NSView,
     NSWindow, NSWindowOrderingMode,
 };
 use objc2_foundation::{
@@ -272,6 +272,16 @@ impl MacHost {
             }
             "eval" => {
                 let rx = on_main(&self.app, move |mtm| eval(mtm, block, &req)).await??;
+                rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
+            }
+            "capture" if req["full"].as_bool() == Some(true) => {
+                // The whole document, or a part of it in document coordinates (an element taller
+                // than the view): its size first, then WebKit draws it.
+                let size = "function () { const d = document.documentElement, b = document.body; return [Math.max(d.scrollWidth, b ? b.scrollWidth : 0), Math.max(d.scrollHeight, b ? b.scrollHeight : 0)]; }";
+                let rx = on_main(&self.app, move |mtm| eval(mtm, block, &json!({ "function": size, "args": [], "world": "isolated" }))).await??;
+                let got = rx.await.map_err(|_| Fail::new("failed", "the page went away"))??;
+                let doc = (got["value"][0].as_f64().unwrap_or(0.0), got["value"][1].as_f64().unwrap_or(0.0));
+                let rx = on_main(&self.app, move |mtm| more::full_capture(mtm, block, doc, &req)).await??;
                 rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
             }
             "capture" => {
@@ -956,11 +966,8 @@ fn eval(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Recei
 }
 
 /// `capture`: the viewport, or `rect` of it (CSS px), as base64 JPEG or PNG, at `scale` CSS px
-/// to a pixel. A full page isn't captured yet.
+/// to a pixel. A full page goes through `more::full_capture`.
 fn capture(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Receiver<Answer>, Fail> {
-    if req["full"].as_bool() == Some(true) {
-        return Err(Fail::new("unsupported", "ompi's browser takes pictures of what the page shows, not the whole page yet; tell ompi with the ompi_report tool if you need it"));
-    }
     let web = web_of(block)?;
     let (vw, vh) = with_slot(block, |s| Ok(s.viewport))?;
     let r = &req["rect"];
@@ -982,7 +989,7 @@ fn capture(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Re
     let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
         let Some(tx) = tx.borrow_mut().take() else { return };
         let answer = match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
-            (Some(image), _) => encode(image, png, quality).ok_or_else(|| Fail::new("failed", "the page drew no frame")),
+            (Some(image), _) => encode(image, (rect.size.width * scale, rect.size.height * scale), png, quality).ok_or_else(|| Fail::new("failed", "the page drew no frame")),
             (None, Some(e)) => Err(Fail::new("failed", e.localizedDescription().to_string())),
             _ => Err(Fail::new("failed", "the page drew no frame")),
         };
@@ -992,9 +999,32 @@ fn capture(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Re
     Ok(rx)
 }
 
-fn encode(image: &NSImage, png: bool, quality: f64) -> Option<Value> {
-    let tiff = image.TIFFRepresentation()?;
-    let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+/// `image` drawn at `pixels` (width, height) and encoded. Drawn, not taken as it is: WebKit's
+/// snapshot comes at the screen's backing scale (twice the asked size on a Retina screen) and its
+/// PDF at one pixel per point, and omp reads a picture at the scale it asked for.
+fn encode(image: &NSImage, pixels: (f64, f64), png: bool, quality: f64) -> Option<Value> {
+    let (w, h) = (pixels.0.round().max(1.0), pixels.1.round().max(1.0));
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            <NSBitmapImageRep as objc2::AllocAnyThread>::alloc(),
+            std::ptr::null_mut(),
+            w as isize,
+            h as isize,
+            8,
+            4,
+            true,
+            false,
+            objc2_app_kit::NSDeviceRGBColorSpace,
+            0,
+            0,
+        )
+    }?;
+    let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&ctx));
+    image.drawInRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h)));
+    ctx.flushGraphics();
+    NSGraphicsContext::restoreGraphicsState_class();
     let factor = NSNumber::new_f64(quality);
     let props = NSDictionary::from_slices(&[unsafe { NSImageCompressionFactor }], &[factor.as_ref()]);
     let ty = if png { NSBitmapImageFileType::PNG } else { NSBitmapImageFileType::JPEG };
