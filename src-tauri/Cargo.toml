@@ -57,9 +57,9 @@ portable-pty = "0.9.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSError", "NSDictionary", "NSValue", "NSGeometry", "NSData", "NSProcessInfo", "NSRange", "NSObjCRuntime", "block2"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSWindow", "NSResponder", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSPasteboard", "NSAppearance", "NSGraphics"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKUserScript", "WKContentWorld", "WKScriptMessage", "WKScriptMessageHandler", "WKFrameInfo", "WKNavigation", "WKNavigationDelegate", "WKNavigationAction", "WKNavigationResponse", "WKUIDelegate", "WKWindowFeatures", "WKWebsiteDataStore", "WKSnapshotConfiguration", "WKPreferences", "block2", "objc2-app-kit"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSError", "NSDictionary", "NSValue", "NSGeometry", "NSData", "NSProcessInfo", "NSRange", "NSObjCRuntime", "NSArray", "NSEnumerator", "NSDate", "NSHTTPCookie", "NSURLAuthenticationChallenge", "NSURLCredential", "NSURLProtectionSpace", "NSURLSession", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSWindow", "NSResponder", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSPasteboard", "NSAppearance", "NSGraphics", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSApplication"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKUserScript", "WKContentWorld", "WKScriptMessage", "WKScriptMessageHandler", "WKFrameInfo", "WKNavigation", "WKNavigationDelegate", "WKNavigationAction", "WKNavigationResponse", "WKUIDelegate", "WKWindowFeatures", "WKWebsiteDataStore", "WKSnapshotConfiguration", "WKPreferences", "WKHTTPCookieStore", "WKDownload", "WKDownloadDelegate", "WKPDFConfiguration", "WKOpenPanelParameters", "block2", "objc2-app-kit"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread"] }
