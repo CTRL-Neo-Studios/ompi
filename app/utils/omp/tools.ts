@@ -25,6 +25,7 @@ const ICONS: Record<string, string> = {
   memory_edit: 'i-lucide-brain-cog',
   learn: 'i-lucide-graduation-cap',
   artifact_comments: 'i-lucide-message-square-text',
+  ompi_report: 'i-lucide-message-square-warning',
   github: 'i-lucide-github',
   gitlab: 'i-lucide-gitlab',
   ast_edit: 'i-lucide-replace',
@@ -411,6 +412,9 @@ function wordsRow(name: string, a: Rec, d: Rec | undefined, output: string, runn
   const both = (doing: string, done: string) => (running ? doing : done)
   const perFile = (list: unknown) => recs(list).map(f => `${str(f.path) ?? '?'}  ${num(f.count) ?? 0}`).join('\n') || undefined
   switch (name) {
+    // The bridge's report of something missing in ompi: what omp reported, in its words.
+    case 'ompi_report':
+      return { verb: both('Reporting to ompi', 'Reported to ompi'), subject: str(a.title) ?? '', content: str(a.details) }
     case 'bash': {
       const s = d?.service as Rec | undefined
       if (!s) return undefined

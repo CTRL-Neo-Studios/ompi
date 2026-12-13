@@ -39,7 +39,9 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     const parts = version.split(/[.-]/).slice(0, 3).map(Number)
     const supported = parts[0]! > MIN[0]! || (parts[0] === MIN[0] && (parts[1]! > MIN[1]! || (parts[1] === MIN[1] && parts[2]! >= MIN[2]!)))
     if (!supported) throw new Error(`omp ${version} is older than ompi's minimum ${MIN.join('.')}`)
-    omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE, VIEW_ECHO] })
+    // As ompi starts omp: the report tool writes here.
+    const reports = join(realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-reports-'))), 'reports.jsonl')
+    omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE, VIEW_ECHO], env: { OMPI_REPORTS: reports } })
   }, 90_000)
 
   afterAll(async () => {
@@ -108,9 +110,10 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(keys.find(k => k.id === 'openai')?.env).toBe('OPENAI_API_KEY')
   })
 
-  test('the bridge gives omp its comments tool, always loaded (plans/W14-artifacts.md §3.3)', async () => {
-    const state = await data({ type: 'get_state' })
-    expect(JSON.stringify(state)).toContain('artifact_comments')
+  test('the bridge gives omp its comments and report tools, always loaded (plans/W14-artifacts.md §3.3)', async () => {
+    const state = JSON.stringify(await data({ type: 'get_state' }))
+    expect(state).toContain('artifact_comments')
+    expect(state).toContain('ompi_report')
   })
 
   test('Creator Mode turns its offer tool on and off, and plugin views reach their extension (plans/W24)', async () => {

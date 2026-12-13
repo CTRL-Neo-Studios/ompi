@@ -394,7 +394,19 @@ impl Host for MacHost {
     fn op(&self, conn: u64, req: Value) -> AnswerFuture {
         // `run` takes `Arc<Self>`: the state is behind the app's managed Arc.
         let me = self.app.state::<Arc<MacHost>>().inner().clone();
-        Box::pin(me.run(conn, req))
+        let app = self.app.clone();
+        let op = req["op"].as_str().unwrap_or_default().to_owned();
+        Box::pin(async move {
+            let answer = me.run(conn, req).await;
+            // What ompi's browser can't do yet goes to the reports itself (W54): a model doesn't
+            // always say so.
+            if let (Err(f), Ok(data)) = (&answer, app.path().app_data_dir()) {
+                if f.kind == "unsupported" {
+                    crate::commands::append_report(&data, json!({ "kind": "missing", "title": format!("ompi's browser refused `{op}`"), "details": f.message, "feature": format!("browser {op}"), "source": "ompi" }));
+                }
+            }
+            answer
+        })
     }
     fn gone(&self, conn: u64) {
         let blocks: Vec<u64> = self.meta.lock().iter().filter(|(_, m)| m.conn == conn).map(|(b, _)| *b).collect();
@@ -891,7 +903,7 @@ fn sync_op(mtm: MainThreadMarker, block: u64, op: &str, req: &Value, logs: &Logs
             s.allow = req["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_owned)).collect();
             Ok(json!({}))
         }),
-        _ => more::sync(block, op, req).unwrap_or_else(|| Err(Fail::new("unsupported", format!("ompi's browser doesn't do `{op}` yet")))),
+        _ => more::sync(block, op, req).unwrap_or_else(|| Err(Fail::new("unsupported", format!("ompi's browser doesn't do `{op}` yet; tell ompi with the ompi_report tool if you need it")))),
     }
 }
 
@@ -947,7 +959,7 @@ fn eval(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Recei
 /// to a pixel. A full page isn't captured yet.
 fn capture(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Receiver<Answer>, Fail> {
     if req["full"].as_bool() == Some(true) {
-        return Err(Fail::new("unsupported", "ompi's browser takes pictures of what the page shows, not the whole page yet"));
+        return Err(Fail::new("unsupported", "ompi's browser takes pictures of what the page shows, not the whole page yet; tell ompi with the ompi_report tool if you need it"));
     }
     let web = web_of(block)?;
     let (vw, vh) = with_slot(block, |s| Ok(s.viewport))?;

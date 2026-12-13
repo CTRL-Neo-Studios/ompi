@@ -563,6 +563,44 @@ pub struct OpenCtx {
     pub configs: Vec<String>,
 }
 
+/// omp's reports to ompi's developer (`ompi_report`), one JSON line each.
+pub fn reports_path(data: &Path) -> PathBuf {
+    data.join("reports.jsonl")
+}
+
+/// Add a report of ompi's own to that file, stamped with the time and ompi's version: what ompi
+/// refused omp, recorded whether or not the model reports it.
+pub fn append_report(data: &Path, mut report: serde_json::Value) {
+    use std::io::Write;
+    report["at"] = iso_now().into();
+    report["ompi"] = env!("CARGO_PKG_VERSION").into();
+    let line = format!("{report}\n");
+    let written = std::fs::create_dir_all(data).and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(reports_path(data))?.write_all(line.as_bytes()));
+    if let Err(e) = written {
+        log::warn!("couldn't record a report: {e}");
+    }
+}
+
+/// Now as `2026-12-13T20:34:14.922Z`, as the bridge's reports have it.
+fn iso_now() -> String {
+    iso_of(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
+}
+
+fn iso_of(ms: i64) -> String {
+    let (days, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", rest / 3_600_000, rest / 60_000 % 60, rest / 1000 % 60, rest % 1000)
+}
+
 pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: OpenArgs) -> Res<Opened> {
     // Reattach: leave the live process and its overlay alone, and report the scope it has.
     if let Some(handle) = host.live_handle(&args.run_key) {
@@ -589,6 +627,9 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     let resume = args.resume.map(|f| if Path::new(&f).exists() { f } else { sessions::moved(&omp.info.agent_dir, &f).unwrap_or(f) });
     // omp's pages in ompi's window, unless the setting is off (plans/W34-browser-pip.md, W34.D7).
     let mut env = omp.env.clone();
+    // The bridge's `ompi_report` tool appends here: what omp found missing or wrong in ompi.
+    env.insert("OMPI_REPORTS".into(), reports_path(&ctx.data).to_string_lossy().into_owned());
+    env.insert("OMPI_VERSION".into(), env!("CARGO_PKG_VERSION").into());
     let pane = args.live_browser.then(crate::tern::pane_env).flatten().map(|(pane, vars)| {
         env.extend(vars);
         // The pane is this omp's: an ompi started from another omp's terminal inherits that
@@ -784,4 +825,19 @@ pub async fn palette_write(path: String, content: String) -> Res<()> {
         return Err(format!("{path} is not an absolute .json path"));
     }
     tokio::fs::write(&p, content).await.map_err(|e| format!("{path}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::iso_of;
+
+    #[test]
+    fn report_times_read_back_as_omp_writes_them() {
+        assert_eq!(iso_of(0), "1970-01-01T00:00:00.000Z");
+        // A leap day and the end of a year.
+        for ms in [951_782_400_123_i64, 1_798_761_599_999, 1_797_128_385_182] {
+            assert_eq!(crate::sessions::iso_ms(&iso_of(ms)), Some(ms as u64), "{}", iso_of(ms));
+        }
+        assert_eq!(iso_of(951_782_400_123), "2000-02-29T00:00:00.123Z");
+    }
 }

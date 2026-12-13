@@ -842,6 +842,42 @@ export default function ompiBridge(pi: ExtensionApi): void {
     })
   }
 
+  // Reports to ompi's developer: what omp found that works in its terminal but not in ompi, or
+  // what ompi should have. One JSON line each in ompi's data folder (`OMPI_REPORTS`), with the
+  // time and session, so a report can be read beside ompi's log.
+  const REPORTS = process.env.OMPI_REPORTS
+  if (Type && REPORTS) {
+    pi.registerTool?.({
+      name: 'ompi_report',
+      label: 'Report to ompi',
+      description: 'You run inside ompi, a desktop app for omp, which does not yet do everything omp\'s terminal does. When something you expected to work from omp\'s docs or tools doesn\'t work here (a command, tool, browser op or setting answers "unsupported", "TUI only", "ompi\'s browser doesn\'t do … yet"; ompi shows something wrong; a feature is missing), or you have a suggestion for ompi, report it once with this tool, then work around it or carry on. It fixes nothing and needs no answer. kind: "missing" (works in omp, not in ompi), "bug" (ompi does it wrong), "suggestion". details: what you did, the exact error text, what you expected.',
+      parameters: Type.Object({
+        kind: Type.Union([Type.Literal('missing'), Type.Literal('bug'), Type.Literal('suggestion')]),
+        title: Type.String({ description: 'One line.' }),
+        details: Type.String({ description: 'What you did, what happened (exact error text), what you expected.' }),
+        feature: Type.Optional(Type.String({ description: 'The tool, command, browser op or setting involved.' })),
+      }),
+      loadMode: 'essential',
+      // It writes ompi's own report file, nothing of the user's.
+      approval: 'read',
+      async execute(_id, p) {
+        const report = {
+          at: new Date().toISOString(),
+          kind: str(p.kind, 'kind'),
+          title: str(p.title, 'title'),
+          details: str(p.details, 'details'),
+          ...(typeof p.feature === 'string' && p.feature ? { feature: p.feature } : {}),
+          session: main()?.sessionManager?.getSessionFile?.(),
+          cwd: main()?.sessionManager?.getCwd?.(),
+          ompi: process.env.OMPI_VERSION,
+        }
+        await mkdir(pathDirname(REPORTS), { recursive: true })
+        await appendFile(REPORTS, `${JSON.stringify(report)}\n`)
+        return { content: [{ type: 'text', text: 'Reported to ompi\'s developer. Carry on with the task.' }], details: report }
+      },
+    })
+  }
+
   // Creator Mode (plans/W24-creator-mode.md §3.3): omp offers a plugin it wrote in the
   // made-plugins folder; the answer comes from ompi's card. The tool is active only in the mode.
   /** The folder made plugins live in, while Creator Mode is on. */
