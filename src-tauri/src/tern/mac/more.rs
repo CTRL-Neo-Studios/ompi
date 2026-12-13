@@ -100,8 +100,8 @@ fn cookie_json(c: &NSHTTPCookie) -> Value {
         "expires": c.expiresDate().map_or(-1.0, |d| d.timeIntervalSince1970()),
         "httpOnly": c.isHTTPOnly(),
         "secure": c.isSecure(),
-        // No SameSite attribute is Lax to browsers.
-        "sameSite": match same.as_deref() { Some("strict") => "Strict", Some("none") => "None", _ => "Lax" },
+        // WebKit, unlike Chromium, sends a cookie with no SameSite attribute everywhere: None.
+        "sameSite": match same.as_deref() { Some("strict") => "Strict", Some("lax") => "Lax", _ => "None" },
     })
 }
 
