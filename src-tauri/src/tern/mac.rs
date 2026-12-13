@@ -16,13 +16,14 @@ use objc2_app_kit::{
     NSWindow, NSWindowOrderingMode,
 };
 use objc2_foundation::{
-    NSDictionary, NSError, NSNumber, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSURLRequest, NSURL,
+    NSArray, NSData, NSDictionary, NSError, NSNumber, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSURLAuthenticationChallenge,
+    NSURLCredential, NSURLRequest, NSURLResponse, NSURLSessionAuthChallengeDisposition, NSURL,
 };
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKNavigationResponse, WKNavigationResponsePolicy, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration,
     WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-    WKWebsiteDataStore, WKWindowFeatures,
+    WKWebsiteDataStore, WKWindowFeatures, WKDownload, WKDownloadDelegate, WKOpenPanelParameters,
 };
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -33,6 +34,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
+
+mod more;
 
 /// The isolated world omp's page kit runs in, named so every call and script share it.
 const ISOLATED: &str = "omp";
@@ -75,6 +78,8 @@ struct Slot {
     driven: Option<Instant>,
     /// Who had the keyboard before omp's keys took it: it goes back once the page has answered.
     restore: Option<Retained<objc2_app_kit::NSResponder>>,
+    /// Downloads, file choosers, sign-in and certificates (`more.rs`).
+    more: more::More,
     url: String,
     title: String,
 }
@@ -262,6 +267,28 @@ impl MacHost {
                 let rx = on_main(&self.app, move |mtm| capture(mtm, block, &req)).await??;
                 rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
             }
+            "cookies" | "setCookie" | "deleteCookie" => {
+                let rx = on_main(&self.app, move |_| match op.as_str() {
+                    "cookies" => more::cookies(block),
+                    "setCookie" => more::set_cookie(block, &req),
+                    _ => more::delete_cookie(block, &req),
+                })
+                .await??;
+                rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
+            }
+            "pdf" => {
+                // The document's whole size, so the PDF holds all of it, not what shows.
+                let size = "function () { const d = document.documentElement, b = document.body; return [Math.max(d.scrollWidth, b ? b.scrollWidth : 0), Math.max(d.scrollHeight, b ? b.scrollHeight : 0)]; }";
+                let rx = on_main(&self.app, move |mtm| eval(mtm, block, &json!({ "function": size, "args": [], "world": "isolated" }))).await??;
+                let got = rx.await.map_err(|_| Fail::new("failed", "the page went away"))??;
+                let (vw, vh) = (got["value"][0].as_f64().unwrap_or(0.0), got["value"][1].as_f64().unwrap_or(0.0));
+                let rx = on_main(&self.app, move |mtm| {
+                    let (w, h) = with_slot(block, |s| Ok(s.viewport))?;
+                    more::pdf(mtm, block, vw.max(w), vh.max(h))
+                })
+                .await??;
+                rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
+            }
             "input" => {
                 let app = self.app.clone();
                 let wheel = on_main(&self.app, move |mtm| input(mtm, &app, block, &req)).await??;
@@ -395,6 +422,10 @@ define_class!(
                 handler.call((WKNavigationActionPolicy::Cancel,));
                 return;
             }
+            if unsafe { action.shouldPerformDownload() } && more::downloads_on(block) {
+                handler.call((WKNavigationActionPolicy::Download,));
+                return;
+            }
             // A link that opens a new window opens here: a page has one view.
             if unsafe { action.targetFrame() }.is_none() {
                 unsafe { web.loadRequest(&action.request()) };
@@ -413,7 +444,25 @@ define_class!(
             let status: Option<isize> = if r.isKindOfClass(objc2::class!(NSHTTPURLResponse)) { Some(unsafe { msg_send![&*r, statusCode] }) } else { None };
             let main = unsafe { response.isForMainFrame() };
             self.ivars().logs.push(self.ivars().block, "response", json!({ "url": url, "status": status, "mime": mime, "main": main }));
-            handler.call((WKNavigationResponsePolicy::Allow,));
+            let save = more::downloads_on(self.ivars().block) && more::is_download(response);
+            handler.call((if save { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow },));
+        }
+
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn action_download(&self, _web: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
+            more::started(self.ivars().block, &self.ivars().logs, download);
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn response_download(&self, _web: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
+            more::started(self.ivars().block, &self.ivars().logs, download);
+        }
+
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn challenge(&self, _web: &WKWebView, challenge: &NSURLAuthenticationChallenge, done: &block2::DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>) {
+            more::challenge(self.ivars().block, challenge, done);
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
@@ -500,6 +549,34 @@ define_class!(
                 Ok(())
             });
             self.ivars().logs.push(block, "dialog", json!({ "kind": "prompt", "message": prompt.to_string(), "default": default, "handled": null }));
+        }
+
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(&self, _web: &WKWebView, params: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            more::open_panel(MainThreadMarker::from(self), self.ivars().block, &self.ivars().logs, params, done);
+        }
+    }
+
+    unsafe impl WKDownloadDelegate for Delegate {
+        #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
+        fn destination(&self, download: &WKDownload, _response: &NSURLResponse, suggested: &NSString, done: &block2::DynBlock<dyn Fn(*mut NSURL)>) {
+            match more::destination(download, &suggested.to_string()) {
+                Some(path) => {
+                    let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
+                    done.call((Retained::as_ptr(&url) as *mut NSURL,));
+                }
+                None => done.call((std::ptr::null_mut(),)),
+            }
+        }
+
+        #[unsafe(method(downloadDidFinish:))]
+        fn download_finished(&self, download: &WKDownload) {
+            more::ended(&self.ivars().logs, download, None);
+        }
+
+        #[unsafe(method(download:didFailWithError:resumeData:))]
+        fn download_failed(&self, download: &WKDownload, error: &NSError, _resume: Option<&NSData>) {
+            more::ended(&self.ivars().logs, download, Some(error.localizedDescription().to_string()));
         }
     }
 
@@ -625,7 +702,7 @@ fn make_view(mtm: MainThreadMarker, app: &AppHandle, block: u64, url: &str, view
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             block,
-            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, restore: None, url: String::new(), title: String::new() },
+            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, restore: None, more: Default::default(), url: String::new(), title: String::new() },
         )
     });
     put(app, block, None)?;
@@ -803,7 +880,7 @@ fn sync_op(mtm: MainThreadMarker, block: u64, op: &str, req: &Value, logs: &Logs
             s.allow = req["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_owned)).collect();
             Ok(json!({}))
         }),
-        _ => Err(Fail::new("unsupported", format!("ompi's browser doesn't do `{op}` yet"))),
+        _ => more::sync(block, op, req).unwrap_or_else(|| Err(Fail::new("unsupported", format!("ompi's browser doesn't do `{op}` yet")))),
     }
 }
 
