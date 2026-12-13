@@ -3163,7 +3163,7 @@ dependencies = [
 
 [[package]]
 name = "ompi"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "arboard",
  "base64 0.22.1",
