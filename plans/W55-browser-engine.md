@@ -1,6 +1,7 @@
 # W55 — The browser's engine — plan
 
-Written 13 December 2026. Status: proposed; the decisions (§4) wait for the user.
+Written 13 December 2026. Status: built 13 December (W55.0–W55.3); decisions agreed as
+proposed; a change from §3.3 is in §6.
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 13 December, after W53: of what ompi's browser still lacks against Tern
 and omp's own browser, plan the crash recovery, the console and the network log.
@@ -89,7 +90,8 @@ avoids.
 
 ### 3.3 A page that hangs
 
-- The private responsiveness callbacks set a flag per page; `state` answers `responsive` with it.
+- The private responsiveness callbacks set a flag per page, and ompi's own check does too (§6);
+  `state` answers `responsive` with it.
 - An op carrying `failUnresponsive: true` on a page flagged unresponsive fails at once with
   kind `unresponsive`.
 - `goto` and `reload` on an unresponsive page end its process first
@@ -130,4 +132,28 @@ ompi's browser on Windows; response bodies.
 
 ## 6. Findings
 
-§2.3 is W55.0's first part. The rest comes with the dev build.
+§2.3 is W55.0's probe. With the dev build, driven through ompi's browser socket:
+
+- **Welcome:** `{"ops":["browser","network","responsive"]}`.
+- **Network log:** a page with a stylesheet, a missing image, two `fetch`es (one redirected)
+  gave a `request`, `response` and `requestFinished` for each, the page's own marked `main`, with
+  `Sec-Fetch-Dest` in the request headers (`document`, `style`, `image`, `empty`). The redirect
+  arrives as one load whose response has the final URL. Through a real omp (gemma, eval):
+  `tab.requests()` listed `document 200 /`, `stylesheet 200 /a.css`, `image 404 /missing.png`,
+  `fetch 200 /api` (before W55 only the `fetch`), and `waitForResponse("/api")` resolved with 200.
+- **Crashes:** the page's web content process killed: a `failed` event ("ompi loaded the page
+  again"), then `loaded`, and reads worked. Killed again within the minute: the "left it blank"
+  event, and a read failed with kind `failed` and the message; `goto` brought it back.
+- **A page that hangs, changed from §3.3.** WebKit's own check runs only when input waits on the
+  page, and the input that starts it reaches the page: a key release did (the page saw the key), a
+  modifier change, a mouse move and a scroll didn't start it. So ompi checks by itself: an op on the
+  page still waiting after 1.5 s sends a trivial script to omp's isolated world, and if that isn't
+  answered 1.5 s later the page is unresponsive until it is. With a page looping for 30 s and a
+  read waiting on it: `state` said `responsive: true` at 1.6 and 2.6 s, `false` at 3.6 s; a read
+  with `failUnresponsive` failed with kind `unresponsive` in 0 ms; `reload` ended the process and
+  the page answered 1.5 s later. WebKit's private callbacks still set the flag when the user's own
+  input waits on the page.
+- The read that was waiting when `reload` ended the process failed with WebKit's "JavaScript
+  execution returned a result of an unsupported type": an odd message, on a call omp has already
+  given up on.
+- Port 8797, first used for the test page, was held by another program; the tests moved to 18797.

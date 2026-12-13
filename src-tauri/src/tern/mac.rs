@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
+mod engine;
 mod more;
 
 /// The isolated world omp's page kit runs in, named so every call and script share it.
@@ -80,6 +81,8 @@ struct Slot {
     restore: Option<Retained<objc2_app_kit::NSResponder>>,
     /// Downloads, file choosers, sign-in and certificates (`more.rs`).
     more: more::More,
+    /// Crashes and a hung process (`engine.rs`).
+    engine: engine::Engine,
     url: String,
     title: String,
 }
@@ -250,6 +253,11 @@ impl MacHost {
         if matches!(op.as_str(), "goto" | "nav" | "input" | "eval" | "edit") {
             let _ = self.app.emit("tern:acting", json!({ "block": block }));
         }
+        // A page that crashed twice, or doesn't answer while omp asked to fail fast (W55).
+        let (o, fast) = (op.clone(), req["failUnresponsive"].as_bool() == Some(true));
+        if let Some(f) = on_main(&self.app, move |_| engine::refusal(block, &o, fast)).await? {
+            return Err(f);
+        }
         // A script omp runs can click too (a file input's `click()`): what the page does next is
         // omp's, as after its input.
         if op == "eval" {
@@ -406,8 +414,15 @@ impl Host for MacHost {
         let me = self.app.state::<Arc<MacHost>>().inner().clone();
         let app = self.app.clone();
         let op = req["op"].as_str().unwrap_or_default().to_owned();
+        let block = req["block"].as_u64();
         Box::pin(async move {
+            // An op on the page still waiting after a while has ompi check that the page answers (W55 §3.3).
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            if let Some(b) = block.filter(|_| matches!(op.as_str(), "eval" | "capture" | "input" | "pdf" | "edit" | "cookies" | "setCookie" | "deleteCookie")) {
+                tauri::async_runtime::spawn(engine::watch(app.clone(), b, done.clone()));
+            }
             let answer = me.run(conn, req).await;
+            done.store(true, Ordering::Relaxed);
             // What ompi's browser can't do yet goes to the reports itself (W54): a model doesn't
             // always say so.
             if let (Err(f), Ok(data)) = (&answer, app.path().app_data_dir()) {
@@ -417,6 +432,9 @@ impl Host for MacHost {
             }
             answer
         })
+    }
+    fn ops(&self) -> Vec<&'static str> {
+        [vec!["browser"], engine::capabilities()].concat()
     }
     fn gone(&self, conn: u64) {
         let blocks: Vec<u64> = self.meta.lock().iter().filter(|(_, m)| m.conn == conn).map(|(b, _)| *b).collect();
@@ -476,7 +494,10 @@ define_class!(
             // Only HTTP responses have a status; `statusCode` answers on them alone.
             let status: Option<isize> = if r.isKindOfClass(objc2::class!(NSHTTPURLResponse)) { Some(unsafe { msg_send![&*r, statusCode] }) } else { None };
             let main = unsafe { response.isForMainFrame() };
-            self.ivars().logs.push(self.ivars().block, "response", json!({ "url": url, "status": status, "mime": mime, "main": main }));
+            // With the native network log, the page's own load is reported there with its id.
+            if !engine::network_on() {
+                self.ivars().logs.push(self.ivars().block, "response", json!({ "url": url, "status": status, "mime": mime, "main": main }));
+            }
             let save = more::downloads_on(self.ivars().block) && more::is_download(response);
             handler.call((if save { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow },));
         }
@@ -491,6 +512,11 @@ define_class!(
         fn response_download(&self, _web: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
             unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
             more::started(self.ivars().block, &self.ivars().logs, download);
+        }
+
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn terminated(&self, web: &WKWebView) {
+            engine::terminated(self.ivars().block, &self.ivars().logs, web);
         }
 
         #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
@@ -613,6 +639,34 @@ define_class!(
         }
     }
 
+    // WebKit's private navigation and resource-load callbacks (plans/W55 §3.2–3.3).
+    impl Delegate {
+        #[unsafe(method(_webViewWebProcessDidBecomeUnresponsive:))]
+        fn unresponsive(&self, _web: &WKWebView) {
+            engine::set_responsive(self.ivars().block, false);
+        }
+
+        #[unsafe(method(_webViewWebProcessDidBecomeResponsive:))]
+        fn responsive_again(&self, _web: &WKWebView) {
+            engine::set_responsive(self.ivars().block, true);
+        }
+
+        #[unsafe(method(webView:resourceLoad:didSendRequest:))]
+        fn load_sent(&self, _web: &WKWebView, info: &AnyObject, request: &NSURLRequest) {
+            engine::sent(self.ivars().block, &self.ivars().logs, info, request);
+        }
+
+        #[unsafe(method(webView:resourceLoad:didReceiveResponse:))]
+        fn load_received(&self, _web: &WKWebView, info: &AnyObject, response: &NSURLResponse) {
+            engine::received(self.ivars().block, &self.ivars().logs, info, response);
+        }
+
+        #[unsafe(method(webView:resourceLoad:didCompleteWithError:response:))]
+        fn load_completed(&self, _web: &WKWebView, info: &AnyObject, error: Option<&NSError>, response: Option<&NSURLResponse>) {
+            engine::completed(self.ivars().block, &self.ivars().logs, info, error, response);
+        }
+    }
+
     unsafe impl WKScriptMessageHandler for Delegate {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn message(&self, _ucc: &WKUserContentController, message: &WKScriptMessage) {
@@ -729,13 +783,14 @@ fn make_view(mtm: MainThreadMarker, app: &AppHandle, block: u64, url: &str, view
         web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         web.setInspectable(cfg!(debug_assertions));
     }
+    engine::watch_loads(&web, &delegate);
     let container = NSView::initWithFrame(NSView::alloc(mtm), frame);
     container.addSubview(&web);
     content.addSubview_positioned_relativeTo(&container, NSWindowOrderingMode::Above, None);
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             block,
-            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, restore: None, more: Default::default(), url: String::new(), title: String::new() },
+            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, restore: None, more: Default::default(), engine: Default::default(), url: String::new(), title: String::new() },
         )
     });
     put(app, block, None)?;
@@ -800,17 +855,20 @@ fn sync_op(mtm: MainThreadMarker, block: u64, op: &str, req: &Value, logs: &Logs
                     // Shown: the picture-in-picture brings a page omp acts in, and its sidebar tab
                     // has it at any time, so omp needn't tell the user where to find it.
                     "width": s.viewport.0, "height": s.viewport.1, "shown": true,
+                    "responsive": !s.engine.unresponsive_now(),
                 }))
             })
         }
         "goto" => {
             let url = req["url"].as_str().ok_or_else(|| Fail::new("invalid", "goto needs a url"))?;
             let web = web_of(block)?;
+            engine::before_load(block, &web);
             load(&web, url)?;
             Ok(json!({}))
         }
         "nav" => {
             let web = web_of(block)?;
+            engine::before_load(block, &web);
             match req["go"].as_str() {
                 Some("back") => unsafe { web.goBack() },
                 Some("forward") => unsafe { web.goForward() },
