@@ -286,25 +286,37 @@ pub(super) fn ended(logs: &Logs, download: &WKDownload, error: Option<String>) {
 
 // ── Choosers, sign-in, certificates ───────────────────────────────────────────────────────
 
-/// A page asks for files: the ones omp set (`files`), once, or the user picks them.
-pub(super) fn open_panel(mtm: MainThreadMarker, block: u64, logs: &Logs, params: &WKOpenPanelParameters, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
-    if let Some(paths) = with_slot(block, |s| Ok(s.more.files.take())).ok().flatten() {
+/// A page asks for files: the ones omp set (`files`), once. A chooser omp's own click opened with
+/// none set is dismissed: a dialog would wait on the user for omp's sake, and omp gives files
+/// through `uploadFile`. The user's own click gets a sheet over ompi's window, which keeps the
+/// rest of ompi going while it is open.
+pub(super) fn open_panel(mtm: MainThreadMarker, web: &WKWebView, block: u64, logs: &Logs, params: &WKOpenPanelParameters, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+    let (preset, omp) = with_slot(block, |s| Ok((s.more.files.take(), s.driven.is_some_and(|t| t.elapsed() < OMP_ECHO)))).unwrap_or((None, true));
+    if let Some(paths) = preset {
         let urls: Vec<_> = paths.iter().map(|p| NSURL::fileURLWithPath(&ns(p))).collect();
         let list = NSArray::from_retained_slice(&urls);
         logs.push(block, "chooser", json!({ "files": paths.len() }));
         done.call((Retained::as_ptr(&list) as *mut _,));
         return;
     }
+    let Some(window) = web.window().filter(|_| !omp) else {
+        logs.push(block, "chooser", json!({ "files": 0, "dismissed": true }));
+        return done.call((std::ptr::null_mut(),));
+    };
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(unsafe { params.allowsDirectories() });
     panel.setAllowsMultipleSelection(unsafe { params.allowsMultipleSelection() });
-    if panel.runModal() == NSModalResponseOK {
-        let list = panel.URLs();
-        done.call((Retained::as_ptr(&list) as *mut _,));
-    } else {
-        done.call((std::ptr::null_mut(),));
-    }
+    let (held, picked) = (done.copy(), panel.clone());
+    let answer = RcBlock::new(move |r: objc2_app_kit::NSModalResponse| {
+        if r == NSModalResponseOK {
+            let list = picked.URLs();
+            held.call((Retained::as_ptr(&list) as *mut _,));
+        } else {
+            held.call((std::ptr::null_mut(),));
+        }
+    });
+    panel.beginSheetModalForWindow_completionHandler(&window, &answer);
 }
 
 /// `SecTrustRef`, for the one message that takes it, without the Security bindings.

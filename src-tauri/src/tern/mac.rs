@@ -250,6 +250,17 @@ impl MacHost {
         if matches!(op.as_str(), "goto" | "nav" | "input" | "eval" | "edit") {
             let _ = self.app.emit("tern:acting", json!({ "block": block }));
         }
+        // A script omp runs can click too (a file input's `click()`): what the page does next is
+        // omp's, as after its input.
+        if op == "eval" {
+            on_main(&self.app, move |_| {
+                let _ = with_slot(block, |s| {
+                    s.driven = Some(Instant::now());
+                    Ok(())
+                });
+            })
+            .await?;
+        }
         match op.as_str() {
             "close" => self.close(block).await,
             "release" => Err(Fail::new("invalid", "ompi's pages are omp's own: close them")),
@@ -552,8 +563,8 @@ define_class!(
         }
 
         #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
-        fn open_panel(&self, _web: &WKWebView, params: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
-            more::open_panel(MainThreadMarker::from(self), self.ivars().block, &self.ivars().logs, params, done);
+        fn open_panel(&self, web: &WKWebView, params: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            more::open_panel(MainThreadMarker::from(self), web, self.ivars().block, &self.ivars().logs, params, done);
         }
     }
 
