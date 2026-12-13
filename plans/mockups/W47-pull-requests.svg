@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --merged: #8250df; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --merged: #c297ff; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .xs { font-size: 10.5px; } .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+    .card { fill: var(--surface); stroke: none; } .box { fill: none; stroke: var(--border); } .tab { fill: var(--surface); }
+  </style>
+
+  <!-- the sidebar -->
+  <rect class="box" x="0.5" y="0.5" width="460" height="599" rx="12"/>
+
+  <!-- strip -->
+  <text class="m s" x="16" y="26">Git</text>
+  <path d="M40 21 l3 3 l3 -3" fill="none" stroke="var(--muted)"/>
+  <rect class="tab" x="58" y="10" width="190" height="24" rx="6"/>
+  <circle cx="72" cy="22" r="4" fill="none" stroke="var(--ok)" stroke-width="1.6"/>
+  <text class="f s" x="82" y="26">#812 Fix the parser…</text>
+  <text class="m s" x="234" y="26">×</text>
+  <circle cx="264" cy="22" r="4" fill="none" stroke="var(--merged)" stroke-width="1.6"/>
+  <text class="m s" x="274" y="26">#809 Docs</text>
+  <circle cx="342" cy="22" r="4" fill="none" stroke="var(--ok)" stroke-width="1.6"/>
+  <circle cx="347" cy="17" r="2.5" fill="var(--warn)"/>
+  <text class="m s" x="352" y="26">#815 …</text>
+  <text class="m s" x="438" y="26">×</text>
+  <text class="d xs" x="300" y="48">a dot: your review is asked for</text>
+
+  <!-- title and state -->
+  <text class="d s" x="16" y="76">#812</text>
+  <text class="f" x="50" y="76" font-weight="600">Fix the parser on tabs</text>
+  <path d="M206 70 l6 -6 l2 2 l-6 6 z" fill="none" stroke="var(--dim)"/>
+  <text class="m s" x="16" y="96">Open · ana wants to merge fix-tabs into</text>
+  <text class="f s" x="238" y="96" text-decoration="underline">main ▾</text>
+
+  <!-- actions -->
+  <text class="f s" x="16" y="124">Merge…</text>
+  <text class="f s" x="76" y="124">Approve ▾</text>
+  <text class="f s" x="148" y="124">Check out ▾</text>
+  <text class="f s" x="230" y="124">⋯</text>
+  <text class="d xs" x="250" y="124">Mark as draft · Close… · Open on GitHub</text>
+  <line x1="16" y1="138" x2="444" y2="138" stroke="var(--border)" stroke-dasharray="2 3"/>
+  <text class="d xs" x="16" y="152">above stays put; below scrolls</text>
+
+  <!-- details -->
+  <text class="m s" x="16" y="178">Details · 2 reviewers · bug, parser ›</text>
+  <text class="d s" x="28" y="200">Reviewers</text><text class="f s" x="110" y="200">kai ✓ approved · lee asked</text><text class="m s" x="300" y="200">+ Add</text>
+  <text class="d s" x="28" y="220">Assignees</text><text class="f s" x="110" y="220">ana</text>
+  <text class="d s" x="28" y="240">Labels</text>
+  <rect x="110" y="229" width="34" height="16" rx="8" fill="var(--bad)" opacity=".18"/><text class="s" x="117" y="241" fill="var(--bad)">bug</text>
+  <rect x="150" y="229" width="50" height="16" rx="8" fill="var(--accent)" opacity=".18"/><text class="s" x="157" y="241" fill="var(--accent)">parser</text>
+  <text class="d s" x="28" y="260">Milestone</text><text class="m s" x="110" y="260">none ▾</text>
+
+  <!-- description -->
+  <text class="m s" x="16" y="290">Description</text><text class="f s" x="404" y="290">Edit</text>
+  <text class="f s" x="16" y="312">Tabs in the parser's input were read as one space, so…</text>
+  <text class="f s" x="16" y="330">Fixes #790.</text>
+
+  <!-- folded sections -->
+  <text class="m s" x="16" y="362">Checks · 3 › </text><circle cx="96" cy="358" r="3" fill="var(--ok)"/>
+  <text class="m s" x="16" y="384">Commits · 4 ›</text>
+  <text class="m s" x="16" y="406">Files · 6 ›</text>
+
+  <!-- conversation -->
+  <text class="m s" x="16" y="436">Conversation · 2</text>
+  <text class="s" x="16" y="458"><tspan class="f">kai</tspan><tspan class="m"> · approved · 2h</tspan></text>
+  <text class="f s" x="16" y="476">Looks right. One nit in the test name.</text>
+  <text class="s" x="16" y="500"><tspan class="f">you</tspan><tspan class="m"> · 1h</tspan></text>
+  <text class="f s" x="16" y="518">Renamed it.</text>
+  <text class="d xs" x="360" y="500">⋯ Edit · Delete</text>
+
+  <!-- comment box -->
+  <rect class="card" x="8" y="534" width="444" height="56" rx="12"/>
+  <text class="d s" x="22" y="556">Comment</text>
+  <rect x="380" y="564" width="60" height="20" rx="6" fill="var(--fg)" opacity=".85"/>
+  <text class="s" x="390" y="578" fill="var(--surface)">Comment</text>
+
+  <!-- notes -->
+  <text class="m s" x="490" y="26">One request, one tab (W20's strip).</text>
+  <text class="m s" x="490" y="46">Every way in opens it: the list's row, the branch's line,</text>
+  <text class="m s" x="490" y="62">a pr:// link, the request card, a github row.</text>
+
+  <text class="m s" x="490" y="76" dy="14">The title edits in place; the base is a menu.</text>
+
+  <text class="m s" x="490" y="178">Details apply as they change: one gh pr edit each.</text>
+  <text class="m s" x="490" y="290">Description: Edit gives a text box, Save, Cancel.</text>
+  <text class="m s" x="490" y="362">Checks, Commits, Files: as W33.</text>
+  <text class="m s" x="490" y="436">Conversation, newest last; your comments</text>
+  <text class="m s" x="490" y="452">can be edited and deleted.</text>
+  <text class="m s" x="490" y="556">The comment box: the composer's shape, quieter</text>
+  <text class="m s" x="490" y="572">(as W45's commit box).</text>
+
+  <!-- new request -->
+  <rect class="box" x="490.5" y="210.5" width="390" height="56" rx="10"/>
+  <text class="f s" x="504" y="232">New pull request</text><text class="m s" x="604" y="232">is a tab too: base, title,</text>
+  <text class="m s" x="504" y="252">body from the commits, draft, reviewers, labels.</text>
+</svg>

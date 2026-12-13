@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" font-family="system-ui, sans-serif" font-size="13">
+  <style>
+    svg { --fg: #1f2328; --muted: #6b7280; --dim: #9aa1ab; --border: #d0d7de; --surface: #f3f5f7; --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --merged: #8250df; color: var(--fg); }
+    @media (prefers-color-scheme: dark) { svg { --fg: #e6edf3; --muted: #8b949e; --dim: #6e7681; --border: #30363d; --surface: #1c2128; --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --merged: #c297ff; } }
+    .m { fill: var(--muted); } .d { fill: var(--dim); } .f { fill: var(--fg); } .s { font-size: 11.5px; } .xs { font-size: 10.5px; } .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+    .box { fill: none; stroke: var(--border); } .tab { fill: var(--surface); }
+  </style>
+
+  <rect class="box" x="0.5" y="0.5" width="460" height="559" rx="12"/>
+
+  <!-- strip: the view, a request, the commit shown, a file -->
+  <text class="m s" x="16" y="26">Git ⌄</text>
+  <circle cx="68" cy="22" r="4" fill="none" stroke="var(--merged)" stroke-width="1.6"/>
+  <text class="m s" x="78" y="26">#812 Fix…</text>
+  <rect class="tab" x="140" y="10" width="170" height="24" rx="6"/>
+  <circle cx="154" cy="22" r="3.5" fill="none" stroke="var(--fg)" stroke-width="1.4"/>
+  <line x1="146" y1="22" x2="150.5" y2="22" stroke="var(--fg)" stroke-width="1.4"/><line x1="157.5" y1="22" x2="162" y2="22" stroke="var(--fg)" stroke-width="1.4"/>
+  <text class="f s" x="168" y="26"><tspan class="mono">abc1234</tspan> Fix the par…</text>
+  <text class="m s" x="296" y="26">×</text>
+  <text class="m s" x="322" y="26">▤ parser.ts · staged</text>
+
+  <!-- top, kept -->
+  <text class="f" x="16" y="62" font-weight="600">Fix the parser on tabs</text>
+  <text class="m s" x="16" y="82"><tspan class="mono">abc1234</tspan> · ana · 12 Dec 2026, 14:02 · to push</text>
+  <text class="f s" x="16" y="108">Revert</text><text class="f s" x="64" y="108">New branch here…</text><text class="f s" x="176" y="108">Review…</text><text class="f s" x="236" y="108">⋯</text>
+  <line x1="16" y1="122" x2="444" y2="122" stroke="var(--border)" stroke-dasharray="2 3"/>
+
+  <!-- message -->
+  <text class="m s" x="16" y="148">Message</text>
+  <text class="f s" x="16" y="168">Tabs in the parser's input were read as one space, so a</text>
+  <text class="f s" x="16" y="184">line indented with a tab lost its depth. Count a tab as</text>
+  <text class="f s" x="16" y="200">the next stop of four.</text>
+
+  <!-- on -->
+  <text class="m s" x="16" y="232">On</text>
+  <text class="f s" x="60" y="232">fix-tabs · origin/fix-tabs</text>
+  <text class="d s" x="236" y="232">not on main yet</text>
+
+  <!-- parents -->
+  <text class="m s" x="16" y="262">Parents</text>
+  <text class="s" x="76" y="262"><tspan class="mono f" text-decoration="underline">9f0e2d1</tspan><tspan class="m"> Read input in chunks</tspan></text>
+
+  <!-- pull request -->
+  <text class="m s" x="16" y="292">Pull request</text>
+  <circle cx="102" cy="288" r="4" fill="none" stroke="var(--ok)" stroke-width="1.6"/>
+  <text class="f s" x="112" y="292" text-decoration="underline">#812 Fix the parser on tabs</text>
+
+  <!-- checks -->
+  <text class="m s" x="16" y="322">Checks · 3 ›</text><circle cx="96" cy="318" r="3" fill="var(--ok)"/>
+
+  <!-- files -->
+  <text class="m s" x="16" y="352">Files · 2</text>
+  <text class="f s" x="16" y="374">parser.ts</text><text class="d s" x="76" y="374">app/utils</text><text class="s" x="404" y="374" fill="var(--ok)">+12</text><text class="s" x="428" y="374" fill="var(--bad)">−3</text>
+  <rect x="8" y="382" width="444" height="96" rx="6" fill="var(--surface)"/>
+  <text class="mono d" x="18" y="400">@@ -40,6 +40,9 @@</text>
+  <text class="mono f" x="18" y="418">   const width = 4</text>
+  <text class="mono" x="18" y="436" fill="var(--ok)">+  if (ch === '\t') col += width - (col % width)</text>
+  <text class="mono" x="18" y="454" fill="var(--bad)">-  if (ch === '\t') col += 1</text>
+  <text class="mono f" x="18" y="472">   else col++</text>
+  <text class="f s" x="16" y="500">parser.test.ts</text><text class="d s" x="104" y="500">test</text><text class="s" x="404" y="500" fill="var(--ok)">+20</text>
+  <text class="d xs" x="300" y="520">a file's ⋯: Open in a tab</text>
+
+  <!-- notes -->
+  <text class="m s" x="490" y="26">One commit, one tab. History stays the list.</text>
+  <text class="m s" x="490" y="44">Ways in: History's rows and search, a request's</text>
+  <text class="m s" x="490" y="60">Commits, git and /commit tool rows.</text>
+  <text class="m s" x="490" y="108">The top stays while the rest scrolls (as W47).</text>
+  <text class="m s" x="490" y="168">The whole message, plain and wrapped.</text>
+  <text class="m s" x="490" y="232">The branches and tags that hold it.</text>
+  <text class="m s" x="490" y="262">A parent opens its own tab.</text>
+  <text class="m s" x="490" y="292">The request it came in opens its tab (W47).</text>
+  <text class="m s" x="490" y="374">Files as now; one can open as a tab of its own,</text>
+  <text class="m s" x="490" y="390">like parser.ts · staged in the strip.</text>
+
+  <rect class="box" x="490.5" y="430.5" width="390" height="70" rx="10"/>
+  <text class="f s" x="504" y="452">Then: an issue's tab</text>
+  <text class="m s" x="504" y="470">as a request's, without merge, checks, commits and</text>
+  <text class="m s" x="504" y="486">files. Agents and review findings stay put (W49.D1).</text>
+</svg>

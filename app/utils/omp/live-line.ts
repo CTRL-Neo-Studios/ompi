@@ -2,7 +2,7 @@
 // work in progress, each part shown only while it is true, in a fixed order.
 import type { TodoSummary } from './todos'
 
-export type LiveKind = 'computer' | 'terminal' | 'goal' | 'loop' | 'git' | 'agents' | 'todo' | 'jobs' | 'scheduled' | 'changes' | 'context'
+export type LiveKind = 'computer' | 'terminal' | 'goal' | 'loop' | 'git' | 'agents' | 'todo' | 'jobs' | 'services' | 'scheduled' | 'changes' | 'context'
 export interface LivePart { kind: LiveKind, text: string }
 
 export interface LiveInput {
@@ -14,6 +14,8 @@ export interface LiveInput {
   agents?: { running: number, total: number }
   todo?: TodoSummary
   jobs?: number
+  /** Services omp runs for the project (plans/W44 §3.3). */
+  services?: number
   /** A command running in a terminal the user doesn't see, and whether it seems to wait for
    *  input (plans/W41-terminal.md §3). */
   terminal?: { name: string, waiting: boolean }
@@ -47,6 +49,7 @@ export function liveParts(s: LiveInput): LivePart[] {
   if (s.agents?.running) parts.push({ kind: 'agents', text: `${s.agents.running} of ${plural(s.agents.total, 'agent')} running` })
   if (s.todo?.open) parts.push({ kind: 'todo', text: `${s.todo.done} of ${s.todo.total} done` })
   if (s.jobs) parts.push({ kind: 'jobs', text: `${plural(s.jobs, 'job')} running` })
+  if (s.services) parts.push({ kind: 'services', text: `${plural(s.services, 'service')} running` })
   if (s.terminal && !s.terminal.waiting) parts.push({ kind: 'terminal', text: `Terminal · ${s.terminal.name}` })
   if (s.scheduled?.count) parts.push({ kind: 'scheduled', text: s.scheduled.count === 1 ? `1 message at ${s.scheduled.next}` : `${s.scheduled.count} messages, the next at ${s.scheduled.next}` })
   if (s.changed) parts.push({ kind: 'changes', text: `${plural(s.changed, 'file')} changed` })

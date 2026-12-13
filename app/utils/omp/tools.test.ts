@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import { liveStatus, parseDiff, toolCallView } from './tools'
 import type { ToolView } from './transcript'
+import fixtures from '../../../test/fixtures/w44-tools.json'
 
 const call = (name: string, args: Record<string, unknown>, extra: Partial<ToolView> = {}): ToolView => ({ id: 't1', name, args, status: 'done', ...extra })
 
@@ -180,4 +181,109 @@ test('the live status names the newest running tool, else what the turn is writi
   expect(liveStatus([tool('a', 'read', { path: 'a.ts' }, 'running'), tool('b', 'bash', { command: 'bun test\nbun lint' }, 'running'), tool('c', 'grep', { pattern: 'x' }, 'done')])).toBe('Running bun test')
   expect(liveStatus([tool('a', 'browser', { url: 'https://x.dev' }, 'running')])).toBe('Opening https://x.dev in the browser')
   expect(liveStatus([tool('a', 'bash', { command: 'x'.repeat(200) }, 'running')])).toHaveLength(80)
+})
+
+describe('what omp did, in words (W44)', () => {
+  const recorded = fixtures as Record<string, { isError: boolean, result: { content: { type: 'text', text: string }[], details: Record<string, unknown> } }>
+  const from = (key: string, name: string, args: Record<string, unknown>, extra: Partial<ToolView> = {}) => {
+    const r = recorded[key]!
+    return toolCallView(call(name, args, { status: r.isError ? 'error' : 'done', result: { ...r.result, isError: r.isError }, ...extra }))
+  }
+  const row = (v: ReturnType<typeof toolCallView>) => [v.verb, v.subject, v.after].filter(Boolean).join(' ')
+
+  test('a failed command says its exit code; a long one how long it took and when it timed out', () => {
+    expect(from('bash', 'bash', { command: 'seq 6000; exit 2' }).marks).toEqual([{ text: 'exit 2', tone: 'error' }])
+    const slow = toolCallView(call('bash', { command: 'sleep 40' }, { result: { content: [], details: { timedOut: true, timeoutSeconds: 30, wallTimeMs: 30_412 } } }))
+    expect(slow.marks).toEqual([{ text: 'timed out after 30 s', tone: 'warning' }, { text: '30 s' }])
+    expect(toolCallView(call('bash', { command: 'make' }, { result: { content: [], details: { wallTimeMs: 2440 } } })).marks).toEqual([{ text: '2.4 s' }])
+  })
+
+  test('a command lists the files it changed and points to the whole output when it was cut', () => {
+    const v = toolCallView(call('bash', { command: 'sed -i s/a/b/ x.ts' }, { result: { content: [{ type: 'text', text: 'line\n…\n[raw output: local://12.log]' }], details: { changes: [{ path: '/w/x.ts', diff: '-1|a\n+1|b' }, { nope: 1 }] } } }))
+    expect(v.changes).toEqual([{ path: '/w/x.ts', diff: [{ text: '-1|a', kind: 'del' }, { text: '+1|b', kind: 'add' }] }])
+    expect([v.log, v.output]).toEqual(['local://12.log', 'line\n…'])
+  })
+
+  test('a named service says whether it is ready, with its pid', () => {
+    const v = from('service', 'bash', { command: 'python3 -m http.server 8765', name: 'srv' })
+    expect([row(v), v.title]).toEqual(['Started srv · ready', 'pid 63200'])
+    const late = toolCallView(call('bash', { command: 'x' }, { result: { content: [], details: { service: { name: 'web', ready: false, timedOut: true } } } }))
+    expect(row(late)).toBe('Started web · not ready')
+  })
+
+  test('a code cell reads as its language, opens to its code highlighted and its output', () => {
+    const v = from('eval', 'eval', { code: 'ignored' })
+    expect([v.verb, v.subject, v.rawArgs]).toEqual(['Ran Python', '', undefined])
+    expect(v.code).toEqual({ text: 'print(1+1)\nimport json\nprint(json.dumps({"a": 1}))', lang: 'python' })
+    expect(v.output).toBe('2\n{"a": 1}')
+    expect(from('eval', 'eval', {}, { intent: 'Checking the sum' }).sentence).toBe('Checking the sum')
+  })
+
+  test('a cell\'s views stand in for the text they printed; a failed cell says its exit code', () => {
+    const cells = [{ language: 'js', title: 'rows', output: 'a,b\n1,2\nrest', exitCode: 1, views: [{ text: 'a,b\n1,2', view: { table: { columns: ['a', 'b'], rows: [[1, 2]] } } }, { text: '', view: { json: { value: { x: 1 } } } }] }]
+    const v = toolCallView(call('eval', {}, { status: 'error', result: { content: [], details: { cells } } }))
+    expect([v.verb, v.subject]).toEqual(['Ran JavaScript', 'rows'])
+    expect(v.views).toEqual([{ kind: 'table', columns: ['a', 'b'], rows: [['1', '2']] }, { kind: 'json', text: '{\n  "x": 1\n}' }])
+    expect(v.output).toBe('rest')
+    expect(v.marks).toEqual([{ text: 'exit 1', tone: 'error' }])
+  })
+
+  test('a web search opens to its answer and its sources, naming the engine', () => {
+    const v = from('web_search', 'web_search', { query: 'Tauri updater signing' })
+    expect(v.answer).toMatch(/^## Tauri Updater Signing Overview/)
+    expect(v.output).toBe('')
+    expect(v.provider).toBe('anthropic')
+    expect(v.sources?.[0]).toEqual({ title: 'Updater', url: 'https://v2.tauri.app/plugin/updater/', host: 'v2.tauri.app', date: '17 days ago' })
+    expect(v.sources?.[3]?.date).toBeUndefined()
+  })
+
+  test('language server calls name what they asked', () => {
+    const lsp = (args: Record<string, unknown>) => row(toolCallView(call('lsp', args)))
+    expect(lsp({ action: 'references', symbol: 'parseFrame', file: 'a.ts' })).toBe('Found references to parseFrame')
+    expect(lsp({ action: 'rename', symbol: 'x', new_name: 'y' })).toBe('Renamed x to y')
+    expect(lsp({ action: 'diagnostics', file: 'src/a.ts' })).toBe('Checked problems in src/a.ts')
+    expect(lsp({ action: 'definition', symbol: 'x' })).toBe('Looked up the definition of x')
+    expect(lsp({ action: 'status' })).toBe('Checked the language servers')
+  })
+
+  test('an edit that left problems counts them and lists each once', () => {
+    const details = { diff: '+1|x', diagnostics: { messages: ['a.ts:1:1 [error] bad', 'a.ts:2:1 [warning] meh'] }, meta: { diagnostics: { messages: ['a.ts:1:1 [error] bad'] } } }
+    const v = toolCallView(call('edit', { path: 'a.ts' }, { result: { content: [], details } }))
+    expect(v.marks).toEqual([{ text: '1 error', tone: 'error' }, { text: '1 warning', tone: 'warning' }])
+    expect(v.problems).toEqual(['a.ts:1:1 [error] bad', 'a.ts:2:1 [warning] meh'])
+  })
+
+  test('structural edits say what they proposed or replaced, and how the model resolved it', () => {
+    const ast = (details: Record<string, unknown>) => toolCallView(call('ast_edit', { pattern: 'x' }, { result: { content: [], details } }))
+    const proposed = ast({ totalReplacements: 12, filesTouched: 4, applied: false, fileReplacements: [{ path: 'a.ts', count: 9 }, { path: 'b.ts', count: 3 }] })
+    expect([row(proposed), proposed.content, proposed.rawArgs]).toEqual(['Proposed 12 replacements in 4 files', 'a.ts  9\nb.ts  3', undefined])
+    expect(row(ast({ totalReplacements: 1, filesTouched: 1, applied: true }))).toBe('Replaced 1 replacement in 1 file')
+    expect(row(toolCallView(call('resolve', { reason: 'ok' }, { result: { content: [], details: { action: 'apply' } } })))).toBe('Applied the proposal')
+    expect(row(toolCallView(call('reject', {}, { result: { content: [], details: { action: 'discard', reason: 'too broad' } } })))).toBe('Discarded the proposal: too broad')
+    expect(row(toolCallView(call('ast_grep', {}, { result: { content: [], details: { matchCount: 8, fileCount: 3, limitReached: true } } })))).toBe('Found 8 matches in 3 files · limit reached')
+  })
+
+  test('debugger calls in words; a stopped program is paused with its stack', () => {
+    const dbg = (args: Record<string, unknown>, text = '', details?: Record<string, unknown>) => toolCallView(call('debug', args, { result: { content: [{ type: 'text', text }], details } }))
+    expect(row(dbg({ action: 'launch', program: 'app.ts' }))).toBe('Started debugging app.ts')
+    expect(row(dbg({ action: 'set_breakpoint', file: 'parser.ts', line: 40 }))).toBe('Set a breakpoint at parser.ts:40')
+    expect(row(dbg({ action: 'terminate' }))).toBe('Ended the debug session')
+    expect(row(dbg({ action: 'evaluate', expression: 'a + 1' }))).toBe('Evaluated a + 1')
+    const stopped = dbg({ action: 'continue' }, 'Continue stopped at parser.ts:41.', { state: 'stopped', stackFrames: [{ name: 'parse', source: { path: 'parser.ts' }, line: 41 }], variables: [{ name: 'n', value: 3 }] })
+    expect([row(stopped), stopped.paused, stopped.content]).toEqual(['Stopped at parser.ts:41', true, 'Stack\nparse  parser.ts:41\n\nVariables\nn = 3'])
+    expect(dbg({ action: 'terminate' }, '', { state: 'terminated' }).paused).toBe(false)
+  })
+
+  test('the rest of omp\'s tools have a verb and an icon', () => {
+    const r = (name: string, args: Record<string, unknown>, details?: Record<string, unknown>) => toolCallView(call(name, args, details ? { result: { content: [], details } } : {}))
+    expect(row(r('gitlab', { op: 'mr_create', title: 'Fix it' }))).toBe('Opened a merge request Fix it')
+    expect(row(r('gitlab', { op: 'issue_view', issue: 7 }))).toBe('Read issue #7')
+    expect(row(r('gitlab', { op: 'search_issues', query: 'crash' }))).toBe('Searched GitLab issues for crash')
+    expect(row(r('checkpoint', { goal: 'Find the leak' }))).toBe('Set a checkpoint: Find the leak')
+    const rewind = r('rewind', {}, { report: 'It was the cache.' })
+    expect([row(rewind), rewind.content, rewind.icon]).toEqual(['Rewound to the checkpoint', 'It was the cache.', 'i-lucide-undo-2'])
+    expect(row(r('tts', { text: 'Done' }))).toBe('Spoke Done')
+    const img = r('generate_image', { prompt: 'a cat' }, { images: [{ data: 'iVBOR', mimeType: 'image/png' }] })
+    expect([row(img), img.images]).toEqual(['Made an image of a cat', [{ type: 'image', data: 'iVBOR', mimeType: 'image/png' }]])
+  })
 })

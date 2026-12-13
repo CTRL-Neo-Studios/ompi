@@ -99,6 +99,34 @@ describe('transcript', () => {
     expect(items[2]).toMatchObject({ advice: [{ severity: 'concern' }, { severity: 'nit', advisor: 'style' }] })
   })
 
+  test('compaction names its method and opens to its summary; fallbacks, rules and late problems are rows; a 429 marks the turn limited', () => {
+    const entries = parseEntries([
+      msg('u1', null, 'user', 'x'),
+      msg('a1', 'u1', 'assistant', [{ type: 'text', text: 'hi' }]),
+      { type: 'compaction', id: 'c1', parentId: 'a1', timestamp: 't', summary: '## Goal\nShip it', tokensBefore: 42_000, tokensAfter: 8000, method: 'snapcompact', firstKeptEntryId: '' },
+      { type: 'model_change', id: 'f1', parentId: 'c1', timestamp: 't', model: 'anthropic/claude-sonnet', role: 'fallback', fallback: { from: 'anthropic/claude-opus', trigger: 'request-error', reason: 'rate limited' } },
+      { type: 'model_change', id: 'f2', parentId: 'f1', timestamp: 't', model: 'anthropic/claude-opus', role: 'fallback' },
+      { type: 'ttsr_injection', id: 't1', parentId: 'f2', timestamp: 't', injectedRules: ['no-console-log'] },
+      { type: 'custom_message', id: 'l1', parentId: 't1', timestamp: 't', customType: 'lsp-late-diagnostic', content: '', display: true, details: { files: [{ path: 'a.ts', summary: '1 error', errored: true, messages: ['a.ts:3 error: x'] }] } },
+      msg('a2', 'l1', 'assistant', [], { stopReason: 'error', errorMessage: 'Request failed', errorStatus: 429 }),
+    ])
+    const items = buildItems(buildTree(entries), 'a2')
+    expect(items.map(i => (i.kind === 'event' ? i.text : i.kind))).toEqual([
+      'user',
+      'assistant',
+      'Snapcompacted · 42k → 8k tokens · the model now sees a summary of what is above',
+      'Switched to anthropic/claude-sonnet: rate limited',
+      'Back on anthropic/claude-opus',
+      'Rule applied: no-console-log · omp dropped the reply and tried again',
+      'Problems in a.ts: 1 error',
+      'assistant',
+    ])
+    expect(items[2]).toMatchObject({ more: { label: 'Read the summary', markdown: true } })
+    expect(items[6]).toMatchObject({ more: { text: 'a.ts:3 error: x' } })
+    expect(items[7]).toMatchObject({ limited: true })
+    expect(items[1]).not.toHaveProperty('limited')
+  })
+
   test('plan mode and labels follow the last entry on the path', () => {
     const entries = parseEntries([
       msg('u1', null, 'user', 'x'),

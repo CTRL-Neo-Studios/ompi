@@ -50,6 +50,8 @@ export const Message = z.union([
     usage: usage.optional().catch(undefined),
     stopReason: z.string().optional(),
     errorMessage: z.string().optional(),
+    /** The provider's HTTP status for a failed turn: 429 is a rate or usage limit (plans/W44 §3.10). */
+    errorStatus: z.number().optional().catch(undefined),
   }),
   z.object({
     role: z.literal('toolResult'),
@@ -96,12 +98,16 @@ const base = { id: z.string(), parentId: z.string().nullable(), timestamp: z.str
 export const Entry = z.union([
   z.object({ ...base, type: z.literal('message'), message: Message }),
   // `role: 'prewalk'`: Prewalk's handoff to its model at the first edit (plans/W43 §3.5).
-  z.object({ ...base, type: z.literal('model_change'), model: z.string(), role: z.string().optional().catch(undefined) }),
+  // `role: 'fallback'`: omp's switch to a fallback model (with `fallback`) or back (without, plans/W44 §3.9).
+  z.object({ ...base, type: z.literal('model_change'), model: z.string(), role: z.string().optional().catch(undefined), fallback: z.object({ from: z.string().optional(), trigger: z.string().optional(), reason: z.string().optional() }).optional().catch(undefined) }),
   z.object({ ...base, type: z.literal('thinking_level_change'), thinkingLevel: z.string().nullable().optional() }),
   // Plan mode's, and a goal's on each change of it (`goal`, `goal_paused`, then `none`; plans/W43 §6).
   z.object({ ...base, type: z.literal('mode_change'), mode: z.string(), data: z.object({ planFilePath: z.string().optional(), goal: Goal.optional().catch(undefined) }).partial().optional().catch(undefined) }),
   // `firstKeptEntryId`: the first entry the model still sees as it is; empty when omp kept none.
-  z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0), firstKeptEntryId: z.string().catch('') }),
+  // `method` and `tokensAfter` when omp knows them (plans/W44 §3.9).
+  z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0), tokensAfter: z.number().optional().catch(undefined), method: z.string().optional().catch(undefined), firstKeptEntryId: z.string().catch('') }),
+  // A stream rule omp injected, dropping the partial reply and trying again (plans/W44 §3.9).
+  z.object({ ...base, type: z.literal('ttsr_injection'), injectedRules: z.array(z.string()).catch([]) }),
   z.object({ ...base, type: z.literal('branch_summary'), summary: z.string().catch('') }),
   z.object({ ...base, type: z.literal('label'), targetId: z.string(), label: z.string().optional() }),
   // The session's folder moved, by `/wt` or `/move` (plans/W16-worktrees.md §6).
@@ -125,6 +131,8 @@ export const Entry = z.union([
   // A background job's result given to the model when nothing waited for it; its text holds the
   // agents' answers (`<task-result>`).
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('async-result'), content: z.string().catch('') }),
+  // Problems a language server reported after the edit that caused them (plans/W44 §3.5).
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('lsp-late-diagnostic'), details: z.object({ files: z.array(z.object({ path: z.string(), summary: z.string().catch(''), errored: z.boolean().catch(false), messages: z.array(z.string()).catch([]) })).catch([]) }) }),
   // An advisor's notes on the turns before it (plans/W43 §3.4).
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('advisor'), details: z.object({ notes: z.array(z.object({ note: z.string(), severity: z.enum(['nit', 'concern', 'blocker']).optional().catch(undefined), advisor: z.string().optional().catch(undefined) })).catch([]) }) }),
   // A side turn's finished reply (`model_usage` with its purpose), kept for the empty composer
@@ -203,6 +211,8 @@ export const SessionState = z.object({
   todoPhases: z.array(TodoPhase).optional().catch(undefined),
   /** The goal, `null` when there is none (plans/W43 §3.2). */
   goal: Goal.nullable().optional().catch(undefined),
+  /** Past a usage limit (Claude): when it resets, in epoch seconds (plans/W44 §3.10). */
+  usageLimit: z.object({ resetsAtSec: z.number() }).optional().catch(undefined),
 })
 export type SessionState = z.infer<typeof SessionState>
 

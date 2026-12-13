@@ -16,13 +16,13 @@ describe('the field', () => {
     expect([smooth(0, 1, -1), smooth(0, 1, 0.5), smooth(0, 1, 2)]).toEqual([0, 0.5, 1])
   })
 
-  test('energy eases toward busy and the clock runs about five times faster at full energy', () => {
+  test('energy eases toward busy and the clock runs about four times faster at full energy', () => {
     let m = { energy: 0, clock: 0 }
     for (let i = 0; i < 100; i++) m = advance(m, true, 0.04)
     expect(m.energy).toBeGreaterThan(0.99)
     const busy = advance(m, true, 1).clock - m.clock
     const idle = advance({ energy: 0, clock: 0 }, false, 1).clock
-    expect(busy / idle).toBeCloseTo(0.062 / 0.012, 1)
+    expect(busy / idle).toBeCloseTo(0.08 / 0.02, 1)
     // Back to rest faster than it rose.
     let down = m
     for (let i = 0; i < 25; i++) down = advance(down, false, 0.04)

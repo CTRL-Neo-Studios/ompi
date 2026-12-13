@@ -52,7 +52,10 @@ function editChange(d: Rec): Change | undefined {
 
 /** Changes one tool result made. `args` are its call's arguments. */
 export function changesOf(toolName: string, details: Rec | undefined, args: Rec | undefined, isError: boolean): Change[] {
-  if (isError || !details || details.__synthetic) return []
+  if (!details || details.__synthetic) return []
+  // A command or cell that failed still changed the files it lists.
+  if (toolName === 'bash' || toolName === 'eval') return Array.isArray(details.changes) ? details.changes.filter(isRec).flatMap(d => editChange(d) ?? []) : []
+  if (isError) return []
   if (toolName === 'edit' || toolName === 'ast_edit') {
     // An edit of omp's internal files only (plans, artifacts: `local://…`) changes no project file.
     const path = str(args?.path)

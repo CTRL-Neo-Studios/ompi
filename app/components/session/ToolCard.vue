@@ -8,12 +8,15 @@
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { artifactPath } from '~/utils/omp/artifacts'
-import { baseName } from '~/utils/paths'
+import { openPath, openUrl } from '@tauri-apps/plugin-opener'
+import { baseName, join } from '~/utils/paths'
 import { MEMORY_TOOLS, toolCallView } from '~/utils/omp/tools'
 import { changesOf } from '~/utils/omp/insights'
 import { clockText } from '~/utils/omp/agents'
 import { jobGlyph } from '~/utils/omp/jobs'
 import type { ToolView } from '~/utils/omp/transcript'
+import { ciWatch } from '~/utils/omp/ci'
+import { checkoutOf, refOf } from '~/utils/omp/refs'
 
 const props = defineProps<{ call: ToolView, streaming?: boolean }>()
 const approval = useApproval(() => props.call.id)
@@ -39,7 +42,28 @@ const blocks = computed(() => {
   if (v.rawArgs) out.push({ text: JSON.stringify(v.rawArgs, null, 2) })
   return out
 })
-const hasBody = computed(() => !isBrowser.value && !artifact.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length || view.value.images.length > 0))
+const extra = computed(() => {
+  const v = view.value
+  return !!(v.code || v.views || v.changes?.length || v.problems || v.answer || v.sources?.length || v.log)
+})
+const hasBody = computed(() => !isBrowser.value && !artifact.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length || view.value.images.length > 0 || extra.value))
+// The whole output omp kept when it cut one short: `local://<id>.log` sits in the session's
+// `local/` folder, beside its artifacts, so it opens in the default app.
+const logPath = computed(() => {
+  const file = session?.sessionFile.value
+  return view.value.log && file ? join(join(file.replace(/\.jsonl$/, ''), 'local'), view.value.log.slice('local://'.length)) : undefined
+})
+const report = useReport()
+const openLog = () => void openPath(logPath.value!).catch(report('open the full output'))
+const openLink = (url: string) => void openUrl(url).catch(report('open the page'))
+/** A cell's code as a fenced block, so it highlights as a reply's code does; the fence is longer
+ *  than any run of backticks inside. */
+const codeBlock = computed(() => {
+  const c = view.value.code
+  if (!c) return ''
+  const fence = '`'.repeat(Math.max(3, ...[...c.text.matchAll(/`+/g)].map(m => m[0].length + 1)))
+  return `${fence}${c.lang}\n${c.text}\n${fence}`
+})
 /** The row does something on a click: opens its view, or what is under it. */
 const link = computed(() => isBrowser.value || !!artifact.value || hasBody.value)
 const lineCount = computed(() => view.value.diff?.length ?? blocks.value.reduce((n, b) => n + b.text.split('\n').length, 0))
@@ -95,9 +119,10 @@ function contextMenu(): MenuItems {
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
-    ...(v.commits ? [{ label: 'Open Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git') }, ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
-    // A pull request omp opened, updated or checked out opens in the Git view (plans/W33 §3.4).
-    ...(v.pull && session?.caps.value.git ? [{ label: `Show pull request #${v.pull}`, icon: 'i-lucide-git-pull-request', onSelect: () => openGit(`pull:${v.pull!}`) }] : []),
+    // A commit omp made opens in its tab (plans/W49 §3.1).
+    ...(v.commits ? [...v.commits.map(c => ({ label: v.commits!.length > 1 ? `Show “${c.subject}”` : 'Show commit', icon: 'i-lucide-git-commit-horizontal', onSelect: () => openCommit(c.sha) })), ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
+    // A pull request omp opened, updated or checked out opens in its tab (plans/W47 §3.8).
+    ...(v.pull && session?.caps.value.git ? [{ label: `Show pull request #${v.pull}`, icon: 'i-lucide-git-pull-request', onSelect: () => openPull(v.pull!) }] : []),
     // The files an edit or write changed, each opening on its diff in the Git view (plans/W10 §3.4).
     ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${baseName(p)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', p) })) : []),
   ]
@@ -114,7 +139,7 @@ function contextMenu(): MenuItems {
       :type="link ? 'button' : undefined"
       class="tool-row group"
       :class="{ link }"
-      :title="isBrowser ? 'Show the browser' : artifact ? 'Open it' : view.sentence && view.subject !== view.sentence ? view.subject : undefined"
+      :title="isBrowser ? 'Show the browser' : artifact ? 'Open it' : view.title ?? (view.sentence && view.subject !== view.sentence ? view.subject : undefined)"
       :aria-expanded="hasBody ? shown !== 'folded' : undefined"
       @click="onRow"
     >
@@ -149,7 +174,18 @@ function contextMenu(): MenuItems {
         class="num shrink-0"
       ><span class="text-success">+{{ view.added }}</span> <span class="text-error">−{{ view.removed }}</span></span>
       <span
-        v-if="failed"
+        v-for="(m, i) in view.marks"
+        :key="i"
+        class="num shrink-0"
+        :class="m.tone && `text-${m.tone}`"
+      >{{ m.text }}</span>
+      <!-- shortcut: any stopped debug call in the live turn says Paused, not only the newest; pass the turn's newest debug call down if older ones mislead. -->
+      <span
+        v-if="view.paused && streaming"
+        class="shrink-0 text-warning"
+      >Paused</span>
+      <span
+        v-if="failed && !view.marks?.some(m => m.tone === 'error')"
         class="shrink-0 text-error"
       >failed</span>
       <span
@@ -163,6 +199,16 @@ function contextMenu(): MenuItems {
         :class="{ 'rotate-90 opacity-100': shown !== 'folded' }"
       />
     </component>
+
+    <!-- A CI run as a card while it runs, and what a pull request or issue is (plans/W44 §3.8). -->
+    <CiCard
+      v-if="ciWatch(call)"
+      :call="call"
+    />
+    <RefCard
+      v-else-if="refOf(call) || checkoutOf(call)"
+      :call="call"
+    />
 
     <!-- A wait's jobs show while it waits, like omp's tiles; once it is done they fold with the rest. -->
     <div
@@ -182,6 +228,12 @@ function contextMenu(): MenuItems {
       </div>
     </div>
     <template v-if="hasBody && shown !== 'folded'">
+      <OmpMarkdown
+        v-if="view.code"
+        :value="codeBlock"
+        eager
+        class="cell"
+      />
       <div
         v-if="view.images.length"
         class="pics"
@@ -216,6 +268,122 @@ function contextMenu(): MenuItems {
           :key="i"
           :class="{ 'text-error': b.error }"
         >{{ b.text }}</pre>
+      </div>
+      <template
+        v-for="(cv, i) in view.views"
+        :key="i"
+      >
+        <div
+          v-if="cv.kind === 'table'"
+          class="detail"
+        >
+          <table>
+            <thead>
+              <tr>
+                <th
+                  v-for="(c, j) in cv.columns"
+                  :key="j"
+                >
+                  {{ c }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(r, j) in cv.rows"
+                :key="j"
+              >
+                <td
+                  v-for="(c, k) in r"
+                  :key="k"
+                >
+                  {{ c }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div
+          v-else-if="cv.kind === 'json'"
+          class="detail"
+        >
+          <pre>{{ cv.text }}</pre>
+        </div>
+        <OmpMarkdown
+          v-else
+          :value="cv.text"
+          class="md"
+        />
+      </template>
+      <!-- Files a command or cell changed, each with its diff, as an edit shows one. -->
+      <div
+        v-for="c in view.changes"
+        :key="c.path"
+        class="diff"
+      >
+        <div class="text-highlighted">
+          {{ c.path }}
+        </div>
+        <div
+          v-for="(l, i) in c.diff"
+          :key="i"
+          :class="l.kind === 'add' ? 'text-success' : l.kind === 'del' ? 'text-error' : 'text-muted'"
+        >
+          {{ l.text }}
+        </div>
+      </div>
+      <div
+        v-if="view.problems"
+        class="detail"
+      >
+        <pre
+          v-for="(p, i) in view.problems"
+          :key="i"
+          :class="/\berror\b/i.test(p) ? 'text-error' : /\bwarn/i.test(p) ? 'text-warning' : undefined"
+        >{{ p }}</pre>
+      </div>
+      <OmpMarkdown
+        v-if="view.answer"
+        :value="view.answer"
+        class="md"
+      />
+      <ul
+        v-if="view.sources?.length"
+        class="sources"
+      >
+        <li
+          v-for="s in view.sources"
+          :key="s.url"
+        >
+          <a
+            :href="s.url"
+            :title="s.url"
+            @click.prevent="openLink(s.url)"
+          >{{ s.title }}</a>
+          <small>{{ s.host }}<template v-if="s.date"> · {{ s.date }}</template></small>
+        </li>
+      </ul>
+      <small
+        v-if="view.provider"
+        class="foot"
+      >via {{ view.provider }}</small>
+      <div
+        v-if="view.log"
+        class="foot"
+      >
+        Cut short ·
+        <button
+          v-if="logPath"
+          type="button"
+          class="more"
+          @click="openLog"
+        >
+          Open the full output
+        </button>
+        <span
+          v-else
+          class="font-mono"
+        >{{ view.log }}</span>
       </div>
       <button
         v-if="clipped || (shown === 'all' && lineCount > PREVIEW_LINES && settings.transcript.tools !== 'expanded')"
@@ -294,4 +462,14 @@ function contextMenu(): MenuItems {
 /* A tool's pictures at a size that reads, never wider than the column or taller than a screenful. */
 .pics { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
 .pics img { max-width: 100%; max-height: 20rem; border-radius: 8px; border: 1px solid var(--ui-border); }
+.cell, .md { margin: 4px 0 6px; font-size: 13px; }
+.cell :deep(pre) { margin: 0; max-height: 20rem; overflow: auto; }
+.detail table { border-collapse: collapse; font-size: 12px; }
+.detail th, .detail td { padding: 2px 8px; border-bottom: 1px solid var(--ui-border); text-align: left; }
+.sources { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; font-size: 13px; }
+.sources a { color: var(--ui-text-highlighted); text-decoration: underline; text-decoration-color: var(--ui-border-accented); text-underline-offset: 3px; }
+.sources a:hover { text-decoration-color: currentColor; }
+.sources small { margin-left: 8px; color: var(--ui-text-dimmed); }
+.foot { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--ui-text-dimmed); }
+.foot .more { margin: 0; }
 </style>

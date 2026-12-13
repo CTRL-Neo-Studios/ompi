@@ -86,7 +86,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 25, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 26, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -302,6 +302,14 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('loop.check', { command: 'echo done' })).toMatchObject({ ok: true, code: 0, out: 'done\n' })
   })
 
+  test('services, language servers and the usage reset through the agent\'s own tools (plans/W44)', async () => {
+    expect(await omp.bridge('services')).toMatchObject({ ok: true, services: [] })
+    // The contract's omp runs with `--no-lsp`: no servers, and no error for it.
+    expect(await omp.bridge('lsp.status')).toMatchObject({ ok: true })
+    expect(await omp.bridge('usage.resetAt')).toMatchObject({ ok: true })
+    expect(await omp.bridge('service.log', { name: 'nothing-here' })).toMatchObject({ ok: false })
+  })
+
   test('after /move the bridge works in the new folder, and the move\'s entry parses', async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-move-')))
     let moved: string | undefined
@@ -309,6 +317,8 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=other -c commit.gpgsign=false ${args}`.cwd(dir).quiet()
       await git('init')
       await git('commit', '--allow-empty', '-m', 'base')
+      // omp moves a session with no message yet without a word: it reads as if it started there.
+      await data({ type: 'bash', command: 'true', excludeFromContext: true })
       const from = omp.frames.length
       await data({ type: 'prompt', message: `/move ${dir}` })
       await omp.waitFor(f => f.type === 'command_output' && omp.frames.indexOf(f) >= from)
@@ -316,7 +326,8 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       // omp files the moved session under the folder in its own store, outside `--session-dir`.
       moved = SessionState.parse(await data({ type: 'get_state' })).sessionFile
       const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
-      expect(entries.at(-1)).toMatchObject({ type: 'custom_message', customType: 'session-move', details: { cwd: dir } })
+      // Not at the end: omp may write other entries after the move's own.
+      expect(entries.findLast(e => e.type === 'custom_message' && e.customType === 'session-move')).toMatchObject({ details: { cwd: dir } })
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

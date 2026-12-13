@@ -1,4 +1,5 @@
 // What a tool call shows: omp's tool names and argument shapes, so cards don't need to know them.
+import { imageBlock } from './schema'
 import type { ImageBlock } from './schema'
 import { KIND_ICON, artifactTargets, kindOf, titleOf } from './artifacts'
 import type { Part, ToolView } from './transcript'
@@ -25,6 +26,20 @@ const ICONS: Record<string, string> = {
   learn: 'i-lucide-graduation-cap',
   artifact_comments: 'i-lucide-message-square-text',
   github: 'i-lucide-github',
+  gitlab: 'i-lucide-gitlab',
+  ast_edit: 'i-lucide-replace',
+  ast_grep: 'i-lucide-scan-search',
+  resolve: 'i-lucide-check-check',
+  reject: 'i-lucide-x',
+  debug: 'i-lucide-bug',
+  checkpoint: 'i-lucide-flag',
+  rewind: 'i-lucide-undo-2',
+  context_notes: 'i-lucide-notebook-pen',
+  new_context: 'i-lucide-rotate-ccw',
+  manage_skill: 'i-lucide-sparkles',
+  security_scan: 'i-lucide-shield-check',
+  generate_image: 'i-lucide-image',
+  tts: 'i-lucide-volume-2',
 }
 
 export interface DiffLine {
@@ -65,7 +80,32 @@ export interface ToolCallView {
   pull?: number
   /** Pictures the result carries: an image `read`, a screenshot, a figure from `eval`. */
   images: ImageBlock[]
+  /** Facts after the row's sentence: "exit 2", "timed out after 30 s", "2.4 s", "2 errors". */
+  marks?: Mark[]
+  /** The row's tooltip when it isn't the subject: a service's pid. */
+  title?: string
+  /** An `eval` cell's code, drawn highlighted in its language. */
+  code?: { text: string, lang: string }
+  /** An `eval` cell's tables, JSON and Markdown, each in place of the text it printed. */
+  views?: CellView[]
+  /** Files a command or cell changed, each with its diff. */
+  changes?: FileChange[]
+  /** Problems the language server found after an edit or write. */
+  problems?: string[]
+  /** A web search's answer (Markdown), its sources and the engine that answered. */
+  answer?: string
+  sources?: Source[]
+  provider?: string
+  /** Where omp kept the whole output of one it cut short: `local://<id>.log`. */
+  log?: string
+  /** A debugger call that left the program stopped. */
+  paused?: boolean
 }
+
+export interface Mark { text: string, tone?: 'error' | 'warning' }
+export interface FileChange { path: string, diff: DiffLine[] }
+export interface Source { title: string, url: string, host: string, date?: string }
+export type CellView = { kind: 'table', columns: string[], rows: string[][] } | { kind: 'json', text: string } | { kind: 'markdown', text: string }
 
 /** One job in a `wait` call's details (omp's `JobSnapshot`); its live updates refresh them. */
 export interface WaitJob {
@@ -270,6 +310,179 @@ function githubRow(a: Record<string, unknown>, output: string, details: Record<s
   return undefined
 }
 
+type Rec = Record<string, unknown>
+interface Row { verb: string, subject: string, after?: string, content?: string, title?: string }
+const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
+const recs = (v: unknown): Rec[] => (Array.isArray(v) ? v.filter((x): x is Rec => !!x && typeof x === 'object') : [])
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const cell = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v) ?? '')
+
+/** How long a run took, once that is worth saying (a second or more). */
+function took(ms: unknown): Mark[] {
+  if (typeof ms !== 'number' || ms < 1000) return []
+  return [{ text: `${ms < 10_000 ? Math.round(ms / 100) / 10 : Math.round(ms / 1000)} s` }]
+}
+
+/** The files a `bash` or `eval` changed (omp's `changes[]`, like an edit's per-file results). */
+export function fileChanges(details: Rec | undefined): FileChange[] {
+  return recs(details?.changes).flatMap((c) => {
+    const path = str(c.move) ?? str(c.path)
+    const diff = str(c.diff)
+    return path ? [{ path, diff: diff ? parseDiff(diff) : [] }] : []
+  })
+}
+
+/** An edit's or write's problems, from wherever omp put them: per file, overall, or in `meta`. */
+function problemsOf(details: Rec | undefined): string[] {
+  const meta = details?.meta as Rec | undefined
+  const all = [details?.diagnostics, ...recs(details?.perFileResults).map(p => p.diagnostics), meta?.diagnostics]
+  return [...new Set(recs(all).flatMap(d => (Array.isArray(d.messages) ? d.messages.filter((m): m is string => typeof m === 'string') : [])))]
+}
+
+/** A table, JSON or Markdown view of an `eval` cell; anything else stays the text it printed. */
+function cellView(v: Rec): CellView | undefined {
+  const view = v.view as Rec | undefined
+  const table = view?.table as Rec | undefined
+  if (table && Array.isArray(table.columns) && Array.isArray(table.rows)) return { kind: 'table', columns: table.columns.map(cell), rows: table.rows.map(r => (Array.isArray(r) ? r.map(cell) : [cell(r)])) }
+  if (view?.json && 'value' in (view.json as Rec)) return { kind: 'json', text: JSON.stringify((view.json as Rec).value, null, 2) }
+  const md = str((view?.markdown as Rec | undefined)?.text)
+  return md === undefined ? undefined : { kind: 'markdown', text: md }
+}
+
+/** A cell's language: its name on the row, its grammar for highlighting. */
+const LANGS: Record<string, [string, string]> = { python: ['Python', 'python'], py: ['Python', 'python'], js: ['JavaScript', 'javascript'], javascript: ['JavaScript', 'javascript'], ts: ['TypeScript', 'typescript'], typescript: ['TypeScript', 'typescript'] }
+
+/** [while running, once done] per `lsp` action; the subject is the symbol, query or file. */
+const LSP: Record<string, [string, string]> = {
+  references: ['Finding references to', 'Found references to'],
+  definition: ['Looking up the definition of', 'Looked up the definition of'],
+  type_definition: ['Looking up the type of', 'Looked up the type of'],
+  implementation: ['Finding implementations of', 'Found implementations of'],
+  hover: ['Looking up', 'Looked up'],
+  symbols: ['Listing symbols in', 'Listed symbols in'],
+  rename: ['Renaming', 'Renamed'],
+  rename_file: ['Renaming', 'Renamed'],
+  diagnostics: ['Checking problems in', 'Checked problems in'],
+  code_actions: ['Looking up fixes in', 'Looked up fixes in'],
+  status: ['Checking the language servers', 'Checked the language servers'],
+  reload: ['Reloading the language servers', 'Reloaded the language servers'],
+}
+
+/** [while running, once done] per `debug` action. */
+const DEBUG: Record<string, [string, string]> = {
+  launch: ['Starting to debug', 'Started debugging'],
+  attach: ['Attaching the debugger to', 'Attached the debugger to'],
+  set_breakpoint: ['Setting a breakpoint at', 'Set a breakpoint at'],
+  remove_breakpoint: ['Removing the breakpoint at', 'Removed the breakpoint at'],
+  continue: ['Continuing', 'Continued'],
+  step_over: ['Stepping over', 'Stepped over'],
+  step_in: ['Stepping in', 'Stepped in'],
+  step_out: ['Stepping out', 'Stepped out'],
+  pause: ['Pausing the program', 'Paused the program'],
+  evaluate: ['Evaluating', 'Evaluated'],
+  stack_trace: ['Reading the stack', 'Read the stack'],
+  variables: ['Reading the variables', 'Read the variables'],
+  terminate: ['Ending the debug session', 'Ended the debug session'],
+  disconnect: ['Ending the debug session', 'Ended the debug session'],
+}
+
+/** [while running, once done] per `gitlab` op; the subject is the request, issue or job. */
+const GITLAB: Record<string, [string, string]> = {
+  mr_update: ['Updating merge request', 'Updated merge request'],
+  mr_checkout: ['Checking out merge request', 'Checked out merge request'],
+  mr_push: ['Pushing the branch of merge request', 'Pushed the branch of merge request'],
+  issue_view: ['Reading issue', 'Read issue'],
+  pipeline_watch: ['Watching the pipeline', 'Watched the pipeline'],
+  job_log: ['Reading the log of job', 'Read the log of job'],
+  job_retry: ['Retrying job', 'Retried job'],
+}
+
+/** A debugger's stack frames and variables as lines; omp's shapes vary by adapter, so each
+ *  frame or variable shows its name with what it has of a place or value. */
+function debugState(d: Rec | undefined): string | undefined {
+  const frames = recs(d?.stackFrames).map(f => [str(f.name), [str((f.source as Rec | undefined)?.path) ?? str(f.file), num(f.line)].filter(x => x !== undefined).join(':')].filter(Boolean).join('  '))
+  const vars = recs(d?.variables).map(v => `${str(v.name) ?? '?'} = ${cell(v.value)}`)
+  const text = [frames.length ? `Stack\n${frames.join('\n')}` : '', vars.length ? `Variables\n${vars.join('\n')}` : ''].filter(Boolean).join('\n\n')
+  return text || undefined
+}
+
+/** Rows for the tools omp has beyond reading and editing (plans/W44-watching.md §3.3–3.12). */
+function wordsRow(name: string, a: Rec, d: Rec | undefined, output: string, running: boolean): Row | undefined {
+  const both = (doing: string, done: string) => (running ? doing : done)
+  const perFile = (list: unknown) => recs(list).map(f => `${str(f.path) ?? '?'}  ${num(f.count) ?? 0}`).join('\n') || undefined
+  switch (name) {
+    case 'bash': {
+      const s = d?.service as Rec | undefined
+      if (!s) return undefined
+      const state = s.ready ? '· ready' : s.timedOut ? '· not ready' : '· waiting'
+      return { verb: both('Starting', 'Started'), subject: str(s.name) ?? str(a.name) ?? '', after: state, title: num(s.pid) ? `pid ${s.pid as number}` : undefined }
+    }
+    case 'lsp': {
+      const action = str(a.action) ?? ''
+      const verbs = LSP[action]
+      if (!verbs) return undefined
+      const target = str(a.symbol) ?? str(a.query) ?? str(a.file) ?? (action === 'diagnostics' ? 'the project' : '')
+      return { verb: verbs[running ? 0 : 1], subject: action === 'status' || action === 'reload' ? '' : action === 'rename_file' ? str(a.file) ?? '' : target, after: action.startsWith('rename') && str(a.new_name) ? `to ${str(a.new_name)}` : undefined }
+    }
+    case 'ast_edit': {
+      if (running || !d || num(d.totalReplacements) === undefined) return { verb: both('Proposing replacements for', 'Proposed replacements for'), subject: str(a.pattern) ?? '' }
+      const files = num(d.filesTouched) ?? recs(d.fileReplacements).length
+      const parse = num(d.parseErrors) ?? (Array.isArray(d.parseErrors) ? d.parseErrors.length : 0)
+      return { verb: d.applied ? 'Replaced' : 'Proposed', subject: `${count(d.totalReplacements as number, 'replacement')} in ${count(files, 'file')}`, after: parse ? `· ${count(parse, 'file')} not parsed` : undefined, content: perFile(d.fileReplacements) }
+    }
+    case 'ast_grep': {
+      if (running || !d || num(d.matchCount) === undefined) return { verb: both('Searching for', 'Searched for'), subject: str(a.pattern) ?? '' }
+      return { verb: 'Found', subject: `${count(d.matchCount as number, 'match', 'matches')} in ${count(num(d.fileCount) ?? 0, 'file')}`, after: d.limitReached ? '· limit reached' : undefined, content: perFile(d.fileMatches) }
+    }
+    case 'resolve':
+    case 'reject': {
+      const reason = str(d?.reason) ?? str(a.reason) ?? ''
+      return (str(d?.action) ?? (name === 'resolve' ? 'apply' : 'discard')) === 'apply'
+        ? { verb: both('Applying the proposal', 'Applied the proposal'), subject: '' }
+        : { verb: both('Discarding the proposal', reason ? 'Discarded the proposal:' : 'Discarded the proposal'), subject: reason }
+    }
+    case 'debug': {
+      const action = str(a.action) ?? ''
+      const at = /stopped at (.+?)\.?$/im.exec(output)?.[1]
+      const content = debugState(d)
+      if (!running && at && (action === 'continue' || action.startsWith('step'))) return { verb: 'Stopped at', subject: at, content }
+      const verbs = DEBUG[action]
+      if (!verbs) return undefined
+      const where = str(a.file) && num(a.line) !== undefined ? `${str(a.file)}:${a.line as number}` : str(a.file) ?? ''
+      const subject = action === 'launch' || action === 'attach' ? str(a.program) ?? str(a.file) ?? '' : action.endsWith('breakpoint') ? where : action === 'evaluate' ? str(a.expression) ?? '' : ''
+      return { verb: verbs[running ? 0 : 1], subject, after: !running && at && action !== 'pause' ? `· stopped at ${at}` : undefined, content }
+    }
+    case 'gitlab': {
+      const op = str(a.op) ?? ''
+      const ref = [a.mr, a.iid, a.issue, a.job].find(v => typeof v === 'number' || typeof v === 'string')
+      if (op.startsWith('search_')) return { verb: both('Searching GitLab', 'Searched GitLab'), subject: `${op.slice(7).replace(/_/g, ' ')} for ${str(a.query) ?? '…'}` }
+      if (op === 'mr_create') return { verb: both('Opening a merge request', 'Opened a merge request'), subject: str(a.title) ?? '' }
+      const verbs = GITLAB[op] ?? (op.startsWith('pipeline_') ? ['Checking the pipeline', 'Checked the pipeline'] as [string, string] : undefined)
+      return verbs && { verb: verbs[running ? 0 : 1], subject: ref === undefined || op.startsWith('pipeline_') ? '' : `${op.startsWith('mr_') ? '!' : '#'}${String(ref)}` }
+    }
+    case 'checkpoint':
+      return { verb: both('Setting a checkpoint:', 'Set a checkpoint:'), subject: str(a.goal) ?? str(d?.goal) ?? '' }
+    case 'rewind':
+      return { verb: both('Rewinding to the checkpoint', 'Rewound to the checkpoint'), subject: '', content: str(d?.report) ?? str(a.report) }
+    case 'context_notes':
+      return { verb: both('Taking context notes', 'Took context notes'), subject: '' }
+    case 'new_context':
+      return { verb: both('Starting a new context', 'Started a new context'), subject: '' }
+    case 'manage_skill':
+      return { verb: both('Managing the skill', 'Managed the skill'), subject: str(a.name) ?? '' }
+    case 'security_scan':
+      return { verb: both('Scanning for security issues in', 'Scanned for security issues in'), subject: str(a.path) ?? 'the project' }
+    case 'generate_image':
+      return { verb: both('Making an image of', 'Made an image of'), subject: str(a.prompt) ?? '' }
+    case 'tts':
+      return { verb: both('Speaking', 'Spoke'), subject: str(a.text) ?? '' }
+  }
+  return undefined
+}
+
+/** Tools whose raw arguments still say more than their row: their shapes aren't known. */
+const KEEP_ARGS: Record<string, true> = { context_notes: true, manage_skill: true, security_scan: true, new_context: true }
+
 export function toolCallView(call: ToolView): ToolCallView {
   const a = call.args
   const diff = str(call.result?.details?.diff)
@@ -277,7 +490,11 @@ export function toolCallView(call: ToolView): ToolCallView {
   const verbs = VERBS[call.name]
   const running = call.status === 'running'
   const jobs = call.name === 'wait' ? waitJobs(call.result?.details) : undefined
-  const output = call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? ''
+  const details = call.result?.details
+  const text = call.result?.content.map(b => (b.type === 'text' ? b.text : '')).join('') ?? ''
+  // A cut output ends with where omp kept all of it.
+  const log = /\n*\[raw output: (local:\/\/[^\]\s]+)\]\s*$/.exec(text)
+  const output = log ? text.slice(0, log.index) : text
   const memory = memoryRow(call.name, a, call, output, running)
   const commit = call.name === 'eval' ? commitRow(a, output, call.status) : undefined
   // A wait read from a session file has no report yet: the jobs its agent started before it.
@@ -287,7 +504,21 @@ export function toolCallView(call: ToolView): ToolCallView {
   // Tools whose sentence comes from what they did, not a fixed verb.
   const comment = call.name === 'artifact_comments' ? commentRow(a, running) : undefined
   const github = call.name === 'github' ? githubRow(a, output, call.result?.details, running) : undefined
-  const own: { verb: string, subject: string, after?: string } | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit ?? comment ?? github ?? waiting
+  const words = wordsRow(call.name, a, details, output, running)
+  const own: Row | undefined = call.name === 'todo' ? todoRow(a, running) : jobs ? waitRow(jobs, running) : memory ?? commit ?? comment ?? github ?? words ?? waiting
+  // One `eval` call is one cell; a cell without an intent reads as the language it ran.
+  const evalCell = call.name === 'eval' && !commit ? (recs(details?.cells)[0] ?? {}) : undefined
+  const lang = evalCell && (str(evalCell.language) ?? str(details?.language) ?? str(a.language) ?? '').toLowerCase()
+  const ran = evalCell && { verb: `${running ? 'Running' : 'Ran'} ${LANGS[lang!]?.[0] ?? 'code'}`, subject: str(evalCell.title) ?? str(a.title) ?? '' }
+  const views = evalCell ? recs(evalCell.views).flatMap(v => cellView(v) ?? []) : []
+  const cellText = evalCell && (str(evalCell.output) ?? output)
+  const code = evalCell && (str(evalCell.code) ?? str(a.code))
+  const exit = call.name === 'bash' ? details?.exitCode : evalCell?.exitCode
+  const problems = problemsOf(details)
+  const errors = problems.filter(m => /\berror\b/i.test(m)).length
+  const warnings = problems.filter(m => /\bwarn(ing)?\b/i.test(m)).length
+  const response = call.name === 'web_search' ? details?.response as Rec | undefined : undefined
+  const answer = str(response?.answer)
   // Agents write to each other at `agent://<name>`: that is a message, not a file.
   const peer = call.name === 'write' ? /^agent:\/\/([^?]+)/.exec(str(a.path) ?? '')?.[1] : undefined
   if (peer) {
@@ -296,25 +527,55 @@ export function toolCallView(call: ToolView): ToolCallView {
   const artifacts = call.status === 'error' ? [] : artifactTargets(call)
   return {
     sentence: own || started || artifacts.length || NAMES_TARGET.has(call.name) ? undefined : call.intent?.trim() || undefined,
-    verb: own?.verb ?? started?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
+    verb: own?.verb ?? started?.verb ?? ran?.verb ?? (verbs ? verbs[running ? 0 : 1] : running ? `Running ${call.name}` : call.name),
     after: own ? own.after : started?.after ?? verbs?.[2],
+    title: own?.title,
     added: lines?.filter(l => l.kind === 'add').length,
     removed: lines?.filter(l => l.kind === 'del').length,
     icon: commit ? 'i-lucide-git-commit-horizontal' : artifacts[0] ? KIND_ICON[kindOf(artifacts[0])] : ICONS[call.name] ?? 'i-lucide-wrench',
     artifact: artifacts[0],
     // A search names what it looked for, not where.
-    subject: own?.subject ?? (artifacts.length ? artifacts.map(titleOf).join(', ') : undefined) ?? (call.name === 'grep' ? str(a.pattern) : undefined) ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
+    subject: own?.subject ?? ran?.subject ?? (artifacts.length ? artifacts.map(titleOf).join(', ') : undefined) ?? (call.name === 'grep' ? str(a.pattern) : undefined) ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
     command: call.name === 'bash' ? str(a.command) : undefined,
-    content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content ?? comment?.content,
+    content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content ?? comment?.content ?? own?.content,
     diff: lines,
     // A commit opens to its hashes and paths; the draft omp printed around them is for the model.
-    output: commit?.commits ? '' : output,
-    images: call.result?.content.filter((b): b is ImageBlock => b.type === 'image') ?? [],
+    // A cell's views stand in for the text they printed; a search's answer for omp's note around it.
+    output: commit?.commits || answer ? '' : cellText === undefined ? output : recs(evalCell!.views).reduce((t, v) => (str(v.text) && cellView(v) ? t.replace(str(v.text)!, '') : t), cellText).trim(),
+    images: [
+      ...call.result?.content.filter((b): b is ImageBlock => b.type === 'image') ?? [],
+      ...(call.name === 'generate_image' ? recs(details?.images).flatMap(i => (str(i.data) && str(i.mimeType) ? [imageBlock(str(i.data)!, str(i.mimeType)!)] : [])) : []),
+    ],
     // A picture says what the call was for; its raw arguments under it would only be noise.
-    rawArgs: ['bash', 'write', 'edit', 'artifact_comments'].includes(call.name) || memory || jobs || commit || github || call.result?.content.some(b => b.type === 'image') ? undefined : a,
+    rawArgs: ['bash', 'write', 'edit', 'artifact_comments', 'eval', 'web_search'].includes(call.name) || memory || jobs || commit || github || (words && !KEEP_ARGS[call.name]) || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
     commits: commit?.commits,
     pull: github?.pull,
+    marks: [
+      ...(typeof exit === 'number' && exit ? [{ text: `exit ${exit}`, tone: 'error' as const }] : []),
+      ...(details?.timedOut ? [{ text: num(details.timeoutSeconds) ? `timed out after ${details.timeoutSeconds as number} s` : 'timed out', tone: 'warning' as const }] : []),
+      ...took(call.name === 'bash' ? details?.wallTimeMs : evalCell?.durationMs),
+      ...(errors ? [{ text: count(errors, 'error'), tone: 'error' as const }] : []),
+      ...(warnings ? [{ text: count(warnings, 'warning'), tone: 'warning' as const }] : []),
+    ],
+    code: code ? { text: code, lang: LANGS[lang!]?.[1] ?? lang! } : undefined,
+    views: views.length ? views : undefined,
+    changes: call.name === 'bash' || call.name === 'eval' ? fileChanges(details) : undefined,
+    problems: problems.length ? problems : undefined,
+    answer,
+    sources: recs(response?.sources).flatMap(s => (str(s.url) ? [{ title: str(s.title) || str(s.url)!, url: str(s.url)!, host: hostOf(str(s.url)!), date: str(s.publishedDate) }] : [])),
+    provider: str(response?.provider),
+    log: log?.[1],
+    paused: call.name === 'debug' && details?.state === 'stopped',
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host.replace(/^www\./, '')
+  }
+  catch {
+    return url
   }
 }
 

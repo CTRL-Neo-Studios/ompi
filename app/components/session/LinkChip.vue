@@ -17,10 +17,12 @@ const chat = computed(() => {
 })
 const label = computed(() => (chat.value ? chat.value.title || chat.value.lastPrompt || props.piece.label : props.piece.label))
 const pull = computed(() => /^pr:\/\/(\d+)$/.exec(props.piece.link)?.[1])
-const opens = computed(() => !!pull.value || !!chat.value)
+const issue = computed(() => /^issue:\/\/(\d+)$/.exec(props.piece.link)?.[1])
+const opens = computed(() => !!pull.value || !!issue.value || !!chat.value)
 
 function go(): void {
-  if (pull.value) return openGit(`pull:${Number(pull.value)}`)
+  if (pull.value) return openPull(Number(pull.value))
+  if (issue.value) return openIssue(Number(issue.value))
   const s = chat.value
   if (!s) return
   const w = ws.byPath(s.cwd)

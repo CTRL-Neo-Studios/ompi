@@ -12,7 +12,7 @@ import { errorText } from '~/utils/background'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { discardQuestion, fileNote, hunkPatch, removeWorktreeQuestion } from '~/utils/omp/git'
-import type { GitDiff, GitFile, GitStatus, HunkAction, Worktree } from '~/utils/omp/git'
+import type { GitDiff, GitFile, HunkAction, Worktree } from '~/utils/omp/git'
 import { STASH_FORMAT, dropStashQuestion, operationArgs, parseStashes, takeSide } from '~/utils/omp/repo'
 import type { Stash } from '~/utils/omp/repo'
 import { baseName, inside, join, sameFolder, tilde } from '~/utils/paths'
@@ -25,11 +25,19 @@ const overlay = useOverlay()
 const toast = useToast()
 const ui = useUi()
 
-const status = ref<GitStatus>()
+const { repo: r, status, readers } = sessionRepo(props.session)
 const error = ref('')
 const loading = ref(false)
 const repo = computed(() => (status.value?.repo ? status.value : undefined))
-const r = useRepo(props.session, status, load)
+// This view's read is the repository's read after an action, while it is mounted.
+readers.add(load)
+onUnmounted(() => readers.delete(load))
+/** The commit box sits at the foot, outside the scrolled part, on Changes (W45). */
+const docked = computed(() => props.session.caps.value.git && !error.value && !!repo.value && r.part.value === 'changes')
+/** A file row's height: the lists render only the rows in view (`VirtualRows`). */
+const ROW = 24
+/** Staged and Changes folded by the user, by title. */
+const folded = ref<Record<string, boolean>>({})
 
 /** The file shown under the lists, and from which list. */
 const chosen = ref<{ path: string, staged: boolean }>()
@@ -132,24 +140,13 @@ function askOmpToResolve(f: GitFile): void {
 // The parts (W33 §3.2), and what the palette or another view asked for (`openGit`).
 const PARTS: { value: GitPart, label: string }[] = [{ value: 'changes', label: 'Changes' }, { value: 'history', label: 'History' }, { value: 'pulls', label: 'Pull requests' }]
 const changedCount = computed(() => (repo.value ? new Set([...repo.value.staged, ...repo.value.unstaged].map(f => f.path)).size : 0))
-/** A part's tab; on the part shown, it leads back from a commit or a request to the list. */
-function choosePart(p: GitPart): void {
-  if (r.part.value === p) {
-    r.commit.value = undefined
-    r.pull.value = undefined
-  }
-  r.part.value = p
-}
+/** A part's tab. */
+const choosePart = (p: GitPart): void => void (r.part.value = p)
 const conflicted = computed(() => repo.value?.unstaged.filter(f => f.kind === 'conflicted').length ?? 0)
 watch(() => props.ask?.seq, () => {
   const w = props.ask?.what
-  if (w === 'changes' || w === 'history' || w === 'pulls') {
-    r.part.value = w
-    if (w === 'history') r.commit.value = undefined
-    if (w === 'pulls') r.pull.value = undefined
-  }
+  if (w === 'changes' || w === 'history' || w === 'pulls') r.part.value = w
   else if (w?.startsWith('history:')) r.showHistory({ path: inside(repo.value?.root ?? '', w.slice(8)) || w.slice(8) })
-  else if (w?.startsWith('pull:')) r.openPull(Number(w.slice(5)))
 }, { immediate: true })
 const confirm = (q: { title: string, description: string, action: string }) => overlay.create(ConfirmModal, { destroyOnClose: true }).open(q).result
 /** A rename is two paths in the index: the new one and the one it left. */
@@ -308,6 +305,7 @@ const menuOf = (f: GitFile, staged: boolean): MenuItems => [
       ]
     : [],
   ...(mine.value.has(sameFolder(f.path)) ? [[{ label: 'Show the change', icon: 'i-lucide-message-square', onSelect: () => emit('reveal', mine.value.get(sameFolder(f.path))!) }]] : []),
+  [{ label: 'Open in a tab', icon: 'i-lucide-panel-top-open', onSelect: () => openDiff(staged ? 'staged' : 'unstaged', f.path) }],
   [
     ...(f.kind === 'untracked' || f.kind === 'added' ? [] : [{ label: 'Show history', icon: 'i-lucide-history', onSelect: () => r.showHistory({ path: f.path }) }]),
     ...(f.kind === 'deleted' ? [] : [revealItem(absolute(f))]),
@@ -352,26 +350,12 @@ const worktreeMenu = (w: Worktree): MenuItems => [
 </script>
 
 <template>
-  <div class="side-pane">
-    <p
-      v-if="!session.caps.value.git"
-      class="side-note"
+  <div class="git-pane">
+    <!-- The branch and the parts stay at the top while the changes scroll (W45). -->
+    <div
+      v-if="repo && session.caps.value.git && !error"
+      class="git-top"
     >
-      This omp version doesn't let ompi read the repository.
-    </p>
-    <p
-      v-else-if="error"
-      class="text-xs text-error"
-    >
-      {{ error }}
-    </p>
-    <p
-      v-else-if="status && !status.repo"
-      class="side-note"
-    >
-      This folder isn't in a git repository.
-    </p>
-    <template v-else-if="repo">
       <GitHead
         :repo="r"
         :status="repo"
@@ -408,419 +392,473 @@ const worktreeMenu = (w: Worktree): MenuItems => [
           @click="r.tick.value++; load()"
         />
       </div>
-
-      <template v-if="r.part.value === 'changes'">
-        <div
-          v-if="operation"
-          class="flex items-center gap-2"
-        >
-          <p class="side-note flex-1">
-            {{ conflicted ? `${conflicted === 1 ? '1 file has' : `${conflicted} files have`} conflicts: take a side or edit them, then stage them${resumable ? ', then Continue' : ''}.` : `The ${opName} waits: Continue it, or Abort.` }}
-          </p>
-          <template v-if="resumable">
-            <UButton
-              label="Abort"
-              size="xs"
-              variant="ghost"
-              color="neutral"
-              :disabled="busy"
-              @click="finish('abort')"
-            />
-            <UButton
-              label="Continue"
-              size="xs"
-              :disabled="busy || conflicted > 0"
-              @click="finish('continue')"
-            />
-          </template>
-        </div>
-
+    </div>
+    <div
+      v-fade-edges
+      class="git-scroll"
+    >
+      <div class="side-pane">
         <p
-          v-if="!sections.length"
+          v-if="!session.caps.value.git"
           class="side-note"
         >
-          Nothing to commit: the working tree matches the last commit.
+          This omp version doesn't let ompi read the repository.
         </p>
-        <form
-          v-else
-          class="flex flex-col gap-1.5"
-          aria-label="Commit"
-          @submit.prevent="commit"
+        <p
+          v-else-if="error"
+          class="text-xs text-error"
         >
-          <UInput
-            v-model="summary"
-            placeholder="Summary"
-            aria-label="Summary"
-            size="sm"
-            :disabled="committing || writing"
-          />
-          <UTextarea
-            v-model="description"
-            placeholder="Description"
-            aria-label="Description"
-            size="sm"
-            :rows="2"
-            :maxrows="10"
-            autoresize
-            :disabled="committing || writing"
-            @keydown.meta.enter.prevent="commit"
-          />
-          <div class="flex items-center gap-2">
-            <USwitch
-              v-model="amend"
-              label="Amend"
-              size="xs"
-              :disabled="!repo.last || committing"
-            />
-            <UButton
-              label="Write a message"
-              icon="i-lucide-sparkles"
-              size="xs"
-              variant="ghost"
-              color="neutral"
-              class="ms-auto"
-              :loading="writing"
-              :disabled="busy"
-              @click="write"
-            />
-            <UButton
-              type="submit"
-              :label="commitLabel"
-              size="xs"
-              :loading="committing"
-              :disabled="busy || writing || !summary.trim()"
-            />
-          </div>
-          <p
-            v-if="commitNote"
-            class="text-xs whitespace-pre-wrap"
-            :class="commitNote.error ? 'text-error' : 'text-warning'"
-          >
-            {{ commitNote.text }}
-          </p>
-        </form>
-        <div class="-mt-3 -ms-2 flex items-center gap-1 self-start">
-          <UPopover
-            v-if="ompWork"
-            v-model:open="askOpen"
-            :content="{ align: 'start' }"
-          >
-            <UButton
-              label="Have omp commit its work…"
-              icon="i-lucide-git-commit-horizontal"
-              size="xs"
-              variant="ghost"
-              color="neutral"
-              :disabled="session.streaming.value"
-            />
-            <template #content>
-              <form
-                class="flex w-72 flex-col gap-2 p-3"
-                @submit.prevent="askOmp"
-              >
-                <p class="text-xs text-muted">
-                  omp commits only the lines it and its subagents wrote in this conversation, and leaves everything else as it is.
-                </p>
-                <UInput
-                  v-model="instructions"
-                  placeholder="Instructions, if any"
-                  aria-label="Instructions"
-                  size="sm"
-                  autofocus
-                />
-                <UButton
-                  type="submit"
-                  label="Commit"
-                  size="xs"
-                  class="self-end"
-                />
-              </form>
-            </template>
-          </UPopover>
-          <UPopover
-            v-model:open="reviewOpen"
-            :content="{ align: 'start' }"
-          >
-            <UButton
-              label="Review…"
-              icon="i-lucide-scan-search"
-              size="xs"
-              variant="ghost"
-              color="neutral"
-              :disabled="session.streaming.value"
-            />
-            <template #content>
-              <form
-                class="flex w-72 flex-col gap-2 p-3"
-                @submit.prevent="review"
-              >
-                <p class="text-xs text-muted">
-                  omp's reviewers read the changes and report what is wrong, how serious and where; they change nothing. omp asks next what to review: these changes, a branch, a commit or a pull request.
-                </p>
-                <UInput
-                  v-model="focus"
-                  placeholder="What to look at, if anything"
-                  aria-label="What to look at"
-                  size="sm"
-                  autofocus
-                />
-                <UButton
-                  type="submit"
-                  label="Review"
-                  size="xs"
-                  class="self-end"
-                />
-              </form>
-            </template>
-          </UPopover>
-        </div>
-
-        <section
-          v-for="s in sections"
-          :key="s.title"
+          {{ error }}
+        </p>
+        <p
+          v-else-if="status && !status.repo"
+          class="side-note"
         >
-          <div class="side-sec flex items-center gap-1">
-            {{ s.title }} <span class="num">· {{ s.files.length }}</span>
-            <UButton
-              :label="s.staged ? 'Unstage all' : 'Stage all'"
-              size="xs"
-              variant="ghost"
-              color="neutral"
-              class="-my-1 ms-auto"
-              :disabled="busy"
-              @click="s.staged ? act('unstage everything', () => session.gitUnstage()) : act('stage everything', () => session.gitStage())"
-            />
-          </div>
-          <div class="flex flex-col">
+          This folder isn't in a git repository.
+        </p>
+        <template v-else-if="repo">
+          <template v-if="r.part.value === 'changes'">
             <div
-              v-for="f in s.files"
-              :key="f.path"
-              v-menu="() => menuOf(f, s.staged)"
-              class="row"
-              :class="{ on: chosen?.path === f.path && chosen.staged === s.staged }"
+              v-if="operation"
+              class="flex items-center gap-2"
             >
-              <button
-                type="button"
-                class="pick"
-                :title="f.path"
-                :aria-expanded="chosen?.path === f.path && chosen.staged === s.staged"
-                @click="toggle(f, s.staged)"
-              >
-                <span
-                  class="dot"
-                  :class="{ mine: mine.has(f.path) }"
-                  :title="mine.has(f.path) ? 'Changed in this session' : undefined"
-                />
-                <span
-                  class="min-w-0 flex-1 truncate"
-                  :class="{ 'line-through text-dimmed': f.kind === 'deleted' }"
-                ><span class="text-dimmed">{{ dir(f.path) }}</span>{{ name(f.path) }}</span>
-                <span
-                  v-if="fileNote(f)"
-                  class="shrink-0 text-xs"
-                  :class="f.kind === 'conflicted' ? 'text-warning' : 'text-muted'"
-                >{{ fileNote(f) }}</span>
-                <span
-                  v-if="f.additions || f.deletions"
-                  class="num shrink-0 text-xs"
-                ><span class="text-success">+{{ f.additions ?? 0 }}</span> <span class="text-error">−{{ f.deletions ?? 0 }}</span></span>
-              </button>
-              <div class="acts">
+              <p class="side-note flex-1">
+                {{ conflicted ? `${conflicted === 1 ? '1 file has' : `${conflicted} files have`} conflicts: take a side or edit them, then stage them${resumable ? ', then Continue' : ''}.` : `The ${opName} waits: Continue it, or Abort.` }}
+              </p>
+              <template v-if="resumable">
                 <UButton
-                  v-if="!s.staged && f.kind !== 'conflicted'"
-                  icon="i-lucide-undo-2"
+                  label="Abort"
                   size="xs"
                   variant="ghost"
                   color="neutral"
-                  :aria-label="`Throw away the changes to ${f.path}…`"
-                  title="Throw away the changes…"
                   :disabled="busy"
-                  @click="discard(f)"
+                  @click="finish('abort')"
                 />
                 <UButton
-                  :icon="s.staged ? 'i-lucide-minus' : 'i-lucide-plus'"
+                  label="Continue"
                   size="xs"
-                  variant="ghost"
-                  color="neutral"
-                  :aria-label="`${s.staged ? 'Unstage' : 'Stage'} ${f.path}`"
-                  :title="s.staged ? 'Unstage' : 'Stage'"
-                  :disabled="busy"
-                  @click="s.staged ? unstage(f) : stage(f)"
+                  :disabled="busy || conflicted > 0"
+                  @click="finish('continue')"
                 />
-              </div>
+              </template>
             </div>
-          </div>
-        </section>
 
-        <p
-          v-if="pickNote && !chosen"
-          class="side-note"
-        >
-          {{ pickNote }}
-        </p>
-        <section v-if="chosen">
-          <div class="side-sec flex items-center gap-1">
-            <span class="truncate">{{ chosen.path }}</span>
-            <span class="shrink-0">· {{ chosen.staged ? 'staged' : 'not staged' }}</span>
-          </div>
-          <p
-            v-if="diffError"
-            class="text-xs text-error"
-          >
-            {{ diffError }}
-          </p>
-          <GitDiff
-            v-else-if="diff"
-            :diff="diff"
-            :actions="hunkActions"
-            :busy="busy"
-            :mark="marked?.path === chosen.path ? marked.lines : undefined"
-            @hunk="onHunk"
-          />
-          <USkeleton
-            v-else
-            class="h-24 w-full"
-          />
-        </section>
-
-        <SideSection
-          v-if="worktrees.length > 1"
-          title="Worktrees"
-          :summary="String(worktrees.length)"
-        >
-          <div class="flex flex-col">
-            <div
-              v-for="w in worktrees"
-              :key="w.path"
-              v-menu="() => worktreeMenu(w)"
-              class="row"
-              :class="{ on: isHere(w.path) }"
+            <p
+              v-if="!sections.length"
+              class="side-note"
             >
-              <div
-                class="pick flex-col items-start! gap-0!"
-                :title="w.path"
-              >
-                <span class="flex w-full items-center gap-1.5">
+              Nothing to commit: the working tree matches the last commit.
+            </p>
+
+            <section
+              v-for="s in sections"
+              :key="s.title"
+            >
+              <!-- Stays under the top while its files scroll; folds them away (W45). -->
+              <div class="sec-head side-sec flex items-center gap-1">
+                <button
+                  type="button"
+                  class="fold"
+                  :aria-expanded="!folded[s.title]"
+                  @click="folded = { ...folded, [s.title]: !folded[s.title] }"
+                >
+                  {{ s.title }} <span class="num">· {{ s.files.length }}</span>
                   <UIcon
-                    name="i-lucide-git-branch"
-                    class="size-3.5 shrink-0 text-dimmed"
+                    name="i-lucide-chevron-right"
+                    class="chev"
+                    :class="{ open: !folded[s.title] }"
                   />
-                  <span class="truncate">{{ w.branch ?? `detached at ${w.head?.slice(0, 7) ?? '…'}` }}</span>
-                  <span
-                    v-if="w.main || isHere(w.path)"
-                    class="shrink-0 text-xs text-muted"
-                  >{{ isHere(w.path) ? 'this session' : 'main checkout' }}</span>
-                  <span
-                    v-if="w.changed"
-                    class="num ms-auto shrink-0 text-xs text-muted"
-                  >{{ w.changed }} changed</span>
-                </span>
-                <span class="w-full truncate text-xs text-dimmed">{{ short(w.path) }}{{ sessionsIn(w.path) ? ` · ${sessionsIn(w.path) === 1 ? '1 session' : `${sessionsIn(w.path)} sessions`}` : '' }}</span>
-              </div>
-              <div class="acts">
+                </button>
                 <UButton
-                  icon="i-lucide-message-square-plus"
+                  :label="s.staged ? 'Unstage all' : 'Stage all'"
                   size="xs"
                   variant="ghost"
                   color="neutral"
-                  :aria-label="`Open a session in ${short(w.path)}`"
-                  title="Open a session there"
-                  @click="openThere(w)"
-                />
-                <UButton
-                  v-if="!w.main && w.path !== here"
-                  icon="i-lucide-trash"
-                  size="xs"
-                  variant="ghost"
-                  color="neutral"
-                  :aria-label="`Remove the worktree on ${w.branch ?? short(w.path)}…`"
-                  title="Remove…"
+                  class="-my-1 ms-auto"
                   :disabled="busy"
-                  @click="removeWorktree(w)"
+                  @click="s.staged ? act('unstage everything', () => session.gitUnstage()) : act('stage everything', () => session.gitStage())"
                 />
               </div>
-            </div>
-          </div>
-        </SideSection>
-
-        <SideSection
-          v-if="stashes.length"
-          title="Stashed"
-          :summary="String(stashes.length)"
-        >
-          <div class="flex flex-col">
-            <div
-              v-for="s in stashes"
-              :key="s.ref"
-              v-menu="() => stashMenu(s)"
-              class="row"
-            >
-              <div
-                class="pick"
-                :title="s.message"
+              <VirtualRows
+                v-if="!folded[s.title]"
+                :items="s.files"
+                :row="ROW"
+                :key-of="(f: GitFile) => f.path"
               >
-                <UIcon
-                  name="i-lucide-archive"
-                  class="size-3.5 shrink-0 text-dimmed"
-                />
-                <span class="min-w-0 flex-1 truncate">{{ s.message }}</span>
-                <span class="num shrink-0 text-xs text-dimmed">{{ shortAgo(s.date) }}</span>
+                <template #default="{ item: f }">
+                  <div
+                    v-menu="() => menuOf(f, s.staged)"
+                    class="row"
+                    :class="{ on: chosen?.path === f.path && chosen.staged === s.staged }"
+                  >
+                    <button
+                      type="button"
+                      class="pick"
+                      :title="f.path"
+                      :aria-expanded="chosen?.path === f.path && chosen.staged === s.staged"
+                      @click="toggle(f, s.staged)"
+                    >
+                      <span
+                        class="dot"
+                        :class="{ mine: mine.has(f.path) }"
+                        :title="mine.has(f.path) ? 'Changed in this session' : undefined"
+                      />
+                      <span
+                        class="min-w-0 flex-1 truncate"
+                        :class="{ 'line-through text-dimmed': f.kind === 'deleted' }"
+                      ><span class="text-dimmed">{{ dir(f.path) }}</span>{{ name(f.path) }}</span>
+                      <span
+                        v-if="fileNote(f)"
+                        class="shrink-0 text-xs"
+                        :class="f.kind === 'conflicted' ? 'text-warning' : 'text-muted'"
+                      >{{ fileNote(f) }}</span>
+                      <span
+                        v-if="f.additions || f.deletions"
+                        class="num shrink-0 text-xs"
+                      ><span class="text-success">+{{ f.additions ?? 0 }}</span> <span class="text-error">−{{ f.deletions ?? 0 }}</span></span>
+                    </button>
+                    <div class="acts">
+                      <UButton
+                        v-if="!s.staged && f.kind !== 'conflicted'"
+                        icon="i-lucide-undo-2"
+                        size="xs"
+                        variant="ghost"
+                        color="neutral"
+                        :aria-label="`Throw away the changes to ${f.path}…`"
+                        title="Throw away the changes…"
+                        :disabled="busy"
+                        @click="discard(f)"
+                      />
+                      <UButton
+                        :icon="s.staged ? 'i-lucide-minus' : 'i-lucide-plus'"
+                        size="xs"
+                        variant="ghost"
+                        color="neutral"
+                        :aria-label="`${s.staged ? 'Unstage' : 'Stage'} ${f.path}`"
+                        :title="s.staged ? 'Unstage' : 'Stage'"
+                        :disabled="busy"
+                        @click="s.staged ? unstage(f) : stage(f)"
+                      />
+                    </div>
+                  </div>
+                </template>
+              </VirtualRows>
+            </section>
+
+            <p
+              v-if="pickNote && !chosen"
+              class="side-note"
+            >
+              {{ pickNote }}
+            </p>
+            <section v-if="chosen">
+              <div class="side-sec flex items-center gap-1">
+                <span class="truncate">{{ chosen.path }}</span>
+                <span class="shrink-0">· {{ chosen.staged ? 'staged' : 'not staged' }}</span>
               </div>
-              <div class="acts">
-                <UButton
-                  icon="i-lucide-archive-restore"
-                  size="xs"
-                  variant="ghost"
-                  color="neutral"
-                  aria-label="Bring back"
-                  title="Bring back"
-                  :disabled="busy"
-                  @click="bringBack(s)"
-                />
-                <UButton
-                  icon="i-lucide-trash"
-                  size="xs"
-                  variant="ghost"
-                  color="neutral"
-                  aria-label="Drop…"
-                  title="Drop…"
-                  :disabled="busy"
-                  @click="drop(s)"
-                />
+              <p
+                v-if="diffError"
+                class="text-xs text-error"
+              >
+                {{ diffError }}
+              </p>
+              <GitDiff
+                v-else-if="diff"
+                :diff="diff"
+                :actions="hunkActions"
+                :busy="busy"
+                :mark="marked?.path === chosen.path ? marked.lines : undefined"
+                @hunk="onHunk"
+              />
+              <USkeleton
+                v-else
+                class="h-24 w-full"
+              />
+            </section>
+
+            <SideSection
+              v-if="worktrees.length > 1"
+              title="Worktrees"
+              :summary="String(worktrees.length)"
+            >
+              <div class="flex flex-col">
+                <div
+                  v-for="w in worktrees"
+                  :key="w.path"
+                  v-menu="() => worktreeMenu(w)"
+                  class="row"
+                  :class="{ on: isHere(w.path) }"
+                >
+                  <div
+                    class="pick flex-col items-start! gap-0!"
+                    :title="w.path"
+                  >
+                    <span class="flex w-full items-center gap-1.5">
+                      <UIcon
+                        name="i-lucide-git-branch"
+                        class="size-3.5 shrink-0 text-dimmed"
+                      />
+                      <span class="truncate">{{ w.branch ?? `detached at ${w.head?.slice(0, 7) ?? '…'}` }}</span>
+                      <span
+                        v-if="w.main || isHere(w.path)"
+                        class="shrink-0 text-xs text-muted"
+                      >{{ isHere(w.path) ? 'this session' : 'main checkout' }}</span>
+                      <span
+                        v-if="w.changed"
+                        class="num ms-auto shrink-0 text-xs text-muted"
+                      >{{ w.changed }} changed</span>
+                    </span>
+                    <span class="w-full truncate text-xs text-dimmed">{{ short(w.path) }}{{ sessionsIn(w.path) ? ` · ${sessionsIn(w.path) === 1 ? '1 session' : `${sessionsIn(w.path)} sessions`}` : '' }}</span>
+                  </div>
+                  <div class="acts">
+                    <UButton
+                      icon="i-lucide-message-square-plus"
+                      size="xs"
+                      variant="ghost"
+                      color="neutral"
+                      :aria-label="`Open a session in ${short(w.path)}`"
+                      title="Open a session there"
+                      @click="openThere(w)"
+                    />
+                    <UButton
+                      v-if="!w.main && w.path !== here"
+                      icon="i-lucide-trash"
+                      size="xs"
+                      variant="ghost"
+                      color="neutral"
+                      :aria-label="`Remove the worktree on ${w.branch ?? short(w.path)}…`"
+                      title="Remove…"
+                      :disabled="busy"
+                      @click="removeWorktree(w)"
+                    />
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        </SideSection>
-      </template>
-      <GitHistory
-        v-else-if="r.part.value === 'history'"
-        :session="session"
-        :repo="r"
-      />
-      <GitPulls
-        v-else
-        :session="session"
-        :repo="r"
-      />
-    </template>
-    <USkeleton
-      v-else
-      class="h-24 w-full"
-    />
-    <!-- Folded by default: a long list made every render of the panel slow. Folded, it isn't
+            </SideSection>
+
+            <SideSection
+              v-if="stashes.length"
+              title="Stashed"
+              :summary="String(stashes.length)"
+            >
+              <div class="flex flex-col">
+                <div
+                  v-for="s in stashes"
+                  :key="s.ref"
+                  v-menu="() => stashMenu(s)"
+                  class="row"
+                >
+                  <div
+                    class="pick"
+                    :title="s.message"
+                  >
+                    <UIcon
+                      name="i-lucide-archive"
+                      class="size-3.5 shrink-0 text-dimmed"
+                    />
+                    <span class="min-w-0 flex-1 truncate">{{ s.message }}</span>
+                    <span class="num shrink-0 text-xs text-dimmed">{{ shortAgo(s.date) }}</span>
+                  </div>
+                  <div class="acts">
+                    <UButton
+                      icon="i-lucide-archive-restore"
+                      size="xs"
+                      variant="ghost"
+                      color="neutral"
+                      aria-label="Bring back"
+                      title="Bring back"
+                      :disabled="busy"
+                      @click="bringBack(s)"
+                    />
+                    <UButton
+                      icon="i-lucide-trash"
+                      size="xs"
+                      variant="ghost"
+                      color="neutral"
+                      aria-label="Drop…"
+                      title="Drop…"
+                      :disabled="busy"
+                      @click="drop(s)"
+                    />
+                  </div>
+                </div>
+              </div>
+            </SideSection>
+          </template>
+          <GitHistory
+            v-else-if="r.part.value === 'history'"
+            :session="session"
+            :repo="r"
+          />
+          <GitPulls
+            v-else
+            :session="session"
+            :repo="r"
+          />
+        </template>
+        <USkeleton
+          v-else
+          class="h-24 w-full"
+        />
+        <!-- Folded by default: a long list made every render of the panel slow. Folded, it isn't
          rendered at all (SideSection). It shows outside a repository too, as omp's edits count
          there. -->
-    <SideSection
-      v-if="session.changes.value.length && (!repo || r.part.value === 'changes')"
-      id="side-changes"
-      title="Changed by omp"
-      :summary="session.changes.value.length === 1 ? '1 file' : `${session.changes.value.length} files`"
+        <SideSection
+          v-if="session.changes.value.length && (!repo || r.part.value === 'changes')"
+          id="side-changes"
+          title="Changed by omp"
+          :summary="session.changes.value.length === 1 ? '1 file' : `${session.changes.value.length} files`"
+        >
+          <ChangedFiles
+            :session="session"
+            @reveal="emit('reveal', $event)"
+          />
+        </SideSection>
+      </div>
+    </div>
+    <!-- The commit box stays at the foot while the changes scroll above it (W45). -->
+    <div
+      v-if="docked"
+      class="dock-card"
     >
-      <ChangedFiles
-        :session="session"
-        @reveal="emit('reveal', $event)"
-      />
-    </SideSection>
+      <form
+        v-if="sections.length"
+        class="flex flex-col"
+        aria-label="Commit"
+        @submit.prevent="commit"
+      >
+        <UInput
+          v-model="summary"
+          placeholder="Summary"
+          aria-label="Summary"
+          size="sm"
+          variant="none"
+          :ui="{ base: 'px-0 font-medium' }"
+          :disabled="committing || writing"
+        />
+        <UTextarea
+          v-model="description"
+          placeholder="Description"
+          aria-label="Description"
+          size="sm"
+          variant="none"
+          :ui="{ base: 'px-0' }"
+          :rows="2"
+          :maxrows="10"
+          autoresize
+          :disabled="committing || writing"
+          @keydown.meta.enter.prevent="commit"
+        />
+        <div class="mt-1 flex items-center gap-2">
+          <USwitch
+            v-model="amend"
+            label="Amend"
+            size="xs"
+            :disabled="!repo?.last || committing"
+          />
+          <UButton
+            label="Write a message"
+            icon="i-lucide-sparkles"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            class="ms-auto"
+            :loading="writing"
+            :disabled="busy"
+            @click="write"
+          />
+          <UButton
+            type="submit"
+            :label="commitLabel"
+            size="xs"
+            :loading="committing"
+            :disabled="busy || writing || !summary.trim()"
+          />
+        </div>
+        <p
+          v-if="commitNote"
+          class="mt-1 text-xs whitespace-pre-wrap"
+          :class="commitNote.error ? 'text-error' : 'text-warning'"
+        >
+          {{ commitNote.text }}
+        </p>
+      </form>
+      <div class="-ms-2 flex items-center gap-1 self-start">
+        <UPopover
+          v-if="ompWork"
+          v-model:open="askOpen"
+          :content="{ align: 'start' }"
+        >
+          <UButton
+            label="Have omp commit its work…"
+            icon="i-lucide-git-commit-horizontal"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            :disabled="session.streaming.value"
+          />
+          <template #content>
+            <form
+              class="flex w-72 flex-col gap-2 p-3"
+              @submit.prevent="askOmp"
+            >
+              <p class="text-xs text-muted">
+                omp commits only the lines it and its subagents wrote in this conversation, and leaves everything else as it is.
+              </p>
+              <UInput
+                v-model="instructions"
+                placeholder="Instructions, if any"
+                aria-label="Instructions"
+                size="sm"
+                autofocus
+              />
+              <UButton
+                type="submit"
+                label="Commit"
+                size="xs"
+                class="self-end"
+              />
+            </form>
+          </template>
+        </UPopover>
+        <UPopover
+          v-model:open="reviewOpen"
+          :content="{ align: 'start' }"
+        >
+          <UButton
+            label="Review…"
+            icon="i-lucide-scan-search"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            :disabled="session.streaming.value"
+          />
+          <template #content>
+            <form
+              class="flex w-72 flex-col gap-2 p-3"
+              @submit.prevent="review"
+            >
+              <p class="text-xs text-muted">
+                omp's reviewers read the changes and report what is wrong, how serious and where; they change nothing. omp asks next what to review: these changes, a branch, a commit or a pull request.
+              </p>
+              <UInput
+                v-model="focus"
+                placeholder="What to look at, if anything"
+                aria-label="What to look at"
+                size="sm"
+                autofocus
+              />
+              <UButton
+                type="submit"
+                label="Review"
+                size="xs"
+                class="self-end"
+              />
+            </form>
+          </template>
+        </UPopover>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -839,4 +877,20 @@ const worktreeMenu = (w: Worktree): MenuItems => [
 .row:hover .acts, .row:focus-within .acts { display: flex; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
 .dot.mine { background: var(--ui-primary); }
+.git-pane { display: flex; min-height: 0; flex: 1; flex-direction: column; }
+.git-top { display: flex; flex: none; flex-direction: column; gap: 18px; padding: 0 14px; }
+.git-scroll { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
+.git-scroll > .side-pane { padding-top: 10px; }
+/* A section's head stays at the top while its files scroll under it, on the sidebar's ground. The
+   scroller doesn't fade at the top, where the head would fade with it. */
+.git-scroll[data-fade~="top"] { --fade-top: 0px; }
+.sec-head { position: sticky; top: 0; z-index: 1; margin: -6px -14px 0; padding: 6px 14px 4px; background: var(--ground); }
+.fold { display: flex; align-items: center; gap: 4px; transition: color .15s ease-out; }
+.fold:hover { color: var(--ui-text-highlighted); }
+.fold:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 4px; }
+.chev { width: 12px; height: 12px; opacity: 0; transition: opacity .15s ease-out, rotate .15s var(--ease-out); }
+.fold:hover .chev, .fold:focus-visible .chev, .chev:not(.open) { opacity: 1; }
+.chev.open { rotate: 90deg; }
+/* Fixed, so the lists can window their rows (`ROW`). */
+.git-scroll .row { height: 24px; }
 </style>

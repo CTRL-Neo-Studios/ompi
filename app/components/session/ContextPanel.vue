@@ -11,17 +11,21 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { BrowserTab, Session } from '~/composables/useSession'
 import { viewHandled } from '~/composables/useUi'
-import type { SideView } from '~/composables/useUi'
+import type { DiffWhere, SideView } from '~/composables/useUi'
 import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import { openArtifact, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
 import { revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
+import type { IssueState, PullState } from '~/utils/omp/repo'
+import { baseName } from '~/utils/paths'
+import ConfirmModal from '~/components/ConfirmModal.vue'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ reveal: [entryId: string], view: [view: SideView] }>()
 const ui = useUi()
+const overlay = useOverlay()
 const tabs = useTabs()
 
 type View = Exclude<SideView, 'artifact' | 'plugin-view'>
@@ -53,6 +57,57 @@ const pluginViews = usePluginViews()
 const openViews = ref<string[]>([])
 const viewTabs = computed(() => openViews.value.flatMap(k => pluginViews.byKey(k) ?? []))
 
+/** A Git tab's key (plans/W47-pull-requests.md §3.6, plans/W49-more-in-tabs.md §3.4):
+ *  `/pull/<n>` or `/pull/new`, `/commit/<sha>`, `/diff/<where>/<path>`, `/issue/<n>`. They sit in
+ *  `staged` with the artifacts, so they share their cap, order and keys (W47.D4, W49.D2). */
+const GIT_TAB = /^\/(pull|commit|diff|issue)\/(.+)$/s
+const gitTab = (key: string) => {
+  const m = GIT_TAB.exec(key)
+  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue', arg: m[2]! } : undefined
+}
+const PULL = '/pull/'
+const pullNumber = (key: string) => (key.startsWith(PULL) ? Number(key.slice(PULL.length)) || undefined : undefined)
+/** A file's change's key, split: where it is, and its path (`where` has no `/`). */
+const diffOf = (arg: string) => ({ where: arg.slice(0, arg.indexOf('/')) as DiffWhere, path: arg.slice(arg.indexOf('/') + 1) })
+const WHERE = (w: DiffWhere) => (w === 'unstaged' ? 'not staged' : w === 'staged' ? 'staged' : w.startsWith('c:') ? `in ${w.slice(2, 9)}` : `in #${w.slice(2)}`)
+/** What each Git tab shows, as its content last read it: a title, and a request's or an issue's
+ *  state. */
+const looks = reactive(new Map<string, { title?: string, state?: PullState | IssueState }>())
+const PULL_ICON: Record<PullState | 'new', { icon: string, class: string, word: string }> = {
+  open: { icon: 'i-lucide-git-pull-request', class: 'text-success', word: 'open' },
+  draft: { icon: 'i-lucide-git-pull-request-draft', class: 'text-dimmed', word: 'draft' },
+  merged: { icon: 'i-lucide-git-merge', class: 'text-violet-500', word: 'merged' },
+  closed: { icon: 'i-lucide-git-pull-request-closed', class: 'text-error', word: 'closed' },
+  new: { icon: 'i-lucide-git-pull-request-create', class: '', word: 'not yet created' },
+}
+const ISSUE_ICON: Record<IssueState, { icon: string, class: string, word: string }> = {
+  open: { icon: 'i-lucide-circle-dot', class: 'text-success', word: 'open' },
+  closed: { icon: 'i-lucide-circle-check', class: 'text-violet-500', word: 'closed' },
+}
+/** A tab's icon, its icon's colour, its name in the strip, and the word its tooltip adds. */
+function tabLook(key: string): { icon: string, class: string, title: string, word?: string } {
+  const t = gitTab(key)
+  if (!t) return { icon: KIND_ICON[kindOf(key)], class: '', title: titleOf(key) }
+  const l = looks.get(key)
+  if (t.kind === 'pull') {
+    const n = pullNumber(key)
+    return { ...PULL_ICON[n ? (l?.state as PullState | undefined) ?? 'open' : 'new'], title: n ? `#${n} ${l?.title ?? ''}`.trim() : 'New pull request' }
+  }
+  if (t.kind === 'issue') return { ...ISSUE_ICON[(l?.state as IssueState | undefined) ?? 'open'], title: `#${t.arg} ${l?.title ?? ''}`.trim() }
+  if (t.kind === 'commit') return { icon: 'i-lucide-git-commit-horizontal', class: '', title: `${t.arg.slice(0, 7)} ${l?.title ?? ''}`.trim(), word: 'commit' }
+  const d = diffOf(t.arg)
+  return { icon: 'i-lucide-file-diff', class: '', title: `${baseName(d.path)} · ${WHERE(d.where)}`, word: d.path }
+}
+/** The new request's draft has text: closing its tab asks first (W47 §3.3). */
+const newDirty = ref(false)
+/** The new request was created: its tab becomes the request's. */
+function created(n: number): void {
+  const key = PULL + n
+  newDirty.value = false
+  if (staged.value.some(t => t.name === key)) staged.value = staged.value.filter(t => t.name !== `${PULL}new`)
+  else staged.value = staged.value.map(t => (t.name === `${PULL}new` ? { ...t, name: key } : t))
+  shown.value = key
+}
 /** omp's browser tabs now (§3.3): read when a turn settles and after each browser result, which
  *  may have opened or closed one. */
 const browserTabs = ref<BrowserTab[]>([])
@@ -101,21 +156,24 @@ function show(key: string, quiet = false): void {
     return
   }
   const file = props.session.sessionFile.value
-  if (!file) return
-  staged.value = openArtifact(staged.value, { name: key, path: artifactPath(file, key) }, ++showings, quiet ? shown.value : undefined)
+  if (!gitTab(key) && !file) return
+  staged.value = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined)
   if (!quiet) shown.value = key
 }
 /** Artifacts whose stage has something waiting on the user (a page's errors, omp's comments):
  *  their tabs are marked. A stage says so again when it mounts. */
 const needs = reactive(new Set<string>())
-/** Close an artifact's tab. omp's browser tabs are omp's to close (W20.D6). */
-function close(name: string): void {
+/** Close an artifact's or a Git tab. omp's browser tabs are omp's to close (W20.D6). */
+async function close(name: string): Promise<void> {
+  if (name === `${PULL}new` && newDirty.value && !(await overlay.create(ConfirmModal, { destroyOnClose: true }).open({ title: 'Throw the new pull request away?', description: 'What you wrote for it goes.', action: 'Throw away' }).result)) return
   if (name.startsWith(VIEW_TAB)) {
     if (shown.value === name) shown.value = undefined
     openViews.value = openViews.value.filter(k => VIEW_TAB + k !== name)
     return
   }
   needs.delete(name)
+  looks.delete(name)
+  if (name === `${PULL}new`) newDirty.value = false
   if (shown.value === name) {
     const next = shownAfterClose(staged.value, name)
     shown.value = undefined
@@ -126,12 +184,12 @@ function close(name: string): void {
 /** Close every artifact and plugin view tab but `name`; omp's browser tabs stay (W20.D6). */
 function closeOthers(name: string): void {
   for (const other of [...staged.value.map(t => t.name), ...viewTabs.value.map(v => VIEW_TAB + v.key)]) {
-    if (other !== name) close(other)
+    if (other !== name) void close(other)
   }
 }
 const tabMenu = (name: string, path?: string): MenuItems => [
   [
-    { label: 'Close', icon: 'i-lucide-x', onSelect: () => close(name) },
+    { label: 'Close', icon: 'i-lucide-x', onSelect: () => void close(name) },
     { label: 'Close the others', icon: 'i-lucide-copy-x', disabled: staged.value.length + viewTabs.value.length < 2, onSelect: () => closeOthers(name) },
   ],
   ...(path ? [[revealItem(path)]] : []),
@@ -145,6 +203,10 @@ function step(by: number): void {
 function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quiet = false): void {
   if (v === 'artifact') {
     if (arg) show(arg, quiet)
+    return
+  }
+  if (v === 'pull' || v === 'commit' || v === 'diff' || v === 'issue') {
+    if (arg) show(`/${v}/${arg}`, quiet)
     return
   }
   if (v === 'plugin-view') {
@@ -199,7 +261,7 @@ const whileHere = (fn: () => void) => ({ usingInput: true, handler: () => here()
 defineShortcuts(chordMap('Sidebar', {
   sideNext: whileHere(() => step(1)),
   sidePrev: whileHere(() => step(-1)),
-  sideClose: whileHere(() => shown.value && !shown.value.startsWith(BROWSER) && close(shown.value)),
+  sideClose: whileHere(() => shown.value && !shown.value.startsWith(BROWSER) && void close(shown.value)),
   stageWide: whileHere(() => (ui.stageWide.value = !ui.stageWide.value)),
 }))
 </script>
@@ -236,10 +298,10 @@ defineShortcuts(chordMap('Sidebar', {
         <div
           v-for="a in staged"
           :key="a.name"
-          v-menu="() => tabMenu(a.name, a.path)"
+          v-menu="() => tabMenu(a.name, a.path || undefined)"
           class="side-tab"
           :class="{ on: shown === a.name }"
-          :title="needs.has(a.name) ? `${titleOf(a.name)} · waiting on you` : titleOf(a.name)"
+          :title="needs.has(a.name) ? `${tabLook(a.name).title} · waiting on you` : tabLook(a.name).word ? `${tabLook(a.name).title} · ${tabLook(a.name).word}` : tabLook(a.name).title"
         >
           <button
             type="button"
@@ -250,15 +312,16 @@ defineShortcuts(chordMap('Sidebar', {
           >
             <span class="relative flex shrink-0">
               <UIcon
-                :name="KIND_ICON[kindOf(a.name)]"
+                :name="tabLook(a.name).icon"
                 class="size-3.5"
+                :class="tabLook(a.name).class"
               />
               <span
                 v-if="needs.has(a.name)"
                 class="mark"
               />
             </span>
-            <span class="min-w-0 truncate">{{ titleOf(a.name) }}</span>
+            <span class="min-w-0 truncate">{{ tabLook(a.name).title }}</span>
             <span
               v-if="needs.has(a.name)"
               class="sr-only"
@@ -270,7 +333,7 @@ defineShortcuts(chordMap('Sidebar', {
             color="neutral"
             variant="ghost"
             class="tab-close"
-            :aria-label="`Close ${titleOf(a.name)}`"
+            :aria-label="`Close ${tabLook(a.name).title}`"
             @click="close(a.name)"
           />
         </div>
@@ -357,17 +420,64 @@ defineShortcuts(chordMap('Sidebar', {
       />
     </header>
 
-    <ArtifactStage
+    <template
       v-for="a in staged"
-      v-show="shown === a.name"
-      :key="a.path"
-      class="min-h-0 flex-1"
-      :session="session"
-      :name="a.name"
-      :path="a.path"
-      :active="shown === a.name"
-      @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
-    />
+      :key="a.name"
+    >
+      <ArtifactStage
+        v-if="!gitTab(a.name)"
+        v-show="shown === a.name"
+        class="min-h-0 flex-1"
+        :session="session"
+        :name="a.name"
+        :path="a.path"
+        :active="shown === a.name"
+        @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
+      />
+      <!-- A Git tab scrolls itself, what it is and its actions kept at the top (W47 §3.2, W49). -->
+      <div
+        v-else
+        v-show="shown === a.name"
+        class="body git-body"
+      >
+        <GitPull
+          v-if="pullNumber(a.name)"
+          :session="session"
+          :number="pullNumber(a.name)!"
+          :active="shown === a.name"
+          @look="l => looks.set(a.name, l)"
+          @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
+        />
+        <GitPullNew
+          v-else-if="a.name === `${PULL}new`"
+          :session="session"
+          @dirty="on => (newDirty = on)"
+          @created="created"
+        />
+        <GitCommit
+          v-else-if="gitTab(a.name)?.kind === 'commit'"
+          :session="session"
+          :sha="gitTab(a.name)!.arg"
+          :active="shown === a.name"
+          @look="l => looks.set(a.name, l)"
+        />
+        <GitDiffTab
+          v-else-if="gitTab(a.name)?.kind === 'diff'"
+          :session="session"
+          :where="diffOf(gitTab(a.name)!.arg).where"
+          :path="diffOf(gitTab(a.name)!.arg).path"
+          :active="shown === a.name"
+        />
+        <GitIssue
+          v-else
+          :session="session"
+          :number="Number(gitTab(a.name)!.arg)"
+          :active="shown === a.name"
+          @look="l => looks.set(a.name, l)"
+          @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
+        />
+      </div>
+    </template>
     <div
       v-for="t in browserTabs"
       v-show="shown === browserKey(t.name)"
@@ -468,8 +578,7 @@ defineShortcuts(chordMap('Sidebar', {
       <div
         v-if="visited.has('git')"
         v-show="view === 'git'"
-        v-fade-edges
-        class="body"
+        class="body git-body"
       >
         <GitPanel
           :session="session"
@@ -488,6 +597,8 @@ defineShortcuts(chordMap('Sidebar', {
 .vhead { display: flex; align-items: center; gap: 4px; padding: 6px 12px 10px 8px; }
 .body { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
 .term-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 10px; }
+/* The Git view scrolls its changes itself, so its commit box can stay at the foot (W45). */
+.git-body { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 /* The tab shown keeps its whole name; the others give way, down to their icons, then the strip
    scrolls (W20.D8). */
 .strip { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }

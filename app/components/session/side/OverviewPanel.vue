@@ -11,6 +11,8 @@ import type { GitStatus } from '~/utils/omp/git'
 import { sameFolder, tilde } from '~/utils/paths'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
+import { isRunning, serverLook } from '~/utils/omp/servers'
+import type { LanguageServer } from '~/utils/omp/servers'
 import { openPath } from '@tauri-apps/plugin-opener'
 import { advisorState } from '~/utils/omp/modes'
 
@@ -105,6 +107,34 @@ async function editGuide() {
     toast.add({ title: 'Couldn\'t open WATCHDOG.md', description: errorText(e), color: 'error' })
   }
 }
+
+// The project's services and language servers (plans/W44-watching.md §3.3, §3.5).
+const services = computed(() => props.session.services.value)
+const running = computed(() => services.value.filter(isRunning))
+const logOf = ref<Record<string, string>>({})
+async function toggleLog(name: string) {
+  if (logOf.value[name] !== undefined) {
+    const { [name]: _, ...rest } = logOf.value
+    logOf.value = rest
+    return
+  }
+  logOf.value = { ...logOf.value, [name]: await props.session.serviceLog(name).catch((e: unknown) => `Couldn't read its log: ${errorText(e)}`) }
+}
+async function serviceDo(what: string, fn: () => Promise<void>) {
+  try {
+    await fn()
+  }
+  catch (e) {
+    toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
+  }
+}
+const servers = ref<LanguageServer[]>([])
+const loadServers = async () => {
+  if (props.session.handle.value === undefined || !props.session.caps.value.tools) return
+  servers.value = await props.session.languageServers().catch(() => servers.value)
+}
+watch(() => [props.session.handle.value, props.session.settled.value] as const, () => void loadServers(), { immediate: true })
+const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-accented)', bad: 'bg-error' } as const
 </script>
 
 <template>
@@ -117,6 +147,56 @@ async function editGuide() {
       :open="jobs.running.length > 0"
     >
       <JobsList :session="session" />
+    </SideSection>
+
+    <SideSection
+      v-if="services.length"
+      id="side-services"
+      title="Services"
+      :summary="running.length ? `${running.length} running` : 'stopped'"
+      :open="running.length > 0"
+    >
+      <div
+        v-for="s in services"
+        :key="s.name"
+        class="mb-1.5"
+      >
+        <div class="flex items-center gap-2 text-sm">
+          <span
+            class="size-1.5 shrink-0 rounded-full"
+            :class="s.state === 'ready' ? 'bg-success' : isRunning(s) ? 'bg-info' : 'bg-(--ui-border-accented)'"
+          />
+          <button
+            type="button"
+            class="min-w-0 flex-1 truncate text-left text-highlighted hover:underline"
+            :title="s.command"
+            :aria-expanded="logOf[s.name] !== undefined"
+            @click="toggleLog(s.name)"
+          >
+            {{ s.name }} <span class="text-dimmed">· {{ s.state }}{{ s.pids.length ? ` · pid ${s.pids[0]}` : '' }}</span>
+          </button>
+          <UButton
+            v-if="isRunning(s)"
+            label="Restart"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            @click="serviceDo('restart it', () => session.restartService(s.name))"
+          />
+          <UButton
+            v-if="isRunning(s)"
+            label="Stop"
+            size="xs"
+            color="error"
+            variant="ghost"
+            @click="serviceDo('stop it', () => session.stopService(s.name))"
+          />
+        </div>
+        <pre
+          v-if="logOf[s.name] !== undefined"
+          class="mt-1 max-h-48 overflow-auto rounded-md bg-elevated px-2 py-1 font-mono text-xs whitespace-pre-wrap text-muted"
+        >{{ logOf[s.name] || 'Nothing in its log yet.' }}</pre>
+      </div>
     </SideSection>
 
     <SideSection
@@ -248,6 +328,36 @@ async function editGuide() {
           @click="compact"
         />
       </div>
+    </SideSection>
+
+    <SideSection
+      v-if="servers.length"
+      title="Language servers"
+      :summary="`${servers.filter(s => serverLook(s.state) === 'ok').length} of ${servers.length} ready`"
+    >
+      <div
+        v-for="s in servers"
+        :key="s.name"
+        class="kv"
+      >
+        <span class="flex min-w-0 items-center gap-2"><span
+          class="size-1.5 shrink-0 rounded-full"
+          :class="SERVER_DOT[serverLook(s.state)]"
+        /><span class="truncate">{{ s.name }}</span></span><span
+          class="truncate"
+          :title="s.state"
+        >{{ s.state }}</span>
+      </div>
+      <button
+        type="button"
+        class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
+        @click="serviceDo('reload the language servers', async () => { await session.reloadLanguageServers(); await loadServers() })"
+      >
+        Reload<UIcon
+          name="i-lucide-rotate-cw"
+          class="size-3.5"
+        />
+      </button>
     </SideSection>
 
     <SideSection

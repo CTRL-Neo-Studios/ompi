@@ -113,3 +113,15 @@ describe('searchEntries', () => {
     expect(searchEntries(path, new Map(), '  ')).toEqual([])
   })
 })
+
+test('a command\'s changed files count, even when it failed', () => {
+  n = 0
+  const entries = parseEntries([
+    msg('user', 'go'),
+    call('c1', 'bash', { command: 'gen' }),
+    result('c1', 'bash', { exitCode: 2, changes: [{ path: '/w/gen.ts', op: 'create', diff: '+1|a\n+2|b' }] }, { isError: true }),
+    call('c2', 'bash', { command: 'ls' }),
+    result('c2', 'bash', { wallTimeMs: 3 }),
+  ])
+  expect(changedFiles(entries).map(f => [f.path, f.kind, f.adds])).toEqual([['/w/gen.ts', 'created', 2]])
+})
