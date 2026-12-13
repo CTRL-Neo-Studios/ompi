@@ -10,6 +10,9 @@ const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
 const { groups, messages } = useActions()
+// What was said in every session, as the palette is typed in (plans/W50-sessions.md §3.1).
+const paletteTerm = ref('')
+const said = useSessionSearch(paletteTerm)
 useSettings()
 useNotifier()
 const updater = useUpdater()
@@ -313,7 +316,9 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
       <UsageDialog />
       <UDashboardSearch
         v-model:open="ui.paletteOpen.value"
-        :groups="ui.paletteMessages.value ? messages : groups"
+        v-model:search-term="paletteTerm"
+        :loading="said.loading.value"
+        :groups="ui.paletteMessages.value ? messages : [...groups, ...said.group.value]"
         :color-mode="!ui.paletteMessages.value"
         :placeholder="ui.paletteMessages.value ? 'Go to a message in this session…' : 'Search actions, sessions, commands…'"
         shortcut=""

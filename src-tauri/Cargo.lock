@@ -3165,6 +3165,7 @@ dependencies = [
 name = "ompi"
 version = "0.1.0-alpha.7"
 dependencies = [
+ "arboard",
  "base64 0.22.1",
  "block2",
  "futures-util",

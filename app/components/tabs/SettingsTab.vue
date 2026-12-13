@@ -15,6 +15,7 @@ import ComputerSection from '~/components/settings/ComputerSection.vue'
 import OmpSection from '~/components/settings/OmpSection.vue'
 import PluginsSection from '~/components/settings/PluginsSection.vue'
 import ProjectsSection from '~/components/settings/ProjectsSection.vue'
+import StorageSection from '~/components/settings/StorageSection.vue'
 import ShortcutsSection from '~/components/settings/ShortcutsSection.vue'
 import ModesSettings from '~/components/ModesSettings.vue'
 import { KNOWN_ROLES } from '~/utils/omp/config'
@@ -33,6 +34,7 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'models', label: 'Models', icon: 'i-lucide-cpu', component: ModelsSection },
   { id: 'computer', label: 'Computer use', icon: 'i-lucide-mouse-pointer-2', component: ComputerSection },
   { id: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit', component: MemorySection },
+  { id: 'storage', label: 'Storage', icon: 'i-lucide-hard-drive', component: StorageSection },
   { id: 'mcp', label: 'MCP servers', icon: 'i-lucide-plug', component: McpSection },
   { id: 'plugins', label: 'Plugins', icon: 'i-lucide-package', component: PluginsSection },
   { id: 'omp', label: 'omp settings', icon: 'i-lucide-sliders-horizontal', component: OmpSection },
@@ -81,6 +83,10 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'memory', row: 'memory-scope', label: 'Across projects', words: 'memory scoping project global bank' },
   { section: 'memory', row: 'memory-meaning', label: 'Recall by meaning', words: 'memory embeddings semantic download fastembed' },
   { section: 'memory', row: 'memory-kind', label: 'Other ways to remember', words: 'memory backend sharpshooter decisions local summaries hindsight server' },
+  { section: 'storage', row: 'storage-sessions', label: 'Sessions', words: 'storage disk space size sessions files' },
+  { section: 'storage', row: 'storage-archive', label: 'Archived sessions', words: 'storage archive old hidden compressed' },
+  { section: 'storage', row: 'storage-clean', label: 'Clean up now', words: 'storage gc garbage clean delete free space blobs' },
+  { section: 'storage', row: 'storage-archive-old', label: 'Archive old sessions', words: 'storage gc archive days retain keep newest' },
   { section: 'omp', row: 'compaction-enabled', label: 'Compact automatically', words: 'omp compaction context summarise summarize auto' },
   { section: 'omp', row: 'compaction-threshold', label: 'Compact at', words: 'omp compaction threshold percent context window summarise summarize' },
   { section: 'omp', row: 'compaction-idle', label: 'Compact while idle', words: 'omp compaction context idle' },

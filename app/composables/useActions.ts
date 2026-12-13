@@ -6,11 +6,12 @@ import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { openGit, openView, revealEntry, useUi } from './useUi'
 import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
+import { useSessionTools } from './useSessionTools'
 import { background } from '~/utils/background'
 import { firstLine } from '~/utils/omp/outline'
 import type { Item } from '~/utils/omp/transcript'
 import { baseName } from '~/utils/paths'
-import { conversations } from '~/utils/sessions'
+import { conversationOf, conversations } from '~/utils/sessions'
 import { kbds } from '~/utils/shortcuts'
 
 /** Every action's onSelect, with failures reported instead of dropped. */
@@ -36,6 +37,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   const u = useUi()
   const report = useReport()()
   const move = useMoveSession()
+  const tools = useSessionTools()
   const pluginViews = usePluginViews()
   const livePages = useLivePages()
 
@@ -114,6 +116,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
       },
     ]
     if (s) {
+      const meta = ws.sessions.value.find(m => m.file === s.sessionFile.value)
       out.push({
         id: 'session',
         label: 'This session',
@@ -156,6 +159,8 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(s) },
           { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
+          // Pin, export, share, copy (plans/W50-sessions.md §3.2), once omp has written the file.
+          ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
           { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },
         ],
       })

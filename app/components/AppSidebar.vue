@@ -188,13 +188,13 @@ function sessionActions(r: Row, w: Workspace): DropdownMenuItem[][] {
         : []),
       ...(from ? [{ label: `Forked from ${from.label ?? 'Untitled'}`, icon: 'i-lucide-git-fork', onSelect: () => open(from.meta, w) }] : []),
     ],
-    // ponytail: only an open session moves; a closed one would need opening first.
-    ...(live
-      ? [[
-          { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(live) },
-          { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(live) },
-        ]]
-      : []),
+    // The session as a whole (plans/W50-sessions.md §3.2–3.4); a closed one's run in a
+    // background omp (W50.D3).
+    tools.items(s, n),
+    [
+      ...(live ? [{ label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(live) }] : []),
+      { label: 'Move to another project…', icon: 'i-lucide-folder-input', onSelect: () => void tools.move(s) },
+    ],
     [
       ...(n?.versions.length ? [{ label: 'Delete earlier versions…', icon: 'i-lucide-history', color: 'error' as const, onSelect: () => void overlay.create(DeleteVersionsModal, { destroyOnClose: true }).open({ file: s.file, versions: n.versions }) }] : []),
       { label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = r) },
@@ -202,6 +202,14 @@ function sessionActions(r: Row, w: Workspace): DropdownMenuItem[][] {
   ]
 }
 const move = useMoveSession()
+const tools = useSessionTools()
+/** A closed session that stopped halfway, in a word and a sentence (W50 §3.5). */
+const ENDED = {
+  error: { word: 'Failed', why: 'Its last answer failed' },
+  aborted: { word: 'Stopped', why: 'Its last answer was stopped' },
+  interrupted: { word: 'Cut off', why: 'It stopped in the middle of its work' },
+  pending: { word: 'No reply', why: 'Its last message has no answer' },
+}
 
 // A row's "…" menu and its copies tooltip are each a Reka popper tree with a portal, so they mount
 // once the row is first hovered or focused, as on transcript messages (MessageItem's `arm`).
@@ -412,6 +420,12 @@ onBeforeUnmount(() => unregister?.())
                   :name="r.node ? 'i-lucide-git-fork' : 'i-lucide-copy'"
                   class="-ms-5 size-3.5 text-dimmed"
                 />
+                <UIcon
+                  v-if="r.node?.pinned"
+                  name="i-lucide-pin"
+                  class="size-3 shrink-0 text-dimmed"
+                  title="Pinned"
+                />
                 <span
                   class="label"
                   :class="{ 'font-medium text-highlighted': r.waiting || r.unread }"
@@ -449,6 +463,12 @@ onBeforeUnmount(() => unregister?.())
                   class="done group-hover:invisible group-has-data-[state=open]:invisible"
                   title="Finished while you were elsewhere"
                 >Finished</span>
+                <small
+                  v-else-if="r.meta.ended"
+                  class="group-hover:invisible group-has-data-[state=open]:invisible"
+                  :class="r.meta.ended === 'error' ? 'text-error!' : ''"
+                  :title="`${ENDED[r.meta.ended].why}, ${shortAgo(r.meta.lastActivityMs, now.getTime())} ago`"
+                >{{ ENDED[r.meta.ended].word }}</small>
                 <small
                   v-else
                   class="num group-hover:invisible group-has-data-[state=open]:invisible"

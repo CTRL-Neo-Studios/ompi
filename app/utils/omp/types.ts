@@ -99,7 +99,18 @@ export interface SessionMeta {
   /** The main checkout when `cwd` is a git worktree (a `/wt` session), and its branch. */
   checkout?: string | null
   branch?: string | null
+  /** How it ended, when it didn't finish (plans/W50-sessions.md §3.5): its last answer failed
+   *  (`error`), was stopped (`aborted`), was cut off mid-call (`interrupted`), or the last
+   *  message has no answer (`pending`). */
+  ended?: 'error' | 'aborted' | 'interrupted' | 'pending' | null
+  /** In omp's pins (`/pin`, W50 §3.3): first in its project. */
+  pinned?: boolean
 }
+
+/** A session where what was said matches a search (W50 §3.1). */
+export interface SearchHit { file: string, entryId: string, role: 'user' | 'assistant', snippet: string, atMs: number }
+/** What omp's store takes, and what `omp gc` would do or did (W50 §3.6). */
+export interface StorageReport { sessionsBytes: number, blobsBytes: number, archiveBytes: number, archiveDir: string, gc: unknown }
 
 /** Where another file of a conversation leaves the one open (plans/W29-conversations.md §3.2). */
 export interface Version {

@@ -9,7 +9,7 @@ import type { Ref } from 'vue'
  *  `issue` a commit's, a file's change's and an issue's (plans/W49-more-in-tabs.md). */
 export type SideView = 'overview' | 'agents' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'terminal' | 'artifact' | 'plugin-view' | 'pull' | 'commit' | 'diff' | 'issue'
 /** Settings' sections (`SettingsTab`). */
-export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'storage' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 
 export interface UiState {
   paletteOpen: Ref<boolean>

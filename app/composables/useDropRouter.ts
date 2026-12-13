@@ -3,6 +3,7 @@
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 import type { DragDropEvent } from '@tauri-apps/api/webview'
+import { isWindows } from '~/utils/platform'
 
 export interface DropZone {
   el: () => HTMLElement | null | undefined
@@ -50,8 +51,9 @@ export function useDropRouter(): DropRouter {
         hovered.value = undefined
         return
       }
-      // Positions are physical pixels; element rects are CSS pixels.
-      const scale = window.devicePixelRatio || 1
+      // Tauri calls the position physical, but only WebView2 (Windows) gives device pixels:
+      // macOS's (and GTK's) are already CSS pixels, so dividing put the cursor elsewhere.
+      const scale = isWindows ? window.devicePixelRatio || 1 : 1
       const zone = zoneAt(e.position.x / scale, e.position.y / scale)
       if (e.type === 'drop') {
         dragging.value = false

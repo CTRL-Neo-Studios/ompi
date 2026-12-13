@@ -19,6 +19,7 @@ mod overlays;
 mod pages;
 mod perf;
 mod plugins;
+mod search;
 mod sessions;
 mod tern;
 mod terminal;
@@ -143,6 +144,11 @@ pub fn run() {
             commands::artifact_comment,
             commands::artifact_page,
             commands::session_list,
+            commands::session_pin,
+            commands::session_search,
+            commands::session_text,
+            commands::storage_report,
+            commands::storage_clean,
             commands::session_open,
             commands::session_attach,
             commands::session_detach,
@@ -166,6 +172,8 @@ pub fn run() {
             commands::omp_config_list,
             commands::omp_config_set,
             commands::dir_bytes,
+            commands::folders,
+            commands::clipboard_files,
             commands::memory_list,
             commands::omp_config_reset,
             commands::omp_auth_key,

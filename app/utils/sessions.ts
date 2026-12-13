@@ -23,6 +23,8 @@ export interface SessionNode {
   /** A conversation forked from another on purpose: that one. */
   forkedFrom?: SessionNode
   latestMs: number
+  /** One of its files is in omp's pins: it lists first (plans/W50-sessions.md §3.3). */
+  pinned: boolean
 }
 
 /** omp's words for a fork made on purpose (`forkTrigger`). The others (`rewind`, `edit`,
@@ -71,7 +73,7 @@ export function conversations(list: readonly SessionMeta[]): SessionNode[] {
   const nodes = new Map<SessionMeta, SessionNode>()
   for (const [r, members] of groups) {
     const [meta, ...rest] = [...members].sort(newestFirst)
-    nodes.set(r, { meta: meta!, copies: rest.filter(isCopy), versions: rest.filter(s => !isCopy(s)), label: meta!.title, latestMs: meta!.lastActivityMs })
+    nodes.set(r, { meta: meta!, copies: rest.filter(isCopy), versions: rest.filter(s => !isCopy(s)), label: meta!.title, latestMs: meta!.lastActivityMs, pinned: members.some(s => s.pinned) })
   }
   for (const [r, node] of nodes) {
     const origin = isDeliberate(r) ? originOf(r) : undefined
@@ -80,7 +82,7 @@ export function conversations(list: readonly SessionMeta[]): SessionNode[] {
     node.forkedFrom = from
     if (node.meta.lastPrompt && node.label === from.meta.title) node.label = node.meta.lastPrompt
   }
-  return [...nodes.values()].sort((a, b) => b.latestMs - a.latestMs)
+  return [...nodes.values()].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.latestMs - a.latestMs)
 }
 
 /** The conversation `file` belongs to. */
@@ -162,5 +164,5 @@ export function projectFacts(list: readonly SessionMeta[], now = Date.now(), pro
   return out
 }
 
-/** A session file's size, as a deletion dialog says it. */
-export const sizeText = (n: number): string => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`)
+/** A size as dialogs say it: a session file to delete, omp's store (plans/W50-sessions.md §3.6). */
+export const sizeText = (n: number): string => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`)

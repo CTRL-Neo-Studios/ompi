@@ -38,6 +38,12 @@ pub struct SessionMeta {
     /// worktree's branch: the sidebar lists the session under that project (plans/W16 §3.1).
     pub checkout: Option<String>,
     pub branch: Option<String>,
+    /// How the session stopped when it didn't finish, read from its end as omp's picker does:
+    /// `error`, `aborted`, `interrupted` (cut off, or stopped mid tool call) or `pending` (no
+    /// reply to the last prompt).
+    pub ended: Option<&'static str>,
+    /// In omp's `session-pins.json`; set by `list` on each call, never cached.
+    pub pinned: bool,
 }
 
 #[derive(Deserialize)]
@@ -67,10 +73,10 @@ static LISTED: Mutex<BTreeMap<PathBuf, (u64, SystemTime, Option<SessionMeta>)>> 
 /// Most threads a list reads files on; the reads are small and mostly wait on the disk.
 const LIST_THREADS: usize = 8;
 
-pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
-    let root = root(agent_dir);
-    let Ok(projects) = std::fs::read_dir(&root) else { return Vec::new() };
-    let files: Vec<(PathBuf, u64, SystemTime)> = projects
+/// The session files of the store, `<root>/<project>/<file>.jsonl`, with their length and mtime.
+pub(crate) fn files(root: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+    let Ok(projects) = std::fs::read_dir(root) else { return Vec::new() };
+    projects
         .flatten()
         .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|d| std::fs::read_dir(d.path()).ok())
@@ -82,7 +88,33 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
             let m = std::fs::metadata(&p).ok()?;
             Some((p, m.len(), m.modified().ok()?))
         })
-        .collect();
+        .collect()
+}
+
+/// `read` of each item, with its index, on up to `LIST_THREADS` threads.
+pub(crate) fn in_parallel<I: Sync, T: Send>(items: &[I], read: impl Fn(&I) -> T + Sync) -> Vec<(usize, T)> {
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LIST_THREADS).min(items.len());
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut got = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { return got };
+                        got.push((i, read(item)));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    })
+}
+
+pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
+    let root = root(agent_dir);
+    let files = files(&root);
     let mut out = Vec::with_capacity(files.len());
     let mut stale = Vec::new();
     {
@@ -94,23 +126,7 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
             }
         }
     }
-    let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LIST_THREADS).min(stale.len());
-    let read: Vec<(usize, Option<SessionMeta>)> = std::thread::scope(|s| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                s.spawn(|| {
-                    let mut got = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(f) = stale.get(i) else { return got };
-                        got.push((i, read_meta(&f.0)));
-                    }
-                })
-            })
-            .collect();
-        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
-    });
+    let read = in_parallel(&stale, |f| read_meta(&f.0));
     let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
     // A file of this store the walk didn't find was deleted.
     let seen: HashSet<&Path> = files.iter().map(|f| f.0.as_path()).collect();
@@ -125,6 +141,10 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
     // starts, used or not (plans/W27-windows.md §6.5).
     out.retain(|m| m.title.is_some());
     out.sort_by(|a, b| b.last_activity_ms.cmp(&a.last_activity_ms));
+    let pins = pins(agent_dir);
+    for m in &mut out {
+        m.pinned = pins.contains(&m.id);
+    }
     out
 }
 
@@ -166,6 +186,8 @@ pub fn read_meta(path: &Path) -> Option<SessionMeta> {
         bytes: stat.map_or(0, |m| m.len()),
         checkout,
         branch,
+        ended: tail.ended,
+        pinned: false,
     })
 }
 
@@ -299,10 +321,14 @@ pub fn moved(agent_dir: &str, file: &str) -> Option<String> {
 /// One tool result can be megabytes, so the last step is large; past it the file's mtime stands in.
 const END_WINDOWS: [u64; 3] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024];
 
+/// How far from the end omp's picker looks for the last message, to say how a session ended.
+const STATUS_TAIL: u64 = 32 * 1024;
+
 #[derive(Default)]
 struct End {
     activity_ms: Option<u64>,
     prompt: Option<String>,
+    ended: Option<&'static str>,
 }
 
 /// The last message's timestamp and the last user prompt, from the end of the file. Lines are
@@ -329,9 +355,19 @@ fn read_end(path: &Path) -> End {
             }
             continue;
         };
+        // Only messages starting in the last 32 KiB, as omp's picker reads them: a session whose
+        // last message is further back reads as finished there, so it does here too.
+        let tail_from = len.saturating_sub(STATUS_TAIL);
+        let ended = messages
+            .iter()
+            .rev()
+            .take_while(|l| tail_from == 0 || start + (l.as_ptr() as usize - buf.as_ptr() as usize) as u64 > tail_from)
+            .find_map(|l| serde_json::from_slice::<Entry>(l).ok())
+            .and_then(|e| ended_by(&e.message));
         return End {
             activity_ms: field(last, br#""timestamp":""#).and_then(iso_ms),
             prompt: messages.iter().rev().find_map(|l| user_prompt(l)),
+            ended,
         };
     }
     End::default()
@@ -339,11 +375,168 @@ fn read_end(path: &Path) -> End {
 
 /// The string value after `key` in the first 400 bytes of `line`, where an entry keeps its
 /// id, parent and timestamp.
-fn field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a str> {
+pub(crate) fn field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a str> {
     let head = &line[..line.len().min(400)];
     let at = head.windows(key.len()).position(|w| w == key)? + key.len();
     let end = head[at..].iter().position(|&b| b == b'"')?;
     std::str::from_utf8(&head[at..at + end]).ok()
+}
+
+/// A `message` entry, as much as search, copying and the end status read.
+#[derive(Deserialize)]
+pub(crate) struct Entry {
+    pub id: Option<String>,
+    pub timestamp: Option<String>,
+    pub message: Message,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Message {
+    pub role: String,
+    pub stop_reason: Option<String>,
+    #[serde(default)]
+    pub content: Content,
+}
+
+/// A message's `content`, a string or blocks: its text blocks joined (thinking, tool calls and
+/// pictures left out), and whether it calls a tool. Read block by block so tool arguments and
+/// pictures are skipped, never built.
+#[derive(Default)]
+pub(crate) struct Content {
+    pub text: String,
+    pub tool_call: bool,
+}
+
+impl<'de> Deserialize<'de> for Content {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = Content;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a string or content blocks")
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Content, E> {
+                Ok(Content { text: s.to_owned(), tool_call: false })
+            }
+            fn visit_string<E>(self, text: String) -> Result<Content, E> {
+                Ok(Content { text, tool_call: false })
+            }
+            fn visit_unit<E>(self) -> Result<Content, E> {
+                Ok(Content::default())
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Content, A::Error> {
+                #[derive(Deserialize)]
+                struct Block {
+                    #[serde(rename = "type", default)]
+                    kind: String,
+                    text: Option<String>,
+                }
+                let mut c = Content::default();
+                while let Some(b) = seq.next_element::<Block>()? {
+                    match (b.kind.as_str(), b.text) {
+                        ("text", Some(t)) if c.text.is_empty() => c.text = t,
+                        ("text", Some(t)) => {
+                            c.text.push('\n');
+                            c.text.push_str(&t);
+                        }
+                        ("toolCall", _) => c.tool_call = true,
+                        _ => {}
+                    }
+                }
+                Ok(c)
+            }
+        }
+        d.deserialize_any(Visit)
+    }
+}
+
+/// How a session whose last message is `m` ended, as omp's picker says it; `None` when it finished.
+fn ended_by(m: &Message) -> Option<&'static str> {
+    match (m.role.as_str(), m.stop_reason.as_deref()) {
+        ("assistant", Some("error")) => Some("error"),
+        ("assistant", Some("aborted")) => Some("aborted"),
+        ("assistant", Some("length")) => Some("interrupted"),
+        ("assistant", _) if m.content.tool_call => Some("interrupted"),
+        ("toolResult", _) => Some("interrupted"),
+        ("user", _) => Some("pending"),
+        _ => None,
+    }
+}
+
+/// omp's pinned sessions, `<agentDir>/session-pins.json`.
+const PINS: &str = "session-pins.json";
+
+/// The pinned sessions' ids, in the file's order. As omp reads the file: an array, of which
+/// only the strings count; anything else is nothing pinned.
+pub fn pins(agent_dir: &str) -> Vec<String> {
+    let Ok(bytes) = std::fs::read(Path::new(agent_dir).join(PINS)) else { return Vec::new() };
+    match serde_json::from_slice(&bytes) {
+        Ok(serde_json::Value::Array(ids)) => ids
+            .into_iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Pin or unpin session `id`, written as omp writes the file (tab-indented, to a temp file then
+/// renamed, owner-only) so omp's own picker agrees.
+// shortcut: doesn't take omp's `session-pins.json.lock`, so a pin omp writes in the same instant
+// can be lost; take the lock if both start writing pins often.
+pub fn pin(agent_dir: &str, id: &str, pinned: bool) -> Result<(), String> {
+    use std::io::Write;
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids = pins(agent_dir);
+    if pinned == ids.iter().any(|i| i == id) {
+        return Ok(());
+    }
+    if pinned {
+        ids.push(id.to_owned());
+    } else {
+        ids.retain(|i| i != id);
+    }
+    let mut body = Vec::new();
+    ids.serialize(&mut serde_json::Serializer::with_formatter(&mut body, serde_json::ser::PrettyFormatter::with_indent(b"\t"))).map_err(|e| e.to_string())?;
+    let file = Path::new(agent_dir).join(PINS);
+    let tmp = Path::new(agent_dir).join(format!("{PINS}.ompi-{}.tmp", std::process::id()));
+    let written = (|| -> std::io::Result<()> {
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        open.open(&tmp)?.write_all(&body)?;
+        std::fs::rename(&tmp, &file)
+    })();
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", file.display())
+    })
+}
+
+/// How much omp's store takes, and what `omp gc` would do (Settings › Storage).
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageReport {
+    pub sessions_bytes: u64,
+    pub blobs_bytes: u64,
+    pub archive_bytes: u64,
+    /// Where `omp gc` keeps the sessions it archives, gzipped: `<agentDir>/../archive/sessions`.
+    pub archive_dir: String,
+    /// `omp gc --json`, a dry run.
+    pub gc: serde_json::Value,
+}
+
+/// The store's sizes; a folder that isn't there takes 0.
+pub fn storage(agent_dir: &str, gc: serde_json::Value) -> StorageReport {
+    let agent = Path::new(agent_dir);
+    let archive_dir = agent.parent().unwrap_or(agent).join("archive").join("sessions").to_string_lossy().into_owned();
+    let size = |p: &Path| crate::ompcfg::dir_bytes(&[p.to_string_lossy().into_owned()]);
+    StorageReport { sessions_bytes: size(&root(agent_dir)), blobs_bytes: size(&agent.join("blobs")), archive_bytes: size(Path::new(&archive_dir)), archive_dir, gc }
 }
 
 /// A user message's text on one line, shortened like a title; `None` for other messages.
@@ -358,7 +551,7 @@ fn user_prompt(line: &[u8]) -> Option<String> {
 
 /// Milliseconds since the epoch for an RFC 3339 UTC time as omp writes it
 /// (`2026-12-05T05:33:34.536Z`). Other offsets aren't written by omp and read as `None`.
-fn iso_ms(s: &str) -> Option<u64> {
+pub(crate) fn iso_ms(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || !s.ends_with('Z') {
         return None;
@@ -602,6 +795,89 @@ mod tests {
         std::fs::create_dir_all(d.path.join("sessions/-proj")).unwrap();
         let s = d.path.to_string_lossy().into_owned();
         (d, s)
+    }
+
+    #[test]
+    fn a_session_ends_as_omp_picker_says() {
+        let (d, _agent) = store();
+        let path = d.path.join("sessions/-proj/e.jsonl");
+        let ended = |lines: &[&str]| {
+            let mut f = File::create(&path).unwrap();
+            writeln!(f, r#"{{"type":"session","id":"e","cwd":"/p"}}"#).unwrap();
+            for l in lines {
+                writeln!(f, "{l}").unwrap();
+            }
+            drop(f);
+            read_meta(&path).unwrap().ended
+        };
+        let msg = |m: &str| format!(r#"{{"type":"message","id":"x","parentId":null,"timestamp":"2026-12-05T05:00:00.000Z","message":{m}}}"#);
+        let answer = |stop: &str, content: &str| msg(&format!(r#"{{"role":"assistant","content":{content},"stopReason":"{stop}"}}"#));
+        let text = r#"[{"type":"text","text":"done"}]"#;
+        assert_eq!(ended(&[&answer("stop", text)]), None);
+        assert_eq!(ended(&[&answer("error", text)]), Some("error"));
+        assert_eq!(ended(&[&answer("aborted", text)]), Some("aborted"));
+        assert_eq!(ended(&[&answer("length", text)]), Some("interrupted"));
+        assert_eq!(ended(&[&answer("toolUse", r#"[{"type":"text","text":"reading"},{"type":"toolCall","id":"t","name":"read","arguments":{"path":"a"}}]"#)]), Some("interrupted"));
+        assert_eq!(ended(&[&msg(r#"{"role":"toolResult","toolCallId":"t","content":[{"type":"text","text":"x"}]}"#)]), Some("interrupted"));
+        assert_eq!(ended(&[&msg(r#"{"role":"user","content":"hi"}"#)]), Some("pending"));
+        // Entries that aren't messages, and a last line still being written, don't count.
+        let half = &msg(r#"{"role":"user","content":"hi"}"#)[..60];
+        assert_eq!(ended(&[&answer("error", text), r#"{"type":"model_change","id":"m"}"#, half]), Some("error"));
+        // A last message further back than omp's picker reads: finished, as it says.
+        let big = format!(r#"{{"type":"custom","id":"c","data":"{}"}}"#, "x".repeat(40 * 1024));
+        assert_eq!(ended(&[&answer("error", text), &big]), None);
+    }
+
+    #[test]
+    fn pins_are_written_as_omp_writes_them_and_listed() {
+        let (d, agent) = store();
+        let file = d.path.join("session-pins.json");
+        assert!(pins(&agent).is_empty());
+        pin(&agent, "a", true).unwrap();
+        pin(&agent, "b", true).unwrap();
+        pin(&agent, "a", true).unwrap();
+        assert_eq!(pins(&agent), ["a", "b"]);
+        pin(&agent, "a", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[\n\t\"b\"\n]");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        pin(&agent, "b", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]");
+        // Only an array's strings count, as omp reads it.
+        std::fs::write(&file, r#"["s1", 3, null, "zz"]"#).unwrap();
+        assert_eq!(pins(&agent), ["s1", "zz"]);
+        std::fs::write(&file, r#"{"s1": true}"#).unwrap();
+        assert!(pins(&agent).is_empty());
+        // The list marks pinned sessions without reading their files again.
+        let ask = r#"{"type":"message","message":{"role":"user","content":"hi"}}"#;
+        write(&d.path.join("sessions/-proj/s1.jsonl"), &[r#"{"type":"session","id":"s1","cwd":"/p"}"#, ask]);
+        write(&d.path.join("sessions/-proj/s2.jsonl"), &[r#"{"type":"session","id":"s2","cwd":"/p"}"#, ask]);
+        let pinned = || {
+            let mut all: Vec<_> = list(&agent).into_iter().map(|m| (m.id, m.pinned)).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(pinned(), [("s1".to_string(), false), ("s2".to_string(), false)]);
+        pin(&agent, "s2", true).unwrap();
+        assert_eq!(pinned(), [("s1".to_string(), false), ("s2".to_string(), true)]);
+    }
+
+    #[test]
+    fn storage_sizes_the_store_blobs_and_archive() {
+        let d = tempdir::Dir::new();
+        let agent = d.path.join("agent");
+        for (f, n) in [("agent/sessions/-p/a.jsonl", 10), ("agent/blobs/b", 5), ("archive/sessions/-p/c.jsonl.gz", 3)] {
+            std::fs::create_dir_all(d.path.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.path.join(f), "x".repeat(n)).unwrap();
+        }
+        let r = storage(&agent.to_string_lossy(), serde_json::json!({ "apply": false }));
+        assert_eq!((r.sessions_bytes, r.blobs_bytes, r.archive_bytes), (10, 5, 3));
+        assert_eq!(Path::new(&r.archive_dir), d.path.join("archive/sessions"));
+        std::fs::remove_dir_all(d.path.join("archive")).unwrap();
+        assert_eq!(storage(&agent.to_string_lossy(), serde_json::Value::Null).archive_bytes, 0);
     }
 
     #[test]

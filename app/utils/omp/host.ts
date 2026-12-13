@@ -5,7 +5,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
-import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SessionMeta, SessionsChanged, Version } from './types'
+import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
@@ -89,6 +89,10 @@ export const host = {
   ompConfigSet: (key: string, value: string) => invoke<OmpConfigEntry>('omp_config_set', { key, value }),
   /** Bytes in the folders `paths` name, files below them included; missing ones count 0. */
   dirBytes: (paths: string[]) => invoke<number>('dir_bytes', { paths }),
+  /** Which of `paths` are folders, in order. */
+  folders: (paths: string[]) => invoke<boolean[]>('folders', { paths }),
+  /** Files and folders copied in Finder or File Explorer, as paths; empty when none were. */
+  clipboardFiles: () => invoke<string[]>('clipboard_files'),
   /** What omp remembers about a project, newest first, from the memory file omp's status names. */
   memoryList: (db: string) => invoke<MemoryRow[]>('memory_list', { db }),
   /** `omp config reset`: back to omp's default. Resolves with the key as it is afterwards. */
@@ -207,6 +211,15 @@ export const host = {
   setVisible: (handle: number, visible: boolean) => invoke('session_visible', { handle, visible }),
   refreshFile: (handle: number) => invoke('session_refresh_file', { handle }),
   deleteSession: (file: string) => invoke('session_delete', { file }),
+  /** Pin or unpin a session by id, in omp's own pins (plans/W50-sessions.md §3.3). */
+  pinSession: (id: string, pinned: boolean) => invoke('session_pin', { id, pinned }),
+  /** Sessions where what was said holds every word of `query`, newest first, one hit each (W50 §3.1). */
+  searchSessions: (query: string, limit = 20) => invoke<SearchHit[]>('session_search', { query, limit }),
+  /** A session as plain Markdown: what the user and omp said (W50 §3.2, Copy as text). */
+  sessionText: (file: string) => invoke<string>('session_text', { file }),
+  storageReport: () => invoke<StorageReport>('storage_report'),
+  /** `omp gc --apply`: what it did. */
+  storageClean: () => invoke<unknown>('storage_clean'),
   /** How `others`, the rest of `file`'s conversation, leave it (plans/W29 §3.2). */
   sessionVersions: (file: string, others: string[]) => invoke<Version[]>('session_versions', { file, others }),
   readPlan: (file: string, slug: string) => invoke<string>('plan_read', { file, slug }),

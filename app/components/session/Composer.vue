@@ -19,10 +19,11 @@ import { fitBefore, mentionTail, mentionText, rankFiles } from '~/utils/omp/ment
 import type { FileHit } from '~/utils/omp/mentions'
 import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
 import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
-import { PASTE_MENU_LINES, collapses, dropImageMarker, expandPastes, imageMarker, keywordNote, keywordsIn, laterChoices, nextAt, pasteToken, sideQuestion } from '~/utils/omp/composer-extras'
+import { PASTE_MENU_LINES, collapses, dropImageMarker, expandPastes, holdsFiles, imageMarker, keywordNote, keywordsIn, laterChoices, nextAt, pasteToken, sideQuestion } from '~/utils/omp/composer-extras'
 import type { Paste } from '~/utils/omp/composer-extras'
 import { baseName, inside, join, parentOf, sameFolder } from '~/utils/paths'
 import { imageBlock } from '~/utils/omp/schema'
+import { host } from '~/utils/omp/host'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { ImageBlock } from '~/utils/omp/schema'
 
@@ -32,6 +33,8 @@ const props = defineProps<{ session: Session, fused?: boolean, requests?: { prim
 const emit = defineEmits<{ tuiCommand: [name: string, args: string] }>()
 const ui = useUi()
 const drop = useDropRouter()
+/** A drag from the file manager is over this composer. */
+const dropping = computed(() => !!root.value && drop.hovered.value?.el() === root.value)
 const toast = useToast()
 const { settings } = useSettings()
 const markdown = computed(() => settings.value.composer.markdown)
@@ -468,24 +471,40 @@ async function attach() {
   else if (typeof picked === 'string') files.value = [...new Set([...files.value, picked])]
 }
 
+/** Files and folders dropped or pasted from the file manager: a file is attached, a folder goes in
+ *  as its path, at the caret. */
+async function addPaths(paths: string[]): Promise<void> {
+  const dirs = await host.folders(paths).catch(() => paths.map(() => false))
+  const folders = paths.filter((_, i) => dirs[i])
+  const rest = paths.filter((_, i) => !dirs[i])
+  if (rest.length) files.value = [...new Set([...files.value, ...rest])]
+  if (folders.length) insertAtCaret(`${folders.join(' ')} `)
+  else focusInput()
+}
+
+/** Pasted text: a long one as a token, or omp's choice from its line count (§3.2). */
+function pasteText(pasted: string): void {
+  if (!collapses(pasted)) return insertAtCaret(pasted)
+  if (pasted.split('\n').length >= PASTE_MENU_LINES) pasteAsk.value = pasted
+  else attachPaste(pasted, 'inline')
+}
+
 async function onPaste(e: ClipboardEvent) {
-  const item = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'))
-  if (!item) {
-    // A long text (§3.2): a token, or omp's choice from its line count.
-    const pasted = e.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n')
-    if (!pasted || !collapses(pasted)) return
-    e.preventDefault()
-    if (pasted.split('\n').length >= PASTE_MENU_LINES) pasteAsk.value = pasted
-    else attachPaste(pasted, 'inline')
-    return
-  }
+  const dt = e.clipboardData
+  // Read now: the clipboard's items are gone once the event is over.
+  const imageItem = [...(dt?.items ?? [])].find(i => i.type.startsWith('image/'))
+  const imageFile = imageItem?.getAsFile()
+  const pasted = dt?.getData('text/plain').replace(/\r\n?/g, '\n') ?? ''
+  const copied = holdsFiles(dt)
+  // Plain text: the input pastes it itself.
+  if (!copied && !imageItem && !collapses(pasted)) return
   e.preventDefault()
-  const file = item.getAsFile()
-  if (file) {
-    const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()))
-    addImage(imageBlock(data, file.type))
-    return
+  if (copied) {
+    const paths = await host.clipboardFiles().catch(() => [])
+    if (paths.length) return addPaths(paths)
   }
+  if (imageFile) return addImage(imageBlock(bytesToBase64(new Uint8Array(await imageFile.arrayBuffer())), imageFile.type))
+  if (pasted) return pasteText(pasted)
   // WebKit sometimes exposes pasted screenshots only through the native clipboard.
   try {
     const img = await readImage()
@@ -518,7 +537,7 @@ onMounted(() => {
   unregister = drop.register({
     el: () => root.value,
     priority: 10,
-    onDrop: paths => (files.value = [...new Set([...files.value, ...paths])]),
+    onDrop: paths => void addPaths(paths),
   })
   focusInput()
 })
@@ -590,8 +609,23 @@ const placeholder = computed(() =>
   <div
     ref="root"
     class="composer soft-edge"
-    :class="{ fused, tall, dropping: drop.hovered.value?.priority === 10 }"
+    :class="{ fused, tall }"
   >
+    <!-- Something dragged from the file manager: while it's anywhere in the window the composer
+         shows it takes files; over it, what a drop does. -->
+    <div
+      v-if="drop.dragging.value"
+      class="drop-target"
+      :class="{ over: dropping }"
+    >
+      <template v-if="dropping">
+        <UIcon
+          name="i-lucide-paperclip"
+          class="size-4"
+        />
+        <span>Drop to attach. A folder goes in as its path.</span>
+      </template>
+    </div>
     <UButton
       :icon="tall ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
       color="neutral"
@@ -1037,7 +1071,26 @@ const placeholder = computed(() =>
 /* About 60% of the panel: room to write a long message and see it whole. The textarea sizes
    itself inline as it grows, hence the !important. */
 .composer.tall :deep(:is(textarea, .composer-editor)) { height: 55vh !important; max-height: none; }
-.composer.dropping { box-shadow: 0 0 0 2px var(--ui-primary); }
+.drop-target {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1.5px dashed color-mix(in srgb, var(--ui-primary) 45%, transparent);
+  border-radius: inherit;
+  font-size: 13px;
+  color: var(--ui-primary);
+  pointer-events: none;
+  transition: background-color .15s var(--ease-out), border-color .15s var(--ease-out);
+}
+.drop-target.over {
+  border-style: solid;
+  border-color: var(--ui-primary);
+  background: color-mix(in srgb, var(--ui-bg) 78%, var(--ui-primary));
+}
 /* Default: frosted, with a hairline of light along the top (the field shows through in Phase 7). */
 :root[data-preset="default"] .composer {
   background: color-mix(in srgb, var(--ui-bg) 58%, transparent);
