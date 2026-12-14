@@ -6,7 +6,7 @@
 // never restarts omp).
 import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, EffectScope, Ref } from 'vue'
-import { computed, defineAsyncComponent, effectScope, markRaw, ref, shallowReactive, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, effectScope, h, markRaw, ref, shallowReactive, watch } from 'vue'
 import { errorText, logError } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { openStore } from '~/utils/store'
@@ -43,7 +43,21 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
     icon: () => 'i-lucide-house',
   },
   session: {
-    component: markRaw(defineAsyncComponent(() => import('~/components/tabs/SessionTab.vue'))),
+    // The pane takes its session when it mounts, not from whoever showed the tab: the pane loads
+    // asynchronously and leaves through a transition, so it can mount after its tab was shown and
+    // before, or after, its session was made or let go. A tab still open and not parked gets its
+    // session now (`sessionFor`); a pane whose tab has gone, mounting on its way out, draws nothing.
+    // Before, a pane mounting without one failed with "No session for tab …" (plans/W62 §6).
+    component: markRaw(defineAsyncComponent(async () => {
+      const SessionTab = (await import('~/components/tabs/SessionTab.vue')).default
+      return defineComponent({
+        props: { tab: { type: Object as () => Tab, required: true } },
+        setup(props) {
+          const has = !!useTabs().sessionFor(props.tab.id)
+          return () => (has ? h(SessionTab, { tab: props.tab }) : null)
+        },
+      })
+    })),
     title(tab, session) {
       const name = session?.state.value?.sessionName
       if (name) return name
@@ -68,8 +82,8 @@ export interface Tabs {
   active: ComputedRef<Tab | undefined>
   activeSession: ComputedRef<Session | undefined>
   sessionOf(tabId: string): Session | undefined
-  /** The session of an open session tab, made now if it isn't yet. A pane has mounted without one
-   *  twice in the e2e harness, after a reload; the cause wasn't found (plans/W62 §6). */
+  /** The session of an open session tab, made now if it isn't yet; none for a tab that has gone
+   *  or is parked. What a session pane mounts with (`TAB_KINDS.session`). */
   sessionFor(tabId: string): Session | undefined
   /** Sessions whose omp process is running. */
   running(): Session[]

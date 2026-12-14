@@ -81,10 +81,26 @@ One pass: the top row, the ripple, the spectrum and its worker; then the harness
   ompi was behind; the first frame after a wake now moves by one frame's time.
 - **A canvas between `left` and `right`** keeps its own width: the strip was 24 px wide until its
   width was set outright.
-- **"No session for tab …"**, seen once in W59, came back twice after a reload in the harness: a
-  session's pane mounted before its tab had a session. Not reproduced in six reloads after; the
-  cause wasn't found. A pane now makes its tab's session if it isn't there yet
-  (`sessionFor` in `useTabs.ts`), and the tabs' restore logs a failure instead of losing it.
+- **"No session for tab …"**, seen once in W59 and twice after a reload in W62's harness: a
+  session's pane mounted while its tab had no session. The pane only read the session, trusting
+  that whoever showed the tab had made it first; but the pane is loaded asynchronously and leaves
+  through a transition, so its mounting isn't tied to that moment. Fixed (14 December, at the
+  user's word) by making the pane take its session as it mounts: a tab still open and not parked
+  gets one then (`sessionFor`), and a pane whose tab has gone, mounting on its way out, draws
+  nothing (`TAB_KINDS.session` in `useTabs.ts`); the tabs' restore logs a failure instead of
+  losing it.
+  - **Not reproduced** before the fix, in: 2 cold starts of the harness, 5 reloads after real
+    edits to `Composer.vue`, `SessionTab.vue`, `useSession.ts`, `useTabs.ts` and
+    `useComposerLife.ts` and 5 after only touching them, 3 reloads during a streaming reply, and
+    about a dozen plain reloads; the last rounds with a trail of every activate, make and drop
+    printed whenever a pane found no session. So which path left the pane without one is a
+    reading of the code, not something seen.
+  - After the fix: reloads, a tab opened and closed at once with the same conversation opened
+    again, and a pane asked for a tab that doesn't exist: no error, the pane shown, no session made
+    for the missing tab.
+  - Debugging through `import('/_nuxt/composables/useTabs.ts')` after an edit loads a second copy
+    of the module (the app imports it with Vite's `?t=` stamp), with its own tabs and restore:
+    import the URL the page already loaded.
 - **Cost of lights that always move** (the perf harness, `--build dev`, CPU % of one core,
   app / web content / GPU):
 
