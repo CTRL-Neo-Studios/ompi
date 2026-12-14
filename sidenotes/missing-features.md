@@ -613,5 +613,15 @@ From `plans/W61-dancing-lights.md` §5–§6, 13 December 2026.
 | What | Seen | Where to start |
 |---|---|---|
 | Lights in Technical | Not built, with W59's Technical part | `paintWindow` in `useField.ts` |
-| Fireflies drifting at rest | Left out for the cost (W61.D1) | `stepRow` in `useField.ts` |
+| Fireflies drifting at rest | Superseded by W62: the lights always move | — |
 | Not seen | A failed run; reduced motion; the native window | The dev build |
+
+## 22. The top row and the composer, left by W62
+
+From `plans/W62-shell-and-composer.md` §6, 14 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The lights' cost at rest | About 5 points of a core at 15 fps; lower with fewer frames, or a switch | `REST_MS` in `workers/lights.worker.ts` |
+| "No session for tab …" | Seen three times after a reload; worked around (`sessionFor`), the cause not found | `useTabs.ts`, the restore |
+| Not seen | The native window (the 44 px row with the window's buttons needs the app rebuilt); reduced motion; a failed run | The dev build |

@@ -172,15 +172,14 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
   --right-inner: 272px;
   display: grid;
   grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
-  grid-template-rows: 36px minmax(0, 1fr);
+  grid-template-rows: 44px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   padding: 0 0 8px;
   transition: grid-template-columns .22s var(--ease-out);
 }
 .shell > .side, .shell > .panel { grid-row: 2; }
-.shell > .top-drag { grid-row: 1; grid-column: 1; }
-.shell > .top-tabs-cell { grid-row: 1; grid-column: 2 / -1; }
+.shell > .top-tabs-cell { grid-row: 1; grid-column: 1 / -1; }
 .shell.no-left { --left: 8px; }
 .shell.no-right { --right: 8px; }
 /* An artifact over the whole width: the panel's column is down to a margin, and the panel hidden
@@ -296,9 +295,8 @@ html[data-preset="technical"] .field-under { position: fixed; }
    rim breathe as an opacity animation the compositor runs, with no frame drawn. */
 @keyframes breathe { 50% { opacity: .5; } }
 html[data-preset="default"] .field-under.breathing,
-html[data-preset="default"] .island.breathing::after,
-html[data-preset="default"] .island.breathing .lights-row { animation: breathe 5s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .breathing, .breathing::after, .breathing .lights-row { animation: none !important; } }
+html[data-preset="default"] .island.breathing::after { animation: breathe 5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .breathing, .breathing::after { animation: none !important; } }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited
@@ -476,12 +474,12 @@ div[data-tauri-decorum-tb] {
 }
 
 /* Room for the window's controls, in the top row (plans/W58-shell.md §3.2). macOS: the traffic
-   lights, over the left sidebar, or before the tabs when it is closed. Windows (`data-os`,
+   lights, at the row's left end, before its buttons (plans/W62 §3.1). Windows (`data-os`,
    plugins/os.client.ts): the row lies under decorum's 32 px bar, whose three buttons take its
    right end; the row's empty part drags the window (plans/W27-windows.md §3.5). */
-html:not([data-os="windows"]) .shell.no-left > .top-tabs-cell { padding-left: 68px; }
+html:not([data-os="windows"]) .shell > .top-tabs-cell { padding-left: 72px; }
 /* Toasts start under the top row, so they never cover its bell and Settings (plans/W60 §3.1). */
-ol[data-slot="viewport"] { margin-top: 36px; }
+ol[data-slot="viewport"] { margin-top: 44px; }
 html[data-os="windows"] {
   .shell { grid-template-rows: 32px minmax(0, 1fr); }
   .shell > .top-tabs-cell { padding-right: 140px; }

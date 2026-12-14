@@ -8,16 +8,18 @@ import type { Session } from '~/composables/useSession'
 import { ENDING_MS, typed } from '~/utils/composer-life'
 import type { Ending, LifeInput } from '~/utils/composer-life'
 
-/** The composer in front, as the rules read it; `now` and `running` are the field's. `heard`: its
- *  session's count of omp's chunks and last tool start, for the lights (plans/W61 §3.3). */
-export const lifeState: Omit<LifeInput, 'now' | 'running'> & { heard?: { chunks: number, toolAt: number } } = { focused: false, typedAt: 0, typing: 0 }
+/** The composer in front, as the rules read it; `now` and `running` are the field's. `sentAt`:
+ *  when its last prompt was sent, for the ripple (plans/W62 §3.2). */
+export const lifeState: Omit<LifeInput, 'now' | 'running'> & { sentAt: number } = { focused: false, typedAt: 0, typing: 0, sentAt: 0 }
 
-let wakeField: (() => void) | undefined
-/** The field's wake, set while it is mounted. */
-export function onLifeChange(wake: (() => void) | undefined): void {
-  wakeField = wake
+const wakes = new Set<() => void>()
+/** Called each time the composer in front tells something new (the field's wake, the lights');
+ *  returns the way to stop. */
+export function onLifeChange(wake: () => void): () => void {
+  wakes.add(wake)
+  return () => wakes.delete(wake)
 }
-const poke = () => wakeField?.()
+const poke = () => wakes.forEach(w => w())
 
 /** How the session's last run ended (§3.2), and when; read from its last reply as it settles. */
 export function useEnding(session: Session): Ref<{ kind: Ending, at: number } | undefined> {
@@ -37,9 +39,16 @@ const TYPING = new Set(['Backspace', 'Delete', 'Enter', 'Tab'])
 /**
  * Follow the composer `root` (its `.composer` box) while `active` (its session is in front): the
  * caret's place in the plain text box (`textarea`) or the Markdown editor, the selection, keys,
- * the session's `ending`, and what omp sends it (`heard`).
+ * and the `session`'s sends and endings.
  */
-export function trackComposer(root: Ref<HTMLElement | null | undefined>, textarea: () => HTMLTextAreaElement | undefined, active: () => boolean, ending: Ref<{ kind: Ending, at: number } | undefined>, heard: { chunks: number, toolAt: number }): void {
+export function trackComposer(root: Ref<HTMLElement | null | undefined>, textarea: () => HTMLTextAreaElement | undefined, active: () => boolean, session: Session): void {
+  const ending = useEnding(session)
+  // A send starts the session's run: the ripple goes from the send button (plans/W62 §3.2).
+  watch(() => session.streaming.value, (on, was) => {
+    if (!on || was || !active()) return
+    lifeState.sentAt = performance.now()
+    poke()
+  })
   let raf = 0
   /** A copy of the text box's text, laid out as it is, to find where a character sits. */
   let mirror: HTMLDivElement | undefined
@@ -116,6 +125,7 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
     const now = performance.now()
     lifeState.typing = typed(lifeState.typing, lifeState.typedAt, now)
     lifeState.typedAt = now
+    poke()
   }
   const selection = () => root.value?.contains(document.activeElement) && later()
 
@@ -127,7 +137,6 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
     }
     // Focused on mount, before it was followed (the composer takes the caret as it opens).
     if (el?.contains(document.activeElement)) focusIn()
-    if (el && active()) lifeState.heard = heard
   }, { immediate: true })
   document.addEventListener('selectionchange', selection)
   // An ending told to the field: the session in front's, with a wake when its gesture ends.
@@ -140,7 +149,6 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
   // Brought to the front: its state is the field's now.
   watch(active, (on) => {
     if (!on) return
-    lifeState.heard = heard
     lifeState.focused = !!root.value?.contains(document.activeElement)
     lifeState.selection = undefined
     lifeState.ending = undefined

@@ -313,12 +313,8 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
             </template>
           </aside>
 
-          <!-- The top row (plans/W58-shell.md §3.2): the window's buttons and a handle over the
-             left sidebar, the tabs from the panel's left edge. -->
-          <div
-            class="top-drag"
-            data-tauri-drag-region
-          />
+          <!-- The top row (plans/W58-shell.md §3.2), across the whole window from the window's
+             buttons (plans/W62 §3.1); its empty part drags the window. -->
           <TopTabs class="top-tabs-cell" />
         </div>
       </UContextMenu>

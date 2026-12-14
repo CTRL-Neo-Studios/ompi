@@ -71,10 +71,10 @@ const OFF_CSS: Record<string, string> = {
   acts: '.acts{display:none!important}',
   // The living composer (plans/W59): its breathing; its following stops where the field checks
   // `perfOff('life')`.
-  life: '.breathing,.breathing::after,.breathing .lights-row{animation:none!important}',
-  // The dancing lights (plans/W61) alone, W59's patch kept: nothing to hide, the field checks
-  // `perfOff('lights')`.
-  lights: '',
+  life: '.breathing,.breathing::after{animation:none!important}',
+  // The dancing lights (plans/W61, W62) alone, W59's patch kept: their worker is told to stop
+  // (`useLightsRow` checks `perfOff('lights')`).
+  lights: '.lights-row{display:none!important}',
   // History hidden, the live turn kept: UChatMessages' `article`s and any entry row without it.
   chat: 'article:not(:has([data-live-turn])),[id^="entry-"]:not(:has([data-live-turn])){content-visibility:hidden!important}',
 }

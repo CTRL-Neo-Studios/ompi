@@ -289,9 +289,9 @@ pub fn run() {
             // Overlay titlebar with inset traffic lights; `titleBarStyle` is set in tauri.conf.json.
             let main = app.get_webview_window("main").expect("main window");
             main.create_overlay_titlebar()?;
-            // Centred in the 36 px top row (plans/W58-shell.md §3.2).
+            // Centred in the 44 px top row (plans/W58-shell.md §3.2, plans/W62 §3.1).
             #[cfg(target_os = "macos")]
-            main.set_traffic_lights_inset(12.0, 11.0)?;
+            main.set_traffic_lights_inset(12.0, 15.0)?;
             Ok(())
         })
         .build(tauri::generate_context!())

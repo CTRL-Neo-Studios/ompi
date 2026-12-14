@@ -49,7 +49,9 @@ const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: numb
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
-trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), () => useTabs().activeSession.value === props.session, useEnding(props.session), props.session.heard)
+trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), () => useTabs().activeSession.value === props.session, props.session)
+// The dancing lights along its foot, drawn off the main thread (plans/W62 §3.3).
+useLightsRow(useTemplateRef<HTMLCanvasElement>('lights'), props.session, () => useTabs().activeSession.value === props.session)
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()
@@ -614,9 +616,10 @@ const placeholder = computed(() =>
     class="composer soft-edge"
     :class="{ fused, tall }"
   >
-    <!-- The dancing lights (plans/W61): drawn by the field, above the glass, which would blur
-         them into a glow; in the foot's padding, under the controls. -->
+    <!-- The dancing lights (plans/W61, W62): drawn in a worker (`useLightsRow`), above the glass,
+         which would blur them into a glow; in the foot's padding, under the controls. -->
     <canvas
+      ref="lights"
       class="lights-row"
       aria-hidden="true"
     />
@@ -1109,7 +1112,9 @@ const placeholder = computed(() =>
 }
 :root[data-preset="default"].dark .composer { box-shadow: inset 0 1px 0 #ffffff26; }
 :root[data-preset="default"] .composer.fused { box-shadow: none; }
-.lights-row { position: absolute; right: 12px; bottom: 1px; left: 12px; display: none; height: 8px; pointer-events: none; }
+/* A canvas keeps its own width between `left` and `right`: the width is set outright. */
+/* Its own layer, so its frames don't repaint the frosted composer around it. */
+.lights-row { position: absolute; bottom: 1px; left: 12px; display: none; width: calc(100% - 24px); height: 12px; pointer-events: none; transform: translateZ(0); }
 :root[data-preset="default"] .lights-row { display: block; }
 .mark { position: absolute; top: 12px; right: 38px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 /* omp's own tint for its keywords: a warm gradient on the word. */

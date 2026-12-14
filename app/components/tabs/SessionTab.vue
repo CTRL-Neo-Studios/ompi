@@ -24,7 +24,7 @@ const toast = useToast()
 
 // Resolved once: closing a tab drops its session before this pane unmounts, so it must never
 // re-look it up.
-const resolved = tabs.sessionOf(props.tab.id)
+const resolved = tabs.sessionFor(props.tab.id)
 if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
 const session = computed(() => resolved)
 provideSession(resolved)

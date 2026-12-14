@@ -326,11 +326,18 @@ function onWheel(e: WheelEvent): void {
   mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
 }
 .tab { position: relative; display: flex; flex: none; align-items: center; max-width: 220px; font-size: 13px; color: var(--ui-text-dimmed); transition: color .15s ease-out; }
+/* Gathered at the centre (plans/W62 §3.1): auto margins centre them while they fit and, unlike
+   `justify-content: center`, leave the first one reachable once they scroll. */
+.tab:first-child { margin-inline-start: auto; }
+.tab:last-child { margin-inline-end: auto; }
 .tab:hover { color: var(--ui-text-muted); }
 .tab.on { color: var(--ui-text-highlighted); }
-.pick { display: flex; min-width: 0; align-items: center; gap: 6px; padding: 3px 20px 3px 8px; border-radius: 6px; }
+/* Capsules (plans/W62 §3.1): the one shown is lit, the others only on hover. */
+.pick { display: flex; min-width: 0; align-items: center; gap: 6px; padding: 5px 26px 5px 12px; border-radius: 999px; transition: background-color .15s ease-out; }
+.tab:hover .pick { background: color-mix(in srgb, var(--ui-bg-elevated) 55%, transparent); }
+.tab.on .pick { background: var(--ui-bg-elevated); }
 .pick:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
-.x { position: absolute; right: 3px; display: grid; place-items: center; padding: 2px; border-radius: 4px; opacity: 0; transition: opacity .15s ease-out; }
+.x { position: absolute; right: 6px; display: grid; place-items: center; padding: 2px; border-radius: 999px; opacity: 0; transition: opacity .15s ease-out; }
 .x:hover { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
 .tab:is(:hover, :focus-within) .x { opacity: 1; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }

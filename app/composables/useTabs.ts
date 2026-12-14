@@ -68,6 +68,9 @@ export interface Tabs {
   active: ComputedRef<Tab | undefined>
   activeSession: ComputedRef<Session | undefined>
   sessionOf(tabId: string): Session | undefined
+  /** The session of an open session tab, made now if it isn't yet. A pane has mounted without one
+   *  twice in the e2e harness, after a reload; the cause wasn't found (plans/W62 §6). */
+  sessionFor(tabId: string): Session | undefined
   /** Sessions whose omp process is running. */
   running(): Session[]
   /** `agents`: how many of the task tool's agents are working. */
@@ -298,6 +301,14 @@ export function useTabs(): Tabs {
     parked,
     activeSession: computed(() => (active.value ? sessions.get(active.value.id) : undefined)),
     sessionOf: id => sessions.get(id),
+    sessionFor(id) {
+      const had = sessions.get(id)
+      if (had) return had
+      const tab = tabs.value.find(t => t.id === id)
+      const s = tab && !parked.has(id) ? ensureSession(tab) : undefined
+      if (s && id === activeId.value) void s.ensureRunning().then(stopBeyondCap)
+      return s
+    },
     running: () => [...sessions.values()].filter(s => s.handle.value !== undefined),
     statusOf(id) {
       const s = sessions.get(id)
@@ -399,7 +410,7 @@ export function useTabs(): Tabs {
     const want = opened.at(-1)?.id ?? active
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
     await adoptLive().catch((e: unknown) => logError(`Couldn't reattach running sessions: ${errorText(e)}`))
-  })()
+  })().catch((e: unknown) => logError(`Couldn't restore the tabs: ${errorText(e)}`))
   return shared
 }
 

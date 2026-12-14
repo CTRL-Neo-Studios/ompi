@@ -177,8 +177,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const lastGit = shallowRef<GitStatus>()
   const gitWork = ref<string>()
   /** omp's chunks of text and its last tool start, counted as they arrive for the composer's
-   *  lights (plans/W61 §3.3). Plain numbers: the field reads them each frame it draws anyway. */
-  const heard = { chunks: 0, toolAt: 0 }
+   *  lights (plans/W61 §3.3); `tick`, set by the lights of the composer in front, hears each batch
+   *  that changed them. */
+  const heard: { chunks: number, toolAt: number, tick?: () => void } = { chunks: 0, toolAt: 0 }
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -478,6 +479,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const batch = queued
     queued = []
     let i = 0
+    const was = heard.chunks + heard.toolAt
     while (i < batch.length) {
       let effects: Effect[] = []
       const state = perfSpan('reduce', () => {
@@ -501,6 +503,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       // A sync or reload that failed leaves the turn's live text up, and the conversation marked.
       if (effects.length) await runEffects(effects).catch(markStale)
     }
+    if (heard.chunks + heard.toolAt !== was) heard.tick?.()
   }
 
   async function runEffects(effects: Effect[]): Promise<void> {
