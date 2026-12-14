@@ -69,6 +69,9 @@ const OFF_CSS: Record<string, string> = {
   fade: '.comark-fade,.comark-fade-marker::marker{animation:none!important}',
   layer: '.view-in,.view-enter-active{will-change:auto!important;animation:none!important}',
   acts: '.acts{display:none!important}',
+  // The living composer (plans/W59): its breathing; its following stops where the field checks
+  // `perfOff('life')`.
+  life: '.breathing,.breathing::after{animation:none!important}',
   // History hidden, the live turn kept: UChatMessages' `article`s and any entry row without it.
   chat: 'article:not(:has([data-live-turn])),[id^="entry-"]:not(:has([data-live-turn])){content-visibility:hidden!important}',
 }
@@ -1216,7 +1219,7 @@ async function run(cfg: RunConfig) {
   // Applied without saving, and put back after: a run must not change the user's settings.
   const { appearance, composer: composerSettings } = settings.value
   if (cfg.preset) settings.value = { ...settings.value, appearance: { ...appearance, layout: cfg.preset } }
-  if (cfg.markdown !== undefined) settings.value = { ...settings.value, composer: { markdown: cfg.markdown } }
+  if (cfg.markdown !== undefined) settings.value = { ...settings.value, composer: { ...settings.value.composer, markdown: cfg.markdown } }
   off(cfg.off ?? [])
   current = cfg
   tracing = !!cfg.trace

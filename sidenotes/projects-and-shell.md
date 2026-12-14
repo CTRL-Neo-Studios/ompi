@@ -3,10 +3,10 @@
 Written 13 December 2026 from the user's words and two pictures. The words are kept whole in §5,
 with the answers the user gave the same day to the first questions.
 
-Status: W58 and W56 are built (`plans/W58-shell.md`, `plans/W56-projects.md`); W59 is planned
-(`plans/W59-living-composer.md`), its decisions waiting; W57 is on the roadmap under **Later**,
-not planned. §1–§4 are how the words were read; where the reading is
-a guess, it is under "To settle", and a plan's decisions take over from there.
+Status: all four are built: W58, W56, W59 and W57 (`plans/W58-shell.md`, `plans/W56-projects.md`,
+`plans/W59-living-composer.md`, `plans/W57-branch-dropdown.md`); W59's Technical part is left.
+§1–§4 are how the words were read; where the reading is a guess, it is under "To settle", and a
+plan's decisions take over from there.
 
 ## 1. Projects (W56)
 

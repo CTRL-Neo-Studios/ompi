@@ -292,6 +292,12 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 html:is([data-preset="default"], [data-preset="technical"]) .field-under { display: block; }
 /* Technical's field covers the whole window, under the sidebars and the session alike. */
 html[data-preset="technical"] .field-under { position: fixed; }
+/* The living composer at rest (plans/W59-living-composer.md, W59.D2): the field's patch and the
+   rim breathe as an opacity animation the compositor runs, with no frame drawn. */
+@keyframes breathe { 50% { opacity: .5; } }
+html[data-preset="default"] .field-under.breathing,
+html[data-preset="default"] .island.breathing::after { animation: breathe 5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .breathing, .breathing::after { animation: none !important; } }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited

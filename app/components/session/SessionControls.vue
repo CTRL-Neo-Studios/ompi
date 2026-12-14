@@ -7,6 +7,7 @@ import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { kbds } from '~/utils/shortcuts'
 import { advisorState, modeLabel } from '~/utils/omp/modes'
+import { ENDING_MS } from '~/utils/composer-life'
 
 const props = defineProps<{ session: Session }>()
 const { getKbdKey } = useKbd()
@@ -27,6 +28,20 @@ watch(
 )
 
 const model = computed(() => props.session.state.value?.model)
+// The living composer reaches the model's name (plans/W59 §3.3): it shimmers while the model
+// works, and takes the run's ending once, in small.
+const { settings } = useSettings()
+const lively = computed(() => settings.value.composer.living && settings.value.appearance.layout !== 'minimal')
+const ending = useEnding(props.session)
+const endingNow = ref<string>()
+let endingTimer: ReturnType<typeof setTimeout> | undefined
+watch(ending, (e) => {
+  if (!e || !lively.value) return
+  clearTimeout(endingTimer)
+  endingNow.value = e.kind
+  endingTimer = setTimeout(() => (endingNow.value = undefined), ENDING_MS[e.kind])
+})
+onBeforeUnmount(() => clearTimeout(endingTimer))
 const thinking = computed(() => props.session.state.value?.thinkingLevel)
 const scope = computed(() => SCOPES.find(s => s.value === props.session.scope.value) ?? SCOPES.find(s => s.value === 'write')!)
 const fast = computed(() => !!props.session.state.value?.fastModeEnabled)
@@ -205,7 +220,16 @@ const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk
           class="pick model"
           :disabled="session.handle.value === undefined"
         >
-          <span class="truncate">{{ model ? model.name || model.id : 'Model' }}</span>
+          <UChatShimmer
+            v-if="lively && session.streaming.value"
+            :text="model ? model.name || model.id : 'Model'"
+            class="truncate"
+          />
+          <span
+            v-else
+            class="truncate"
+            :class="endingNow && `ended-${endingNow}`"
+          >{{ model ? model.name || model.id : 'Model' }}</span>
           <span
             v-if="thinking && thinking !== 'off'"
             class="text-dimmed"
@@ -361,6 +385,15 @@ const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk
 .row { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--ui-text-muted); font-size: 13px; }
 .pick { display: flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; white-space: nowrap; transition: background-color .15s ease-out, color .15s ease-out; }
 .pick.icon { padding: 3px 6px; }
+/* A run's ending, once, in small (plans/W59 §3.3): a lift, the error colour, a dip. */
+.ended-finished { animation: ended-lift .6s var(--ease-out); }
+.ended-failed { animation: ended-fail 1.5s ease-out; }
+.ended-stopped { animation: ended-dip 1s ease-out; }
+@keyframes ended-lift { 40% { color: var(--ui-text-highlighted); transform: translateY(-2px); } }
+@keyframes ended-fail { 15%, 50% { color: var(--ui-error); } }
+@keyframes ended-dip { 10% { opacity: .3; } }
+.ended-finished, .ended-failed, .ended-stopped { display: inline-block; }
+@media (prefers-reduced-motion: reduce) { .ended-finished, .ended-stopped { animation: none; } }
 /* When the row is short of room, extension chips give way first, then the model name; the mode,
    access and send controls keep their size (UI-POLISH F4). */
 .row > * { flex-shrink: 0; }

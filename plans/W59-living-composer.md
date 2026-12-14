@@ -1,6 +1,9 @@
 # W59 — A living composer — plan
 
-Written 13 December 2026. Status: proposed; the decisions (§4) wait for the user.
+Written 13 December 2026. Status: decisions agreed as proposed on 13 December; built the same day
+in Default (W59.1, W59.2, W59.4, W59.5 and reduced motion), seen in the e2e harness (§6); the cost
+measured on 13 December, after W57 as the user asked (§6, "Cost"). Left: your try of the dev
+build, and Technical, which waits for the look to be settled (W59.D5).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 13 December, with the new shell (W58): as the tabs get quieter, the
 composer gets more interesting. The user's words are in `sidenotes/projects-and-shell.md` §4
@@ -138,7 +141,7 @@ Measured first (W59.0), against these:
 A part that can't meet its limit is cut back (fewer frames, a smaller patch) or dropped, and §6
 says so.
 
-## 4. Decisions (proposed, waiting for the user)
+## 4. Decisions (agreed as proposed, 13 December)
 
 | # | Question | Proposed | The other way |
 |---|---|---|---|
@@ -172,4 +175,62 @@ meter, Technical's window).
 
 ## 6. Findings
 
-None yet.
+**Built** (13 December): the rules in `utils/composer-life.ts` with tests on §3.2's table; what
+the composer tells the field in `composables/useComposerLife.ts`; the drawing in `useField.ts`;
+breathing in `main.css`; the model's name in `SessionControls.vue`; the switches "Living
+composer" (on) and "Plays with the pointer" (off) in Settings › Appearance › Composer. The perf
+harness's `life` kill-switch turns it off, for the cost runs. A dev build reads the patch back
+through `window.__ompiField.life()`.
+
+**In the e2e harness** (a real omp, gemma, Default, the light palette), the patch's place read back:
+
+| Done | The patch |
+|---|---|
+| Typed a line, caret at its end | x 0.77 (the caret's place), half-width 0.3, brighter |
+| Clicked near the line's start | x 0.04 |
+| Dragged over a few words | x 0.25, half-width 0.14: the selection's middle and span (0.15–0.35) |
+| Clicked out of the composer | back to x 0.5, half-width 0.5; then breathing (the class on) |
+| Sent a prompt, pointer away | wandered between x 0.18 and 0.82 while omp ran |
+| The run finished | swelled to the whole width (wide 0.94) and brighter (1.37), back to rest in about 1.2 s |
+| Stopped a run with the stop button | brightness fell to 0.15 at once, back to 1.05 in about a second |
+| Pointer play on, pointer by the composer's left end | x 0.07, brighter; pointer above its right end, x 0.40; pointer gone, back to the caret |
+| The model's name while omp worked | shimmering; as the run finished, the `ended-finished` lift |
+
+- **Found and fixed on the way.** A session can mount more than one composer (an agent's, a side
+  question's): one not holding the caret told the field the caret had gone. Typing blurs the text
+  box for a moment, which read as leaving it: leaving is now checked once focus settles. A
+  composer focused as it opened wasn't counted as focused.
+- **Not seen:** a failed run (its error colour is held by the tests only); reduced motion; the dark
+  palette; the native window apart from the perf harness's. Home doesn't move the caret in a macOS
+  text box, so that key moves nothing.
+
+**Cost** (13 December; the perf harness, `--build dev`, a 40-turn session at rest and a 200-turn
+one typed in; "off" is the `life` kill-switch, today's composer). CPU is % of one core, app / web
+content / GPU:
+
+| Run | On | Off |
+|---|---|---|
+| At rest, 30 s, first batch (on ran first, cold) | 3.1 / 4.4 / 3.7 | 2.2 / 3.6 / 3.5 |
+| At rest, 30 s, third batch (off ran first, cold) | 1.5 / 2.0 / 1.6 | 1.4 / 2.1 / 1.7 |
+| Typing, key to paint p95, four batches | 20.3, 14.3, 19.3, 16.7 ms | 18.7, 12.3, 18.3, 19.7 ms |
+| Typing, GPU | 14.4, 15.0, 15.3, 14.5 | 8.7, 8.9, 10.4, 9.6 |
+
+- **At rest:** the first run of a launch is cold and costs about a point more, which the two
+  orders cancel: breathing costs about 0.9 points of one core summed over the three processes,
+  inside the 1-point limit, only just. (The second batch's "on" ran with the window behind and
+  doesn't count.)
+- **Typing:** the first two batches were 1.6 and 2 ms slower at p95 with it on. Measuring the caret
+  in the frame after the key's (a timeout from the frame, `later` in `useComposerLife.ts`), the
+  last two were +1.0 and −3.0 ms: inside the noise, which is ±3 ms between batches. Frames held at
+  60 fps throughout.
+- **Outside the limits, kept:** the GPU while typing, about 5 points of a core more, as the patch
+  follows the caret at 25 fps where the field rested at 10. Drawing the patch at 15 fps while omp
+  is idle changed nothing (14.5), so frames aren't the cost; the rim the patch writes on the
+  composer each frame (`--rim`) is the likely one, not measured. No limit in §3.6 covers it; it
+  lasts while typing only.
+- A run's cost (§3.6's third limit) wasn't measured: the field already draws at 25 fps while
+  streaming, and the patch adds no frames there.
+
+- Once, after reloading the harness page, a session's pane failed with "No session for tab …"; it
+  didn't come back in a dozen reloads. Reloading inside the Tern pane also left it on
+  `about:blank` twice, so the page's reload there is suspect; noted, not chased.

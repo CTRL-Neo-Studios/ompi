@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// The panel's header (UI-OVERHAUL §7): sidebar toggles, `project / Title`, and the session's
-// tokens and cost. The project crumb lists the projects to switch to, with a search; the title
-// renames on click (before the first message too, QoL1 item 2), and its chevron lists the
-// project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
+// The panel's header (UI-OVERHAUL §7): sidebar toggles, `project / Title`, the branch (W57), and
+// the session's tokens and cost. The project crumb lists the projects to switch to, with a
+// search; the title renames on click (before the first message too, QoL1 item 2), and its
+// chevron lists the project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
 import type { CommandPaletteItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
 import { background, errorText } from '~/utils/background'
@@ -312,6 +312,11 @@ const readout = computed(() => {
         class="size-3.5"
       />Compacting…
     </span>
+    <HeaderBranch
+      v-if="session"
+      :key="view?.id"
+      :session="session"
+    />
     <UTooltip
       v-if="session"
       :text="toolsHidden ? 'Tool calls hidden in this session: only what omp writes shows. Click to show them.' : 'Hide tool calls in this session: only what omp writes'"

@@ -90,6 +90,8 @@ It surfaces in four places and nowhere else:
 
 Borders stay plain hairlines. There are no dotted seams and nothing on the window's outer edges.
 
+**Since W59** (13 December 2026, `plans/W59-living-composer.md`): with "Living composer" on, the patch in the composer is placed by what the user and omp do, and once the drift stops at rest it breathes as a CSS animation that draws no frames; the drift and the breathing are the standing exception to "motion answers a change of state".
+
 **Rendering.** Canvas 2D is enough: the regions are small (one composer-sized patch, 100 DOM dots, one pulse), drawn at about 24 fps and paused when the window is hidden. Build it as one composable (`useField`) that owns the clock and energy and exposes `sample(x, y)`, with one canvas inside the panel. A shader (`shaders` or `vgpu`, both allowed) is only worth adding if Technical's full-window field comes back. With reduced motion it draws a single still frame.
 
 ## 6. Component map

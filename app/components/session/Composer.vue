@@ -47,6 +47,9 @@ const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
 const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void, insert: (text: string) => void }>('editor')
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
+// The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
+// keys and how runs end, in the composer whose session is in front.
+trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), () => useTabs().activeSession.value === props.session, useEnding(props.session))
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()

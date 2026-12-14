@@ -447,6 +447,29 @@ function menuOf(p: Palette): MenuItems {
           @update:model-value="v => save(update('composer', { markdown: v }))"
         />
       </SettingRow>
+      <SettingRow
+        id="composer-living"
+        label="Living composer"
+        description="The glow in the composer follows your caret and what you select, lifts as you type, wanders while omp works, answers how a run ended, and breathes when nothing is going on. Default layout; still with reduced motion."
+      >
+        <USwitch
+          :model-value="settings.composer.living"
+          aria-label="Living composer"
+          @update:model-value="v => save(update('composer', { living: v }))"
+        />
+      </SettingRow>
+      <SettingRow
+        v-if="settings.composer.living"
+        id="composer-pointer"
+        label="Plays with the pointer"
+        description="Experimental: the glow leans towards the pointer when it is near the composer."
+      >
+        <USwitch
+          :model-value="settings.composer.pointerPlay"
+          aria-label="Plays with the pointer"
+          @update:model-value="v => save(update('composer', { pointerPlay: v }))"
+        />
+      </SettingRow>
       <template v-if="omp">
         <SettingRow
           id="composer-suggest"

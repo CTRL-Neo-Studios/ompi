@@ -1,6 +1,6 @@
 // bun test app/utils/omp/repo.test.ts
 import { describe, expect, test } from 'bun:test'
-import { Issue, Pull, checksLine, checksOf, conversation, deleteBranchQuestion, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, issueState, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, takeSide, tracking, waitsOn } from './repo'
+import { Issue, Pull, branchRows, checksLine, checksOf, conversation, defaultFavourites, deleteBranchQuestion, diverged, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, issueState, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, recentBranches, takeSide, tracking, updateArgs, waitsOn, worktreeFolder } from './repo'
 import type { Branch, Commit } from './repo'
 
 const R = (code: number, err: string, out = '') => ({ code, out, err, cut: false })
@@ -29,6 +29,52 @@ describe('repo', () => {
     expect(branches[0]).toMatchObject({ upstream: 'origin/dev', ahead: 2, behind: 1, current: true, date: 1700000000000 })
     expect(branches[1]).toMatchObject({ gone: true, current: false })
     expect(branches[2]).toMatchObject({ upstream: undefined, worktree: '/r-side' })
+  })
+
+  describe('the branch list (W57)', () => {
+    const b = (name: string, o: Partial<Branch> = {}): Branch => ({ ref: `refs/heads/${name}`, name, kind: 'local', sha: 'a', ahead: 0, behind: 0, gone: false, current: false, date: 0, subject: '', ...o })
+    const branches = [
+      b('dev', { current: true, upstream: 'origin/dev' }), b('main', { upstream: 'origin/main' }), b('fix/login'),
+      b('origin/dev', { kind: 'remote', ref: 'refs/remotes/origin/dev' }), b('origin/main', { kind: 'remote', ref: 'refs/remotes/origin/main' }),
+      b('v1', { kind: 'tag', ref: 'refs/tags/v1', date: 1 }), b('v2', { kind: 'tag', ref: 'refs/tags/v2', date: 2 }),
+    ]
+    const actions = [{ id: 'next', label: 'Pull 2', icon: '', always: true }, { id: 'aside', label: 'Put my changes aside', icon: '', words: 'stash' }]
+    const show = (rows: ReturnType<typeof branchRows>) => rows.map(r => (r.kind === 'action' ? `do ${r.action.label}` : r.kind === 'group' ? `${r.folded ? '›' : '⌄'} ${r.title} ${r.count}` : `${r.favourite ? '★' : ''}${r.branch.name}`))
+    const rows = (query: string, o: Partial<Parameters<typeof branchRows>[0]> = {}) => show(branchRows({ branches, actions, query, folded: { tag: true }, favourites: ['main', 'origin/main'], recent: [], ...o }))
+
+    test('nothing typed: the listed actions, favourites first, a folded group counted', () => {
+      expect(rows('')).toEqual(['do Pull 2', '⌄ Local 3', '★main', 'dev', 'fix/login', '⌄ Remote 2', '★origin/main', 'origin/dev', '› Tags 2'])
+    })
+    test('typed words: every one in the name, actions by their words too, every group open', () => {
+      expect(rows('ma')).toEqual(['⌄ Local 1', '★main', '⌄ Remote 1', '★origin/main'])
+      expect(rows('stash')).toEqual(['do Put my changes aside'])
+      expect(rows('v')).toEqual(['⌄ Local 1', 'dev', '⌄ Remote 1', 'origin/dev', '⌄ Tags 2', 'v2', 'v1'])
+      expect(rows('origin dev')).toEqual(['⌄ Remote 1', 'origin/dev'])
+      expect(rows('zzz')).toEqual([])
+    })
+    test('Recent only past five local branches, the ones that still exist, newest first', () => {
+      const recent = recentBranches('checkout: moving from main to dev\ncommit: x\ncheckout: moving from gone to main\n')
+      expect(recent).toEqual(['dev', 'main', 'gone'])
+      expect(rows('', { recent })).not.toContain('⌄ Recent 2')
+      const many = [...branches, b('a'), b('b'), b('c')]
+      expect(rows('', { recent, branches: many }).slice(1, 4)).toEqual(['⌄ Recent 2', 'dev', '★main'])
+      expect(rows('dev', { recent, branches: many })).not.toContain('⌄ Recent 2')
+    })
+    test('favourites start as the remote\'s default branch, here and there', () => {
+      expect(defaultFavourites({ branches, defaultBranch: 'main' })).toEqual(['main', 'origin/main'])
+      expect(defaultFavourites({ branches })).toEqual([])
+    })
+    test('Update fetches into a branch from what it follows; refused when both moved', () => {
+      expect(updateArgs(b('feat', { upstream: 'origin/feature/x' }))).toEqual(['fetch', 'origin', 'feature/x:feat'])
+      expect(updateArgs(b('feat'))).toBeUndefined()
+      expect(updateArgs(b('feat', { upstream: 'main' }))).toBeUndefined()
+      expect(updateArgs(b('feat', { upstream: 'origin/feat', gone: true }))).toBeUndefined()
+      expect(diverged(new Error(' ! [rejected]        side       -> side  (non-fast-forward)'))).toBe(true)
+      expect(diverged(new Error('fatal: refusing to fetch into branch \'refs/heads/main\' checked out at \'/r\''))).toBe(false)
+    })
+    test('a new worktree goes beside the repository, named after the branch', () => {
+      expect(worktreeFolder('/code/app', 'feature/x y')).toBe('/code/app-feature-x-y')
+    })
   })
 
   test('the head\'s one button: pull first, then push, publish, else fetch', () => {

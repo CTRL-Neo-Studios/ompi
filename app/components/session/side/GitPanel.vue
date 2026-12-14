@@ -170,8 +170,20 @@ const changedCount = computed(() => (repo.value ? new Set([...repo.value.staged,
 /** A part's tab. */
 const choosePart = (p: GitPart): void => void (r.part.value = p)
 const conflicted = computed(() => repo.value?.unstaged.filter(f => f.kind === 'conflicted').length ?? 0)
+// Commit… (the branch list, W57): Changes, the caret in the summary once the box is there.
+const summaryField = useTemplateRef<{ inputRef?: HTMLInputElement }>('summaryField')
+const wantSummary = ref(false)
+watch([wantSummary, () => summaryField.value], ([want, f]) => {
+  if (!want || !f?.inputRef) return
+  wantSummary.value = false
+  f.inputRef.focus()
+}, { flush: 'post' })
 watch(() => props.ask?.seq, () => {
   const w = props.ask?.what
+  if (w === 'commit') {
+    r.part.value = 'changes'
+    wantSummary.value = true
+  }
   if (w === 'changes' || w === 'history' || w === 'pulls') r.part.value = w
   else if (w?.startsWith('history:')) r.showHistory({ path: inside(repo.value?.root ?? '', w.slice(8)) || w.slice(8) })
 }, { immediate: true })
@@ -770,6 +782,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
         @submit.prevent="commit"
       >
         <UInput
+          ref="summaryField"
           v-model="summary"
           placeholder="Summary"
           aria-label="Summary"

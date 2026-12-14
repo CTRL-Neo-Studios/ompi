@@ -18,7 +18,7 @@ describe('parseSettings', () => {
       artifacts: { make: true },
       browser: { live: true },
       sidebar: { projects: 12, deleteEmpty: true },
-      composer: { markdown: true },
+      composer: { markdown: true, living: true, pointerPlay: false },
       updates: { channel: 'auto' },
     })
   })

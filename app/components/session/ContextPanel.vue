@@ -20,6 +20,7 @@ import { openArtifact, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
 import { revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
+import { shortRef } from '~/utils/omp/repo'
 import type { IssueState, PullState } from '~/utils/omp/repo'
 import { baseName } from '~/utils/paths'
 import ConfirmModal from '~/components/ConfirmModal.vue'
@@ -60,12 +61,13 @@ const openViews = ref<string[]>([])
 const viewTabs = computed(() => openViews.value.flatMap(k => pluginViews.byKey(k) ?? []))
 
 /** A Git tab's key (plans/W47-pull-requests.md §3.6, plans/W49-more-in-tabs.md §3.4):
- *  `/pull/<n>` or `/pull/new`, `/commit/<sha>`, `/diff/<where>/<path>`, `/issue/<n>`. They sit in
+ *  `/pull/<n>` or `/pull/new`, `/commit/<sha>`, `/diff/<where>/<path>`, `/issue/<n>`, and what a
+ *  branch and the working tree differ by, `/compare/<ref>` (plans/W57 §3.2). They sit in
  *  `staged` with the artifacts, so they share their cap, order and keys (W47.D4, W49.D2). */
-const GIT_TAB = /^\/(pull|commit|diff|issue)\/(.+)$/s
+const GIT_TAB = /^\/(pull|commit|diff|issue|compare)\/(.+)$/s
 const gitTab = (key: string) => {
   const m = GIT_TAB.exec(key)
-  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue', arg: m[2]! } : undefined
+  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue' | 'compare', arg: m[2]! } : undefined
 }
 const PULL = '/pull/'
 const pullNumber = (key: string) => (key.startsWith(PULL) ? Number(key.slice(PULL.length)) || undefined : undefined)
@@ -97,6 +99,7 @@ function tabLook(key: string): { icon: string, class: string, title: string, wor
   }
   if (t.kind === 'issue') return { ...ISSUE_ICON[(l?.state as IssueState | undefined) ?? 'open'], title: `#${t.arg} ${l?.title ?? ''}`.trim() }
   if (t.kind === 'commit') return { icon: 'i-lucide-git-commit-horizontal', class: '', title: `${t.arg.slice(0, 7)} ${l?.title ?? ''}`.trim(), word: 'commit' }
+  if (t.kind === 'compare') return { icon: 'i-lucide-git-compare', class: '', title: `${shortRef(t.arg)} · working tree`, word: 'what differs' }
   const d = diffOf(t.arg)
   return { icon: 'i-lucide-file-diff', class: '', title: `${baseName(d.path)} · ${WHERE(d.where)}`, word: d.path }
 }
@@ -219,7 +222,7 @@ function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quie
     if (arg) show(arg, quiet)
     return
   }
-  if (v === 'pull' || v === 'commit' || v === 'diff' || v === 'issue') {
+  if (v === 'pull' || v === 'commit' || v === 'diff' || v === 'issue' || v === 'compare') {
     if (arg) show(`/${v}/${arg}`, quiet)
     return
   }
@@ -386,6 +389,12 @@ defineShortcuts(chordMap('Sidebar', {
             :sha="gitTab(a.name)!.arg"
             :active="shown === a.name"
             @look="l => looks.set(a.name, l)"
+          />
+          <GitCompareTab
+            v-else-if="gitTab(a.name)?.kind === 'compare'"
+            :session="session"
+            :git-ref="gitTab(a.name)!.arg"
+            :active="shown === a.name"
           />
           <GitDiffTab
             v-else-if="gitTab(a.name)?.kind === 'diff'"

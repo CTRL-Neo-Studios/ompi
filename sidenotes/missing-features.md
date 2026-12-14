@@ -569,3 +569,28 @@ From `plans/W56-projects.md` §4–§6, 13 December 2026.
 | A folder's earlier sessions under the project | They stay under the folder's own project (W56.D2) | `useWorkspaces.ts` `all` |
 | Two projects with one home folder | A project is its home folder (W56.D1) | — |
 | A project kept as a file to share; a folder dropped onto a project | Not built | — |
+
+## 18. The living composer, left by W59
+
+From `plans/W59-living-composer.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The GPU while typing | About 5 points of a core more than the composer without it; not frames (15 fps changed nothing); likely the rim written each frame | `rim()` in `useField.ts`; `bun test/perf/run.ts --build dev --runs idle@t40,type@t200,type@t200+life` |
+| A run's cost | Not measured; the patch adds no frames while streaming | The perf harness's streaming runs with `+life` |
+| Your try of it | Timings and strengths are the plan's guesses (§3.2) | The dev build; `ENDING_MS` and the numbers in `life()` |
+| Technical | Waits for the look to be settled (W59.D5) | `paintWindow` in `useField.ts` |
+| Not seen | A failed run's colour on screen; reduced motion; the dark palette; the native window | The dev build |
+
+## 19. The branch list, left by W57
+
+From `plans/W57-branch-dropdown.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The picture's buttons by the field: the list as a window of its own, its settings | Not built | `GitBranches.vue` |
+| Branches grouped by the part before a `/` | Not built | `branchRows` |
+| Choosing or dropping what a branch follows | Not built; "Follows …" opens that branch's menu | `GitBranches.vue` `menu` |
+| Untracked files in what differs from the working tree | Left out, said in the tab | `GitCompareTab.vue` |
+| Favourites and folded groups kept with ompi's settings, so they move with them | Kept in local storage on this computer | `useLocalStorage` in `GitBranches.vue` |
+| Not seen | The dark palette; the native window; a remote that needs signing in | The dev build |
