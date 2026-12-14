@@ -10,7 +10,7 @@ import { fitBefore, mentionTail } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
 const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
-const emit = defineEmits<{ caret: [before: string] }>()
+const emit = defineEmits<{ caret: [before: string], preview: [kind: 'paste' | 'image', id: number] }>()
 const text = defineModel<string>({ required: true })
 
 const initialDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -49,8 +49,16 @@ const Attachment = Node.create({
   renderHTML({ node }) {
     const token: string = node.attrs.token
     const [label, number] = token.slice(1, -1).split(' #')
-    return ['span', { 'class': 'prompt-chip', 'aria-label': token.slice(1, -1) },
-      label!, ['span', `#${number}`]]
+    const paste = token.startsWith('[Pasted ')
+    return ['button', {
+      'type': 'button',
+      'class': 'prompt-chip',
+      'data-kind': paste ? 'paste' : 'image',
+      'data-id': number,
+      'aria-label': token.slice(1, -1),
+      'aria-haspopup': 'dialog',
+      'title': paste ? 'View pasted text' : 'View image',
+    }, label!, ['span', `#${number}`]]
   },
 })
 const Reference = Mark.create({
@@ -133,6 +141,22 @@ function insert(text: string) {
 }
 
 const editorProps = {
+  handleDOMEvents: {
+    mousedown(_view: unknown, event: MouseEvent) {
+      // Keep the editor selection where it was while inspecting an attachment.
+      if (event.target instanceof Element && event.target.closest('.prompt-chip')) event.preventDefault()
+    },
+    keydown(_view: unknown, event: KeyboardEvent) {
+      if (!(event.target instanceof HTMLButtonElement)) return false
+      // Let the button handle Enter and Space instead of sending the draft.
+      event.stopPropagation()
+      return true
+    },
+    click(_view: unknown, event: MouseEvent) {
+      const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.prompt-chip')
+      if (button) emit('preview', button.dataset.kind === 'image' ? 'image' : 'paste', Number(button.dataset.id))
+    },
+  },
   clipboardTextSerializer(slice: Slice) {
     const content = slice.content.toJSON()
     return promptText({ content: slice.content.firstChild?.isInline ? [{ type: 'paragraph', content }] : content })
@@ -217,6 +241,7 @@ defineExpose({
 .composer-editor :deep(:is(h1,h2,h3,h4,h5,h6)) { line-height: 1.45; letter-spacing: -.015em; margin-block: .25em; }
 .composer-editor :deep(.mention) { background: color-mix(in srgb, var(--ui-primary) 10%, transparent); border-radius: 4px; padding-inline: .2em; }
 .composer-editor :deep(.prompt-chip) {
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: .32rem;
@@ -233,4 +258,8 @@ defineExpose({
   white-space: nowrap;
 }
 .composer-editor :deep(.prompt-chip > span) { color: var(--ui-text-muted); font-size: .75rem; }
+.composer-editor :deep(.prompt-chip:is(:hover, :focus-visible)) {
+  background: var(--ui-bg-accented);
+  box-shadow: inset 0 0 0 1px var(--ui-primary);
+}
 </style>

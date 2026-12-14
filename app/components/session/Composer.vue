@@ -42,6 +42,7 @@ const tall = ref(false)
 const text = ref('')
 const files = ref<string[]>([])
 const images = ref<ImageBlock[]>([])
+const imageUrls = computed(() => images.value.map(img => `data:${img.mimeType};base64,${img.data}`))
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
@@ -152,6 +153,12 @@ const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"`
 /** Long pastes behind their tokens in the text, by number (plans/W42 §3.2). */
 const pastes = ref(new Map<number, Paste>())
 let pasteCount = 0
+
+const preview = shallowRef<{ title: string, kind: 'paste' | 'image', content: string }>()
+function showPreview(kind: 'paste' | 'image', id: number) {
+  const content = kind === 'image' ? imageUrls.value[id - 1] : pastes.value.get(id)?.text
+  if (content !== undefined) preview.value = { kind, content, title: `${kind === 'image' ? 'Image' : 'Pasted text'} #${id}` }
+}
 
 function attached(token: string): boolean {
   const n = Number(token.slice(token.lastIndexOf('#') + 1, -1))
@@ -980,19 +987,34 @@ const placeholder = computed(() =>
         class="max-w-60 min-w-0"
         @remove="files = files.filter(x => x !== f)"
       />
-      <UChatAttachment
+      <div
         v-for="(img, i) in images"
         :key="i"
         v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => removeImage(i) }]"
-        :url="`data:${img.mimeType};base64,${img.data}`"
-        :type="img.mimeType"
-        :name="`Image #${i + 1}`"
-        size="sm"
-        removable
-        class="min-w-0"
-        :ui="{ image: 'object-contain', remove: 'rounded-full' }"
-        @remove="removeImage(i)"
-      />
+        class="flex items-center rounded-xl border border-default bg-default pe-1.5"
+      >
+        <UChatAttachment
+          as="button"
+          :url="imageUrls[i]"
+          :type="img.mimeType"
+          :name="`Image #${i + 1}`"
+          :aria-label="`View image #${i + 1}`"
+          aria-haspopup="dialog"
+          size="sm"
+          class="min-w-0 cursor-zoom-in border-0 hover:bg-elevated"
+          :ui="{ image: 'object-contain' }"
+          @click="showPreview('image', i + 1)"
+        />
+        <UButton
+          icon="i-lucide-x"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          class="rounded-full"
+          :aria-label="`Remove Image #${i + 1}`"
+          @click="removeImage(i)"
+        />
+      </div>
     </div>
 
     <UChatPrompt
@@ -1024,6 +1046,7 @@ const placeholder = computed(() =>
           :on-key="onKeydown"
           :on-paste="onPaste"
           @caret="caret = $event"
+          @preview="showPreview"
         />
       </template>
       <template #footer>
@@ -1075,6 +1098,26 @@ const placeholder = computed(() =>
         </div>
       </template>
     </UChatPrompt>
+    <UModal
+      v-if="preview"
+      default-open
+      :title="preview.title"
+      :ui="{ content: preview.kind === 'image' ? 'max-w-5xl' : 'max-w-3xl' }"
+      @after:leave="preview = undefined"
+    >
+      <template #body>
+        <LazyImageView
+          v-if="preview.kind === 'image'"
+          :src="preview.content"
+          :alt="preview.title"
+          class="h-[70dvh]"
+        />
+        <pre
+          v-else
+          class="text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+        >{{ preview.content }}</pre>
+      </template>
+    </UModal>
   </div>
 </template>
 
