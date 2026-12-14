@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// The left sidebar, directly on the window's ground (UI-OVERHAUL §3): New session, Search and
-// Home, then the most recently active projects (as many as Settings › Appearance › Sidebar says,
-// plus any with a session open; Home has the rest), each a folder of its conversations, one row
-// each however many files hold it, none indented (plans/W29 §3.1), Settings at the foot. A
-// session shows a spinner while it runs, a dot while it waits for the user, and "Finished" while
-// a turn it ended unseen, with the user in another session, waits to be read (W48).
+// The left sidebar, directly on the window's ground (UI-OVERHAUL §3): the most recently active
+// projects (as many as Settings › Appearance › Sidebar says, plus any with a session open; Home
+// has the rest), each a folder of its conversations, one row each however many files hold it,
+// none indented (plans/W29 §3.1), Usage at the foot. New session, Search, Home and Settings are
+// in the top row (plans/W60 §3.4). A session shows a spinner while it runs, a dot while it waits
+// for the user, and "Finished" while a turn it ended unseen, with the user in another session,
+// waits to be read (W48).
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
@@ -19,7 +20,6 @@ import { background, errorText } from '~/utils/background'
 import { conversations, shortAgo, sizeText } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
-import type { ShortcutId } from '~/utils/shortcuts'
 import { unread } from '~/composables/useNotifier'
 
 const tabs = useTabs()
@@ -29,9 +29,6 @@ const { settings } = useSettings()
 const drop = useDropRouter()
 const toast = useToast()
 const report = useReport()()
-// A row's chord as quiet text where its counts and times go: `⌘N` on macOS, `Ctrl+N` elsewhere.
-const { getKbdKey, macOS } = useKbd()
-const hint = (id: ShortcutId) => kbds(id).map(k => (k.length === 1 ? k.toUpperCase() : getKbdKey(k))).join(macOS.value ? '' : '+')
 
 const SHOWN_PER_WORKSPACE = 8
 /** Rows each "Show more" adds: a project with thousands of sessions mounted at once froze the
@@ -58,7 +55,7 @@ const openFiles = computed(() => {
 })
 
 function open(s: SessionMeta, w: Workspace) {
-  tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, extraDirs: w.prefs.extraDirs })
+  tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file })
 }
 
 interface Row {
@@ -238,14 +235,6 @@ function workspaceActions(w: Workspace): DropdownMenuItem[][] {
   ]
 }
 
-function newSession() {
-  const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
-  background(() => (w ? newSessionIn(w) : addWorkspaceFolder().then(x => x && newSessionIn(x))), report)
-}
-
-const settingsOpen = computed(() => tabs.active.value?.kind === 'settings')
-const homeOpen = computed(() => tabs.active.value?.kind === 'empty')
-
 const root = useTemplateRef<HTMLElement>('root')
 let unregister: (() => void) | undefined
 onMounted(() => {
@@ -271,51 +260,6 @@ onBeforeUnmount(() => unregister?.())
       class="flex min-h-0 flex-1 flex-col px-2 text-sm"
       :class="{ 'rounded-lg ring-2 ring-primary ring-inset': drop.hovered.value?.priority === 1 }"
     >
-      <!-- Room for the traffic lights, and a handle to drag the window by. -->
-      <div
-        data-tauri-drag-region
-        class="traffic-room h-9 shrink-0"
-      />
-
-      <button
-        type="button"
-        class="item group"
-        @click="newSession"
-      >
-        <UIcon
-          name="i-lucide-plus"
-          class="size-4"
-        />
-        <span class="label">New session</span>
-        <small class="num">{{ hint('newSession') }}</small>
-      </button>
-      <button
-        type="button"
-        class="item"
-        @click="ui.paletteOpen.value = true"
-      >
-        <UIcon
-          name="i-lucide-search"
-          class="size-4"
-        />
-        <span class="label">Search</span>
-        <small class="num">{{ hint('palette') }}</small>
-      </button>
-      <button
-        type="button"
-        class="item"
-        :class="{ on: homeOpen }"
-        @click="tabs.open({ kind: 'empty' })"
-      >
-        <UIcon
-          name="i-lucide-house"
-          class="size-4"
-        />
-        <span class="label">Home</span>
-        <small class="num">{{ hint('home') }}</small>
-      </button>
-      <div class="h-3.5 shrink-0" />
-
       <UAlert
         v-if="ws.ompError.value"
         color="error"
@@ -550,19 +494,6 @@ onBeforeUnmount(() => unregister?.())
             class="size-4"
           />
           <span class="label">Usage</span>
-        </button>
-        <button
-          type="button"
-          class="item"
-          :class="{ on: settingsOpen }"
-          @click="tabs.open({ kind: 'settings' })"
-        >
-          <UIcon
-            name="i-lucide-settings"
-            class="size-4"
-          />
-          <span class="label">Settings</span>
-          <small class="num">{{ hint('settings') }}</small>
         </button>
       </div>
     </div>

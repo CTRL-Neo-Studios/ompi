@@ -26,7 +26,7 @@ function go(): void {
   const s = chat.value
   if (!s) return
   const w = ws.byPath(s.cwd)
-  tabs.openSession({ cwd: s.cwd, workspaceId: w?.id ?? NO_PROJECT, file: s.file, extraDirs: w?.prefs.extraDirs })
+  tabs.openSession({ cwd: s.cwd, workspaceId: w?.id ?? NO_PROJECT, file: s.file })
 }
 </script>
 

@@ -1,23 +1,26 @@
 <script setup lang="ts">
-// The right sidebar for one session (plans/W12-focus.md §3.2, plans/W20-sidebar-tabs.md): one
-// thing at a time, in tabs. The first tab is a view, named with a menu of the others; each
-// artifact opened gets a tab of its own, its stage, kept as left until closed; each browser tab
-// omp has open gets one too, there while omp keeps it. The strip of tabs shows only while there
-// is such a tab; without one the header is the view's menu alone. Views open from what they are
-// about (`openView`): a part of the live line, a tool row, an artifact card, `/tree`, the
-// palette. A view or a stage stays mounted once shown, so going back to it doesn't load it
-// again. The shell sizes the sidebar to the view shown, or to the stage's width while there is a
-// strip (app.vue), so the panel says which. Usage is its own dialog.
+// The right sidebar for one session (plans/W12-focus.md §3.2, plans/W20-sidebar-tabs.md,
+// plans/W58-shell.md §3.3): one thing at a time, chosen from the strip of icons at the window's
+// edge. Its top holds the views; under a separator, the open tabs: each artifact opened, its
+// stage, kept as left until closed, each browser tab omp has open, there while omp keeps it, Git
+// tabs and plugin views. Hovering a tab's icon names it, with its X. The strip stays when the
+// panel folds; a click on the lit icon folds it, any other shows that thing. Views also open from
+// what they are about (`openView`): a part of the live line, a tool row, an artifact card,
+// `/tree`, the palette. A view or a stage stays mounted once shown, so going back to it doesn't
+// load it again. The shell sizes the panel to the view shown, or to the stage's width while a tab
+// is (app.vue), so the panel says which. Usage is its own dialog.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { BrowserTab, Session } from '~/composables/useSession'
 import { viewHandled } from '~/composables/useUi'
 import type { DiffWhere, SideView } from '~/composables/useUi'
 import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { chordMap, kbds } from '~/utils/shortcuts'
+import type { ShortcutId } from '~/utils/shortcuts'
 import { openArtifact, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
 import { revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
+import { shortRef } from '~/utils/omp/repo'
 import type { IssueState, PullState } from '~/utils/omp/repo'
 import { baseName } from '~/utils/paths'
 import ConfirmModal from '~/components/ConfirmModal.vue'
@@ -29,7 +32,7 @@ const overlay = useOverlay()
 const tabs = useTabs()
 
 type View = Exclude<SideView, 'artifact' | 'plugin-view'>
-const VIEWS: { value: View, label: string, icon: string }[] = [
+const VIEWS: { value: View, label: string, icon: string, key?: ShortcutId }[] = [
   { value: 'overview', label: 'Session', icon: 'i-lucide-activity' },
   { value: 'agents', label: 'Agents', icon: 'i-lucide-bot' },
   { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-shapes' },
@@ -38,7 +41,7 @@ const VIEWS: { value: View, label: string, icon: string }[] = [
   { value: 'loaded', label: 'Loaded', icon: 'i-lucide-layers' },
   { value: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit' },
   { value: 'git', label: 'Git', icon: 'i-lucide-git-compare' },
-  { value: 'terminal', label: 'Terminal', icon: 'i-lucide-square-terminal' },
+  { value: 'terminal', label: 'Terminal', icon: 'i-lucide-square-terminal', key: 'terminal' },
 ]
 const view = ref<View>('overview')
 /** The artifacts open in tabs, in the order opened. */
@@ -58,12 +61,13 @@ const openViews = ref<string[]>([])
 const viewTabs = computed(() => openViews.value.flatMap(k => pluginViews.byKey(k) ?? []))
 
 /** A Git tab's key (plans/W47-pull-requests.md §3.6, plans/W49-more-in-tabs.md §3.4):
- *  `/pull/<n>` or `/pull/new`, `/commit/<sha>`, `/diff/<where>/<path>`, `/issue/<n>`. They sit in
+ *  `/pull/<n>` or `/pull/new`, `/commit/<sha>`, `/diff/<where>/<path>`, `/issue/<n>`, and what a
+ *  branch and the working tree differ by, `/compare/<ref>` (plans/W57 §3.2). They sit in
  *  `staged` with the artifacts, so they share their cap, order and keys (W47.D4, W49.D2). */
-const GIT_TAB = /^\/(pull|commit|diff|issue)\/(.+)$/s
+const GIT_TAB = /^\/(pull|commit|diff|issue|compare)\/(.+)$/s
 const gitTab = (key: string) => {
   const m = GIT_TAB.exec(key)
-  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue', arg: m[2]! } : undefined
+  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue' | 'compare', arg: m[2]! } : undefined
 }
 const PULL = '/pull/'
 const pullNumber = (key: string) => (key.startsWith(PULL) ? Number(key.slice(PULL.length)) || undefined : undefined)
@@ -95,6 +99,7 @@ function tabLook(key: string): { icon: string, class: string, title: string, wor
   }
   if (t.kind === 'issue') return { ...ISSUE_ICON[(l?.state as IssueState | undefined) ?? 'open'], title: `#${t.arg} ${l?.title ?? ''}`.trim() }
   if (t.kind === 'commit') return { icon: 'i-lucide-git-commit-horizontal', class: '', title: `${t.arg.slice(0, 7)} ${l?.title ?? ''}`.trim(), word: 'commit' }
+  if (t.kind === 'compare') return { icon: 'i-lucide-git-compare', class: '', title: `${shortRef(t.arg)} · working tree`, word: 'what differs' }
   const d = diffOf(t.arg)
   return { icon: 'i-lucide-file-diff', class: '', title: `${baseName(d.path)} · ${WHERE(d.where)}`, word: d.path }
 }
@@ -127,19 +132,31 @@ function browserLabel(t: BrowserTab): string {
   return browserTabs.value.some(o => o !== t && o.title === t.title) ? `${t.name} · ${t.title}` : t.title
 }
 
-const strip = computed(() => staged.value.length > 0 || browserTabs.value.length > 0 || viewTabs.value.length > 0)
+/** The strip's open tabs, in its order: what each shows and what its hover label says. */
+interface Entry { key: string, icon: string, class: string, title: string, word?: string, close: boolean, menu?: () => MenuItems }
+const entries = computed((): Entry[] => [
+  ...staged.value.map((a) => {
+    const l = tabLook(a.name)
+    return { key: a.name, icon: l.icon, class: l.class, title: l.title, word: needs.has(a.name) ? 'waiting on you' : l.word, close: true, menu: () => tabMenu(a.name, a.path || undefined) }
+  }),
+  ...browserTabs.value.map(t => ({ key: browserKey(t.name), icon: 'i-lucide-globe', class: '', title: browserLabel(t), word: 'omp\'s browser tab', close: false })),
+  ...viewTabs.value.map(v => ({ key: VIEW_TAB + v.key, icon: v.icon, class: '', title: v.title, word: v.plugin, close: true, menu: () => tabMenu(VIEW_TAB + v.key) })),
+])
+const hasTabs = computed(() => entries.value.length > 0)
+const folded = computed(() => !ui.sidePanelOpen.value)
 const pick = ref<{ entryId: string, seq: number }>()
 /** The file `Show in Git` asked for, by its absolute path, and lines to pick out in its diff. */
 const gitPick = ref<{ path: string, lines?: [number, number], seq: number }>()
 /** What the palette or another view asked the Git view for (`openGit`). */
 const gitAsk = ref<{ what: string, seq: number }>()
 const visited = reactive(new Set<View>())
-watch(view, v => visited.add(v), { immediate: true })
-// With a strip every tab has the stage's width (W20.D3), so the strip stays put under the pointer.
-watch(() => (strip.value ? 'artifact' : view.value), v => emit('view', v), { immediate: true })
-// The whole width is the strip's; it ends with the strip.
-watch(strip, (on) => {
-  if (!on) ui.stageWide.value = false
+// A view mounts when first shown open, not for a folded panel.
+watch([view, folded], ([v, f]) => f || visited.add(v), { immediate: true })
+// A tab shown has the stage's width, a view its own (W58 §3.3).
+watch(() => (shown.value ? 'artifact' : view.value), v => emit('view', v), { immediate: true })
+// The whole width is a tab's; it ends when a view is shown.
+watch(shown, (key) => {
+  if (!key) ui.stageWide.value = false
 })
 
 /** Show a tab: a browser tab's, or an artifact's, opening it if it isn't; `quiet` opens an
@@ -205,7 +222,7 @@ function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quie
     if (arg) show(arg, quiet)
     return
   }
-  if (v === 'pull' || v === 'commit' || v === 'diff' || v === 'issue') {
+  if (v === 'pull' || v === 'commit' || v === 'diff' || v === 'issue' || v === 'compare') {
     if (arg) show(`/${v}/${arg}`, quiet)
     return
   }
@@ -242,373 +259,405 @@ watch(() => ui.viewRequest.value?.seq, () => {
   open(r.view, r.arg, r.seq, r.lines, r.quiet)
 }, { immediate: true, flush: 'sync' })
 
-const current = computed(() => VIEWS.find(v => v.value === view.value) ?? VIEWS[0]!)
-const menu = computed((): DropdownMenuItem[][] => [
-  VIEWS.map(v => ({ label: v.label, icon: v.icon, type: 'checkbox' as const, checked: view.value === v.value, onSelect: () => open(v.value) })),
-  pluginViews.views.value.map(v => ({ label: v.title, icon: v.icon, description: v.plugin, onSelect: () => open('plugin-view', v.key) })),
-])
-// The view's tab opens its menu while it is shown; while an artifact's is, it shows the view.
-const menuOpen = ref(false)
-function onMenu(open: boolean): void {
-  if (open && shown.value) shown.value = undefined
-  else menuOpen.value = open
+/** What the panel's head names: the tab shown, or the view. */
+const heading = computed((): { icon: string, class?: string, title: string } => {
+  const key = shown.value
+  if (!key) {
+    const v = VIEWS.find(v => v.value === view.value) ?? VIEWS[0]!
+    return { icon: v.icon, title: v.label }
+  }
+  return entries.value.find(e => e.key === key) ?? { icon: 'i-lucide-panel-right', title: '' }
+})
+// The strip: a click shows what it names, opening a folded panel; on the lit icon it folds.
+const lit = (key: string | undefined, v?: View) => !folded.value && shown.value === key && (!v || view.value === v)
+function pickView(v: View): void {
+  if (lit(undefined, v)) ui.sidePanelOpen.value = false
+  else {
+    open(v)
+    ui.sidePanelOpen.value = true
+  }
+}
+function pickTab(key: string): void {
+  if (lit(key)) ui.sidePanelOpen.value = false
+  else {
+    show(key)
+    ui.sidePanelOpen.value = true
+  }
+}
+const pluginItems = computed((): DropdownMenuItem[] => pluginViews.views.value.map(v => ({
+  label: v.title,
+  icon: v.icon,
+  description: v.plugin,
+  onSelect: () => {
+    open('plugin-view', v.key)
+    ui.sidePanelOpen.value = true
+  },
+})))
+/** The strip is one vertical toolbar: the arrow keys move along it. */
+function stripKeys(e: KeyboardEvent): void {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.icon')]
+  const i = all.indexOf(document.activeElement as HTMLElement)
+  if (i < 0) return
+  e.preventDefault()
+  all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
 }
 
 // Keys for the sidebar the user sees (Settings › Shortcuts); they work while typing.
 const root = useTemplateRef<HTMLElement>('root')
-const here = () => tabs.activeSession.value === props.session && !!root.value?.offsetParent && strip.value
+const here = () => tabs.activeSession.value === props.session && !!root.value?.offsetParent && hasTabs.value
 const whileHere = (fn: () => void) => ({ usingInput: true, handler: () => here() && fn() })
 defineShortcuts(chordMap('Sidebar', {
   sideNext: whileHere(() => step(1)),
   sidePrev: whileHere(() => step(-1)),
   sideClose: whileHere(() => shown.value && !shown.value.startsWith(BROWSER) && void close(shown.value)),
-  stageWide: whileHere(() => (ui.stageWide.value = !ui.stageWide.value)),
+  stageWide: whileHere(() => shown.value && (ui.stageWide.value = !ui.stageWide.value)),
 }))
 </script>
 
 <template>
   <div
     ref="root"
-    class="flex h-full min-h-0 flex-col"
+    class="ctx"
+    :class="{ folded }"
   >
-    <header class="vhead">
-      <UDropdownMenu
-        :items="menu"
-        :content="{ align: 'start' }"
-        :open="menuOpen"
-        @update:open="onMenu"
-      >
-        <UButton
-          :label="current.label"
-          :icon="current.icon"
-          :trailing-icon="strip && shown ? undefined : 'i-lucide-chevron-down'"
-          size="sm"
-          color="neutral"
-          :variant="strip && !shown ? 'soft' : 'ghost'"
-          class="shrink-0"
-          :aria-label="strip && shown ? `Show ${current.label}` : 'Choose what the panel shows'"
+    <div
+      class="pane"
+      :inert="folded"
+    >
+      <header class="vhead">
+        <UIcon
+          :name="heading.icon"
+          class="size-4 shrink-0"
+          :class="heading.class"
         />
-      </UDropdownMenu>
-      <div
-        v-if="strip"
-        class="strip"
-        role="tablist"
-        aria-label="Open tabs"
-      >
-        <div
-          v-for="a in staged"
-          :key="a.name"
-          v-menu="() => tabMenu(a.name, a.path || undefined)"
-          class="side-tab"
-          :class="{ on: shown === a.name }"
-          :title="needs.has(a.name) ? `${tabLook(a.name).title} · waiting on you` : tabLook(a.name).word ? `${tabLook(a.name).title} · ${tabLook(a.name).word}` : tabLook(a.name).title"
+        <span class="min-w-0 flex-1 truncate text-sm font-medium text-highlighted">{{ heading.title }}</span>
+        <UTooltip
+          v-if="shown"
+          :text="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
+          :kbds="kbds('stageWide')"
         >
-          <button
-            type="button"
-            role="tab"
-            class="pick"
-            :aria-selected="shown === a.name"
-            @click="show(a.name)"
-          >
-            <span class="relative flex shrink-0">
-              <UIcon
-                :name="tabLook(a.name).icon"
-                class="size-3.5"
-                :class="tabLook(a.name).class"
-              />
-              <span
-                v-if="needs.has(a.name)"
-                class="mark"
-              />
-            </span>
-            <span class="min-w-0 truncate">{{ tabLook(a.name).title }}</span>
-            <span
-              v-if="needs.has(a.name)"
-              class="sr-only"
-            >, waiting on you</span>
-          </button>
           <UButton
-            icon="i-lucide-x"
-            size="xs"
+            :icon="ui.stageWide.value ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
+            size="sm"
             color="neutral"
             variant="ghost"
-            class="tab-close"
-            :aria-label="`Close ${tabLook(a.name).title}`"
-            @click="close(a.name)"
+            :aria-label="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
+            :aria-pressed="ui.stageWide.value"
+            @click="ui.stageWide.value = !ui.stageWide.value"
           />
-        </div>
-        <div
-          v-for="t in browserTabs"
-          :key="t.name"
-          class="side-tab"
-          :class="{ on: shown === browserKey(t.name) }"
-          :title="`${browserLabel(t)} · omp's browser tab`"
-        >
-          <button
-            type="button"
-            role="tab"
-            class="pick pe-2!"
-            :aria-selected="shown === browserKey(t.name)"
-            @click="show(browserKey(t.name))"
-          >
-            <UIcon
-              name="i-lucide-globe"
-              class="size-3.5 shrink-0"
-            />
-            <span class="min-w-0 truncate">{{ browserLabel(t) }}</span>
-          </button>
-        </div>
-        <div
-          v-for="v in viewTabs"
-          :key="v.key"
-          v-menu="() => tabMenu(VIEW_TAB + v.key)"
-          class="side-tab"
-          :class="{ on: shown === VIEW_TAB + v.key }"
-          :title="`${v.title} · ${v.plugin}`"
-        >
-          <button
-            type="button"
-            role="tab"
-            class="pick"
-            :aria-selected="shown === VIEW_TAB + v.key"
-            @click="show(VIEW_TAB + v.key)"
-          >
-            <UIcon
-              :name="v.icon"
-              class="size-3.5 shrink-0"
-            />
-            <span class="min-w-0 truncate">{{ v.title }}</span>
-          </button>
-          <UButton
-            icon="i-lucide-x"
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            class="tab-close"
-            :aria-label="`Close ${v.title}`"
-            @click="close(VIEW_TAB + v.key)"
-          />
-        </div>
-      </div>
-      <span
-        v-else
-        class="flex-1"
-      />
-      <UTooltip
-        v-if="strip"
-        :text="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
-        :kbds="kbds('stageWide')"
-      >
-        <UButton
-          :icon="ui.stageWide.value ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
-          size="sm"
-          color="neutral"
-          variant="ghost"
-          :aria-label="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
-          :aria-pressed="ui.stageWide.value"
-          @click="ui.stageWide.value = !ui.stageWide.value"
-        />
-      </UTooltip>
-      <UButton
-        icon="i-lucide-x"
-        size="sm"
-        color="neutral"
-        variant="ghost"
-        aria-label="Close the panel"
-        title="Close the panel"
-        @click="ui.sidePanelOpen.value = false"
-      />
-    </header>
+        </UTooltip>
+      </header>
 
-    <template
-      v-for="a in staged"
-      :key="a.name"
-    >
-      <ArtifactStage
-        v-if="!gitTab(a.name)"
-        v-show="shown === a.name"
-        class="min-h-0 flex-1"
-        :session="session"
-        :name="a.name"
-        :path="a.path"
-        :active="shown === a.name"
-        @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
-      />
-      <!-- A Git tab scrolls itself, what it is and its actions kept at the top (W47 §3.2, W49). -->
-      <div
-        v-else
-        v-show="shown === a.name"
-        class="body git-body"
+      <template
+        v-for="a in staged"
+        :key="a.name"
       >
-        <GitPull
-          v-if="pullNumber(a.name)"
+        <ArtifactStage
+          v-if="!gitTab(a.name)"
+          v-show="shown === a.name"
+          class="min-h-0 flex-1"
           :session="session"
-          :number="pullNumber(a.name)!"
+          :name="a.name"
+          :path="a.path"
           :active="shown === a.name"
-          @look="l => looks.set(a.name, l)"
           @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
         />
-        <GitPullNew
-          v-else-if="a.name === `${PULL}new`"
-          :session="session"
-          @dirty="on => (newDirty = on)"
-          @created="created"
-        />
-        <GitCommit
-          v-else-if="gitTab(a.name)?.kind === 'commit'"
-          :session="session"
-          :sha="gitTab(a.name)!.arg"
-          :active="shown === a.name"
-          @look="l => looks.set(a.name, l)"
-        />
-        <GitDiffTab
-          v-else-if="gitTab(a.name)?.kind === 'diff'"
-          :session="session"
-          :where="diffOf(gitTab(a.name)!.arg).where"
-          :path="diffOf(gitTab(a.name)!.arg).path"
-          :active="shown === a.name"
-        />
-        <GitIssue
+        <!-- A Git tab scrolls itself, what it is and its actions kept at the top (W47 §3.2, W49). -->
+        <div
           v-else
-          :session="session"
-          :number="Number(gitTab(a.name)!.arg)"
-          :active="shown === a.name"
-          @look="l => looks.set(a.name, l)"
-          @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
-        />
-      </div>
-    </template>
-    <div
-      v-for="t in browserTabs"
-      v-show="shown === browserKey(t.name)"
-      :key="t.name"
-      v-fade-edges
-      class="body"
-    >
-      <BrowserTabView
-        :tab="t"
-        :shot="session.browser.value.shots[t.name]"
-        :handle="session.handle.value"
-        :active="shown === browserKey(t.name)"
-        @reveal="emit('reveal', $event)"
-      />
-    </div>
-    <PluginViewStage
-      v-for="v in viewTabs"
-      v-show="shown === VIEW_TAB + v.key"
-      :key="v.key"
-      class="min-h-0 flex-1"
-      :session="session"
-      :view="v"
-    />
-    <div
-      v-show="!shown"
-      class="flex min-h-0 flex-1 flex-col"
-    >
+          v-show="shown === a.name"
+          class="body git-body"
+        >
+          <GitPull
+            v-if="pullNumber(a.name)"
+            :session="session"
+            :number="pullNumber(a.name)!"
+            :active="shown === a.name"
+            @look="l => looks.set(a.name, l)"
+            @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
+          />
+          <GitPullNew
+            v-else-if="a.name === `${PULL}new`"
+            :session="session"
+            @dirty="on => (newDirty = on)"
+            @created="created"
+          />
+          <GitCommit
+            v-else-if="gitTab(a.name)?.kind === 'commit'"
+            :session="session"
+            :sha="gitTab(a.name)!.arg"
+            :active="shown === a.name"
+            @look="l => looks.set(a.name, l)"
+          />
+          <GitCompareTab
+            v-else-if="gitTab(a.name)?.kind === 'compare'"
+            :session="session"
+            :git-ref="gitTab(a.name)!.arg"
+            :active="shown === a.name"
+          />
+          <GitDiffTab
+            v-else-if="gitTab(a.name)?.kind === 'diff'"
+            :session="session"
+            :where="diffOf(gitTab(a.name)!.arg).where"
+            :path="diffOf(gitTab(a.name)!.arg).path"
+            :active="shown === a.name"
+          />
+          <GitIssue
+            v-else
+            :session="session"
+            :number="Number(gitTab(a.name)!.arg)"
+            :active="shown === a.name"
+            @look="l => looks.set(a.name, l)"
+            @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
+          />
+        </div>
+      </template>
       <div
-        v-if="visited.has('overview')"
-        v-show="view === 'overview'"
+        v-for="t in browserTabs"
+        v-show="shown === browserKey(t.name)"
+        :key="t.name"
         v-fade-edges
         class="body"
       >
-        <OverviewPanel :session="session" />
-      </div>
-      <div
-        v-if="visited.has('agents')"
-        v-show="view === 'agents'"
-        v-fade-edges
-        class="body"
-      >
-        <AgentsPanel :session="session" />
-      </div>
-      <!-- The terminal scrolls itself (plans/W41-terminal.md). -->
-      <div
-        v-if="visited.has('terminal')"
-        v-show="view === 'terminal'"
-        class="body term-body"
-      >
-        <TerminalPanel :session="session" />
-      </div>
-      <div
-        v-if="visited.has('artifacts')"
-        v-show="view === 'artifacts'"
-        v-fade-edges
-        class="body"
-      >
-        <ArtifactsPanel
-          :session="session"
-          @open="open('artifact', $event.name)"
-        />
-      </div>
-      <div
-        v-if="visited.has('outline')"
-        v-show="view === 'outline'"
-        v-fade-edges
-        class="body"
-      >
-        <OutlinePanel
-          :session="session"
-          :pick="pick"
-        />
-      </div>
-      <div
-        v-if="visited.has('browser')"
-        v-show="view === 'browser'"
-        v-fade-edges
-        class="body"
-      >
-        <BrowserPanel :session="session" />
-      </div>
-      <div
-        v-if="visited.has('loaded')"
-        v-show="view === 'loaded'"
-        v-fade-edges
-        class="body"
-      >
-        <LoadedPanel :session="session" />
-      </div>
-      <div
-        v-if="visited.has('memory')"
-        v-show="view === 'memory'"
-        v-fade-edges
-        class="body"
-      >
-        <MemoryPanel :session="session" />
-      </div>
-      <div
-        v-if="visited.has('git')"
-        v-show="view === 'git'"
-        class="body git-body"
-      >
-        <GitPanel
-          :session="session"
-          :pick="gitPick"
-          :ask="gitAsk"
+        <BrowserTabView
+          :tab="t"
+          :shot="session.browser.value.shots[t.name]"
+          :handle="session.handle.value"
+          :active="shown === browserKey(t.name)"
           @reveal="emit('reveal', $event)"
         />
       </div>
+      <PluginViewStage
+        v-for="v in viewTabs"
+        v-show="shown === VIEW_TAB + v.key"
+        :key="v.key"
+        class="min-h-0 flex-1"
+        :session="session"
+        :view="v"
+      />
+      <div
+        v-show="!shown"
+        class="flex min-h-0 flex-1 flex-col"
+      >
+        <div
+          v-if="visited.has('overview')"
+          v-show="view === 'overview'"
+          v-fade-edges
+          class="body"
+        >
+          <OverviewPanel :session="session" />
+        </div>
+        <div
+          v-if="visited.has('agents')"
+          v-show="view === 'agents'"
+          v-fade-edges
+          class="body"
+        >
+          <AgentsPanel :session="session" />
+        </div>
+        <!-- The terminal scrolls itself (plans/W41-terminal.md). -->
+        <div
+          v-if="visited.has('terminal')"
+          v-show="view === 'terminal'"
+          class="body term-body"
+        >
+          <TerminalPanel :session="session" />
+        </div>
+        <div
+          v-if="visited.has('artifacts')"
+          v-show="view === 'artifacts'"
+          v-fade-edges
+          class="body"
+        >
+          <ArtifactsPanel
+            :session="session"
+            @open="open('artifact', $event.name)"
+          />
+        </div>
+        <div
+          v-if="visited.has('outline')"
+          v-show="view === 'outline'"
+          v-fade-edges
+          class="body"
+        >
+          <OutlinePanel
+            :session="session"
+            :pick="pick"
+          />
+        </div>
+        <div
+          v-if="visited.has('browser')"
+          v-show="view === 'browser'"
+          v-fade-edges
+          class="body"
+        >
+          <BrowserPanel :session="session" />
+        </div>
+        <div
+          v-if="visited.has('loaded')"
+          v-show="view === 'loaded'"
+          v-fade-edges
+          class="body"
+        >
+          <LoadedPanel :session="session" />
+        </div>
+        <div
+          v-if="visited.has('memory')"
+          v-show="view === 'memory'"
+          v-fade-edges
+          class="body"
+        >
+          <MemoryPanel :session="session" />
+        </div>
+        <div
+          v-if="visited.has('git')"
+          v-show="view === 'git'"
+          class="body git-body"
+        >
+          <GitPanel
+            :session="session"
+            :pick="gitPick"
+            :ask="gitAsk"
+            @reveal="emit('reveal', $event)"
+          />
+        </div>
+      </div>
     </div>
+
+    <nav
+      class="strip"
+      role="toolbar"
+      aria-orientation="vertical"
+      aria-label="What the panel shows"
+      @keydown="stripKeys"
+    >
+      <UTooltip
+        v-for="v in VIEWS"
+        :key="v.value"
+        :text="v.label"
+        :kbds="v.key ? kbds(v.key) : undefined"
+        :content="{ side: 'left' }"
+      >
+        <button
+          type="button"
+          class="icon"
+          :class="{ on: lit(undefined, v.value) }"
+          :aria-label="v.label"
+          :aria-pressed="lit(undefined, v.value)"
+          @click="pickView(v.value)"
+        >
+          <UIcon
+            :name="v.icon"
+            class="size-4"
+          />
+        </button>
+      </UTooltip>
+      <UDropdownMenu
+        v-if="pluginItems.length"
+        :items="pluginItems"
+        :content="{ side: 'left', align: 'start' }"
+      >
+        <button
+          type="button"
+          class="icon"
+          aria-label="Views from plugins"
+          title="Views from plugins"
+        >
+          <UIcon
+            name="i-lucide-puzzle"
+            class="size-4"
+          />
+        </button>
+      </UDropdownMenu>
+      <template v-if="hasTabs">
+        <span
+          class="sep"
+          role="separator"
+        />
+        <div class="strip-tabs">
+          <UPopover
+            v-for="e in entries"
+            :key="e.key"
+            mode="hover"
+            :open-delay="120"
+            :close-delay="150"
+            :content="{ side: 'left', sideOffset: 6 }"
+          >
+            <button
+              v-menu="e.menu ?? (() => [])"
+              type="button"
+              class="icon"
+              :class="{ on: lit(e.key) }"
+              :aria-label="`${e.title}${e.word ? `, ${e.word}` : ''}`"
+              :aria-pressed="lit(e.key)"
+              @click="pickTab(e.key)"
+              @keydown.delete.prevent="e.close && close(e.key)"
+            >
+              <span class="relative flex">
+                <UIcon
+                  :name="e.icon"
+                  class="size-4"
+                  :class="e.class"
+                />
+                <span
+                  v-if="needs.has(e.key)"
+                  class="mark"
+                />
+              </span>
+            </button>
+            <template #content>
+              <div class="tab-label">
+                <div class="min-w-0">
+                  <p class="truncate text-sm text-highlighted">
+                    {{ e.title }}
+                  </p>
+                  <p
+                    v-if="e.word"
+                    class="truncate text-xs text-dimmed"
+                  >
+                    {{ e.word }}
+                  </p>
+                </div>
+                <UButton
+                  v-if="e.close"
+                  icon="i-lucide-x"
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  :aria-label="`Close ${e.title}`"
+                  @click="close(e.key)"
+                />
+              </div>
+            </template>
+          </UPopover>
+        </div>
+      </template>
+    </nav>
   </div>
 </template>
 
 <style scoped>
-/* Inset like the body, so the view menu and the close button sit clear of the window's edge and its
-   rounded corner. */
-.vhead { display: flex; align-items: center; gap: 4px; padding: 6px 12px 10px 8px; }
+/* The pane and the strip side by side; the shell anchors this to the window's right edge, so the
+   pane folds by the column closing over it (app.vue, main.css). */
+.ctx { display: flex; }
+.pane { display: flex; flex: 1; min-width: 0; flex-direction: column; transition: opacity .15s ease-out; }
+.ctx.folded .pane { opacity: 0; }
+.vhead { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 6px 6px 14px; }
 .body { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
 .term-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 10px; }
 /* The Git view scrolls its changes itself, so its commit box can stay at the foot (W45). */
 .git-body { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
-/* The tab shown keeps its whole name; the others give way, down to their icons, then the strip
-   scrolls (W20.D8). */
-.strip { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-.side-tab { display: flex; flex: 0 1 auto; align-items: center; min-width: 34px; max-width: 180px; border-radius: 6px; font-size: 13px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
-.side-tab:hover { background: var(--ui-bg-elevated); color: var(--ui-text); }
-.side-tab.on { flex: none; max-width: 60%; background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
-.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; text-align: left; }
-.pick:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; border-radius: 6px; }
-/* Something waits on the user: on the icon, so it shows on a tab shrunk to its icon too. */
+/* The strip (W58 §3.3): on the ground, no border; the views at the top, the tabs under them
+   scroll when there are more than the height holds. */
+.strip { display: flex; flex: none; width: 40px; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 4px; }
+.strip-tabs { display: flex; flex: 1; min-height: 0; width: 100%; flex-direction: column; align-items: center; gap: 2px; overflow-y: auto; scrollbar-width: none; }
+.icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 7px; color: var(--ui-text-dimmed); transition: background-color .15s ease-out, color .15s ease-out; }
+.icon:hover { background: var(--ui-bg-elevated); color: var(--ui-text); }
+.icon.on { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+.icon:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+.sep { flex: none; width: 18px; height: 1px; margin: 5px 0; background: var(--ui-border); }
+.tab-label { display: flex; align-items: center; gap: 8px; max-width: 280px; padding: 4px 4px 4px 10px; }
+/* Something waits on the user: on the icon. */
 .mark { position: absolute; top: -2px; right: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--ui-warning); }
-.tab-close { display: none; }
-.side-tab:hover .tab-close, .side-tab.on .tab-close, .side-tab:focus-within .tab-close { display: inline-flex; }
 </style>

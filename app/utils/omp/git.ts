@@ -138,6 +138,9 @@ const KINDS: Record<string, string> = { added: 'new', untracked: 'new', deleted:
 export const fileNote = (f: GitFile): string | undefined => (f.kind === 'renamed' && f.origPath ? `renamed from ${f.origPath}` : KINDS[f.kind])
 const DOING: Record<string, string> = { 'rebase': 'rebasing', 'cherry-pick': 'cherry-picking', 'revert': 'reverting', 'am': 'applying patches' }
 
+/** The branch's name in the Git view's head and the header: else the commit, or none yet. */
+export const headName = (s: Extract<GitStatus, { repo: true }>): string => s.branch ?? (s.head ? s.head.slice(0, 7) : 'no commits yet')
+
 /** The view's one line about where the repository stands, beside the branch. */
 export function standing(s: Extract<GitStatus, { repo: true }>): string | undefined {
   if (s.operation === 'unmerged-index') return 'conflicts: resolve them, then stage them'

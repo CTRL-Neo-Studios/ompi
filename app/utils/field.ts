@@ -120,6 +120,32 @@ export function patch(
   }
 }
 
+/**
+ * A send's ripple (plans/W62 §3.2): a ring of dots spreading from `from` across the box
+ * `[x, y, w, h]`, `t` (0–1) through its time, reaching the box's farthest corner at the end and
+ * fading as it goes. Same grid as `patch`; calls `dot(x, y, t)` for each dot it lights.
+ */
+export function ripple(
+  area: { width: number, height: number },
+  [x, y, w, h]: readonly [number, number, number, number],
+  [cx, cy]: readonly [number, number],
+  t: number,
+  dot: (x: number, y: number, t: number) => void,
+): void {
+  const reach = Math.hypot(Math.max(cx - x, x + w - cx), Math.max(cy - y, y + h - cy))
+  const r = reach * t
+  const amp = 0.95 * (1 - t)
+  const band = 28
+  for (let py = Math.max(CELL / 2, y - (y % CELL) + CELL / 2); py < Math.min(area.height, y + h); py += CELL) {
+    for (let px = Math.max(CELL / 2, x - (x % CELL) + CELL / 2); px < Math.min(area.width, x + w); px += CELL) {
+      const k = 1 - Math.abs(Math.hypot(px - cx, py - cy) - r) / band
+      if (k <= 0) continue
+      const v = amp * k * k
+      if (v * BANDS >= 1) dot(px, py, v)
+    }
+  }
+}
+
 /** A region whose light is dimmed by `by` (0–1), feathered over 60 px so it has no edge. */
 export type Calm = readonly [left: number, right: number, top: number, bottom: number, by: number]
 

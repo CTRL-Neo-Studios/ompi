@@ -48,7 +48,7 @@ const facts = (r: Row) => [
 function openVersion(s: SessionMeta) {
   const w = ws.byPath(s.cwd)
   emit('close', 0)
-  tabs.openSession({ cwd: s.cwd, workspaceId: w?.id ?? NO_PROJECT, file: s.file, extraDirs: w?.prefs.extraDirs })
+  tabs.openSession({ cwd: s.cwd, workspaceId: w?.id ?? NO_PROJECT, file: s.file })
 }
 const rowMenu = (r: Row): DropdownMenuItem[][] => [
   [{ label: 'Open this version', icon: 'i-lucide-square-arrow-out-up-right', onSelect: () => openVersion(r.s) }],

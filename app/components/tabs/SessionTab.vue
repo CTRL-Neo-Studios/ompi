@@ -23,7 +23,7 @@ const ui = useUi()
 const toast = useToast()
 
 // Resolved once: closing a tab drops its session before this pane unmounts, so it must never
-// re-look it up.
+// re-look it up. Mounted only once its session exists (`TAB_KINDS.session` in useTabs).
 const resolved = tabs.sessionOf(props.tab.id)
 if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
 const session = computed(() => resolved)

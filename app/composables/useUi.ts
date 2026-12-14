@@ -7,7 +7,7 @@ import type { Ref } from 'vue'
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md); `pull` a pull
  *  request's tab, by its number or `new` (plans/W47-pull-requests.md); `commit`, `diff` and
  *  `issue` a commit's, a file's change's and an issue's (plans/W49-more-in-tabs.md). */
-export type SideView = 'overview' | 'agents' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'terminal' | 'artifact' | 'plugin-view' | 'pull' | 'commit' | 'diff' | 'issue'
+export type SideView = 'overview' | 'agents' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'terminal' | 'artifact' | 'plugin-view' | 'pull' | 'commit' | 'diff' | 'issue' | 'compare'
 /** Settings' sections (`SettingsTab`). */
 export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'storage' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
 
@@ -79,7 +79,7 @@ export function openView(view: SideView, arg?: string, lines?: [number, number],
 
 /** What the Git view can be asked for (plans/W33-git-window.md §3.5): a part, the branches, an
  *  action, or a file's history (`history:<absolute path>`). */
-export type GitAsk = 'changes' | 'history' | 'pulls' | 'branches' | 'new-branch' | 'fetch' | 'pull' | 'push' | `history:${string}`
+export type GitAsk = 'changes' | 'history' | 'pulls' | 'branches' | 'new-branch' | 'fetch' | 'pull' | 'push' | 'commit' | `history:${string}`
 /** Open the Git view on a part, or have it do something. */
 export const openGit = (what: GitAsk): void => openView('git', `git:${what}`)
 /** Open a pull request's tab, or a new request's (plans/W47-pull-requests.md §3.1, §3.3). */

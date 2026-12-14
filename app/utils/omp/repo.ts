@@ -41,6 +41,8 @@ export const inTheWay = (e: unknown): boolean => /commit your changes or stash t
 export const notMerged = (e: unknown): boolean => /not fully merged/.test(message(e))
 /** A merge, rebase, cherry-pick, revert or pull stopped on conflicts. */
 export const stopped = (e: unknown): boolean => /CONFLICT|Could not apply|fix conflicts|after resolving the conflicts/.test(message(e))
+/** `git fetch <remote> <branch>:<branch>` refused: the branch and the remote's have both moved. */
+export const diverged = (e: unknown): boolean => /non-fast-forward/.test(message(e))
 
 // Branches (plans/W33 §3.1 "Branches").
 
@@ -108,10 +110,80 @@ export function parseRefs(out: string): Refs {
   return { branches, defaultBranch }
 }
 
+/** A full ref as git shows it: `dev` of `refs/heads/dev`, `origin/dev`, `v1.0`. */
+export const shortRef = (ref: string): string => ref.replace(/^refs\/(heads|remotes|tags)\//, '')
 /** The remote a remote branch is on: `origin` of `origin/feature/x`. */
 export const remoteOf = (b: Branch): string => b.name.slice(0, b.name.indexOf('/'))
 /** A remote branch's name on its remote: `feature/x` of `origin/feature/x`. */
 export const onRemote = (b: Branch): string => b.name.slice(b.name.indexOf('/') + 1)
+
+// The branch list (plans/W57-branch-dropdown.md §3.1).
+
+/** An action the list's field finds. `always`: listed with nothing typed. */
+export interface ListAction { id: string, label: string, icon: string, words?: string, always?: boolean }
+export type GroupId = 'recent' | 'local' | 'remote' | 'tag'
+export type ListRow<A extends ListAction = ListAction>
+  = | { kind: 'action', action: A }
+    | { kind: 'group', id: GroupId, title: string, count: number, folded: boolean }
+    | { kind: 'branch', group: GroupId, branch: Branch, favourite: boolean }
+const GROUPS: { id: GroupId, title: string }[] = [{ id: 'recent', title: 'Recent' }, { id: 'local', title: 'Local' }, { id: 'remote', title: 'Remote' }, { id: 'tag', title: 'Tags' }]
+/** Recent is left out up to this many local branches, where it would repeat Local (W57.D3). */
+export const RECENT = 5
+
+/** The rows, in order: the actions, then each group's header and, unfolded, its branches. Typed
+ *  words must all be in a row's name; typing opens every group and leaves Recent out. */
+export function branchRows<A extends ListAction>(o: { branches: readonly Branch[], actions: readonly A[], query: string, folded: Partial<Record<GroupId, boolean>>, favourites: readonly string[], recent: readonly string[] }): ListRow<A>[] {
+  const words = o.query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const hit = (text: string) => words.every(w => text.toLowerCase().includes(w))
+  const rows: ListRow<A>[] = (words.length ? o.actions.filter(a => hit(`${a.label} ${a.words ?? ''}`)) : o.actions.filter(a => a.always)).map(action => ({ kind: 'action', action }))
+  const fav = new Set(o.favourites)
+  // Favourites first; otherwise git's order, by name.
+  const byFavour = (list: Branch[]) => [...list.filter(b => fav.has(b.name)), ...list.filter(b => !fav.has(b.name))]
+  const all = o.branches.filter(b => hit(b.name))
+  const locals = o.branches.filter(b => b.kind === 'local')
+  const recent = !words.length && locals.length > RECENT ? o.recent.flatMap(n => locals.find(b => b.name === n) ?? []).slice(0, RECENT) : []
+  const lists: Record<GroupId, Branch[]> = {
+    recent,
+    local: byFavour(all.filter(b => b.kind === 'local')),
+    remote: byFavour(all.filter(b => b.kind === 'remote')),
+    tag: all.filter(b => b.kind === 'tag').sort((a, b) => b.date - a.date),
+  }
+  for (const g of GROUPS) {
+    const list = lists[g.id]
+    if (!list.length) continue
+    const folded = !words.length && !!o.folded[g.id]
+    rows.push({ kind: 'group', id: g.id, title: g.title, count: list.length, folded })
+    if (!folded) rows.push(...list.map(branch => ({ kind: 'branch' as const, group: g.id, branch, favourite: fav.has(branch.name) })))
+  }
+  return rows
+}
+
+/** The branches lately switched to, newest first, from `git reflog --format=%gs`: each
+ *  "checkout: moving from A to B" names B, then A. */
+export function recentBranches(reflog: string): string[] {
+  const names: string[] = []
+  for (const m of reflog.matchAll(/^checkout: moving from (\S+) to (\S+)$/gm)) names.push(m[2]!, m[1]!)
+  return [...new Set(names)]
+}
+
+/** Favourites before the user picks any: the remote's default branch, here and on the remote. */
+export function defaultFavourites(refs: Refs): string[] {
+  const d = refs.defaultBranch
+  return d ? refs.branches.filter(b => (b.kind === 'local' && b.name === d) || (b.kind === 'remote' && onRemote(b) === d)).map(b => b.name) : []
+}
+
+/** Update a local branch that isn't checked out: brought up to what it follows, forward only. */
+export function updateArgs(b: Branch): string[] | undefined {
+  const up = b.upstream
+  const slash = up?.indexOf('/') ?? -1
+  // One that follows another local branch (`main`, no remote) has nothing to fetch.
+  if (b.kind !== 'local' || !up || b.gone || slash < 0) return undefined
+  return ['fetch', up.slice(0, slash), `${up.slice(slash + 1)}:${b.name}`]
+}
+
+/** Where a new worktree goes: beside the repository, named after the branch, as a pull
+ *  request's (`-pr-<n>`). */
+export const worktreeFolder = (root: string, branch: string): string => `${root}-${branch.replace(/[^\w.-]+/g, '-')}`
 
 /** The head's one button (plans/W33 §3.2): the one thing there is to do next. */
 export type HeadOp = 'pull' | 'push' | 'publish' | 'fetch'

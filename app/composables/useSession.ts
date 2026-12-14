@@ -37,6 +37,7 @@ import { sideReplies } from '~/utils/omp/composer-side'
 import { SessionStats } from '~/utils/omp/usage'
 import type { BridgeCapabilities, HostStatus, Scope, Version } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
+import type { ProjectInfo } from '~/composables/useWorkspaces'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
 import { join } from '~/utils/paths'
@@ -55,7 +56,10 @@ export interface SessionTarget {
   /** omp's `--api-key` for `model`'s provider, in memory only: Accounts' placeholder that lets omp
    *  start with no model set up. Never a real key (arguments show in `ps`). */
   apiKey?: string
-  extraDirs?: string[]
+  /** The session's project, read at every start and when it changes (plans/W56-projects.md
+   *  §3.3): its folders, the session's own first, and what the user says each is. None without a
+   *  project. */
+  project?: () => ProjectInfo | undefined
   /** Whether omp is told to make artifacts (Settings); read at every start. On when absent. */
   artifacts?: () => boolean
 }
@@ -73,6 +77,8 @@ const Hello = PlanReply.extend({
   computer: z.boolean().catch(false),
 })
 const ModeReply = z.object({ mode: z.string().nullable() })
+const ProjectReply = z.object({ added: z.array(z.string()), removed: z.array(z.string()), missing: z.array(z.string()) })
+const GitFolderReply = z.object({ path: z.string().nullable() })
 const ArtifactsReply = z.object({ on: z.boolean() })
 const ServiceRow = z.object({ name: z.string(), state: z.string(), pids: z.array(z.number()).catch([]), startedAt: z.number().optional(), readyAt: z.number().optional(), restarts: z.number().catch(0), command: z.string().optional() })
 const ModesReply = z.object({
@@ -170,6 +176,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
   const gitWork = ref<string>()
+  /** omp's chunks of text and its last tool start, counted as they arrive for the composer's
+   *  lights (plans/W61 §3.3); `tick`, set by the lights of the composer in front, hears each batch
+   *  that changed them. */
+  const heard: { chunks: number, toolAt: number, tick?: () => void } = { chunks: 0, toolAt: 0 }
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -469,13 +479,17 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const batch = queued
     queued = []
     let i = 0
+    const was = heard.chunks + heard.toolAt
     while (i < batch.length) {
       let effects: Effect[] = []
       const state = perfSpan('reduce', () => {
         let s = core.value
         while (i < batch.length && !effects.length) {
           const { raw, at } = batch[i++]!
-          const r = reduce(s, { type: 'frame', frame: parseFrame(raw), at })
+          const frame = parseFrame(raw)
+          if (frame.type === 'message_update' && frame.assistantMessageEvent.delta) heard.chunks++
+          else if (frame.type === 'tool_execution_start') heard.toolAt = performance.now()
+          const r = reduce(s, { type: 'frame', frame, at })
           s = r.state
           effects = r.effects
         }
@@ -489,6 +503,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       // A sync or reload that failed leaves the turn's live text up, and the conversation marked.
       if (effects.length) await runEffects(effects).catch(markStale)
     }
+    if (heard.chunks + heard.toolAt !== was) heard.tick?.()
   }
 
   async function runEffects(effects: Effect[]): Promise<void> {
@@ -965,6 +980,24 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     return r
   }
 
+  // ── The project (plans/W56-projects.md) ─────────────────────────────────────────────────
+
+  /** Give the bridge the project now: the session gains and loses folders to match, and the words
+   *  join omp's prompt. */
+  async function sendProject(reload = true): Promise<void> {
+    const p = target.project?.()
+    if (!p || handle.value === undefined || !caps.value.modes) return
+    const r = await bridge.call('project.set', p, ProjectReply)
+    // The bridge's message is in the file now; a turn going on brings it in when it ends.
+    if (reload && !streaming.value && (r.added.length || r.removed.length)) await reloadEntries()
+  }
+  /** Another of the project's folders the Git view shows; none for the session's own. */
+  const gitFolder = ref<string>()
+  async function setGitFolder(path: string | undefined): Promise<void> {
+    await bridge.call('git.folder', { path: path ?? null }, GitFolderReply)
+    gitFolder.value = path
+  }
+
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
 
   /** Start (or join the start in progress). */
@@ -988,7 +1021,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         resume: file,
         model: modelOverride ?? (file ? undefined : target.model),
         apiKey: target.apiKey,
-        extraDirs: target.extraDirs,
+        extraDirs: target.project?.()?.folders.slice(1).map(f => f.path),
         workspaceId: target.workspaceId,
         rules: target.rules,
         runKey,
@@ -1051,6 +1084,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         if (caps.value.modes && (mode.value.instructions || mode.value.creator)) await bridge.call('mode.set', { ...(await modeArgs(mode.value)), restore: true }, ModeReply)
         // The bridge tells omp about artifacts unless told not to; it forgets that with its process.
         if (caps.value.modes && target.artifacts?.() === false) await bridge.call('artifacts.set', { on: false }, ArtifactsReply)
+        // The project's folders and words, and the folder the Git view shows: the bridge forgets both.
+        if (caps.value.modes && target.project?.()) await sendProject(false)
+        if (gitFolder.value) await bridge.call('git.folder', { path: gitFolder.value }, GitFolderReply)
         // A name given before the first message lives only in omp's memory until the session's
         // file is written: a process that restarts before then gets it again.
         if (nameBeforeFirst && !items.value.length && state.value?.sessionName !== nameBeforeFirst) {
@@ -1274,6 +1310,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     memoryRun: afterStart(async (verb: 'stats' | 'diagnose' | 'sync' | 'clear') => (await bridge.call('memory.run', { verb }, z.object({ text: z.string() }))).text),
     /** The files the `local` and `sharpshooter` kinds keep for this project. */
     memoryFiles: afterStart(() => bridge.call('memory.files', {}, z.object({ dir: z.string(), files: z.array(z.object({ name: z.string(), text: z.string() })) }))),
+    /** The project's folders again after a change (plans/W56 §3.3); nothing before the start. */
+    sendProject: () => sendProject(),
+    /** The folder whose repository the Git view shows, when not the session's own (W56.D5). */
+    gitFolder,
+    setGitFolder: afterStart(setGitFolder),
     /** The repository around the session's folder, with omp's git engine (plans/W10). */
     gitStatus: afterStart(async () => (lastGit.value = await bridge.call('git.status', {}, GitStatus))),
     lastGit,
@@ -1299,6 +1340,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     gitRun: afterStart((program: 'git' | 'gh', args: string[], cwd?: string) => bridge.call('git.run', { program, args, cwd }, RunResult, RUN_WAIT_MS)),
     /** What the Git view is doing that goes on the live line ("Pushing dev"), while it runs. */
     gitWork,
+    heard,
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),

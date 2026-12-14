@@ -18,16 +18,17 @@ export interface OmpProcess {
 
 export const BRIDGE = join(import.meta.dir, '../src-tauri/resources/ompi-bridge.ts')
 
-export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[], args?: string[], cwd?: string } = {}): Promise<OmpProcess> {
+export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[], args?: string[], cwd?: string, env?: Record<string, string> } = {}): Promise<OmpProcess> {
   const work = opts.cwd ?? realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-cwd-')))
   const sessions = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-sessions-')))
+  // Bun.spawn reads the environment the process started with: extra variables go in `env`.
   const proc = Bun.spawn([
     opts.omp ?? 'omp', '--mode', 'rpc-ui', '--session-dir', sessions,
     ...(opts.model ? ['--model', opts.model] : []),
     '--no-extensions', '--no-skills', '--no-rules', '--no-context-files', '--no-title', '--no-lsp', '--offline',
     ...(opts.extensions ?? []).flatMap(e => ['-e', e]),
     ...(opts.args ?? []),
-  ], { cwd: work, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+  ], { cwd: work, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}) })
 
   const frames: Frame[] = []
   const listeners = new Set<(f: Frame) => void>()

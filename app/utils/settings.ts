@@ -93,6 +93,10 @@ export interface Settings {
     needsInput: boolean
     /** A session that isn't in front finishes its turn. */
     finished: boolean
+    /** Said in ompi while it is in front (plans/W60 §3.2). */
+    inApp: boolean
+    /** Said with a system notification while ompi is behind. */
+    system: boolean
   }
   artifacts: {
     /** omp is told to make artifacts (plans/ARTIFACTS.md §3.2). */
@@ -113,6 +117,11 @@ export interface Settings {
     /** Format bold, italic, strikethrough, code and lists as they are typed, and show sent
      *  messages as Markdown (QoL1 §3.5). */
     markdown: boolean
+    /** The field's patch in the composer follows the caret, keys and runs, and breathes at rest
+     *  (plans/W59-living-composer.md). Default layout. */
+    living: boolean
+    /** It also leans towards the pointer nearby (W59.D8). */
+    pointerPlay: boolean
   }
   updates: {
     /** Which releases ompi offers to install. */
@@ -126,11 +135,11 @@ export const SIDEBAR_PROJECTS = { min: 3, max: 50 } as const
 export const DEFAULT_SETTINGS: Settings = {
   appearance: { layout: 'default', mode: 'system', day: 'light', night: 'deeper-dark', accent: 'palette' },
   transcript: { tools: 'preview', thinking: 'folded', work: true, working: 'segments', rail: false },
-  notifications: { needsInput: true, finished: false },
+  notifications: { needsInput: true, finished: false, inApp: true, system: true },
   artifacts: { make: true },
   browser: { live: true },
   sidebar: { projects: 12, deleteEmpty: true },
-  composer: { markdown: false },
+  composer: { markdown: false, living: true, pointerPlay: false },
   updates: { channel: 'auto' },
 }
 
@@ -170,6 +179,8 @@ const Schema = z.object({
   notifications: z.object({
     needsInput: field(z.boolean(), d.notifications.needsInput),
     finished: field(z.boolean(), d.notifications.finished),
+    inApp: field(z.boolean(), d.notifications.inApp),
+    system: field(z.boolean(), d.notifications.system),
   }).catch(d.notifications),
   artifacts: z.object({
     make: field(z.boolean(), d.artifacts.make),
@@ -183,6 +194,8 @@ const Schema = z.object({
   }).catch(d.sidebar),
   composer: z.object({
     markdown: field(z.boolean(), d.composer.markdown),
+    living: field(z.boolean(), d.composer.living),
+    pointerPlay: field(z.boolean(), d.composer.pointerPlay),
   }).catch(d.composer),
   updates: z.object({
     channel: field(z.enum(UPDATE_CHANNELS.map(c => c.value) as [UpdateChannel, ...UpdateChannel[]]), d.updates.channel),

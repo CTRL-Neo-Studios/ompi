@@ -371,7 +371,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Undo an edit | None in omp: ask it, or discard in `/git`. | Throw away this file's changes… in Session › Changes and the Git view: git's unstaged change, after asking (W10). Rewind is conversation only. | Undoing one edit's lines when later edits touched the file; saying that rewind leaves files as they are. |
 | Branch and status | The status line shows the git branch, its state, and the PR. | The branch and how many files changed in Session › This session and the Git view, which also says when a merge or rebase is in progress (W10). | The PR. |
 | GitHub and GitLab | Off by default (`github.enabled`, `gitlab.enabled`); need `gh` or `glab` signed in. | Raw keys. | Switches with "found and signed in" shown. |
-| Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). Inside Tern, Tern's picture-in-picture. | On macOS, ompi answers as Tern: a main session's pages show live in a picture-in-picture over the conversation while omp works in them, and live in their sidebar tabs, and the user can use them (W34; `src-tauri/src/tern/`, `BrowserPip.vue`). Otherwise headless or visible; each tab omp holds is a sidebar tab with omp's latest screenshot of it, and the pages visited (W20; `BrowserTabView.vue`, `BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history; live pages on Windows (W34.4); subagents' pages live. |
+| Which browser | The user's own Chrome through an extension (`omp browser-relay install`), a CDP address, or omp's own. `/browser headless` or `visible` (RPC). Inside Tern, Tern's picture-in-picture. | On macOS, ompi answers as Tern: a main session's pages show live in a picture-in-picture over the conversation while omp works in them, and live in their sidebar tabs, and the user can use them (W34; `src-tauri/src/tern/`, `BrowserPip.vue`). There, omp's request log sees every load, a page whose process crashes is loaded again and omp is told, and a page stuck in a script fails omp's calls at once (W55, [plans/W55-browser-engine.md](../plans/W55-browser-engine.md)). Otherwise headless or visible; each tab omp holds is a sidebar tab with omp's latest screenshot of it, and the pages visited (W20; `BrowserTabView.vue`, `BrowserPanel.vue`). | Which browser is in use, the relay switch, a warning when it is the user's real Chrome; screenshot history; live pages on Windows (W34.4); subagents' pages live. |
 | Merge conflicts | omp numbers conflict blocks; `conflict://N`. | Nothing. | Optional: a list per file. |
 | Pull requests in tabs (the user, 12 December) | `gh` through omp's `github` tool: list, read, check out, create, edit, comment, review, merge, close. | **Done** (W47, [plans/W47-pull-requests.md](../plans/W47-pull-requests.md)): each request a sidebar tab of its own from every way in; edit the title, description, base, reviewers, assignees, labels, milestone and draft; comment, and edit or delete one's own comments; close with a comment, reopen; a new request in a tab. | The changing actions not run against GitHub (W47.D8). Comments on lines (W47.D2). |
 | More in tabs (the user, 12 December: sidebar tabs are underused; W47.D7) | — | **Done** (W49, [plans/W49-more-in-tabs.md](../plans/W49-more-in-tabs.md)): commits (from History, a request's Commits, a commit's parents, `git` rows), a file's change ("Open in a tab", with the hunk actions in the working tree) and issues (`issue://` links, the issue card, a request's "Closes #N") open as sidebar tabs. | Agents and review findings stay where they are (W49.D1); an issues list (W49.D5); issue writes not run against GitHub. |
@@ -545,3 +545,83 @@ From `plans/W33-git-window.md` §6, 11 December 2026.
 | Bring back after a partial pop | A stash that came back with a conflict has already put its untracked files back; Bring back then fails ("already exists") until they go | Offer Drop, or apply without the untracked part |
 | Scroll on the way back | Going back from a commit keeps History's list but not where it was scrolled to | Keep the pane's scroll per part |
 | Left out (W33.D14) | GitLab; issues; CI runs outside a request; tags made, deleted and pushed; remotes added and removed; interactive rebase; blame; comments on a request's lines; a three-way conflict editor | — |
+
+## 16. The shell, left by W58
+
+From `plans/W58-shell.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The top row on Windows | Not seen: the row lies under decorum's 32 px bar, which lets clicks through but on its buttons; the row's right 140 px are left to them, and the row's empty part drags the window | `main.css`, the `data-os="windows"` block |
+| Tabs in another order | A tab keeps the place it opened in; it can't be dragged | `TopTabs.vue`, `useTabs.ts` `tabs` |
+| Two tabs side by side | tabs.md's shape B | `sidenotes/tabs.md` |
+| A switch that hides the row | The row is always there (W58.D1) | Settings › Appearance |
+
+## 17. Projects, left by W56
+
+From `plans/W56-projects.md` §4–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | The native window; a session started with a missing folder (its row seen only in the contract test); Windows | One walk in the dev build with a project of two repositories |
+| Tags to pick from, or to filter the sidebar by | Tags are free words (W56) | `ProjectFoldersModal.vue` |
+| A session started in another of the project's folders | Always the project's own (W56.D3) | `newSessionIn`, `projectFor` in `useTabs.ts` |
+| A folder's earlier sessions under the project | They stay under the folder's own project (W56.D2) | `useWorkspaces.ts` `all` |
+| Two projects with one home folder | A project is its home folder (W56.D1) | — |
+| A project kept as a file to share; a folder dropped onto a project | Not built | — |
+
+## 18. The living composer, left by W59
+
+From `plans/W59-living-composer.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The GPU while typing | About 5 points of a core more than the composer without it; not frames (15 fps changed nothing); likely the rim written each frame | `rim()` in `useField.ts`; `bun test/perf/run.ts --build dev --runs idle@t40,type@t200,type@t200+life` |
+| A run's cost | Not measured; the patch adds no frames while streaming | The perf harness's streaming runs with `+life` |
+| Your try of it | Timings and strengths are the plan's guesses (§3.2) | The dev build; `ENDING_MS` and the numbers in `life()` |
+| Technical | Waits for the look to be settled (W59.D5) | `paintWindow` in `useField.ts` |
+| Not seen | A failed run's colour on screen; reduced motion; the dark palette; the native window | The dev build |
+
+## 19. The branch list, left by W57
+
+From `plans/W57-branch-dropdown.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The picture's buttons by the field: the list as a window of its own, its settings | Not built | `GitBranches.vue` |
+| Branches grouped by the part before a `/` | Not built | `branchRows` |
+| Choosing or dropping what a branch follows | Not built; "Follows …" opens that branch's menu | `GitBranches.vue` `menu` |
+| Untracked files in what differs from the working tree | Left out, said in the tab | `GitCompareTab.vue` |
+| Favourites and folded groups kept with ompi's settings, so they move with them | Kept in local storage on this computer | `useLocalStorage` in `GitBranches.vue` |
+| Not seen | The dark palette; the native window; a remote that needs signing in | The dev build |
+
+## 20. The top row and notifications, left by W60
+
+From `plans/W60-top-row-and-notifications.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The list across launches | Kept while ompi runs (W60.D4) | `notes` in `useNotifier.ts` |
+| Notifications for more than the two moments (an update of ompi, a job ending, omp's reports) | Not built | `notificationFor` |
+| The open tabs' dropdown (the user's first idea) | Dropped for the buttons (W60.D1) | `TopTabs.vue` |
+| Not seen | A system notification; a question's notice; Windows; the native window | The dev build |
+
+## 21. The dancing lights, left by W61
+
+From `plans/W61-dancing-lights.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Lights in Technical | Not built, with W59's Technical part | `paintWindow` in `useField.ts` |
+| Fireflies drifting at rest | Superseded by W62: the lights always move | — |
+| Not seen | A failed run; reduced motion; the native window | The dev build |
+
+## 22. The top row and the composer, left by W62
+
+From `plans/W62-shell-and-composer.md` §6, 14 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The lights' cost at rest | About 5 points of a core at 15 fps; lower with fewer frames, or a switch | `REST_MS` in `workers/lights.worker.ts` |
+| "No session for tab …" | Fixed: the pane takes its session as it mounts (`sessionFor`); never reproduced, so the fix rests on reading the code | `TAB_KINDS.session` in `useTabs.ts` |
+| Not seen | The native window (the 44 px row with the window's buttons needs the app rebuilt); reduced motion; a failed run | The dev build |

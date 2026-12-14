@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Settings › Notifications (`useSettings`), with a test notification.
+// Settings › Notifications (`useSettings`), with a test notification: where they are said (in
+// ompi while it is in front, the system's while it isn't, plans/W60 §3.2), then which moments.
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification'
 import { errorText } from '~/utils/background'
 
@@ -26,7 +27,7 @@ async function test(): Promise<void> {
 <template>
   <SettingsSection
     title="Notifications"
-    description="For sessions you aren't looking at: another view, or while ompi is in the background."
+    description="For sessions you aren't looking at. Each is also kept in the list under the bell, at the top right."
   >
     <template #actions>
       <UButton
@@ -37,6 +38,30 @@ async function test(): Promise<void> {
         @click="test"
       />
     </template>
+    <div class="set-card">
+      <SettingRow
+        id="in-app"
+        label="In ompi"
+        description="A notice at the top right while ompi is in front."
+      >
+        <USwitch
+          :model-value="notifications.inApp"
+          aria-label="In ompi"
+          @update:model-value="v => save(update('notifications', { inApp: v }))"
+        />
+      </SettingRow>
+      <SettingRow
+        id="system"
+        label="System notifications"
+        description="While ompi is in the background."
+      >
+        <USwitch
+          :model-value="notifications.system"
+          aria-label="System notifications"
+          @update:model-value="v => save(update('notifications', { system: v }))"
+        />
+      </SettingRow>
+    </div>
     <div class="set-card">
       <SettingRow
         id="needs-input"

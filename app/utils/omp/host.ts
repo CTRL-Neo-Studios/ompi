@@ -157,6 +157,8 @@ export const host = {
   noProjectNew: () => invoke<string>('no_project_new'),
   noProjectFiles: (path: string) => invoke<number>('no_project_files', { path }),
   noProjectRemove: (path: string) => invoke('no_project_remove', { path }),
+  /** Which of a project's folders can't be found now (plans/W56-projects.md §3.2). */
+  missingFolders: (paths: string[]) => invoke<string[]>('missing_folders', { paths }),
   // Creator Mode (plans/W24-creator-mode.md): made plugins' folder, offers, views.
   madeRoot: () => invoke<string>('made_root'),
   madeRead: (path: string) => invoke<MadePlugin>('made_read', { path }),

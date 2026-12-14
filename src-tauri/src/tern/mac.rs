@@ -12,7 +12,7 @@ use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSEvent,
-    NSEventModifierFlags, NSEventType, NSImage, NSImageCompressionFactor, NSPasteboard, NSPasteboardTypeString, NSView,
+    NSEventModifierFlags, NSEventType, NSGraphicsContext, NSImage, NSImageCompressionFactor, NSPasteboard, NSPasteboardTypeString, NSView,
     NSWindow, NSWindowOrderingMode,
 };
 use objc2_foundation::{
@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
+mod engine;
 mod more;
 
 /// The isolated world omp's page kit runs in, named so every call and script share it.
@@ -80,6 +81,8 @@ struct Slot {
     restore: Option<Retained<objc2_app_kit::NSResponder>>,
     /// Downloads, file choosers, sign-in and certificates (`more.rs`).
     more: more::More,
+    /// Crashes and a hung process (`engine.rs`).
+    engine: engine::Engine,
     url: String,
     title: String,
 }
@@ -250,6 +253,22 @@ impl MacHost {
         if matches!(op.as_str(), "goto" | "nav" | "input" | "eval" | "edit") {
             let _ = self.app.emit("tern:acting", json!({ "block": block }));
         }
+        // A page that crashed twice, or doesn't answer while omp asked to fail fast (W55).
+        let (o, fast) = (op.clone(), req["failUnresponsive"].as_bool() == Some(true));
+        if let Some(f) = on_main(&self.app, move |_| engine::refusal(block, &o, fast)).await? {
+            return Err(f);
+        }
+        // A script omp runs can click too (a file input's `click()`): what the page does next is
+        // omp's, as after its input.
+        if op == "eval" {
+            on_main(&self.app, move |_| {
+                let _ = with_slot(block, |s| {
+                    s.driven = Some(Instant::now());
+                    Ok(())
+                });
+            })
+            .await?;
+        }
         match op.as_str() {
             "close" => self.close(block).await,
             "release" => Err(Fail::new("invalid", "ompi's pages are omp's own: close them")),
@@ -261,6 +280,16 @@ impl MacHost {
             }
             "eval" => {
                 let rx = on_main(&self.app, move |mtm| eval(mtm, block, &req)).await??;
+                rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
+            }
+            "capture" if req["full"].as_bool() == Some(true) => {
+                // The whole document, or a part of it in document coordinates (an element taller
+                // than the view): its size first, then WebKit draws it.
+                let size = "function () { const d = document.documentElement, b = document.body; return [Math.max(d.scrollWidth, b ? b.scrollWidth : 0), Math.max(d.scrollHeight, b ? b.scrollHeight : 0)]; }";
+                let rx = on_main(&self.app, move |mtm| eval(mtm, block, &json!({ "function": size, "args": [], "world": "isolated" }))).await??;
+                let got = rx.await.map_err(|_| Fail::new("failed", "the page went away"))??;
+                let doc = (got["value"][0].as_f64().unwrap_or(0.0), got["value"][1].as_f64().unwrap_or(0.0));
+                let rx = on_main(&self.app, move |mtm| more::full_capture(mtm, block, doc, &req)).await??;
                 rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
             }
             "capture" => {
@@ -383,7 +412,29 @@ impl Host for MacHost {
     fn op(&self, conn: u64, req: Value) -> AnswerFuture {
         // `run` takes `Arc<Self>`: the state is behind the app's managed Arc.
         let me = self.app.state::<Arc<MacHost>>().inner().clone();
-        Box::pin(me.run(conn, req))
+        let app = self.app.clone();
+        let op = req["op"].as_str().unwrap_or_default().to_owned();
+        let block = req["block"].as_u64();
+        Box::pin(async move {
+            // An op on the page still waiting after a while has ompi check that the page answers (W55 §3.3).
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            if let Some(b) = block.filter(|_| matches!(op.as_str(), "eval" | "capture" | "input" | "pdf" | "edit" | "cookies" | "setCookie" | "deleteCookie")) {
+                tauri::async_runtime::spawn(engine::watch(app.clone(), b, done.clone()));
+            }
+            let answer = me.run(conn, req).await;
+            done.store(true, Ordering::Relaxed);
+            // What ompi's browser can't do yet goes to the reports itself (W54): a model doesn't
+            // always say so.
+            if let (Err(f), Ok(data)) = (&answer, app.path().app_data_dir()) {
+                if f.kind == "unsupported" {
+                    crate::commands::append_report(&data, json!({ "kind": "missing", "title": format!("ompi's browser refused `{op}`"), "details": f.message, "feature": format!("browser {op}"), "source": "ompi" }));
+                }
+            }
+            answer
+        })
+    }
+    fn ops(&self) -> Vec<&'static str> {
+        [vec!["browser"], engine::capabilities()].concat()
     }
     fn gone(&self, conn: u64) {
         let blocks: Vec<u64> = self.meta.lock().iter().filter(|(_, m)| m.conn == conn).map(|(b, _)| *b).collect();
@@ -443,7 +494,10 @@ define_class!(
             // Only HTTP responses have a status; `statusCode` answers on them alone.
             let status: Option<isize> = if r.isKindOfClass(objc2::class!(NSHTTPURLResponse)) { Some(unsafe { msg_send![&*r, statusCode] }) } else { None };
             let main = unsafe { response.isForMainFrame() };
-            self.ivars().logs.push(self.ivars().block, "response", json!({ "url": url, "status": status, "mime": mime, "main": main }));
+            // With the native network log, the page's own load is reported there with its id.
+            if !engine::network_on() {
+                self.ivars().logs.push(self.ivars().block, "response", json!({ "url": url, "status": status, "mime": mime, "main": main }));
+            }
             let save = more::downloads_on(self.ivars().block) && more::is_download(response);
             handler.call((if save { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow },));
         }
@@ -458,6 +512,11 @@ define_class!(
         fn response_download(&self, _web: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
             unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
             more::started(self.ivars().block, &self.ivars().logs, download);
+        }
+
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn terminated(&self, web: &WKWebView) {
+            engine::terminated(self.ivars().block, &self.ivars().logs, web);
         }
 
         #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
@@ -552,8 +611,8 @@ define_class!(
         }
 
         #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
-        fn open_panel(&self, _web: &WKWebView, params: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
-            more::open_panel(MainThreadMarker::from(self), self.ivars().block, &self.ivars().logs, params, done);
+        fn open_panel(&self, web: &WKWebView, params: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            more::open_panel(MainThreadMarker::from(self), web, self.ivars().block, &self.ivars().logs, params, done);
         }
     }
 
@@ -577,6 +636,34 @@ define_class!(
         #[unsafe(method(download:didFailWithError:resumeData:))]
         fn download_failed(&self, download: &WKDownload, error: &NSError, _resume: Option<&NSData>) {
             more::ended(&self.ivars().logs, download, Some(error.localizedDescription().to_string()));
+        }
+    }
+
+    // WebKit's private navigation and resource-load callbacks (plans/W55 §3.2–3.3).
+    impl Delegate {
+        #[unsafe(method(_webViewWebProcessDidBecomeUnresponsive:))]
+        fn unresponsive(&self, _web: &WKWebView) {
+            engine::set_responsive(self.ivars().block, false);
+        }
+
+        #[unsafe(method(_webViewWebProcessDidBecomeResponsive:))]
+        fn responsive_again(&self, _web: &WKWebView) {
+            engine::set_responsive(self.ivars().block, true);
+        }
+
+        #[unsafe(method(webView:resourceLoad:didSendRequest:))]
+        fn load_sent(&self, _web: &WKWebView, info: &AnyObject, request: &NSURLRequest) {
+            engine::sent(self.ivars().block, &self.ivars().logs, info, request);
+        }
+
+        #[unsafe(method(webView:resourceLoad:didReceiveResponse:))]
+        fn load_received(&self, _web: &WKWebView, info: &AnyObject, response: &NSURLResponse) {
+            engine::received(self.ivars().block, &self.ivars().logs, info, response);
+        }
+
+        #[unsafe(method(webView:resourceLoad:didCompleteWithError:response:))]
+        fn load_completed(&self, _web: &WKWebView, info: &AnyObject, error: Option<&NSError>, response: Option<&NSURLResponse>) {
+            engine::completed(self.ivars().block, &self.ivars().logs, info, error, response);
         }
     }
 
@@ -696,13 +783,14 @@ fn make_view(mtm: MainThreadMarker, app: &AppHandle, block: u64, url: &str, view
         web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         web.setInspectable(cfg!(debug_assertions));
     }
+    engine::watch_loads(&web, &delegate);
     let container = NSView::initWithFrame(NSView::alloc(mtm), frame);
     container.addSubview(&web);
     content.addSubview_positioned_relativeTo(&container, NSWindowOrderingMode::Above, None);
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             block,
-            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, restore: None, more: Default::default(), url: String::new(), title: String::new() },
+            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, restore: None, more: Default::default(), engine: Default::default(), url: String::new(), title: String::new() },
         )
     });
     put(app, block, None)?;
@@ -767,17 +855,20 @@ fn sync_op(mtm: MainThreadMarker, block: u64, op: &str, req: &Value, logs: &Logs
                     // Shown: the picture-in-picture brings a page omp acts in, and its sidebar tab
                     // has it at any time, so omp needn't tell the user where to find it.
                     "width": s.viewport.0, "height": s.viewport.1, "shown": true,
+                    "responsive": !s.engine.unresponsive_now(),
                 }))
             })
         }
         "goto" => {
             let url = req["url"].as_str().ok_or_else(|| Fail::new("invalid", "goto needs a url"))?;
             let web = web_of(block)?;
+            engine::before_load(block, &web);
             load(&web, url)?;
             Ok(json!({}))
         }
         "nav" => {
             let web = web_of(block)?;
+            engine::before_load(block, &web);
             match req["go"].as_str() {
                 Some("back") => unsafe { web.goBack() },
                 Some("forward") => unsafe { web.goForward() },
@@ -880,7 +971,7 @@ fn sync_op(mtm: MainThreadMarker, block: u64, op: &str, req: &Value, logs: &Logs
             s.allow = req["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_owned)).collect();
             Ok(json!({}))
         }),
-        _ => more::sync(block, op, req).unwrap_or_else(|| Err(Fail::new("unsupported", format!("ompi's browser doesn't do `{op}` yet")))),
+        _ => more::sync(block, op, req).unwrap_or_else(|| Err(Fail::new("unsupported", format!("ompi's browser doesn't do `{op}` yet; tell ompi with the ompi_report tool if you need it")))),
     }
 }
 
@@ -933,11 +1024,8 @@ fn eval(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Recei
 }
 
 /// `capture`: the viewport, or `rect` of it (CSS px), as base64 JPEG or PNG, at `scale` CSS px
-/// to a pixel. A full page isn't captured yet.
+/// to a pixel. A full page goes through `more::full_capture`.
 fn capture(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Receiver<Answer>, Fail> {
-    if req["full"].as_bool() == Some(true) {
-        return Err(Fail::new("unsupported", "ompi's browser takes pictures of what the page shows, not the whole page yet"));
-    }
     let web = web_of(block)?;
     let (vw, vh) = with_slot(block, |s| Ok(s.viewport))?;
     let r = &req["rect"];
@@ -959,7 +1047,7 @@ fn capture(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Re
     let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
         let Some(tx) = tx.borrow_mut().take() else { return };
         let answer = match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
-            (Some(image), _) => encode(image, png, quality).ok_or_else(|| Fail::new("failed", "the page drew no frame")),
+            (Some(image), _) => encode(image, (rect.size.width * scale, rect.size.height * scale), png, quality).ok_or_else(|| Fail::new("failed", "the page drew no frame")),
             (None, Some(e)) => Err(Fail::new("failed", e.localizedDescription().to_string())),
             _ => Err(Fail::new("failed", "the page drew no frame")),
         };
@@ -969,9 +1057,32 @@ fn capture(mtm: MainThreadMarker, block: u64, req: &Value) -> Result<oneshot::Re
     Ok(rx)
 }
 
-fn encode(image: &NSImage, png: bool, quality: f64) -> Option<Value> {
-    let tiff = image.TIFFRepresentation()?;
-    let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+/// `image` drawn at `pixels` (width, height) and encoded. Drawn, not taken as it is: WebKit's
+/// snapshot comes at the screen's backing scale (twice the asked size on a Retina screen) and its
+/// PDF at one pixel per point, and omp reads a picture at the scale it asked for.
+fn encode(image: &NSImage, pixels: (f64, f64), png: bool, quality: f64) -> Option<Value> {
+    let (w, h) = (pixels.0.round().max(1.0), pixels.1.round().max(1.0));
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            <NSBitmapImageRep as objc2::AllocAnyThread>::alloc(),
+            std::ptr::null_mut(),
+            w as isize,
+            h as isize,
+            8,
+            4,
+            true,
+            false,
+            objc2_app_kit::NSDeviceRGBColorSpace,
+            0,
+            0,
+        )
+    }?;
+    let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&ctx));
+    image.drawInRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h)));
+    ctx.flushGraphics();
+    NSGraphicsContext::restoreGraphicsState_class();
     let factor = NSNumber::new_f64(quality);
     let props = NSDictionary::from_slices(&[unsafe { NSImageCompressionFactor }], &[factor.as_ref()]);
     let ty = if png { NSBitmapImageFileType::PNG } else { NSBitmapImageFileType::JPEG };

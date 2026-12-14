@@ -79,7 +79,7 @@ const when = (ts: string | null | undefined) => (ts ? new Date(ts).toLocaleDateS
 const sessionTitle = (m: SessionMeta | undefined) => m?.title ?? m?.lastPrompt ?? undefined
 function openSession(m: SessionMeta): void {
   const w = ws.byPath(m.cwd)
-  if (w) tabs.openSession({ cwd: m.cwd, workspaceId: w.id, file: m.file, extraDirs: w.prefs.extraDirs })
+  if (w) tabs.openSession({ cwd: m.cwd, workspaceId: w.id, file: m.file })
 }
 
 // Search: omp's own recall, so hits are ranked as the model would get them.

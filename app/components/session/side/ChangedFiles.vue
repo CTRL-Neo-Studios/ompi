@@ -23,7 +23,7 @@ const KIND: Record<ChangeKind, { letter: string, color: string, label: string }>
   moved: { letter: 'R', color: 'text-info', label: 'Moved' },
 }
 
-const roots = computed(() => [props.session.target.cwd, ...(props.session.target.extraDirs ?? [])])
+const roots = computed(() => props.session.target.project?.()?.folders.map(f => f.path) ?? [props.session.target.cwd])
 const short = (p: string): string => roots.value.map(r => inside(r, p)).find(Boolean) ?? p
 const files = computed(() => props.session.changes.value)
 const totals = computed(() => files.value.reduce((t, f) => ({ adds: t.adds + f.adds, dels: t.dels + f.dels }), { adds: 0, dels: 0 }))

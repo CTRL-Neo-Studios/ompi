@@ -46,6 +46,10 @@ pub trait Host: Send + Sync {
     fn op(&self, conn: u64, req: Value) -> AnswerFuture;
     /// That omp is gone (it ended, or closed the socket): its pages go with it.
     fn gone(&self, conn: u64);
+    /// What the welcome lists: `browser`, and the optional capabilities this host has.
+    fn ops(&self) -> Vec<&'static str> {
+        vec!["browser"]
+    }
 }
 
 async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Option<Value>> {
@@ -105,9 +109,9 @@ pub async fn serve_conn<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, h
             }
         };
         if msg.get("hello").is_some() {
-            // No `dom`, `console` or `network`: omp reads pages with its own page kit and capture
-            // script, through `eval` and `scripts`.
-            let _ = tx.send(json!({ "welcome": { "ops": ["browser"] } }));
+            // No `dom` or `console`: omp reads pages with its own page kit and console script,
+            // through `eval` and `scripts` (plans/W55-browser-engine.md, W55.D2).
+            let _ = tx.send(json!({ "welcome": { "ops": host.ops() } }));
             continue;
         }
         let Some(id) = msg.get("id").cloned() else { continue };

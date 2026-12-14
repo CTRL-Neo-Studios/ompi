@@ -15,7 +15,7 @@ const HOST_COMMANDS = new Set([
   'folders', 'clipboard_files',
   'plugin_list', 'plugin_set_enabled', 'plugin_features', 'plugin_set_features', 'plugin_settings', 'plugin_set_setting', 'plugin_doctor', 'plugin_upgrade', 'plugin_uninstall',
   'plugin_search', 'plugin_package', 'plugin_install', 'marketplace_list', 'marketplace_add', 'marketplace_refresh', 'marketplace_remove', 'marketplace_upgrade', 'plugin_updates',
-  'no_project_root', 'no_project_new', 'no_project_files', 'no_project_remove',
+  'no_project_root', 'no_project_new', 'no_project_files', 'no_project_remove', 'missing_folders',
   'made_root', 'made_read', 'made_link', 'made_remove', 'plugin_view_page',
   'terminal_open', 'terminal_write', 'terminal_resize', 'terminal_close', 'terminal_busy',
 ])
@@ -149,10 +149,10 @@ function store(op: string, args: Args): unknown {
 // --- other plugins: dialogs come from the host's e2e workspace; the rest use browser APIs or do nothing
 
 async function plugin(cmd: string, args: Args, call: (cmd: string, args?: Args) => Promise<unknown>): Promise<unknown> {
-  const options = (args.options ?? {}) as { directory?: boolean, multiple?: boolean }
+  const options = (args.options ?? {}) as { directory?: boolean, multiple?: boolean, title?: string }
   switch (cmd) {
     case 'plugin:dialog|open': {
-      const path = await call('e2e_pick', { directory: options.directory ?? false })
+      const path = await call('e2e_pick', { directory: options.directory ?? false, title: options.title })
       return options.multiple ? [path] : path
     }
     case 'plugin:dialog|save':

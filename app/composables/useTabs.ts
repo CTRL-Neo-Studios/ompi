@@ -1,11 +1,12 @@
-// Views shown in the panel: `{ id, kind, params }`. There is no tab strip (UI-OVERHAUL D1):
-// the list holds the recently visited views, which stay mounted so switching back keeps scroll
-// and drafts, up to RECENT_VIEWS. A kind is an entry in the registry below. Session views own a
-// live `Session` (kept here, not in components, so switching never restarts omp). The names
-// still say "tab" from before the overhaul.
+// The open views, `{ id, kind, params }`, shown as tabs across the window's top in the order
+// opened (plans/W58-shell.md §3.2). A tab stays until closed (W58.D3); the most recently shown
+// RECENT_VIEWS stay mounted so switching back keeps scroll and drafts, and older quiet ones are
+// parked: out of the page, their session let go, until shown again. A kind is an entry in the
+// registry below. Session views own a live `Session` (kept here, not in components, so switching
+// never restarts omp).
 import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, EffectScope, Ref } from 'vue'
-import { computed, defineAsyncComponent, effectScope, markRaw, ref, shallowReactive, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, effectScope, h, markRaw, ref, shallowReactive, watch } from 'vue'
 import { errorText, logError } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { openStore } from '~/utils/store'
@@ -14,8 +15,8 @@ import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
 import { useSettings } from './useSettings'
-import { NO_PROJECT, useWorkspaces, workspaceId } from './useWorkspaces'
-import type { Workspace } from './useWorkspaces'
+import { NO_PROJECT, projectInfo, useWorkspaces, workspaceId } from './useWorkspaces'
+import type { ProjectInfo, Workspace } from './useWorkspaces'
 import { useUi } from './useUi'
 import { CREATOR } from '~/utils/modes'
 import type { SettingsSection } from './useUi'
@@ -42,7 +43,21 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
     icon: () => 'i-lucide-house',
   },
   session: {
-    component: markRaw(defineAsyncComponent(() => import('~/components/tabs/SessionTab.vue'))),
+    // The pane takes its session when it mounts, not from whoever showed the tab: the pane loads
+    // asynchronously and leaves through a transition, so it can mount after its tab was shown and
+    // before, or after, its session was made or let go. A tab still open and not parked gets its
+    // session now (`sessionFor`); a pane whose tab has gone, mounting on its way out, draws nothing.
+    // Before, a pane mounting without one failed with "No session for tab …" (plans/W62 §6).
+    component: markRaw(defineAsyncComponent(async () => {
+      const SessionTab = (await import('~/components/tabs/SessionTab.vue')).default
+      return defineComponent({
+        props: { tab: { type: Object as () => Tab, required: true } },
+        setup(props) {
+          const has = !!useTabs().sessionFor(props.tab.id)
+          return () => (has ? h(SessionTab, { tab: props.tab }) : null)
+        },
+      })
+    })),
     title(tab, session) {
       const name = session?.state.value?.sessionName
       if (name) return name
@@ -67,6 +82,9 @@ export interface Tabs {
   active: ComputedRef<Tab | undefined>
   activeSession: ComputedRef<Session | undefined>
   sessionOf(tabId: string): Session | undefined
+  /** The session of an open session tab, made now if it isn't yet; none for a tab that has gone
+   *  or is parked. What a session pane mounts with (`TAB_KINDS.session`). */
+  sessionFor(tabId: string): Session | undefined
   /** Sessions whose omp process is running. */
   running(): Session[]
   /** `agents`: how many of the task tool's agents are working. */
@@ -77,6 +95,8 @@ export interface Tabs {
   renameSession(meta: SessionMeta, name: string): Promise<void>
   /** Views, most recently shown first. */
   recent: ComputedRef<Tab[]>
+  /** Tabs whose pane is out of the page and whose session was let go (`RECENT_VIEWS`). */
+  parked: ReadonlySet<string>
   /** Show a view. Settings and the new-session view exist once and are reused. */
   open(params: TabParams, opts?: { replace?: string, background?: boolean }): string
   openSession(target: SessionTarget, opts?: { inActiveIfEmpty?: boolean }): string
@@ -92,7 +112,7 @@ let shared: Tabs | undefined
 
 /** Session processes kept running while hidden, besides any that are busy or waiting. */
 export const LIVE_SESSIONS = 4
-/** Views kept mounted. Older quiet ones are dropped; the sidebar opens them again. */
+/** Tabs kept mounted. Older quiet ones are parked until shown again. */
 export const RECENT_VIEWS = 8
 
 /** Settings, opened at one of its sections. */
@@ -119,6 +139,7 @@ export function useTabs(): Tabs {
     return s
   }
   const closed: TabParams[] = []
+  const parked = shallowReactive(new Set<string>())
   const statusByFile = shallowReactive(new Map<string, HostStatus>())
   let store: Store | undefined
   let restored = false
@@ -143,8 +164,10 @@ export function useTabs(): Tabs {
       const scope = effectScope(true)
       scopes.set(tab.id, scope)
       s = scope.run(() => {
-        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make, project: () => projectFor(sess.target.cwd) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
         watch(sess.scope, () => void persist())
+        // A change to the project's folders or words reaches the running session at once (W56.D6).
+        watch(() => JSON.stringify(projectFor(sess.target.cwd)), () => void sess.sendProject().catch((e: unknown) => logError(`Couldn't give a session its project: ${errorText(e)}`)))
         watchVersions(sess)
         // Recorded by session file, so the session is back in its mode after a restart.
         watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
@@ -168,8 +191,9 @@ export function useTabs(): Tabs {
   async function save(): Promise<void> {
     if (!restored) return
     store ??= await openStore('tabs.json')
-    // A session tab is persisted by its file, so it resumes the same session after restart.
-    const saved = recent.value.map((t) => {
+    // A session tab is persisted by its file, so it resumes the same session after restart. In
+    // the row's order, which the tabs keep across launches.
+    const saved = tabs.value.map((t) => {
       if (t.kind !== 'session') return t
       const s = sessions.get(t.id)
       const file = s?.sessionFile.value ?? t.target.file
@@ -208,8 +232,9 @@ export function useTabs(): Tabs {
   function activate(id: string): void {
     activeId.value = id
     lastShown.set(id, Date.now())
+    parked.delete(id)
     order.value = [id, ...order.value.filter(x => x !== id && tabs.value.some(t => t.id === x))]
-    dropOldViews()
+    parkOldViews()
     const tab = tabs.value.find(t => t.id === id)
     if (tab) void ensureSession(tab)?.ensureRunning().then(stopBeyondCap)
     // Only the shown session counts as in use; the host stops hidden ones once idle a while.
@@ -235,14 +260,13 @@ export function useTabs(): Tabs {
     return !s || (!s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
   }
 
-  /** Unmount views beyond RECENT_VIEWS, oldest first, unless they are busy or waiting. */
-  function dropOldViews(): void {
+  /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
+   *  and resumes its session, as a restored tab's. */
+  function parkOldViews(): void {
     for (const id of order.value.slice(RECENT_VIEWS)) {
-      if (id === activeId.value || !quiet(id)) continue
-      const s = drop(id)
-      tabs.value = tabs.value.filter(t => t.id !== id)
-      order.value = order.value.filter(x => x !== id)
-      void s?.stop().catch((e: unknown) => logError(`Couldn't stop a closed view's session: ${errorText(e)}`))
+      if (id === activeId.value || parked.has(id) || !quiet(id)) continue
+      parked.add(id)
+      void drop(id)?.stop().catch((e: unknown) => logError(`Couldn't stop a parked tab's session: ${errorText(e)}`))
     }
   }
 
@@ -288,8 +312,17 @@ export function useTabs(): Tabs {
     activeId,
     active,
     recent,
+    parked,
     activeSession: computed(() => (active.value ? sessions.get(active.value.id) : undefined)),
     sessionOf: id => sessions.get(id),
+    sessionFor(id) {
+      const had = sessions.get(id)
+      if (had) return had
+      const tab = tabs.value.find(t => t.id === id)
+      const s = tab && !parked.has(id) ? ensureSession(tab) : undefined
+      if (s && id === activeId.value) void s.ensureRunning().then(stopBeyondCap)
+      return s
+    },
     running: () => [...sessions.values()].filter(s => s.handle.value !== undefined),
     statusOf(id) {
       const s = sessions.get(id)
@@ -342,6 +375,7 @@ export function useTabs(): Tabs {
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
       drop(id)
+      parked.delete(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
       order.value = order.value.filter(x => x !== id)
       if (activeId.value === id) {
@@ -367,7 +401,7 @@ export function useTabs(): Tabs {
   // Restore the saved tabs. Whatever fails, the app opens: with the tabs it could read, or an
   // empty one (plans/W26-error-handling.md §3.5).
   void (async () => {
-    // Saved most recent first.
+    // Saved in the row's order.
     let saved: Tab[] = []
     let active: string | undefined
     try {
@@ -390,13 +424,21 @@ export function useTabs(): Tabs {
     const want = opened.at(-1)?.id ?? active
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
     await adoptLive().catch((e: unknown) => logError(`Couldn't reattach running sessions: ${errorText(e)}`))
-  })()
+  })().catch((e: unknown) => logError(`Couldn't restore the tabs: ${errorText(e)}`))
   return shared
 }
 
 export async function newSessionIn(ws: Workspace): Promise<void> {
   if (ws.id === NO_PROJECT) return void (await newConversation())
-  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model, extraDirs: ws.prefs.extraDirs })
+  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model })
+}
+
+/** New session (⌘N, the top row's +): in the project in front, else the last used; with no project
+ *  at all, the system's picker makes one (W60.D6). */
+export async function newSessionHere(): Promise<void> {
+  const ws = useWorkspaces()
+  const w = ws.byPath(useTabs().activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0] ?? await addWorkspaceFolder()
+  if (w) await newSessionIn(w)
 }
 
 /** A conversation without a project (plans/W23-no-project.md): an empty folder of its own, made
@@ -418,6 +460,16 @@ export async function newCreatorConversation(text?: string): Promise<void> {
     const ui = useUi()
     ui.composerInsert.value = { text, append: false, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
   }
+}
+
+/** A session's project (plans/W56-projects.md §3.3): the project's folders, the session's own
+ *  folder in place of the project's (a worktree's session works in the worktree). None for a
+ *  conversation without a project. */
+function projectFor(cwd: string): ProjectInfo | undefined {
+  const w = useWorkspaces().byPath(cwd)
+  if (!w || w.id === NO_PROJECT) return undefined
+  const p = projectInfo(w)
+  return { ...p, folders: [{ path: cwd, tags: p.folders[0]!.tags }, ...p.folders.slice(1)] }
 }
 
 export function useTabTitle(tabId: string): string {

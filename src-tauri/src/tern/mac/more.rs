@@ -202,6 +202,43 @@ pub(super) fn pdf(mtm: MainThreadMarker, block: u64, width: f64, height: f64) ->
     Ok(rx)
 }
 
+/// The most pixels a full-page picture has on its longest side, as Chromium caps it; a taller
+/// page is drawn smaller.
+const FULL_MAX: f64 = 16_384.0;
+
+/// `capture` with `full`: the whole document (`doc`, CSS pixels), or `rect` of it in document
+/// coordinates. WebKit's PDF of the page (screen styles, not print) is drawn at the asked scale, so
+/// nothing is resized or scrolled and the page doesn't reflow.
+pub(super) fn full_capture(mtm: MainThreadMarker, block: u64, doc: (f64, f64), req: &Value) -> Result<oneshot::Receiver<Answer>, Fail> {
+    let web = web_of(block)?;
+    let (vw, vh) = with_slot(block, |s| Ok(s.viewport))?;
+    let r = &req["rect"];
+    let rect = match (r["x"].as_f64(), r["y"].as_f64(), r["width"].as_f64(), r["height"].as_f64()) {
+        (Some(x), Some(y), Some(w), Some(h)) if w > 0.0 && h > 0.0 => NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)),
+        // The document's own width: past it is the scroll bar, which the PDF leaves white.
+        _ => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(if doc.0 > 0.0 { doc.0 } else { vw }, doc.1.max(vh))),
+    };
+    let asked = req["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+    let scale = asked.min(FULL_MAX / rect.size.width.max(rect.size.height));
+    let png = req["format"].as_str() == Some("png");
+    let quality = req["quality"].as_f64().unwrap_or(80.0).clamp(1.0, 100.0) / 100.0;
+    let config = unsafe { WKPDFConfiguration::new(mtm) };
+    unsafe { config.setRect(rect) };
+    let (tx, rx) = once();
+    let done = RcBlock::new(move |data: *mut NSData, error: *mut NSError| {
+        let a = match (unsafe { data.as_ref() }, unsafe { error.as_ref() }) {
+            (Some(d), _) => NSImage::initWithData(<NSImage as objc2::AllocAnyThread>::alloc(), d)
+                .and_then(|image| encode(&image, (rect.size.width * scale, rect.size.height * scale), png, quality))
+                .ok_or_else(|| Fail::new("failed", "the page drew no frame")),
+            (None, Some(e)) => Err(Fail::new("failed", e.localizedDescription().to_string())),
+            _ => Err(Fail::new("failed", "the page drew no frame")),
+        };
+        answer(&tx, a);
+    });
+    unsafe { web.createPDFWithConfiguration_completionHandler(Some(&config), &done) };
+    Ok(rx)
+}
+
 // ── Downloads ─────────────────────────────────────────────────────────────────────────────
 
 struct Download {
@@ -286,25 +323,37 @@ pub(super) fn ended(logs: &Logs, download: &WKDownload, error: Option<String>) {
 
 // ── Choosers, sign-in, certificates ───────────────────────────────────────────────────────
 
-/// A page asks for files: the ones omp set (`files`), once, or the user picks them.
-pub(super) fn open_panel(mtm: MainThreadMarker, block: u64, logs: &Logs, params: &WKOpenPanelParameters, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
-    if let Some(paths) = with_slot(block, |s| Ok(s.more.files.take())).ok().flatten() {
+/// A page asks for files: the ones omp set (`files`), once. A chooser omp's own click opened with
+/// none set is dismissed: a dialog would wait on the user for omp's sake, and omp gives files
+/// through `uploadFile`. The user's own click gets a sheet over ompi's window, which keeps the
+/// rest of ompi going while it is open.
+pub(super) fn open_panel(mtm: MainThreadMarker, web: &WKWebView, block: u64, logs: &Logs, params: &WKOpenPanelParameters, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+    let (preset, omp) = with_slot(block, |s| Ok((s.more.files.take(), s.driven.is_some_and(|t| t.elapsed() < OMP_ECHO)))).unwrap_or((None, true));
+    if let Some(paths) = preset {
         let urls: Vec<_> = paths.iter().map(|p| NSURL::fileURLWithPath(&ns(p))).collect();
         let list = NSArray::from_retained_slice(&urls);
         logs.push(block, "chooser", json!({ "files": paths.len() }));
         done.call((Retained::as_ptr(&list) as *mut _,));
         return;
     }
+    let Some(window) = web.window().filter(|_| !omp) else {
+        logs.push(block, "chooser", json!({ "files": 0, "dismissed": true }));
+        return done.call((std::ptr::null_mut(),));
+    };
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(unsafe { params.allowsDirectories() });
     panel.setAllowsMultipleSelection(unsafe { params.allowsMultipleSelection() });
-    if panel.runModal() == NSModalResponseOK {
-        let list = panel.URLs();
-        done.call((Retained::as_ptr(&list) as *mut _,));
-    } else {
-        done.call((std::ptr::null_mut(),));
-    }
+    let (held, picked) = (done.copy(), panel.clone());
+    let answer = RcBlock::new(move |r: objc2_app_kit::NSModalResponse| {
+        if r == NSModalResponseOK {
+            let list = picked.URLs();
+            held.call((Retained::as_ptr(&list) as *mut _,));
+        } else {
+            held.call((std::ptr::null_mut(),));
+        }
+    });
+    panel.beginSheetModalForWindow_completionHandler(&window, &answer);
 }
 
 /// `SecTrustRef`, for the one message that takes it, without the Security bindings.

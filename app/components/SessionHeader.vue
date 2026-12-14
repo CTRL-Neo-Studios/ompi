@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// The panel's header (UI-OVERHAUL §7): sidebar toggles, `project / Title`, and the session's
-// tokens and cost. The project crumb lists the projects to switch to, with a search; the title
-// renames on click (before the first message too, QoL1 item 2), and its chevron lists the
-// project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
+// The panel's header (UI-OVERHAUL §7): sidebar toggles, `project / Title`, the branch (W57), and
+// the session's tokens and cost. The project crumb lists the projects to switch to, with a
+// search; the title renames on click (before the first message too, QoL1 item 2), and its
+// chevron lists the project's other sessions. The transcript scrolls under it (`ProgressiveBlur`).
 import type { CommandPaletteItem } from '@nuxt/ui'
 import LabelModal from '~/components/LabelModal.vue'
 import { background, errorText } from '~/utils/background'
@@ -45,7 +45,7 @@ const projectGroups = computed(() => [
       onSelect: () => {
         projectsOpen.value = false
         const latest = w.sessions[0]
-        background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file, extraDirs: w.prefs.extraDirs }) : newSessionIn(w)), report)
+        background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file }) : newSessionIn(w)), report)
       },
     })),
   },
@@ -73,7 +73,7 @@ const sessionItems = computed<CommandPaletteItem[]>(() => {
     active: [s, ...copies, ...versions].some(c => c.file === file.value),
     onSelect: () => {
       sessionsOpen.value = false
-      tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, extraDirs: w.prefs.extraDirs })
+      tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file })
     },
   }))
 })
@@ -101,7 +101,7 @@ function projectMenu(): MenuItems {
   const path = w?.path ?? session.value?.target.cwd
   if (!path) return []
   return [
-    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }] : []),
+    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }, { label: 'Folders…', icon: 'i-lucide-folders', onSelect: () => folders(w) }] : []),
     revealItem(path),
     copyItem('Copy path', path),
   ]
@@ -118,6 +118,7 @@ function titleMenu(): MenuItems {
   ]
 }
 const tools = useSessionTools()
+const folders = useProjectFolders()
 
 // Tokens in context and the session's cost so far, refreshed whenever a turn ends.
 const cost = ref<number>()
@@ -149,8 +150,7 @@ const readout = computed(() => {
 <template>
   <header
     data-tauri-drag-region
-    class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm transition-[padding] duration-200 ease-out"
-    :class="{ 'traffic-pad': !props.showLeft }"
+    class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm"
   >
     <!-- The transcript scrolls under the header and dissolves into a blur that grows upward. -->
     <ProgressiveBlur
@@ -203,7 +203,7 @@ const readout = computed(() => {
         <button
           v-menu="projectMenu"
           type="button"
-          class="-ms-1 rounded-md px-1.5 py-0.5 text-muted hover:bg-elevated hover:text-highlighted"
+          class="-ms-1 rounded-md px-1.5 py-0.5 whitespace-nowrap text-muted hover:bg-elevated hover:text-highlighted"
           :class="{ 'bg-elevated text-highlighted': projectsOpen }"
           :title="session.target.cwd"
         >
@@ -312,6 +312,11 @@ const readout = computed(() => {
         class="size-3.5"
       />Compacting…
     </span>
+    <HeaderBranch
+      v-if="session"
+      :key="view?.id"
+      :session="session"
+    />
     <UTooltip
       v-if="session"
       :text="toolsHidden ? 'Tool calls hidden in this session: only what omp writes shows. Click to show them.' : 'Hide tool calls in this session: only what omp writes'"

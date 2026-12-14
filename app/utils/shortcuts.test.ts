@@ -7,7 +7,7 @@ describe('the shortcut table', () => {
     expect(new Set(chords).size).toBe(chords.length)
     expect(kbds('reopenView')).toEqual(['meta', 'shift', 't'])
     expect(kbds('details')).toEqual(['meta', '\\'])
-    expect(kbds('recentView')).toEqual(['meta', '1–9'])
+    expect(kbds('goToTab')).toEqual(['meta', '1–9'])
   })
 
   test('a group binds by chord', () => {

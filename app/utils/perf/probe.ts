@@ -69,6 +69,12 @@ const OFF_CSS: Record<string, string> = {
   fade: '.comark-fade,.comark-fade-marker::marker{animation:none!important}',
   layer: '.view-in,.view-enter-active{will-change:auto!important;animation:none!important}',
   acts: '.acts{display:none!important}',
+  // The living composer (plans/W59): its breathing; its following stops where the field checks
+  // `perfOff('life')`.
+  life: '.breathing,.breathing::after{animation:none!important}',
+  // The dancing lights (plans/W61, W62) alone, W59's patch kept: their worker is told to stop
+  // (`useLightsRow` checks `perfOff('lights')`).
+  lights: '.lights-row{display:none!important}',
   // History hidden, the live turn kept: UChatMessages' `article`s and any entry row without it.
   chat: 'article:not(:has([data-live-turn])),[id^="entry-"]:not(:has([data-live-turn])){content-visibility:hidden!important}',
 }
@@ -307,7 +313,7 @@ function clockStep(): number {
 
 /** Turn kill-switches on by name; an empty list turns them all off. */
 function off(names: string[]): void {
-  for (const n of names) if (!OFF_CSS[n]) console.warn('[perf] no kill-switch', n)
+  for (const n of names) if (!(n in OFF_CSS)) console.warn('[perf] no kill-switch', n)
   let style = document.getElementById('ompi-perf-off')
   if (!style) {
     style = document.createElement('style')
@@ -914,8 +920,8 @@ async function artifactPages(): Promise<void> {
   Object.assign(detail, { loads, appTimerStallMs: Math.round(stall), appCsp, messages })
 }
 
-/** Close the artifact tab shown in front, if one is. */
-const closeStage = () => shown('.side-tab.on .tab-close')?.click()
+/** Close the artifact tab shown in front, if one is: Delete on its lit icon in the strip. */
+const closeStage = () => shown('.strip-tabs .icon.on')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
 
 /** `artifact-open` (plans/ARTIFACTS.md A5): open a page and a document from the fixture's
  *  artifacts (the runner puts `test/perf/pages/` there) on the stage, each twice, until it shows
@@ -1216,7 +1222,7 @@ async function run(cfg: RunConfig) {
   // Applied without saving, and put back after: a run must not change the user's settings.
   const { appearance, composer: composerSettings } = settings.value
   if (cfg.preset) settings.value = { ...settings.value, appearance: { ...appearance, layout: cfg.preset } }
-  if (cfg.markdown !== undefined) settings.value = { ...settings.value, composer: { markdown: cfg.markdown } }
+  if (cfg.markdown !== undefined) settings.value = { ...settings.value, composer: { ...settings.value.composer, markdown: cfg.markdown } }
   off(cfg.off ?? [])
   current = cfg
   tracing = !!cfg.trace

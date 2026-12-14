@@ -66,6 +66,8 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'computer', row: 'computer-display', label: 'Screen', words: 'computer display monitor screenshot' },
   { section: 'computer', row: 'computer-screen', label: 'Screen Recording', words: 'computer permission privacy screen recording capture macos' },
   { section: 'computer', row: 'computer-accessibility', label: 'Accessibility', words: 'computer permission privacy accessibility input macos' },
+  { section: 'notifications', row: 'in-app', label: 'In ompi', words: 'notify notice toast in-app bell' },
+  { section: 'notifications', row: 'system', label: 'System notifications', words: 'notify alert background os' },
   { section: 'notifications', row: 'needs-input', label: 'When a session needs your answer', words: 'notify alert question approval' },
   { section: 'notifications', row: 'finished', label: 'When a session finishes its turn', words: 'notify alert done' },
   { section: 'modes', row: '', label: 'Modes', words: 'instructions system prompt custom mode build plan' },

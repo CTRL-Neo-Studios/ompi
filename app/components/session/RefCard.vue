@@ -26,7 +26,7 @@ const showTab = computed(() => (item.value?.kind === 'pr' || item.value?.kind ==
 
 function openThere(path: string): void {
   const w = ws.byPath(path)
-  tabs.openSession({ cwd: path, workspaceId: w?.id ?? NO_PROJECT, extraDirs: w?.prefs.extraDirs })
+  tabs.openSession({ cwd: path, workspaceId: w?.id ?? NO_PROJECT })
 }
 
 function menu(): MenuItems {

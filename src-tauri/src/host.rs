@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -175,7 +175,9 @@ impl Host {
         if let Some(k) = &args.api_key {
             cmd.args(["--api-key", k]);
         }
-        for d in &args.extra_dirs {
+        // A folder that can't be found is left out: omp would keep it as a workspace folder. The
+        // bridge says so in the conversation (plans/W56-projects.md §3.2).
+        for d in args.extra_dirs.iter().filter(|d| Path::new(d).is_dir()) {
             cmd.args(["--add-dir", d]);
         }
         for c in &args.configs {
