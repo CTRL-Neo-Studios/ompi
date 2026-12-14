@@ -45,14 +45,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing planned | |
+| W59 | A living composer: the field's patch in the composer follows the caret and the selection, gets a kick from each key, wanders by itself while omp runs, has a gesture for a run finished, failed and stopped, and breathes at rest; the model selector reacts to a run too; playing around the pointer is experimental and last. Asked for by the user on 13 December. Planned; decisions waiting | [plans/W59-living-composer.md](plans/W59-living-composer.md) |
 
 ## Later
 
 | ID | Item |
 |---|---|
 | W57 | A better branch dropdown, after a JetBrains IDE's: one search over branches and actions, groups for Recent, Local and Remote, each branch with what it follows and a menu to the side. Asked for by the user on 13 December. Not planned ([sidenotes/projects-and-shell.md](sidenotes/projects-and-shell.md) §2) |
-| W59 | A living composer: a dot-matrix animation in the composer that breathes when idle, follows the caret and the selection, gets excited at typing, and has its own motion for a run going on, finished, failed and stopped; playing around the pointer is experimental and optional. Asked for by the user on 13 December. Not planned (the same note, §4) |
 
 ## Done
 
