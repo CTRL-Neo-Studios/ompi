@@ -439,7 +439,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="composer-markdown"
         label="Format Markdown as you type"
-        description="Bold, italic, strikethrough, inline code, code blocks and lists take their look as you write their Markdown, and sent messages show as Markdown. The message goes out as you typed it, and pasted text stays plain."
+        description="Write headings, quotes, lists, links and code, or select text to format it. Long pastes and images appear as chips. Turn this off for plain text in the composer and your messages."
       >
         <USwitch
           :model-value="settings.composer.markdown"
@@ -450,24 +450,12 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="composer-living"
         label="Living composer"
-        description="The dotted background follows your caret and selection, responds to omp and breathes at rest. The lights along the bottom only appear as you type. Default layout; still with reduced motion."
+        description="The dots gather around your caret, spread across selected text and drift apart at rest. When you leave the editor, they follow the pointer inside the composer. The bottom lights appear only as you type. Default layout; still with reduced motion."
       >
         <USwitch
           :model-value="settings.composer.living"
           aria-label="Living composer"
           @update:model-value="v => save(update('composer', { living: v }))"
-        />
-      </SettingRow>
-      <SettingRow
-        v-if="settings.composer.living"
-        id="composer-pointer"
-        label="Plays with the pointer"
-        description="Experimental: the glow leans towards the pointer when it is near the composer."
-      >
-        <USwitch
-          :model-value="settings.composer.pointerPlay"
-          aria-label="Plays with the pointer"
-          @update:model-value="v => save(update('composer', { pointerPlay: v }))"
         />
       </SettingRow>
       <template v-if="omp">

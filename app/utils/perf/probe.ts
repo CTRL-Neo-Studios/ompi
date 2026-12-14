@@ -69,9 +69,8 @@ const OFF_CSS: Record<string, string> = {
   fade: '.comark-fade,.comark-fade-marker::marker{animation:none!important}',
   layer: '.view-in,.view-enter-active{will-change:auto!important;animation:none!important}',
   acts: '.acts{display:none!important}',
-  // The living composer (plans/W59): its breathing; its following stops where the field checks
-  // `perfOff('life')`.
-  life: '.breathing .matrix,.breathing::after{animation:none!important}',
+  // `useField` switches to the static patch and `useLightsRow` stops the worker.
+  life: '',
   // The dancing lights (plans/W61, W62) alone, W59's patch kept: their worker is told to stop
   // (`useLightsRow` checks `perfOff('lights')`).
   lights: '.lights-row{display:none!important}',

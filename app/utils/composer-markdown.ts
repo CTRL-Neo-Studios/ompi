@@ -1,52 +1,50 @@
-// The Markdown composer (QoL1 §3.5, P4.0): what the editor's document is sent as, and when typing
-// turns into formatting. The editor's own `getMarkdown()` escapes and rewrites text meant
-// literally (`src/\*\*/\*.ts`, `&lt;div&gt;`, `C:\\path`), and its stock input rules turn
-// `__init__.py` bold: both are replaced here. Text goes out exactly as typed; only the marks and
-// blocks the composer offers (bold, italic, strikethrough, inline code, code blocks, the two
-// lists) gain their Markdown.
+// TipTap's stock Markdown serializer escapes paths, globs and HTML snippets. Only formatting
+// the user actually applied should add delimiters to a prompt.
+import type { JSONContent } from '@tiptap/core'
+import type { MarkdownManager } from '@tiptap/markdown'
 import { KEYWORD, LINK, MENTION } from './markdown-visuals'
 import { mentionPieces } from './omp/mentions'
 import { linkPieces } from './omp/mention-kinds'
 import { keywordsIn } from './omp/composer-extras'
 
-/** The parts of TipTap's JSON document this file reads. */
-export interface PmNode {
-  type: string
-  text?: string
-  attrs?: Record<string, unknown>
-  marks?: { type: string }[]
-  content?: PmNode[]
-}
-
 /** Marks in the order they open: code innermost, so `**`x`**` and never `` `**x**` ``. */
 const MARKS: Record<string, string> = { bold: '**', italic: '*', strike: '~~', code: '`' }
 const ORDER = ['bold', 'italic', 'strike', 'code']
 
-function inline(nodes: readonly PmNode[] = []): string {
+function inline(nodes: readonly JSONContent[] = []): string {
   let out = ''
   let open: string[] = []
+  let href: string | undefined
   for (const n of nodes) {
-    if (n.type === 'hardBreak') {
-      out += open.toReversed().map(m => MARKS[m]).join('') + '\n'
+    const link = n.marks?.find(m => m.type === 'link')?.attrs?.href
+    if (link !== href) {
+      out += open.reverse().map(m => MARKS[m]).join('')
       open = []
-      continue
+      if (href) out += `](${href})`
+      if (link) out += '['
+      href = link
     }
-    const want = ORDER.filter(m => n.marks?.some(k => k.type === m))
-    let keep = 0
-    while (keep < open.length && open[keep] === want[keep]) keep++
-    out += open.slice(keep).toReversed().map(m => MARKS[m]).join('')
-    out += want.slice(keep).map(m => MARKS[m]).join('')
-    open = want
-    out += n.text ?? ''
+    if (n.marks || open.length) {
+      const want = ORDER.filter(m => n.marks?.some(k => k.type === m))
+      let keep = 0
+      while (keep < open.length && open[keep] === want[keep]) keep++
+      for (let i = open.length - 1; i >= keep; i--) out += MARKS[open[i]!]
+      for (let i = keep; i < want.length; i++) out += MARKS[want[i]!]
+      open = want
+    }
+    out += n.type === 'hardBreak' ? '\n' : n.type === 'attachment' ? n.attrs!.token : n.text ?? ''
   }
-  return out + open.toReversed().map(m => MARKS[m]).join('')
+  return out + open.reverse().map(m => MARKS[m]).join('') + (href ? `](${href})` : '')
 }
 
 /** `node`'s blocks as lines, list items prefixed and their continuations indented. */
-function blocks(nodes: readonly PmNode[] = []): string[] {
+function blocks(nodes: readonly JSONContent[] = []): string[] {
   const lines: string[] = []
   for (const n of nodes) {
     if (n.type === 'paragraph') lines.push(...inline(n.content).split('\n'))
+    else if (n.type === 'heading') lines.push(`${'#'.repeat(n.attrs!.level)} ${inline(n.content)}`)
+    else if (n.type === 'blockquote') lines.push(...blocks(n.content).map(line => `> ${line}`))
+    else if (n.type === 'horizontalRule') lines.push('---')
     else if (n.type === 'codeBlock') {
       const lang = typeof n.attrs?.language === 'string' ? n.attrs.language : ''
       lines.push(`\`\`\`${lang}`, ...inline(n.content).split('\n'), '```')
@@ -65,17 +63,55 @@ function blocks(nodes: readonly PmNode[] = []): string[] {
 }
 
 /** The message a composer document is sent as. */
-export function promptText(doc: PmNode): string {
+export function promptText(doc: JSONContent): string {
   return blocks(doc.content).join('\n')
 }
 
-/** A document holding `text` as written: a paragraph per line, nothing parsed. For text the app
- *  puts in the composer (a plan draft, "Ask omp to change it") and for every paste. */
-export function plainDoc(text: string): PmNode {
-  return { type: 'doc', content: plainParagraphs(text) }
+/** Import on paste or recall, not on each key. Keep any block that wouldn't round-trip literal. */
+export function promptDoc(text: string, markdown: MarkdownManager, attached: (token: string) => boolean): JSONContent {
+  const lines = text.split(/\r\n?|\n/)
+  const content: JSONContent[] = []
+  // A soft break in Markdown is text. Here each Shift+Enter needs its own editable paragraph.
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const fence = /^```([\w-]*)$/.exec(line)
+    if (fence) {
+      const end = lines.indexOf('```', i + 1)
+      if (end > i + 1) {
+        const code = lines.slice(i + 1, end).join('\n')
+        content.push({ type: 'codeBlock', attrs: { language: fence[1] || null }, content: code ? [{ type: 'text', text: code }] : [] })
+        i = end
+        continue
+      }
+    }
+    let part = line
+    if (/^(?:- |\d+\. )/.test(line)) {
+      while (i + 1 < lines.length && /^(?:- |\d+\. | {2})/.test(lines[i + 1]!)) part += `\n${lines[++i]}`
+    }
+    // Never give markup from the clipboard to the editor's HTML parser.
+    const parsed = !part.includes('<') && /[*~`#[>]|^(?:-|\d+\.)/.test(part) ? markdown.parse(part) : undefined
+    if (parsed?.content && promptText(parsed) === part) content.push(...parsed.content)
+    else for (const literal of part.split('\n')) content.push({ type: 'paragraph', content: literal ? [{ type: 'text', text: literal }] : [] })
+  }
+  if (text.includes('[Pasted ') || text.includes('[Image #')) replaceAttachments(content, attached)
+  return { type: 'doc', content }
 }
-export function plainParagraphs(text: string): PmNode[] {
-  return text.replace(/\r\n?/g, '\n').split('\n').map(l => ({ type: 'paragraph', ...(l ? { content: [{ type: 'text', text: l }] } : {}) }))
+
+function replaceAttachments(nodes: JSONContent[], attached: (token: string) => boolean) {
+  for (const node of nodes) {
+    if (!node.content || node.type === 'codeBlock') continue
+    if (node.type !== 'paragraph' && node.type !== 'heading') {
+      replaceAttachments(node.content, attached)
+      continue
+    }
+    node.content = node.content.flatMap((n) => {
+      if (!n.text || n.marks?.some(m => m.type === 'code')) return n
+      return n.text.split(/(\[(?:Pasted \d+ lines|Image) #\d+\])/).flatMap<JSONContent>((text, i) => {
+        if (!text) return []
+        return i % 2 && attached(text) ? { type: 'attachment', attrs: { token: text }, marks: n.marks } : { ...n, text }
+      })
+    })
+  }
 }
 
 // Input rules: a mark forms only around text that doesn't start or end with a space, after a
@@ -88,10 +124,8 @@ export const INPUT_RULES = {
   code: /(?:^|\s)(`(?!\s)([^`]+?)(?<!\s)`)$/,
 } as const
 
-/** A sent message as Markdown for its bubble: what the composer formats renders, everything else
- *  shows as typed. The message itself isn't escaped (omp and the model read it as written), so a
- *  literal `__init__.py`, `<div>`, `# note`, `> quote`, `[x](y)`, `1) one` or a line of `---` is
- *  escaped here, outside code. A mention `chip` accepts becomes inline code marked for its chip
+/** A sent message as Markdown for its bubble. Keep literal code, HTML and identifiers intact.
+ *  A mention `chip` accepts becomes inline code marked for its chip
  *  (`OmpCode`, plans/W15 §3.2); so do the links omp's other mentions write and omp's magic
  *  `keywords` (plans/W42 §3.1, §3.9). */
 export function bubbleMarkdown(text: string, chip?: (path: string) => boolean, keywords: readonly { word: string }[] = []): string {
@@ -115,7 +149,9 @@ export function bubbleMarkdown(text: string, chip?: (path: string) => boolean, k
       return line
     }
     if (fenced) return line
-    const escaped = line.split(/(`[^`]*`)/).map((s, i) => (i % 2 ? s : prose(s))).join('')
-    return escaped.replace(/^(\s*\d+)\)/, '$1\\)').replace(/^(\s*)([-=]{2,}\s*)$/, '$1\\$2')
+    if (line === '---') return line
+    const prefix = /^(?:> )*(?:#{1,6} )?/.exec(line)![0]
+    const escaped = line.slice(prefix.length).split(/(`[^`]*`|(?<!!)\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/).map((s, i) => (i % 2 ? s : prose(s))).join('')
+    return prefix + escaped.replace(/^(\s*\d+)\)/, '$1\\)').replace(/^(\s*)([-=]{2,}\s*)$/, '$1\\$2')
   }).join('\n')
 }

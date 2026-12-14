@@ -289,19 +289,13 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 .field-under { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
 html[data-preset="technical"] .panel > .field-under { display: block; position: fixed; }
 html[data-preset="default"] .field-under.matrix {
-  --matrix-opacity: .15;
   display: block;
   z-index: -1;
   border-radius: inherit;
-  opacity: var(--matrix-opacity);
+  opacity: .19;
+  transform: translateZ(0);
 }
-html[data-preset="default"].dark .field-under.matrix { --matrix-opacity: .2; }
-/* The living composer at rest (plans/W59-living-composer.md, W59.D2): the field's patch and the
-   rim breathe as an opacity animation the compositor runs, with no frame drawn. */
-@keyframes breathe { 50% { opacity: calc(var(--matrix-opacity, 1) * .75); } }
-html[data-preset="default"] .island.breathing .matrix,
-html[data-preset="default"] .island.breathing::after { animation: breathe 5s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .breathing .matrix, .breathing::after { animation: none !important; } }
+html[data-preset="default"].dark .field-under.matrix { opacity: .25; }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited

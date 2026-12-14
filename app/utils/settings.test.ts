@@ -10,6 +10,11 @@ describe('parseSettings', () => {
     expect(parseSettings('garbage')).toEqual(DEFAULT_SETTINGS)
   })
 
+  test('new composers format Markdown without overriding a saved plain-text preference', () => {
+    expect(parseSettings({ composer: { living: false } }).composer.markdown).toBe(true)
+    expect(parseSettings({ composer: { markdown: false } }).composer.markdown).toBe(false)
+  })
+
   test('a bad value falls back alone; good ones are kept', () => {
     expect(parseSettings({ appearance: { layout: 'retro', mode: 'night', day: 'latte', night: '', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open', working: 'timeline', rail: true }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true }, updates: { channel: 'nightly' } })).toEqual({
       appearance: { layout: 'default', mode: 'night', day: 'latte', night: 'deeper-dark', accent: 'violet' },
@@ -18,7 +23,7 @@ describe('parseSettings', () => {
       artifacts: { make: true },
       browser: { live: true },
       sidebar: { projects: 12, deleteEmpty: true },
-      composer: { markdown: true, living: true, pointerPlay: false },
+      composer: { markdown: true, living: true },
       updates: { channel: 'auto' },
     })
   })

@@ -153,6 +153,13 @@ const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"`
 const pastes = ref(new Map<number, Paste>())
 let pasteCount = 0
 
+function attached(token: string): boolean {
+  const n = Number(token.slice(token.lastIndexOf('#') + 1, -1))
+  if (token.startsWith('[Image')) return n > 0 && n <= images.value.length
+  const paste = pastes.value.get(n)
+  return !!paste && pasteToken(paste, n) === token
+}
+
 function compose(): string {
   const paths = files.value.map(f => inside(props.session.target.cwd, f) || f)
   return [expandPastes(text.value.trim(), pastes.value), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
@@ -167,7 +174,7 @@ function sent(): void {
 
 /** Put `s` at the caret, in place of a selection. */
 function insertAtCaret(s: string): void {
-  if (markdown.value) return editor.value?.insert(s)
+  if (markdown.value && editor.value) return editor.value.insert(s)
   const box = prompt.value?.textareaRef
   if (!box) return void (text.value += s)
   const a = box.selectionStart
@@ -398,6 +405,7 @@ async function send(mode: 'send' | 'followUp') {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
   // Earlier prompts by search (§3.4).
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
     e.preventDefault()
@@ -416,7 +424,7 @@ function onKeydown(e: KeyboardEvent) {
       selected.value = (selected.value + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length
       return
     }
-    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.isComposing)) {
+    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
       e.preventDefault()
       pick(hits[selected.value]!)
       return
@@ -467,7 +475,7 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     return
   }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+  if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     void send(e.metaKey || e.ctrlKey ? 'followUp' : 'send')
   }
@@ -957,51 +965,34 @@ const placeholder = computed(() =>
 
     <div
       v-if="files.length || images.length"
-      class="mb-2 flex flex-wrap gap-1"
+      class="mb-2 flex flex-wrap items-center gap-2 ps-1.5 pe-8"
     >
-      <UBadge
+      <UChatAttachment
         v-for="f in files"
         :key="f"
         v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => (files = files.filter(x => x !== f)) }], [revealItem(f), copyItem('Copy path', f)]]"
-        :label="baseName(f)"
+        :name="baseName(f)"
         :title="f"
+        description=""
         icon="i-lucide-paperclip"
-        color="neutral"
-        variant="outline"
-        class="font-mono"
-      >
-        <template #trailing>
-          <UButton
-            icon="i-lucide-x"
-            size="xs"
-            variant="link"
-            class="-me-1 p-0"
-            aria-label="Remove"
-            @click="files = files.filter(x => x !== f)"
-          />
-        </template>
-      </UBadge>
-      <div
+        size="xs"
+        removable
+        class="max-w-60 min-w-0"
+        @remove="files = files.filter(x => x !== f)"
+      />
+      <UChatAttachment
         v-for="(img, i) in images"
         :key="i"
         v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => removeImage(i) }]"
-        class="relative"
-      >
-        <img
-          :src="`data:${img.mimeType};base64,${img.data}`"
-          class="h-12 rounded border border-default"
-          alt="Pasted image"
-        >
-        <!-- Its number, as `[Image #N]` in the text says where it belongs (plans/W42 §3.3). -->
-        <span class="num absolute bottom-0.5 left-0.5 rounded bg-default/80 px-1 text-[10px] text-highlighted">#{{ i + 1 }}</span>
-        <UButton
-          icon="i-lucide-x"
-          size="xs"
-          class="absolute -top-1.5 -right-1.5 rounded-full p-0.5"
-          aria-label="Remove image"
-          @click="removeImage(i)"
-        />
-      </div>
+        :url="`data:${img.mimeType};base64,${img.data}`"
+        :type="img.mimeType"
+        :name="`Image #${i + 1}`"
+        size="sm"
+        removable
+        class="min-w-0"
+        :ui="{ image: 'object-contain', remove: 'rounded-full' }"
+        @remove="removeImage(i)"
+      />
     </div>
 
     <UChatPrompt
@@ -1012,8 +1003,8 @@ const placeholder = computed(() =>
       variant="naked"
       :ui="{
         root: 'gap-2 rounded-none p-0 before:hidden',
-        body: 'min-h-11 ps-1.5 pe-8',
-        base: 'px-0 py-1 text-base leading-6 text-highlighted placeholder:text-muted',
+        body: 'min-h-12 ps-1.5 pe-8',
+        base: 'px-0 py-1 text-[15px] leading-6 text-highlighted placeholder:text-muted',
         footer: '@container',
       }"
       @keydown="onKeydown"
@@ -1029,6 +1020,7 @@ const placeholder = computed(() =>
           ref="editor"
           v-model="text"
           :placeholder="placeholder"
+          :attached="attached"
           :on-key="onKeydown"
           :on-paste="onPaste"
           @caret="caret = $event"
@@ -1104,6 +1096,7 @@ const placeholder = computed(() =>
 /* About 60% of the panel: room to write a long message and see it whole. The textarea sizes
    itself inline as it grows, hence the !important. */
 .composer.tall :deep(:is(textarea, .composer-editor)) { height: 55vh !important; max-height: none; }
+.composer.tall :deep(.ProseMirror) { min-height: 100%; }
 .drop-target {
   position: absolute;
   inset: 0;

@@ -57,7 +57,7 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'appearance', row: 'work-rail', label: 'Rail', words: 'rail line dots timeline thoughts run transcript' },
   { section: 'appearance', row: 'artifacts-make', label: 'Artifacts on request', words: 'artifact page document stage instruction system prompt ask make file' },
   { section: 'appearance', row: 'sidebar-projects', label: 'Recent projects', words: 'sidebar projects count how many recent home' },
-  { section: 'appearance', row: 'composer-markdown', label: 'Format Markdown as you type', words: 'composer prompt markdown bold italic code list format editor rich text' },
+  { section: 'appearance', row: 'composer-markdown', label: 'Format Markdown as you type', words: 'composer prompt markdown bold italic code list heading quote link format editor rich plain text chips' },
   { section: 'appearance', row: 'composer-suggest', label: 'Suggest my next message', words: 'composer suggestion prediction tab autocomplete placeholder next prompt' },
   { section: 'appearance', row: 'composer-recap', label: 'Recap after a pause', words: 'recap summary idle pause away where things stand' },
   { section: 'appearance', row: 'browser-live', label: 'Show omp\'s browser live', words: 'browser page picture in picture pip live tern web view' },

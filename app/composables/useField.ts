@@ -1,28 +1,10 @@
-// The field (UI-OVERHAUL §5). One active canvas, drawn at about 24 fps while streaming and at 10 fps
-// at rest. In Technical it covers the whole window (`glowField`): dots lit at the crests of the
-// wave, dimmed behind every column of text, kept out of the header and from under the composer
-// (the panel's edges), lifting while a reply streams. In Default it shows in three places:
-//   1. inside the composer, a patch over the frosted glass, clipped to its outline;
-//   2. the composer's rim, lit dimly by the field beneath each point (`--rim` on `.island`);
-//   3. the context meter's dots, which take the field's colour (`beat`, `colourAt`).
-// A patch behind a streaming reply was a fourth place; it read as the field leaking into the
-// transcript and was removed (6 December 2026).
-// It drifts slowly at rest (the one standing exception to "motion answers a state change") and
-// runs about four times faster, slightly brighter, while a reply streams. The loop stops while the
-// window is hidden, while it is in the background with nothing streaming, and with reduced motion
-// (the clock stops there: a still frame, redrawn only to follow the layout).
-//
-// Layout is never read on a timer (PERFORMANCE.md P3.2): reading it right after Vue patched the
-// transcript forced a synchronous layout of all of it. Element sizes come from a ResizeObserver,
-// and anything that can move an element (a resize, a scroll, a theme change) marks the geometry
-// dirty; it is then read once, at the start of the next drawn frame, before this frame writes
-// anything. The rAF callback is registered first in the frame, so layout is usually still clean.
+// One canvas in front. Technical draws the window; Default draws just the composer's grid.
+// Geometry changes are observed, never polled by the animation loop.
 import { ref, shallowRef, watch } from 'vue'
 import type { Ref, ShallowRef } from 'vue'
 import { advance, glowField, palette, patch, ripple, smooth, tint, wave } from '~/utils/field'
 import type { Calm, Motion } from '~/utils/field'
-import { SEND_MS, life } from '~/utils/composer-life'
-import type { Life } from '~/utils/composer-life'
+import { Matrix, SEND_MS } from '~/utils/composer-life'
 import { perfOff } from '~/utils/perf'
 import { lifeState, onLifeChange } from './useComposerLife'
 import { useSettings } from './useSettings'
@@ -50,9 +32,7 @@ const REST_MS = 100
 /** With reduced motion the clock is stopped: frames only follow the layout. */
 const STILL_MS = 500
 const BEAT_MS = 240
-/** At rest the drift stops this long after the last input (pointer, key, wheel, scroll) and
- *  comes back on the next one: drifting at 10 fps in front cost ~11 % of a core (PERFORMANCE.md,
- *  "Results, paged history + idle CPU"). Streaming always moves it. */
+/** Stop the window, rim and meter after inactivity. Only the composer's small grid drifts. */
 const IDLE_MS = 5000
 /** Elements whose arrival or removal changes what the field draws around. */
 const TRACKED = '.island, .composer'
@@ -115,24 +95,10 @@ export function useField(): FieldApi {
       let timer = 0
       let inputAt = performance.now()
 
-      // The living composer (plans/W59-living-composer.md §3.4): where the rules want the patch,
-      // eased towards each frame. Its place moves on a spring that overshoots a little, so it
-      // reads as following, not snapping.
       const { settings } = useSettings()
       const living = () => settings.value.composer.living && root.dataset.preset === 'default' && !perfOff('life')
-      let lx = 0.5
-      let vx = 0
-      let spread = 0.5
-      let wide = 0
-      let glow = 1
-      let error = 0
-      let quick = 0
-      /** The patch is still on its way to where the rules want it, or the rules want it moving. */
+      const swarm = new Matrix()
       let lifeBusy = false
-      /** It travels or swells fast enough that 25 fps reads as steps (caret to the middle, an
-       *  ending): every display frame then, for the second or so it lasts. */
-      let travelling = false
-      let lastDt = 0
 
       // Cached geometry. `refs`: the set of islands may have changed; `dirty`: some rect may have
       // moved. `shown` is each element's last ResizeObserver size: a pane hidden by `v-show`
@@ -157,18 +123,24 @@ export function useField(): FieldApi {
         if (!raf) raf = requestAnimationFrame(draw)
       }
       const stopLife = onLifeChange(wake)
-      /** With pointer play on: how near the pointer is to the composer, from the measured box. */
-      function pointerNear(e: PointerEvent) {
+      // Remember the position even when the caret owns attention. Blur can hand it over
+      // without a new pointer event. Recheck containment if the composer moves.
+      let pointerX = -1
+      let pointerY = -1
+      function locatePointer() {
         const r = composerRect
-        const was = lifeState.pointer
-        if (!settings.value.composer.pointerPlay || !living() || !r?.width) lifeState.pointer = undefined
-        else {
-          const dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right)
-          const dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom)
-          const near = Math.max(0, 1 - Math.hypot(dx, dy) / 120)
-          lifeState.pointer = near > 0 ? { x: (e.clientX - r.left) / r.width, near } : undefined
+        if (r?.width && r.height && pointerX >= r.left && pointerX < r.right && pointerY >= r.top && pointerY < r.bottom) {
+          const point = lifeState.pointer ??= { x: 0, y: 0 }
+          point.x = (pointerX - r.left) / r.width
+          point.y = (pointerY - r.top) / r.height
         }
-        if (lifeState.pointer || was) wake()
+        else lifeState.pointer = undefined
+      }
+      function pointerNear(e?: PointerEvent) {
+        const inside = e && e.pointerType !== 'touch' && e.target instanceof Node && matrix?.canvas.parentElement?.contains(e.target)
+        pointerX = inside ? e.clientX : -1
+        pointerY = inside ? e.clientY : -1
+        locatePointer()
       }
       function input() {
         const resting = performance.now() - inputAt >= IDLE_MS
@@ -230,14 +202,19 @@ export function useField(): FieldApi {
         moved()
       }, { passive: true, signal })
       addEventListener('focus', wake, { signal })
-      // Behind another app the composer stops breathing: a frame to take the class off.
-      addEventListener('blur', wake, { signal })
-      addEventListener('pointermove', pointerNear, { passive: true, signal })
+      addEventListener('blur', () => {
+        pointerNear()
+        wake()
+      }, { signal })
+      addEventListener('pointermove', pointerNear, { capture: true, passive: true, signal })
+      addEventListener('pointerover', pointerNear, { capture: true, passive: true, signal })
+      document.documentElement.addEventListener('pointerleave', () => pointerNear(), { signal })
       document.addEventListener('visibilitychange', wake, { signal })
       still.addEventListener('change', wake, { signal })
       for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const) addEventListener(type, input, { capture: true, passive: true, signal })
       panel.addEventListener('scroll', input, { capture: true, passive: true, signal })
       const stopBusy = watch(busy, wake)
+      const stopLiving = watch(() => settings.value.composer.living, wake)
 
       function collect() {
         refs = false
@@ -260,10 +237,11 @@ export function useField(): FieldApi {
         dirty = false
         island = islands.find(e => shown.get(e))
         const composer = island?.querySelector<HTMLElement>('.composer')
-        matrix = composer?.querySelector<HTMLCanvasElement>('.matrix')?.getContext('2d')
+        matrix = composer?.querySelector<HTMLCanvasElement>('canvas.field-under.matrix')?.getContext('2d')
         if (technical) p = panel.getBoundingClientRect()
         islandRect = island?.getBoundingClientRect()
         composerRect = composer?.getBoundingClientRect()
+        locatePointer()
         headerRect = technical ? panel.querySelector(':scope > header')?.getBoundingClientRect() : undefined
         leftRect = technical ? left?.getBoundingClientRect() : undefined
         rightRect = technical ? right?.getBoundingClientRect() : undefined
@@ -279,41 +257,9 @@ export function useField(): FieldApi {
         errorColours = palette(accentRgb(errorProbe, scratch), dark)
       }
 
-      // Breathing at rest (W59.D2): the canvas and the rim rise and fall as a CSS animation the
-      // compositor runs, so no frame is drawn for it.
-      let breathingOn: HTMLElement | undefined
-      function breathe(on: boolean) {
-        const el = on ? island : undefined
-        if (el === breathingOn) return
-        breathingOn?.classList.remove('breathing')
-        el?.classList.add('breathing')
-        breathingOn = el
-      }
-
-      /** Ease the patch towards where the rules want it (`want`), by the last frame's time. */
-      function ease(want: Life) {
-        if (still.matches) {
-          // Reduced motion: one still frame at the middle; an ending shows only as its colour.
-          ;[lx, vx, spread, wide, glow, quick] = [0.5, 0, 0.5, 0, 1, 0]
-          error = want.error
-          lifeBusy = travelling = false
-          return
-        }
-        const dt = lastDt
-        vx += ((want.x - lx) * 60 - vx * 11) * dt
-        lx += vx * dt
-        const k = 1 - Math.exp(-dt * 7)
-        spread += (want.spread - spread) * k
-        wide += (want.wide - wide) * k
-        glow += (want.glow - glow) * k
-        quick += (want.quick - quick) * k
-        error += (want.error - error) * (1 - Math.exp(-dt * 10))
-        lifeBusy = !want.steady || Math.abs(want.x - lx) > 0.002 || Math.abs(vx) > 0.002 || Math.abs(want.glow - glow) > 0.005 || Math.abs(want.spread - spread) > 0.003 || error > 0.01
-        travelling = Math.abs(vx) > 0.15 || Math.abs(want.spread - spread) > 0.04 || Math.abs(want.wide - wide) > 0.04
-      }
-
       // `--rim` is written only when its value or its island changes.
       let rimOn: HTMLElement | undefined
+      let rimFailed = false
       let rimValue = ''
       function rim(el: HTMLElement | undefined, value: string) {
         if (el === rimOn && value === rimValue) return
@@ -323,15 +269,12 @@ export function useField(): FieldApi {
         rimValue = value
       }
 
-      /** The field keeps moving on its own: shown, not reduced motion, and streaming or fading, or
-       *  in front with input in the last `IDLE_MS`. */
-      const moving = () =>
-        !still.matches
-        && (root.dataset.preset === 'default' || root.dataset.preset === 'technical')
-        && (busy() || motion.energy >= 0.02 || kick > 0.01 || (living() && lifeBusy) || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))
-
-      /** How long a frame lasts at the current rate. */
-      const frameMs = () => (still.matches ? STILL_MS : living() && travelling ? 0 : !busy() && motion.energy < 0.02 && kick <= 0.01 && !(living() && lifeBusy) ? REST_MS : FRAME_MS)
+      /** Idle drift updates the small grid alone. No meter ticks, rim writes or layout reads. */
+      const drifting = () => living() && !!matrix && !!composerRect?.width && document.hasFocus()
+      const moving = () => !still.matches && !document.hidden && !perfOff('field') && (drifting()
+        || ((root.dataset.preset === 'default' || root.dataset.preset === 'technical')
+          && (busy() || motion.energy >= 0.02 || kick > 0.01 || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))))
+      const frameMs = () => still.matches ? STILL_MS : lifeBusy || busy() || motion.energy >= 0.02 || kick > 0.01 ? FRAME_MS : REST_MS
 
       // A drawing fault is reported once and the loop carries on: the field is decoration.
       let reported = false
@@ -351,8 +294,7 @@ export function useField(): FieldApi {
           reported = true
         }
         if (!moving()) return
-        if (living() && travelling) raf = requestAnimationFrame(draw)
-        else timer = window.setTimeout(wake, frameMs() - 1)
+        timer = window.setTimeout(wake, frameMs() - 1)
       }
 
       /** Draws a frame. */
@@ -361,7 +303,6 @@ export function useField(): FieldApi {
         if (perfOff('field')) return
         const streaming = busy()
         const dt = last && !still.matches ? Math.min(0.1, (now - last) / 1000) : 0
-        lastDt = dt
         last = now
         frame++
         const technical = root.dataset.preset === 'technical'
@@ -373,29 +314,25 @@ export function useField(): FieldApi {
         // With reduced motion a pulse is skipped; otherwise it runs the clock on a little faster.
         kick = still.matches || kick <= 0.01 ? 0 : kick * Math.exp(-dt * 3)
         motion.clock += dt * 0.05 * kick
+        lifeBusy = false
         if (technical) {
           rim(undefined, '')
-          breathe(false)
           paintWindow(now)
         }
-        else if (!on.value) {
-          ctx!.clearRect(0, 0, canvas.width, canvas.height)
-          rim(undefined, '')
-          breathe(false)
-        }
+        else if (!on.value) rim(undefined, '')
         else {
-          if (now - beatAt >= BEAT_MS) {
+          const idle = !streaming && !kick && now - inputAt >= IDLE_MS
+          const updateRim = !idle && now - beatAt >= BEAT_MS
+          if (updateRim) {
             beatAt = now
             beat.value++
           }
-          const want = living() ? life({ ...lifeState, now, running: streaming }) : undefined
-          if (want) {
-            ease(want)
-            motion.clock += dt * 0.05 * quick
+          const alive = living() && !still.matches
+          if (alive && matrix && composerRect?.width && composerRect.height) {
+            swarm.step(lifeState, composerRect.width, composerRect.height, dt, now, streaming)
+            lifeBusy = swarm.fast
           }
-          else lifeBusy = travelling = false
-          paintPanel(!!want)
-          breathe(!!want?.resting && !lifeBusy && !still.matches && document.hasFocus() && !document.hidden)
+          paintPanel(alive, updateRim)
         }
       }
 
@@ -410,15 +347,13 @@ export function useField(): FieldApi {
         context.clearRect(0, 0, width, height)
       }
 
-      /** Default: the composer and its rim, inside the panel; `alive`: placed by the living
-       *  composer's rules (W59) rather than fixed. */
-      function paintPanel(alive: boolean) {
+      /** Default: draw the dot grid independently of the slower CSS rim. */
+      function paintPanel(alive: boolean, updateRim: boolean) {
         if (!matrix || !island || !islandRect || !composerRect) return
         const c = matrix
         const b = composerRect
         fit(c, b.width, b.height)
-        const toWindow = (x: number, y: number): [number, number] => [x + b.left, y + b.top]
-        const red = alive ? error : 0
+        const red = alive ? swarm.error : 0
         const dot = (x: number, y: number, t: number) => {
           c.beginPath()
           c.arc(x, y, 1.1 + 2.2 * Math.min(1, t), 0, Math.PI * 2)
@@ -433,26 +368,26 @@ export function useField(): FieldApi {
           }
         }
 
-        // Keep the strongest dots below the writing line, even on light backgrounds.
         const light = !root.classList.contains('dark')
-        const x = alive ? lx : light ? 0.62 : 0.5
-        const half = (alive ? spread : 0.5) * (light ? 0.84 : 1) * b.width
-        const capped = Math.min(half, light ? 300 : 340)
-        const rx = capped + (half - capped) * (alive ? Math.min(1, wide) : 0)
-        const lit = alive ? Math.max(0, glow) : 1
-        patch(b, [b.width * x, b.height * 0.69, rx, b.height * 0.55], (light ? 1 : 1.2) * lit * (1 + 0.5 * kick), 0.62, motion.clock, toWindow, dot)
-        if (alive && !still.matches && lifeState.sentAt) {
+        const rx = Math.min(b.width * 0.5, light ? 300 : 340)
+        if (alive) swarm.draw(b.width, b.height, dot)
+        else {
+          patch(b, [b.width * 0.5, b.height * 0.69, rx, b.height * 0.55], light ? 1 : 1.2, 0.62, motion.clock, (x, y) => [x + b.left, y + b.top], dot)
+        }
+        if (alive && lifeState.sentAt) {
           const sent = (last - lifeState.sentAt) / SEND_MS
           if (sent >= 0 && sent < 1) {
-            lifeBusy = travelling = true
+            lifeBusy = true
             ripple(b, [0, 0, b.width, b.height], [b.width - 29, b.height - 30], sent, dot)
           }
         }
 
         // The rim takes the field's colour along the box, strongest over a crest.
-        if (!perfOff('rim')) {
+        if (!perfOff('rim') && (updateRim || island !== rimOn || red > 0 || rimFailed)) {
+          rimFailed = red > 0
           const r = islandRect
-          const mid = alive ? b.left + b.width * lx : r.left + r.width / 2
+          const mid = alive ? b.left + b.width * swarm.blobs[0]!.x : r.left + r.width / 2
+          const lit = alive ? swarm.glow : 1
           const band = red > 0.5 ? errorColours : colours.value
           const stops = Array.from({ length: 13 }, (_, i) => {
             const x = r.left + (r.width * i) / 12
@@ -502,14 +437,14 @@ export function useField(): FieldApi {
             frames: () => frame,
             motion: () => motion,
             on: () => on.value,
-            life: () => ({ x: lx, spread, wide, glow, error, busy: lifeBusy, breathing: !!breathingOn, told: { ...lifeState } }),
+            life: () => ({ blobs: swarm.blobs, glow: swarm.glow, error: swarm.error, busy: lifeBusy, told: { ...lifeState } }),
           },
         })
       }
       return () => {
         wakeMounted = undefined
         stopLife()
-        breathe(false)
+        stopLiving()
         errorProbe.remove()
         cancelAnimationFrame(raf)
         raf = 0
