@@ -24,14 +24,14 @@ useEventListener(window, 'focus', () => {
   if (ws.ompError.value || (ws.omp.value && !ws.omp.value.supported)) void ws.recheck()
 })
 
-/** Tabs whose pane has been mounted. Restored tabs mount lazily, when first shown. */
+/** Tabs whose pane has been mounted. Restored tabs mount when first shown; parked ones leave. */
 const visited = reactive(new Set<string>())
 watch(
-  () => [tabs.activeId.value, tabs.tabs.value] as const,
-  ([active, list]) => {
+  () => [tabs.activeId.value, tabs.tabs.value, [...tabs.parked]] as const,
+  ([active, list, parked]) => {
     if (active) visited.add(active)
     const open = new Set(list.map(t => t.id))
-    for (const id of visited) if (!open.has(id)) visited.delete(id)
+    for (const id of visited) if (!open.has(id) || parked.includes(id)) visited.delete(id)
   },
   { immediate: true },
 )
@@ -43,11 +43,11 @@ const always = (handler: () => unknown) => ({ handler: () => background(handler,
 // Go to message's palette lists the prompts until it closes; it opens next on everything.
 watch(ui.paletteOpen, open => open || (ui.paletteMessages.value = false))
 
-// Without a tab strip (UI-OVERHAUL D1) the tab chords act on views: ⌘T opens the new-session
-// view, ⌘W closes the current view, ⌘1–9 and Ctrl-Tab go back through recent views.
-// ⌘1 is the view before this one, ⌘2 the one before that, and so on.
-const recentView = (i: number) => always(() => {
-  const t = tabs.recent.value[i + 1]
+// The tab chords (plans/W58-shell.md §3.2): ⌘T opens Home, ⌘W closes the tab shown, ⌘1–9 go to
+// the first to ninth tab in the row (W58.D4), Ctrl-Tab goes back through tabs by how recently
+// they were shown.
+const goToTab = (i: number) => always(() => {
+  const t = tabs.tabs.value[i]
   if (t) tabs.activate(t.id)
 })
 // The chords come from the shortcut table (utils/shortcuts), which Settings lists.
@@ -70,7 +70,7 @@ defineShortcuts({
     // The session's terminal (plans/W41-terminal.md): shown, or the sidebar closed again.
     terminal: always(() => {
       if (!tabs.activeSession.value) return
-      if (viewNow.value === 'terminal') ui.sidePanelOpen.value = false
+      if (showRight.value && viewNow.value === 'terminal') ui.sidePanelOpen.value = false
       else openView('terminal')
     }),
     settings: always(() => tabs.open({ kind: 'settings' })),
@@ -80,14 +80,15 @@ defineShortcuts({
       tabs.open({ kind: 'empty' })
     }),
     newConversation: always(newConversation),
-    recentView: recentView(0),
+    goToTab: goToTab(0),
   }),
-  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`meta_${i + 2}`, recentView(i + 1)])),
+  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`meta_${i + 2}`, goToTab(i + 1)])),
 })
 
 // Sidebars: as the user set them, but a window under 1000 px shows only one of them (the right
 // one while it is open) and under 720 px never the left. With both hidden the panel is one
-// borderless sheet. The right one opens at any width: its buttons must always do something.
+// borderless sheet. The right one opens at any width: its buttons must always do something. A
+// session's right strip (plans/W58-shell.md §3.3) shows at every width, the panel folded or not.
 const wideForRight = useMediaQuery('(min-width: 1000px)')
 const wideForLeft = useMediaQuery('(min-width: 720px)')
 // Only a session has details to show: on Settings and the new-session view the right sidebar
@@ -97,17 +98,18 @@ const showRight = computed(() => hasDetails.value && ui.sidePanelOpen.value)
 // Under 1000 px there is room for one sidebar: the right one, while it is open.
 const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value && (wideForRight.value || !showRight.value))
 
-/** Session views whose side panel has been shown, so it keeps its state across switches. */
+/** Session views shown, each with its strip and side panel, kept so the panel keeps its state
+ *  across switches. */
 const sideVisited = reactive(new Set<string>())
-/** What sets the width of each session's side panel: its view, or `artifact` while it has a
- *  strip of tabs (plans/W20-sidebar-tabs.md §3.4). */
+/** What sets the width of each session's side panel: its view, or `artifact` while a tab is
+ *  shown (plans/W58-shell.md §3.3). */
 const sideView = reactive(new Map<string, SideView>())
 watch(
-  () => [tabs.activeId.value, showRight.value, tabs.tabs.value] as const,
-  ([active, show, list]) => {
-    if (active && show && tabs.sessionOf(active)) sideVisited.add(active)
+  () => [tabs.activeId.value, tabs.activeSession.value, tabs.tabs.value, [...tabs.parked]] as const,
+  ([active, session, list, parked]) => {
+    if (active && session) sideVisited.add(active)
     const open = new Set(list.map(t => t.id))
-    for (const id of sideVisited) if (!open.has(id)) sideVisited.delete(id)
+    for (const id of sideVisited) if (!open.has(id) || parked.includes(id)) sideVisited.delete(id)
     for (const id of sideView.keys()) if (!open.has(id)) sideView.delete(id)
   },
   { immediate: true },
@@ -115,26 +117,29 @@ watch(
 
 // Each view has its own width (plans/W12-focus.md §3.2), dragged at the sidebar's inner edge and
 // remembered across launches: lists start at 272 px, the Git view at 440 (its diffs need room,
-// plans/W10-git.md §3.1), the Artifacts view at 360 (two columns of tiles, plans/W19 §3.4). While
-// artifacts are open in tabs every tab has one width, the stage's, about half the window at first
-// (plans/ARTIFACTS.md §3.4, W20.D3). The chat keeps at least CHAT_MIN.
+// plans/W10-git.md §3.1), the Artifacts view at 360 (two columns of tiles, plans/W19 §3.4). Every
+// tab has one width, the stage's, about half the window at first (plans/ARTIFACTS.md §3.4); a
+// view keeps its own beside it (W58 §3.3). The chat keeps at least CHAT_MIN. The strip's STRIP px
+// come on top, and stay when the panel folds.
 const VIEW_MIN: Partial<Record<SideView, number>> = { artifact: 360, terminal: 360 }
 // A terminal wants room for 80 columns.
 const VIEW_START: Partial<Record<SideView, number>> = { git: 440, artifacts: 360, terminal: 560 }
 const LIST_WIDTH = 272
 const CHAT_MIN = 400
+const STRIP = 40
 const viewWidths = useLocalStorage<Partial<Record<SideView, number>>>('ompi:view-widths', {})
 const { width: windowWidth } = useWindowSize()
-const viewNow = computed(() => (showRight.value && tabs.activeId.value ? sideView.get(tabs.activeId.value) ?? 'overview' : undefined))
-const panelMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - CHAT_MIN)
+// Known while the panel is folded too, so folding keeps the panel's width and nothing reflows.
+const viewNow = computed(() => (hasDetails.value && tabs.activeId.value ? sideView.get(tabs.activeId.value) ?? 'overview' : undefined))
+const panelMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - STRIP - CHAT_MIN)
 const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
 /** The sidebar with its tabs over the whole width (plans/W14-artifacts.md §3.6, W20 §3.2): the
  *  panel between the sidebars shrinks to their margin and hides. */
-const stageWide = computed(() => ui.stageWide.value && viewNow.value === 'artifact')
+const stageWide = computed(() => showRight.value && ui.stageWide.value && viewNow.value === 'artifact')
 const panelPx = computed(() => {
   const v = viewNow.value
   if (!v) return undefined
-  if (stageWide.value) return Math.round(windowWidth.value - (showLeft.value ? 248 : 8) - 8)
+  if (stageWide.value) return Math.round(windowWidth.value - (showLeft.value ? 248 : 8) - 8 - STRIP)
   const preferred = viewWidths.value[v] ?? (v === 'artifact' ? windowWidth.value * 0.45 : VIEW_START[v] ?? LIST_WIDTH)
   return Math.round(Math.max(viewMin(v), Math.min(panelMax.value, preferred)))
 })
@@ -145,7 +150,7 @@ function resizePanel(e: PointerEvent): void {
   const grip = e.currentTarget as HTMLElement
   grip.setPointerCapture(e.pointerId)
   resizing.value = true
-  const move = (m: PointerEvent) => (viewWidths.value = { ...viewWidths.value, [v]: Math.max(viewMin(v), Math.min(panelMax.value, windowWidth.value - m.clientX)) })
+  const move = (m: PointerEvent) => (viewWidths.value = { ...viewWidths.value, [v]: Math.max(viewMin(v), Math.min(panelMax.value, windowWidth.value - STRIP - m.clientX)) })
   grip.addEventListener('pointermove', move)
   grip.addEventListener('lostpointercapture', () => {
     grip.removeEventListener('pointermove', move)
@@ -234,8 +239,8 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
         <div
           ref="shell"
           class="shell"
-          :class="{ 'no-left': !showLeft, 'no-right': !showRight, 'stage-wide': stageWide, resizing }"
-          :style="panelPx ? { '--right': `${panelPx}px`, '--right-inner': `${panelPx}px` } : undefined"
+          :class="{ 'no-left': !showLeft, 'no-right': !hasDetails, 'stage-wide': stageWide, resizing }"
+          :style="panelPx ? { '--right': `${showRight ? panelPx + STRIP : STRIP}px`, '--right-inner': `${panelPx + STRIP}px` } : undefined"
           @pointerdown.capture="onPointerDown"
           @contextmenu.capture="onContextMenu"
         >
@@ -287,11 +292,11 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
 
           <aside
             class="side right"
-            :inert="!showRight"
+            :inert="!hasDetails"
           >
             <!-- Dragging the sidebar's inner edge sets the width of the view it shows. -->
             <div
-              v-if="panelPx && !stageWide"
+              v-if="panelPx && showRight && !stageWide"
               class="stage-grip"
               role="separator"
               aria-orientation="vertical"
@@ -311,6 +316,14 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
               />
             </template>
           </aside>
+
+          <!-- The top row (plans/W58-shell.md §3.2): the window's buttons and a handle over the
+             left sidebar, the tabs from the panel's left edge. -->
+          <div
+            class="top-drag"
+            data-tauri-drag-region
+          />
+          <TopTabs class="top-tabs-cell" />
         </div>
       </UContextMenu>
       <UsageDialog />

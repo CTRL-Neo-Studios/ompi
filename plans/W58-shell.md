@@ -1,6 +1,7 @@
 # W58 — A new shell — plan
 
-Written 13 December 2026. Status: proposed; the decisions (§4) wait for the user.
+Written 13 December 2026. Status: decisions agreed as proposed on 13 December; built the same day
+(W58.1–W58.4), seen in the e2e harness in a browser and in the native window on macOS (§6).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 13 December, as the answer to the tabs exploration
 (`sidenotes/tabs.md`, shape A). The user's words and first answers are in
@@ -157,7 +158,7 @@ the switch for tool calls, tokens and cost, and the right sidebar's button (⌘\
   Nothing else moves in them.
 - The conversation, and what needs the user in it, is unchanged.
 
-## 4. Decisions (proposed, waiting for the user)
+## 4. Decisions (agreed as proposed, 13 December)
 
 | # | Question | Proposed | The other way |
 |---|---|---|---|
@@ -188,4 +189,29 @@ top row on Windows can't be seen from here: what isn't seen goes to the backlog,
 
 ## 6. Findings
 
-None yet.
+Seen in the e2e harness (a real omp, gemma) in a browser at 1400, 1300 and 900 px:
+
+- **The strip.** Nine view icons, the separator and one icon per open tab. A view's icon opened
+  the folded panel on that view; a click on the lit tab folded it, the columns going to
+  `248px 1112px 40px`, the strip staying at the window's edge; a second click brought it back.
+  Hovering a tab's icon opened its label ("Tabs poem ×"). Delete on a focused tab's icon closed it
+  and the panel showed its view again. The panel's head names what is shown ("Session", "Tabs
+  poem").
+- **The top row.** Tabs in the order opened, from the panel's left edge; at 900 px, with the left
+  sidebar hidden, after the window buttons' room. More tabs than fit scroll under the fading ends.
+  The right-click menu had Close, Close the others, Rename…, Copy title, Pin, Export as a page…,
+  Share a link…, Copy as text. A session sent a prompt and left had the moving dot. Home and
+  Settings have the row and no strip (W58.D7).
+- **Tabs stay.** Ten tabs open: ten in the row, eight panes in the page. ⌘1 showed the oldest, a
+  parked one, with its conversation; ⌘3 showed the third.
+- **The layouts.** Technical and Minimal: the row and the strip on the ground, as in Default.
+- A right-click on a tab first selected a word of its title (WebKit selects the word under the
+  pointer); the row no longer lets its text be selected.
+- **Changed in passing.** The perf probe closed a stage with the old tab's X; it now sends Delete to
+  the lit tab's icon (`utils/perf/probe.ts`). Settings › Shortcuts says "tab" for ⌘W, ⌘⇧T and
+  Ctrl-Tab.
+- **The native window** (the dev build on macOS): the traffic lights sit in the row, level with the
+  tabs' titles (moved from 16 to 11 px from the top, `lib.rs`). A drag over the left sidebar's top
+  moved the window 80 px, and a drag on the row's own left edge moved it back.
+- **Not seen:** Windows, where the row lies under decorum's bar and its buttons take the right end
+  (the catalog, §16).

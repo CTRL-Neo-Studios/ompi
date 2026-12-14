@@ -545,3 +545,14 @@ From `plans/W33-git-window.md` §6, 11 December 2026.
 | Bring back after a partial pop | A stash that came back with a conflict has already put its untracked files back; Bring back then fails ("already exists") until they go | Offer Drop, or apply without the untracked part |
 | Scroll on the way back | Going back from a commit keeps History's list but not where it was scrolled to | Keep the pane's scroll per part |
 | Left out (W33.D14) | GitLab; issues; CI runs outside a request; tags made, deleted and pushed; remotes added and removed; interactive rebase; blame; comments on a request's lines; a three-way conflict editor | — |
+
+## 16. The shell, left by W58
+
+From `plans/W58-shell.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The top row on Windows | Not seen: the row lies under decorum's 32 px bar, which lets clicks through but on its buttons; the row's right 140 px are left to them, and the row's empty part drags the window | `main.css`, the `data-os="windows"` block |
+| Tabs in another order | A tab keeps the place it opened in; it can't be dragged | `TopTabs.vue`, `useTabs.ts` `tabs` |
+| Two tabs side by side | tabs.md's shape B | `sidenotes/tabs.md` |
+| A switch that hides the row | The row is always there (W58.D1) | Settings › Appearance |

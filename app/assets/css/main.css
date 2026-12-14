@@ -162,20 +162,25 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
   font-variant-numeric: tabular-nums;
 }
 
-/* The shell: two sidebars on the ground and one raised panel between them (UI-OVERHAUL §3).
-   A hidden sidebar's column shrinks to an 8 px margin; its contents keep their width and fade,
-   so nothing reflows while the column animates. */
+/* The shell: two sidebars on the ground and one raised panel between them (UI-OVERHAUL §3), under
+   a row of tabs on the ground (plans/W58-shell.md §3.2). A hidden sidebar's column shrinks to an
+   8 px margin; its contents keep their width and fade, so nothing reflows while the column
+   animates. */
 .shell {
   --left: 248px;
   --right: 272px;
   --right-inner: 272px;
   display: grid;
   grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
+  grid-template-rows: 36px minmax(0, 1fr);
   width: 100%;
   height: 100%;
-  padding: 8px 0;
+  padding: 0 0 8px;
   transition: grid-template-columns .22s var(--ease-out);
 }
+.shell > .side, .shell > .panel { grid-row: 2; }
+.shell > .top-drag { grid-row: 1; grid-column: 1; }
+.shell > .top-tabs-cell { grid-row: 1; grid-column: 2 / -1; }
 .shell.no-left { --left: 8px; }
 .shell.no-right { --right: 8px; }
 /* An artifact over the whole width: the panel's column is down to a margin, and the panel hidden
@@ -196,6 +201,8 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side:first-child > * { width: 248px; }
 .shell > .side.right > * { width: var(--right-inner); }
 .shell > .side.right { position: relative; }
+/* The strip keeps to the window's edge: the panel folds by its column closing over it. */
+.shell > .side.right > .ctx { position: absolute; top: 0; right: 0; bottom: 0; }
 /* The sidebar's inner edge: a strip beside the panel, shown on hover, that sets the view's width. */
 .shell > .side.right > .stage-grip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 10px; flex: none; cursor: col-resize; }
 .stage-grip::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 32px; translate: 0 -50%; border-radius: 1px; background: var(--ui-border-accented); opacity: 0; transition: opacity .15s ease-out; }
@@ -461,15 +468,14 @@ div[data-tauri-decorum-tb] {
   }
 }
 
-/* Room for the window's controls. macOS: the traffic lights, at the sidebar's top and left of the
-   header when the sidebar is closed. Windows (`data-os`, plugins/os.client.ts): decorum's 32 px
-   bar with its three buttons on the right becomes a title strip above everything, dragged by
-   its empty part (plans/W27-windows.md §3.5). */
-html:not([data-os="windows"]) .traffic-pad { padding-left: 68px; }
+/* Room for the window's controls, in the top row (plans/W58-shell.md §3.2). macOS: the traffic
+   lights, over the left sidebar, or before the tabs when it is closed. Windows (`data-os`,
+   plugins/os.client.ts): the row lies under decorum's 32 px bar, whose three buttons take its
+   right end; the row's empty part drags the window (plans/W27-windows.md §3.5). */
+html:not([data-os="windows"]) .shell.no-left > .top-tabs-cell { padding-left: 68px; }
 html[data-os="windows"] {
-  .traffic-room { display: none; }
-  .shell { padding-top: 32px; }
-  div[data-tauri-decorum-tb] div[data-tauri-drag-region] { pointer-events: auto; }
+  .shell { grid-template-rows: 32px minmax(0, 1fr); }
+  .shell > .top-tabs-cell { padding-right: 140px; }
   /* The toasts' list only (an `ol`); menus and the palette have a `viewport` slot too. */
   ol[data-slot="viewport"] { margin-top: 32px; }
 }

@@ -149,8 +149,7 @@ const readout = computed(() => {
 <template>
   <header
     data-tauri-drag-region
-    class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm transition-[padding] duration-200 ease-out"
-    :class="{ 'traffic-pad': !props.showLeft }"
+    class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm"
   >
     <!-- The transcript scrolls under the header and dissolves into a blur that grows upward. -->
     <ProgressiveBlur

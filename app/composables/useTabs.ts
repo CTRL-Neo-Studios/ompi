@@ -1,8 +1,9 @@
-// Views shown in the panel: `{ id, kind, params }`. There is no tab strip (UI-OVERHAUL D1):
-// the list holds the recently visited views, which stay mounted so switching back keeps scroll
-// and drafts, up to RECENT_VIEWS. A kind is an entry in the registry below. Session views own a
-// live `Session` (kept here, not in components, so switching never restarts omp). The names
-// still say "tab" from before the overhaul.
+// The open views, `{ id, kind, params }`, shown as tabs across the window's top in the order
+// opened (plans/W58-shell.md §3.2). A tab stays until closed (W58.D3); the most recently shown
+// RECENT_VIEWS stay mounted so switching back keeps scroll and drafts, and older quiet ones are
+// parked: out of the page, their session let go, until shown again. A kind is an entry in the
+// registry below. Session views own a live `Session` (kept here, not in components, so switching
+// never restarts omp).
 import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, EffectScope, Ref } from 'vue'
 import { computed, defineAsyncComponent, effectScope, markRaw, ref, shallowReactive, watch } from 'vue'
@@ -77,6 +78,8 @@ export interface Tabs {
   renameSession(meta: SessionMeta, name: string): Promise<void>
   /** Views, most recently shown first. */
   recent: ComputedRef<Tab[]>
+  /** Tabs whose pane is out of the page and whose session was let go (`RECENT_VIEWS`). */
+  parked: ReadonlySet<string>
   /** Show a view. Settings and the new-session view exist once and are reused. */
   open(params: TabParams, opts?: { replace?: string, background?: boolean }): string
   openSession(target: SessionTarget, opts?: { inActiveIfEmpty?: boolean }): string
@@ -92,7 +95,7 @@ let shared: Tabs | undefined
 
 /** Session processes kept running while hidden, besides any that are busy or waiting. */
 export const LIVE_SESSIONS = 4
-/** Views kept mounted. Older quiet ones are dropped; the sidebar opens them again. */
+/** Tabs kept mounted. Older quiet ones are parked until shown again. */
 export const RECENT_VIEWS = 8
 
 /** Settings, opened at one of its sections. */
@@ -119,6 +122,7 @@ export function useTabs(): Tabs {
     return s
   }
   const closed: TabParams[] = []
+  const parked = shallowReactive(new Set<string>())
   const statusByFile = shallowReactive(new Map<string, HostStatus>())
   let store: Store | undefined
   let restored = false
@@ -168,8 +172,9 @@ export function useTabs(): Tabs {
   async function save(): Promise<void> {
     if (!restored) return
     store ??= await openStore('tabs.json')
-    // A session tab is persisted by its file, so it resumes the same session after restart.
-    const saved = recent.value.map((t) => {
+    // A session tab is persisted by its file, so it resumes the same session after restart. In
+    // the row's order, which the tabs keep across launches.
+    const saved = tabs.value.map((t) => {
       if (t.kind !== 'session') return t
       const s = sessions.get(t.id)
       const file = s?.sessionFile.value ?? t.target.file
@@ -208,8 +213,9 @@ export function useTabs(): Tabs {
   function activate(id: string): void {
     activeId.value = id
     lastShown.set(id, Date.now())
+    parked.delete(id)
     order.value = [id, ...order.value.filter(x => x !== id && tabs.value.some(t => t.id === x))]
-    dropOldViews()
+    parkOldViews()
     const tab = tabs.value.find(t => t.id === id)
     if (tab) void ensureSession(tab)?.ensureRunning().then(stopBeyondCap)
     // Only the shown session counts as in use; the host stops hidden ones once idle a while.
@@ -235,14 +241,13 @@ export function useTabs(): Tabs {
     return !s || (!s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
   }
 
-  /** Unmount views beyond RECENT_VIEWS, oldest first, unless they are busy or waiting. */
-  function dropOldViews(): void {
+  /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
+   *  and resumes its session, as a restored tab's. */
+  function parkOldViews(): void {
     for (const id of order.value.slice(RECENT_VIEWS)) {
-      if (id === activeId.value || !quiet(id)) continue
-      const s = drop(id)
-      tabs.value = tabs.value.filter(t => t.id !== id)
-      order.value = order.value.filter(x => x !== id)
-      void s?.stop().catch((e: unknown) => logError(`Couldn't stop a closed view's session: ${errorText(e)}`))
+      if (id === activeId.value || parked.has(id) || !quiet(id)) continue
+      parked.add(id)
+      void drop(id)?.stop().catch((e: unknown) => logError(`Couldn't stop a parked tab's session: ${errorText(e)}`))
     }
   }
 
@@ -288,6 +293,7 @@ export function useTabs(): Tabs {
     activeId,
     active,
     recent,
+    parked,
     activeSession: computed(() => (active.value ? sessions.get(active.value.id) : undefined)),
     sessionOf: id => sessions.get(id),
     running: () => [...sessions.values()].filter(s => s.handle.value !== undefined),
@@ -342,6 +348,7 @@ export function useTabs(): Tabs {
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
       drop(id)
+      parked.delete(id)
       tabs.value = tabs.value.filter(t => t.id !== id)
       order.value = order.value.filter(x => x !== id)
       if (activeId.value === id) {
@@ -367,7 +374,7 @@ export function useTabs(): Tabs {
   // Restore the saved tabs. Whatever fails, the app opens: with the tabs it could read, or an
   // empty one (plans/W26-error-handling.md §3.5).
   void (async () => {
-    // Saved most recent first.
+    // Saved in the row's order.
     let saved: Tab[] = []
     let active: string | undefined
     try {

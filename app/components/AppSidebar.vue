@@ -271,12 +271,6 @@ onBeforeUnmount(() => unregister?.())
       class="flex min-h-0 flex-1 flex-col px-2 text-sm"
       :class="{ 'rounded-lg ring-2 ring-primary ring-inset': drop.hovered.value?.priority === 1 }"
     >
-      <!-- Room for the traffic lights, and a handle to drag the window by. -->
-      <div
-        data-tauri-drag-region
-        class="traffic-room h-9 shrink-0"
-      />
-
       <button
         type="button"
         class="item group"
