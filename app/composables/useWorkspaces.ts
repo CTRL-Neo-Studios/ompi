@@ -23,7 +23,16 @@ export const SCOPES: { value: Scope, label: string, icon: string, description: s
 export interface WorkspacePrefs {
   scope: Scope
   model?: string
+  /** Folders added to the project beside its own (plans/W56-projects.md §3.1): every session of
+   *  it works in them too. */
   extraDirs: string[]
+  /** The name the user gave the project; its folder's name without one. */
+  name?: string
+  /** What the user says each folder is, by path, the project's own folder too: free words omp is
+   *  told. A folder's tags belong to this project alone. */
+  tags?: Record<string, string[]>
+  /** Folders taken out of the project: sessions that still have them lose them when they start. */
+  dropped?: string[]
   /** Per-tool approval overrides, e.g. "Always allow bash in this workspace". */
   rules?: Record<string, 'allow' | 'prompt' | 'deny'>
 }
@@ -36,6 +45,23 @@ export interface Workspace {
   prefs: WorkspacePrefs
   sessions: SessionMeta[]
   added: boolean
+}
+
+/** What a session of a project is given (plans/W56-projects.md §3.3–3.4): its folders, its own
+ *  first, with their tags, and the folders it no longer has. */
+export interface ProjectInfo {
+  name: string
+  folders: { path: string, tags: string[] }[]
+  drop: string[]
+}
+
+export function projectInfo(w: Workspace): ProjectInfo {
+  const tags = w.prefs.tags ?? {}
+  return {
+    name: w.name,
+    folders: [w.path, ...w.prefs.extraDirs].map(path => ({ path, tags: tags[path] ?? [] })),
+    drop: w.prefs.dropped ?? [],
+  }
 }
 
 export interface Workspaces {
@@ -146,7 +172,7 @@ export function useWorkspaces(): Workspaces {
       .map(({ path, list }) => ({
         id: workspaceId(path),
         path,
-        name: baseName(path) || path,
+        name: prefs.value[path]?.name || baseName(path) || path,
         prefs: { ...DEFAULT_PREFS, ...prefs.value[path] },
         sessions: list,
         added: added.value.includes(path),

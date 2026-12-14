@@ -4,11 +4,19 @@
 // without a project's own folders, which go with them (plans/W23-no-project.md).
 import type { DropdownMenuItem } from '@nuxt/ui'
 import ConfirmModal from '~/components/ConfirmModal.vue'
+import ProjectFoldersModal from '~/components/ProjectFoldersModal.vue'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { errorText } from '~/utils/background'
 
+/** Open a project's Folders… dialog (plans/W56-projects.md §3.2). */
+export function useProjectFolders(): (w: Workspace) => Promise<unknown> {
+  const overlay = useOverlay()
+  return w => overlay.create(ProjectFoldersModal, { destroyOnClose: true }).open({ project: w }).result
+}
+
 export function useProjectMenu(): (w: Workspace) => DropdownMenuItem[] {
+  const folders = useProjectFolders()
   const ws = useWorkspaces()
   const tabs = useTabs()
   const toast = useToast()
@@ -40,6 +48,7 @@ export function useProjectMenu(): (w: Workspace) => DropdownMenuItem[] {
   return w => (w.id === NO_PROJECT
     ? remove(w, 'Delete all…')
     : [
+        { label: 'Folders…', icon: 'i-lucide-folders', onSelect: () => void folders(w) },
         { label: 'Hide from sidebar', icon: 'i-lucide-eye-off', onSelect: () => ws.hideFolder(w.path).catch(fail('Couldn\'t hide the project')) },
         ...remove(w, 'Delete its sessions…'),
       ])

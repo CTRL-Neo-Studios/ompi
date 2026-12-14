@@ -58,7 +58,7 @@ const openFiles = computed(() => {
 })
 
 function open(s: SessionMeta, w: Workspace) {
-  tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, extraDirs: w.prefs.extraDirs })
+  tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file })
 }
 
 interface Row {

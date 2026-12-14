@@ -9,6 +9,7 @@ import type { Session } from '~/composables/useSession'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import { host } from '~/utils/omp/host'
 import { lastCommand } from '~/utils/terminal'
+import { baseName } from '~/utils/paths'
 
 export interface Term {
   id: number
@@ -82,7 +83,8 @@ async function readBusy(): Promise<void> {
 export function useTerminals() {
   const of = (s: Session): Term[] => bySession.get(s) ?? []
 
-  async function open(s: Session): Promise<Term> {
+  /** A terminal for the session: in its folder, or in another of its project's (`cwd`). */
+  async function open(s: Session, cwd = s.target.cwd): Promise<Term> {
     followTheme()
     const xterm = new Terminal({
       allowTransparency: true,
@@ -96,8 +98,9 @@ export function useTerminals() {
     const fit = new FitAddon()
     xterm.loadAddon(fit)
     const n = of(s).length + 1
-    const term = reactive({ id: 0, title: n === 1 ? 'Terminal' : `Terminal ${n}`, xterm: markRaw(xterm), fit: markRaw(fit), waiting: false, marks: markRaw<IMarker[]>([]), lastOutput: 0, openLine: false }) as Term
-    term.id = await host.terminalOpen(s.target.cwd, xterm.cols, xterm.rows, (m) => {
+    const title = cwd !== s.target.cwd ? baseName(cwd) : n === 1 ? 'Terminal' : `Terminal ${n}`
+    const term = reactive({ id: 0, title, xterm: markRaw(xterm), fit: markRaw(fit), waiting: false, marks: markRaw<IMarker[]>([]), lastOutput: 0, openLine: false }) as Term
+    term.id = await host.terminalOpen(cwd, xterm.cols, xterm.rows, (m) => {
       if (m instanceof Uint8Array) {
         // The shell's own escapes (titles, bracketed paste) follow a newline: the cursor, not the
         // last byte, says whether a line was left open.

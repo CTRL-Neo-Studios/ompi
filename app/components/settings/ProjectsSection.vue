@@ -7,11 +7,14 @@ import { background, errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { Scope } from '~/utils/omp/types'
-import { tilde } from '~/utils/paths'
+import { baseName, tilde } from '~/utils/paths'
 
 const ws = useWorkspaces()
 const toast = useToast()
 const report = useReport()()
+const folders = useProjectFolders()
+/** A project's other folders, by name, for its row (plans/W56-projects.md §3.2). */
+const othersOf = (w: Workspace) => w.prefs.extraDirs.map(p => baseName(p)).join(', ')
 
 const query = ref('')
 const sort = ref<'recent' | 'name'>('recent')
@@ -133,6 +136,19 @@ async function removeRule(w: Workspace, tool: string) {
           v-if="openId === w.id"
           class="editor"
         >
+          <SettingRow
+            label="Folders"
+            :description="w.prefs.extraDirs.length ? `Also ${othersOf(w)}. Every session here works in all of them.` : 'Only its own. Add others a session here should work in too, and say what each is.'"
+          >
+            <UButton
+              label="Folders…"
+              icon="i-lucide-folders"
+              size="sm"
+              color="neutral"
+              variant="outline"
+              @click="background(() => folders(w), report)"
+            />
+          </SettingRow>
           <SettingRow
             label="Access for new sessions"
             description="What a new session here may do without asking."

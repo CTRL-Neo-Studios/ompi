@@ -45,7 +45,7 @@ const projectGroups = computed(() => [
       onSelect: () => {
         projectsOpen.value = false
         const latest = w.sessions[0]
-        background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file, extraDirs: w.prefs.extraDirs }) : newSessionIn(w)), report)
+        background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file }) : newSessionIn(w)), report)
       },
     })),
   },
@@ -73,7 +73,7 @@ const sessionItems = computed<CommandPaletteItem[]>(() => {
     active: [s, ...copies, ...versions].some(c => c.file === file.value),
     onSelect: () => {
       sessionsOpen.value = false
-      tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, extraDirs: w.prefs.extraDirs })
+      tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file })
     },
   }))
 })
@@ -101,7 +101,7 @@ function projectMenu(): MenuItems {
   const path = w?.path ?? session.value?.target.cwd
   if (!path) return []
   return [
-    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }] : []),
+    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }, { label: 'Folders…', icon: 'i-lucide-folders', onSelect: () => folders(w) }] : []),
     revealItem(path),
     copyItem('Copy path', path),
   ]
@@ -118,6 +118,7 @@ function titleMenu(): MenuItems {
   ]
 }
 const tools = useSessionTools()
+const folders = useProjectFolders()
 
 // Tokens in context and the session's cost so far, refreshed whenever a turn ends.
 const cost = ref<number>()
@@ -202,7 +203,7 @@ const readout = computed(() => {
         <button
           v-menu="projectMenu"
           type="button"
-          class="-ms-1 rounded-md px-1.5 py-0.5 text-muted hover:bg-elevated hover:text-highlighted"
+          class="-ms-1 rounded-md px-1.5 py-0.5 whitespace-nowrap text-muted hover:bg-elevated hover:text-highlighted"
           :class="{ 'bg-elevated text-highlighted': projectsOpen }"
           :title="session.target.cwd"
         >

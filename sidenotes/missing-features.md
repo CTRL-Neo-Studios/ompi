@@ -556,3 +556,16 @@ From `plans/W58-shell.md` §5–§6, 13 December 2026.
 | Tabs in another order | A tab keeps the place it opened in; it can't be dragged | `TopTabs.vue`, `useTabs.ts` `tabs` |
 | Two tabs side by side | tabs.md's shape B | `sidenotes/tabs.md` |
 | A switch that hides the row | The row is always there (W58.D1) | Settings › Appearance |
+
+## 17. Projects, left by W56
+
+From `plans/W56-projects.md` §4–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Not seen | The native window; a session started with a missing folder (its row seen only in the contract test); Windows | One walk in the dev build with a project of two repositories |
+| Tags to pick from, or to filter the sidebar by | Tags are free words (W56) | `ProjectFoldersModal.vue` |
+| A session started in another of the project's folders | Always the project's own (W56.D3) | `newSessionIn`, `projectFor` in `useTabs.ts` |
+| A folder's earlier sessions under the project | They stay under the folder's own project (W56.D2) | `useWorkspaces.ts` `all` |
+| Two projects with one home folder | A project is its home folder (W56.D1) | — |
+| A project kept as a file to share; a folder dropped onto a project | Not built | — |

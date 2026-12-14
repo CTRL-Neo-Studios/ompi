@@ -299,6 +299,13 @@ pub fn no_project_new(app: AppHandle) -> Res<String> {
     Ok(noproject::create(&app_data(&app)?)?.to_string_lossy().into_owned())
 }
 
+/// Which of `paths` aren't folders now: moved, deleted, or on a disk not plugged in (a project's,
+/// plans/W56-projects.md §3.2).
+#[tauri::command]
+pub fn missing_folders(paths: Vec<String>) -> Vec<String> {
+    paths.into_iter().filter(|p| !Path::new(p).is_dir()).collect()
+}
+
 /// Files omp left in a conversation's folder.
 #[tauri::command]
 pub fn no_project_files(app: AppHandle, path: String) -> Res<usize> {

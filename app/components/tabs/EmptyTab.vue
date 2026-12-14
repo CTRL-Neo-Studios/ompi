@@ -53,7 +53,7 @@ async function send() {
   if (!w || !message || sending.value) return
   sending.value = true
   try {
-    const id = w.id === NO_PROJECT ? await newConversation() : tabs.openSession({ cwd: w.path, workspaceId: w.id, model: w.prefs.model, extraDirs: w.prefs.extraDirs })
+    const id = w.id === NO_PROJECT ? await newConversation() : tabs.openSession({ cwd: w.path, workspaceId: w.id, model: w.prefs.model })
     const s = tabs.sessionOf(id)
     if (!s) return
     await s.ensureRunning()
@@ -103,7 +103,7 @@ const cards = computed(() => {
 /** The project's newest session, or a new one if it has none (as the header's crumb does). */
 function openProject(w: Workspace): void {
   const latest = w.sessions[0]
-  background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file, extraDirs: w.prefs.extraDirs }) : newSessionIn(w)), report)
+  background(() => (latest ? tabs.openSession({ cwd: latest.cwd, workspaceId: w.id, file: latest.file }) : newSessionIn(w)), report)
 }
 // A card's "…" menu mounts once the card is hovered or focused, as the sidebar's rows do.
 const armed = reactive(new Set<string>())
@@ -324,7 +324,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             :key="n.meta.file"
             type="button"
             class="recent"
-            @click="tabs.openSession({ cwd: n.meta.cwd, workspaceId: ws.byPath(n.meta.cwd)!.id, file: n.meta.file, extraDirs: ws.byPath(n.meta.cwd)!.prefs.extraDirs })"
+            @click="tabs.openSession({ cwd: n.meta.cwd, workspaceId: ws.byPath(n.meta.cwd)!.id, file: n.meta.file })"
           >
             <span class="min-w-0 flex-1 truncate">{{ n.label ?? 'Untitled' }}</span>
             <span class="shrink-0 text-xs text-dimmed">{{ ws.byPath(n.meta.cwd)?.name }}</span>

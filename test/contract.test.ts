@@ -165,6 +165,45 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     await Bun.$`rm -rf m`.cwd(omp.cwd)
   }, 60_000)
 
+  test('the bridge gives the session its project\'s folders and words (plans/W56-projects.md §3.3–3.6)', async () => {
+    const lib = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-lib-')))
+    const gone = `${lib}-gone`
+    await Bun.write(`${lib}/strings.ts`, 'export const shout = 1\n')
+    const set = (libTags: string[], more: { path: string, tags: string[] }[] = [], drop: string[] = []) =>
+      omp.bridge('project.set', { name: 'Drive hub', folders: [{ path: omp.cwd, tags: ['main'] }, ...(libTags.length ? [{ path: lib, tags: libTags }] : []), ...more], drop })
+    const prompt = async () => [(await data({ type: 'get_state' })).systemPrompt].flat().join('\n')
+    const projectEntries = async () => ((await data({ type: 'get_entries' })).entries as { type: string, customType?: string, content?: string, details?: unknown }[]).filter(e => e.customType === 'ompi-project')
+    try {
+      // Added: omp's prompt lists it; one that can't be found is left out and said in a row.
+      expect(await set(['utils library'], [{ path: gone, tags: [] }])).toMatchObject({ ok: true, added: [lib], removed: [], missing: [gone] })
+      expect(await prompt()).toContain(`- ${lib}`)
+      expect(await prompt()).not.toContain(gone)
+      expect((await projectEntries()).at(-1)?.details).toEqual({ added: [], removed: [], missing: [gone] })
+      // `@` finds a file in the added folder by its whole path.
+      const found = ((await omp.bridge('files.find', { query: 'strings' })) as { matches: { path: string, dir: boolean }[] }).matches
+      expect(found).toContainEqual({ path: join(lib, 'strings.ts'), dir: false })
+      // New words reach omp as a message with the project's words.
+      expect(await set(['utils library', 'published package'])).toMatchObject({ ok: true, added: [], removed: [] })
+      const told = (await projectEntries()).at(-1)
+      expect(told?.content).toContain('# Project: Drive hub')
+      expect(told?.content).toContain(`- ${omp.cwd} (the working folder): main`)
+      expect(told?.content).toContain(`- ${lib}: utils library, published package`)
+      // The Git view can show the added folder's repository, then the session's own again.
+      await Bun.$`git init -q`.cwd(lib).quiet()
+      expect(await omp.bridge('git.folder', { path: lib })).toMatchObject({ ok: true, path: lib })
+      expect(GitStatus.parse(await omp.bridge('git.status'))).toMatchObject({ repo: true, root: lib })
+      expect(await omp.bridge('git.folder', { path: null })).toMatchObject({ ok: true, path: null })
+      // Taken out of the project: the session loses it, and says so in a row.
+      expect(await set([], [], [lib])).toMatchObject({ ok: true, added: [], removed: [lib] })
+      expect(await prompt()).not.toContain(lib)
+      expect((await projectEntries()).at(-1)?.details).toEqual({ added: [], removed: [lib], missing: [] })
+    }
+    finally {
+      await omp.bridge('git.folder', { path: null })
+      rmSync(lib, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   test('the bridge reads the repository with omp\'s git engine', async () => {
     // The session's folder isn't a repository yet; then it becomes one with one change of each kind.
     expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: false })

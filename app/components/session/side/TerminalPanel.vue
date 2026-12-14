@@ -31,6 +31,10 @@ async function add(): Promise<void> {
 }
 // Opening the view asks for a terminal: the first one starts with it.
 watch(visible, v => v && !terms.value.length && void add(), { immediate: true })
+// One opened from elsewhere (a project's folder, plans/W56 §3.5) is the one shown.
+watch(() => terms.value.length, (n, was) => {
+  if (n > was) shownId.value = terms.value.at(-1)?.id
+})
 
 // One xterm on screen at a time; the others keep their own element, off the page.
 watch([shown, screen], ([t, el]) => {

@@ -117,6 +117,9 @@ export const Entry = z.union([
   // A plugin the user turned on in Creator Mode, and whether it loaded (plans/W24-creator-mode.md
   // §3.3); the bridge sends it when the session has started again.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-plugin'), details: z.object({ name: z.string(), errors: z.array(z.string()).catch([]) }) }),
+  // The bridge telling omp of the project's folders (plans/W56-projects.md §3.5): those added or
+  // removed while the session ran, and those it started without. Its first words carry none.
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-project'), details: z.object({ added: z.array(z.string()).catch([]), removed: z.array(z.string()).catch([]), missing: z.array(z.string()).catch([]) }).catch({ added: [], removed: [], missing: [] }) }),
   // The note ompi's bridge gave omp that the user edited these artifacts (plans/W14-artifacts.md
   // §3.1); it may ride on another of the bridge's messages, so it gets a type of its own.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.string().startsWith('ompi-'), details: z.object({ edited: z.array(z.string()).min(1) }) })

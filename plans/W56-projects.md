@@ -1,7 +1,7 @@
 # W56 — Projects — plan
 
-Written 13 December 2026. Status: proposed; the decisions (§4) wait for the user. Comes after
-W58.
+Written 13 December 2026. Status: decisions agreed as proposed on 13 December; built the same day
+(W56.0–W56.4), seen in the e2e harness with gemma and in the contract tests (§6).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 13 December. The user's words and first answers are in
 `sidenotes/projects-and-shell.md` §1 and §5.
@@ -131,7 +131,7 @@ Settled by the user on 13 December:
 | The access level | The project's | The project's, for every folder |
 | Worktrees (W16) | The home folder's | Unchanged |
 
-## 4. Decisions (proposed, waiting for the user)
+## 4. Decisions (agreed as proposed, 13 December)
 
 | # | Question | Proposed | The other way |
 |---|---|---|---|
@@ -158,4 +158,45 @@ dropping a folder onto a project.
 
 ## 6. Findings
 
-None yet.
+**W56.0, with omp 19.6.0** (a throwaway `rpc-ui` client, then the contract tests):
+
+- An added folder's `AGENTS.md` joins the system prompt, and omp lists the folder under
+  "Additional workspace directories … Use absolute paths under these roots to
+  `read`/`grep`/`glob`/`edit`". What the access level asks for an edit there wasn't tried.
+- omp starts with an `--add-dir` that doesn't exist and keeps it in its list, so ompi leaves such a
+  folder out at the start (`host.rs`) and says so in a row. `/add-dir` refuses one ("Directory
+  does not exist").
+- `/add-dir` and `/remove-dir` answer as `command_output`; the bridge does the same with the
+  session manager (`addWorkspaceDirectory`, `removeWorkspaceDirectory`,
+  `refreshBaseSystemPrompt`), which `project.set` uses, so a running session follows a change
+  without a slash command in its conversation. The resumed session's folders are read there too:
+  the ones the project dropped (`dropped` in its settings) are taken out after the start.
+- omp's own `@` list searches the working folder alone; ompi's (`files.find`) now also searches
+  the added folders, by their whole paths.
+- omp has no names or tags for folders: the bridge adds the project's words to every system prompt
+  and sends them as a hidden message, once per session and at each change. A change is a
+  `custom_message` `ompi-project` with the folders added, removed and not found, which ompi draws
+  as rows.
+
+**In the e2e harness** (a real omp, gemma; the harness's folder picker gives a `library` folder
+beside the workspace when a folder is added to a project):
+
+- Folders… from the project's row: renamed it "Drive hub", added `library`, tagged the workspace
+  "main" and the library "utils library", "shared strings", "published package". The sidebar, the
+  header and Settings › Projects show the name; the Session view lists both folders with their
+  words.
+- Removing the library and adding it back while the session ran drew "Folder removed: …" and
+  "Folder added: …" in the conversation.
+- Asked "Which folder did I describe as main? Full path only.", gemma answered the workspace's
+  path; asked which is the utils library, the library's.
+- `@strings` listed the library's `strings.ts` by its whole path.
+- "Open a terminal there" on the library opened a terminal named `library`; `pwd` printed its
+  folder.
+- With the library a repository too, the Git view showed a picker; choosing `library` showed its
+  repository (one new file, no commits yet).
+- With the library moved away, the dialog marked it "not found".
+- Found and fixed on the way: Enter in a tag field saved the dialog (it was a form's submit); a
+  "Folder added" row drew as "Moved to …"; the header's crumb wrapped a name with a space; a
+  folder's name gave way to long tags in the Session view.
+- **Not seen:** the native window; a session started with a missing folder (its row, from the
+  contract test only); Windows.

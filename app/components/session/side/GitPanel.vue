@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // The Git view (plans/W10-git.md §3.1–3.2, plans/W33-git-window.md §3.2): the repository around
-// this session's folder. A head over everything (the branch, what to pull and push), then three
+// this session's folder, or around another of its project's folders, picked at the top when
+// several are repositories (plans/W56-projects.md §3.6). A head over everything (the branch, what
+// to pull and push), then three
 // parts: Changes (the commit box, the staged files and the rest, a file's diff, stashes,
 // worktrees, a merge that stopped), History and Pull requests. Reference: shown when asked for,
 // and read again when it opens, after a turn, when the session's changes move, when ompi comes
@@ -28,6 +30,31 @@ const ui = useUi()
 const { repo: r, status, readers } = sessionRepo(props.session)
 const error = ref('')
 const loading = ref(false)
+
+/** The project's folders that are repositories (W56.D5): the picker shows when there is a choice. */
+const repoFolders = ref<string[]>([])
+const projectPaths = () => props.session.target.project?.()?.folders.map(f => f.path) ?? []
+watch(() => [JSON.stringify(projectPaths()), props.session.handle.value] as const, async () => {
+  const paths = projectPaths()
+  if (paths.length < 2 || props.session.handle.value === undefined) return void (repoFolders.value = [])
+  const found = await Promise.all(paths.map(p => props.session.gitRun('git', ['rev-parse', '--show-toplevel'], p).then(x => (x.code === 0 ? p : undefined), () => undefined)))
+  repoFolders.value = found.filter((p): p is string => !!p)
+}, { immediate: true })
+const folderShown = computed(() => props.session.gitFolder.value ?? props.session.target.cwd)
+async function pickFolder(path: string): Promise<void> {
+  try {
+    await props.session.setGitFolder(path === props.session.target.cwd ? undefined : path)
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t show that repository', description: errorText(e), color: 'error' })
+    return
+  }
+  // Another repository: its GitHub, branch's request and chosen file are read afresh.
+  githubRead = false
+  r.github.value = r.branchPull.value = undefined
+  chosen.value = diff.value = undefined
+  await load()
+}
 const repo = computed(() => (status.value?.repo ? status.value : undefined))
 // This view's read is the repository's read after an action, while it is mounted.
 readers.add(load)
@@ -333,7 +360,7 @@ const short = (path: string) => tilde(path, ws.home.value)
 const sessionsIn = (path: string) => ws.sessions.value.filter(s => sameFolder(s.cwd) === sameFolder(path)).length
 function openThere(w: Worktree): void {
   const p = ws.byPath(w.path) ?? ws.byPath(here.value)
-  if (p) tabs.openSession({ cwd: w.path, workspaceId: p.id, model: p.prefs.model, extraDirs: p.prefs.extraDirs })
+  if (p) tabs.openSession({ cwd: w.path, workspaceId: p.id, model: p.prefs.model })
 }
 async function removeWorktree(w: Worktree): Promise<void> {
   // git removes a folder a session still works in without a word (§6): ompi refuses instead.
@@ -351,6 +378,21 @@ const worktreeMenu = (w: Worktree): MenuItems => [
 
 <template>
   <div class="git-pane">
+    <div
+      v-if="repoFolders.length > 1 || (status && !status.repo && repoFolders.length)"
+      class="git-folder"
+    >
+      <USelect
+        :model-value="repoFolders.includes(folderShown) ? folderShown : undefined"
+        :items="repoFolders.map(p => ({ label: baseName(p), value: p, description: tilde(p, useWorkspaces().home.value) }))"
+        placeholder="Choose a folder's repository"
+        icon="i-lucide-folder"
+        size="xs"
+        variant="ghost"
+        aria-label="Whose repository the Git view shows"
+        @update:model-value="v => void pickFolder(v as string)"
+      />
+    </div>
     <!-- The branch and the parts stay at the top while the changes scroll (W45). -->
     <div
       v-if="repo && session.caps.value.git && !error"
@@ -879,6 +921,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
 .dot.mine { background: var(--ui-primary); }
 .git-pane { display: flex; min-height: 0; flex: 1; flex-direction: column; }
 .git-top { display: flex; flex: none; flex-direction: column; gap: 18px; padding: 0 14px; }
+.git-folder { flex: none; padding: 0 10px 8px; }
 .git-scroll { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
 .git-scroll > .side-pane { padding-top: 10px; }
 /* A section's head stays at the top while its files scroll under it, on the sidebar's ground. The

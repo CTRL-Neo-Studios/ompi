@@ -38,7 +38,7 @@ export function useSessionSearch(term: Ref<string>) {
     const meta = ws.sessions.value.find(s => s.file === hit.file)
     const cwd = meta?.cwd ?? ''
     const w = ws.byPath(cwd)
-    const view = tabs.openSession({ cwd, workspaceId: w?.id ?? workspaceId(cwd), file: hit.file, extraDirs: w?.prefs.extraDirs })
+    const view = tabs.openSession({ cwd, workspaceId: w?.id ?? workspaceId(cwd), file: hit.file })
     const s = tabs.sessionOf(view)
     if (!s) return
     const has = () => s.items.value.some(i => i.entryId === hit.entryId)

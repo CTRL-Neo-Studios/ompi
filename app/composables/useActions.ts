@@ -107,7 +107,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
               icon: 'i-lucide-message-square',
               onSelect: () => {
                 const w = ws.byPath(m.cwd)
-                tabs.openSession({ cwd: m.cwd, workspaceId: w?.id ?? workspaceId(m.cwd), file: m.file, extraDirs: w?.prefs.extraDirs })
+                tabs.openSession({ cwd: m.cwd, workspaceId: w?.id ?? workspaceId(m.cwd), file: m.file })
               },
             })),
           },

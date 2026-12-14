@@ -201,6 +201,7 @@ pub fn run() {
             commands::plugin_updates,
             commands::no_project_root,
             commands::no_project_new,
+            commands::missing_folders,
             commands::no_project_files,
             commands::no_project_remove,
             commands::made_root,

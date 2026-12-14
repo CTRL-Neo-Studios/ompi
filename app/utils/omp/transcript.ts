@@ -330,6 +330,13 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
         if (e.details.notes.length) items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-eye', text: 'Advisor', advice: e.details.notes })
         continue
       }
+      if (e.customType === 'ompi-project') {
+        const rows = [['Folder added', 'i-lucide-folder-plus', e.details.added], ['Folder removed', 'i-lucide-folder-minus', e.details.removed], ['Folder not found, left out', 'i-lucide-folder-x', e.details.missing]] as const
+        for (const [what, icon, list] of rows) {
+          for (const d of list) items.push({ kind: 'event', entryId: `${e.id}:${icon}:${d}`, icon, text: `${what}: ${d}` })
+        }
+        continue
+      }
       if (e.customType === 'ompi-plugin') {
         const failed = e.details.errors.length > 0
         items.push({ kind: 'event', entryId: e.id, icon: failed ? 'i-lucide-puzzle' : 'i-lucide-plug-zap', text: failed ? `Turned on ${e.details.name}; it didn't load: ${e.details.errors.join('; ')}` : `Turned on ${e.details.name}; it loaded` })

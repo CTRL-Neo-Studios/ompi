@@ -27,7 +27,7 @@ const recent = computed(() => conversations(sessions.value).slice(0, 3))
 
 function open(file: string): void {
   const w = project.value
-  tabs.openSession({ cwd: cwd.value, workspaceId: w?.id ?? workspaceId(cwd.value), file, extraDirs: w?.prefs.extraDirs })
+  tabs.openSession({ cwd: cwd.value, workspaceId: w?.id ?? workspaceId(cwd.value), file })
 }
 const menuOf = (file: string): MenuItems => [
   [{ label: 'Open', icon: 'i-lucide-arrow-up-right', onSelect: () => open(file) }],

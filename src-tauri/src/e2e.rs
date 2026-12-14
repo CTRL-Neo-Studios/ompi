@@ -317,6 +317,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "plugin_updates" => to_value(commands::plugin_updates().await?),
         "no_project_root" => to_value(crate::noproject::root(&s.data)?.to_string_lossy()),
         "no_project_new" => to_value(crate::noproject::create(&s.data)?.to_string_lossy()),
+        "missing_folders" => to_value(commands::missing_folders(arg(&args, "paths")?)),
         "no_project_files" => to_value(crate::noproject::files(&s.data, &arg::<String>(&args, "path")?)?),
         "no_project_remove" => to_value(crate::noproject::remove(&s.data, &arg::<String>(&args, "path")?)?),
         "made_root" => to_value(crate::made::root(&s.data)?.to_string_lossy()),
@@ -451,11 +452,22 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             let rules: BTreeMap<String, Policy> = arg(&args, "rules")?;
             to_value(commands::set_workspace_rules(&s.data, &arg::<String>(&args, "workspaceId")?, &rules)?)
         }
-        // Stand-ins for native dialogs: the folder picker gets the e2e workspace, a file picker
-        // its notes.txt, a save dialog the file name it suggests (or saved-plan.md) inside it.
+        // Stand-ins for native dialogs: the folder picker gets the e2e workspace (a folder added to
+        // a project, a `library` folder beside it, plans/W56), a file picker its notes.txt, a save
+        // dialog the file name it suggests (or saved-plan.md) inside it.
         "e2e_pick" => {
             let directory: bool = arg::<Option<bool>>(&args, "directory")?.unwrap_or(false);
-            let p = if directory { s.workspace.clone() } else { s.workspace.join("notes.txt") };
+            let adding = arg::<Option<String>>(&args, "title")?.is_some_and(|t| t.starts_with("Add a folder to"));
+            let p = if directory && adding {
+                let lib = s.workspace.with_file_name("library");
+                std::fs::create_dir_all(&lib).map_err(|e| e.to_string())?;
+                std::fs::write(lib.join("strings.ts"), "export const shout = (s: string) => s.toUpperCase()\n").map_err(|e| e.to_string())?;
+                lib
+            } else if directory {
+                s.workspace.clone()
+            } else {
+                s.workspace.join("notes.txt")
+            };
             Ok(Value::String(p.to_string_lossy().into_owned()))
         }
         "e2e_save_path" => {

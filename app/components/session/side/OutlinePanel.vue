@@ -152,7 +152,7 @@ function openOwn(file: string) {
   const s = ws.sessionByFile(file)
   const cwd = s?.cwd ?? props.session.target.cwd
   const w = ws.byPath(cwd)
-  tabs.openSession({ cwd, workspaceId: w?.id ?? NO_PROJECT, file, extraDirs: w?.prefs.extraDirs })
+  tabs.openSession({ cwd, workspaceId: w?.id ?? NO_PROJECT, file })
 }
 async function deleteFile(v: VersionRow) {
   const ok = await overlay.create(ConfirmModal, { destroyOnClose: true }).open({

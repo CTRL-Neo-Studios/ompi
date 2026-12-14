@@ -95,6 +95,9 @@ function runQuiet(program: 'git' | 'gh', args: string[], cwd: string): Promise<{
   })
 }
 
+/** How the project's words start (plans/W56-projects.md §3.4): a message holding it told omp. */
+const PROJECT_MARK = '# Project: '
+
 /** What omp is told about artifacts (plans/ARTIFACTS.md §3.2, plans/W13 §3): files the user asks
  *  for, shown beside the chat. ompi turns it off with `artifacts.set`. */
 const ARTIFACTS = `# Artifacts
@@ -169,6 +172,7 @@ interface Entry {
   parentId: string | null
   message?: AgentMessage
   customType?: string
+  content?: unknown
 }
 
 interface PlanModeState {
@@ -184,6 +188,7 @@ interface SessionManager {
   getSessionId?(): string
   getAdditionalDirectories?(): string[]
   addWorkspaceDirectory?(directory: string): Promise<string | null>
+  removeWorkspaceDirectory?(directory: string): Promise<string | null>
   getEntry?(id: string): Entry | undefined
   getEntries?(): Entry[]
   appendMessageToBranch?(message: AgentMessage, parentId: string | null): string
@@ -648,8 +653,13 @@ export default function ompiBridge(pi: ExtensionApi): void {
   let vcsModule: Promise<{ requireGit?(dir: string): GitRepo, gitInfo?(dir: string): unknown }> | undefined
   const loadVcs = () => (vcsModule ??= import('@oh-my-pi/pi-natives/vcs'))
   const canGit = () => Promise.all([loadGit(), loadVcs()]).then(([g, v]) => typeof g.GitModel === 'function' && typeof v.requireGit === 'function', () => false)
-  /** The folder the session works in; the repository is the one around it. */
-  const gitCwd = (ctx: CommandContext): string => str(main()?.sessionManager?.getCwd?.() ?? ctx.cwd, 'the session\'s folder')
+  /** The folder the session works in. */
+  const sessionCwd = (ctx: CommandContext): string => str(main()?.sessionManager?.getCwd?.() ?? ctx.cwd, 'the session\'s folder')
+  /** Another of the project's folders the Git view shows (plans/W56-projects.md §3.6), set by
+   *  `git.folder`; this process only, ompi sets it again at every start. */
+  let gitFolder: string | undefined
+  /** The repository the Git view shows: the one around the session's folder, or `gitFolder`'s. */
+  const gitCwd = (ctx: CommandContext): string => gitFolder ?? sessionCwd(ctx)
   const requireRepo = async (ctx: CommandContext): Promise<GitRepo> => {
     const vcs = await loadVcs()
     if (!vcs.requireGit) throw new Error('this omp version has no git engine ompi can use')
@@ -743,6 +753,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
   let artifactsTold = false
   /** Artifacts the user edited in ompi since the last turn began (plans/W14-artifacts.md §3.1). */
   const edited = new Set<string>()
+  /** The project's folders and what the user says each is (plans/W56-projects.md §3.4); none for
+   *  a project of one folder without words. This process only: ompi sets it at every start. */
+  let project: { text: string } | undefined
+  /** The project's words went out to this session as a message: in this process, or before. */
+  let projectTold = false
 
   // Two channels, because models differ in what they honour: the instructions join the system
   // prompt of every request while the mode is active (they outlive compaction), and the first
@@ -765,16 +780,24 @@ export default function ompiBridge(pi: ExtensionApi): void {
     const note = edited.size
       ? `The user edited ${[...edited].map(n => `local://artifacts/${n}`).join(', ')} by hand since you last read ${edited.size === 1 ? 'it' : 'them'}. Read ${edited.size === 1 ? 'it' : 'each'} again before you change ${edited.size === 1 ? 'it' : 'them'}, and keep the user's changes.`
       : undefined
-    const content = [tell, announce, note].filter(Boolean).join('\n\n')
+    // The project's words, once per session: some models follow a message, not the system prompt.
+    let projectNote: string | undefined
+    if (project && !projectTold) {
+      projectTold = true
+      const had = main()?.sessionManager?.getEntries?.().some(x => x.type === 'custom_message' && typeof x.content === 'string' && x.content.includes(PROJECT_MARK))
+      if (!had) projectNote = project.text
+    }
+    const content = [tell, announce, note, projectNote].filter(Boolean).join('\n\n')
     // ompi shows `details.edited` in the conversation ("You edited …").
     const message = content
-      ? { customType: tell ? 'ompi-artifacts' : note ? 'ompi-edited' : 'ompi-mode', content, display: false, ...(note ? { details: { edited: [...edited] } } : {}) }
+      ? { customType: tell ? 'ompi-artifacts' : note ? 'ompi-edited' : projectNote && !announce ? 'ompi-project' : 'ompi-mode', content, display: false, ...(note ? { details: { edited: [...edited] } } : {}) }
       : undefined
     announce = undefined
     edited.clear()
     const added = [
       DRAWINGS,
       ...(artifacts ? [ARTIFACTS] : []),
+      ...(project ? [project.text] : []),
       ...(mode ? [`# Mode: ${mode.name}\n\nThe user chose this working mode. Follow it until they switch modes.\n\n${mode.instructions}`] : []),
     ]
     return { systemPrompt: [...e.systemPrompt, ...added], ...(message ? { message } : {}) }
@@ -1197,13 +1220,18 @@ export default function ompiBridge(pi: ExtensionApi): void {
     async 'files.find'(a, ctx) {
       const { fuzzyFind } = await loadNatives()
       if (!fuzzyFind) throw new Error('this omp version can\'t search files for ompi')
-      const cwd = gitCwd(ctx)
+      const cwd = sessionCwd(ctx)
       const query = typeof a.query === 'string' ? a.query : ''
       const slash = Math.max(query.lastIndexOf('/'), query.lastIndexOf('\\'))
       const inside = slash > 0 && (await stat(pathResolve(cwd, query.slice(0, slash))).then(s => s.isDirectory(), () => false))
       const base = inside ? query.slice(0, slash + 1) : ''
-      const found = await fuzzyFind({ query: inside ? query.slice(slash + 1) : query, path: pathResolve(cwd, base), hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 })
-      return { matches: found.matches.map(m => ({ path: base + m.path.replace(/\/$/, ''), dir: m.isDirectory })) }
+      const find = (path: string, q: string) => fuzzyFind({ query: q, path, hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 }).then(f => f.matches, () => [])
+      const here = (await find(pathResolve(cwd, base), inside ? query.slice(slash + 1) : query)).map(m => ({ path: base + m.path.replace(/\/$/, ''), dir: m.isDirectory }))
+      // The session's other folders (a project's, plans/W56 §3.6), by their whole path: omp's own
+      // `@` list searches the working folder alone. Not inside a subfolder of the working one.
+      const others = inside ? [] : main()?.sessionManager?.getAdditionalDirectories?.() ?? []
+      const there = (await Promise.all(others.map(async d => (await find(d, query)).slice(0, 20).map(m => ({ path: pathJoin(d, m.path.replace(/\/$/, '')), dir: m.isDirectory }))))).flat()
+      return { matches: [...here, ...there] }
     },
 
     /** The repository's worktrees, the main checkout first (plans/W16 §3.3): each one's branch
@@ -1658,6 +1686,65 @@ export default function ompiBridge(pi: ExtensionApi): void {
         bus.emit(`ompi:call:${plugin}`, { name, data: a.data ?? null, reply: settle(resolve), fail: settle(e => reject(new Error(e instanceof Error ? e.message : String(e)))) })
       })
       return { data: data ?? null }
+    },
+
+    /** The project's folders, home first, each with the user's words, and folders it no longer has
+     *  (plans/W56-projects.md §3.3–3.4). The session gets the folders it lacks and loses the
+     *  dropped ones; one that can't be found is left out. The words join every system prompt, and a
+     *  change reaches omp as a message, which ompi shows as rows for the folders. */
+    async 'project.set'(a) {
+      const folders = (Array.isArray(a.folders) ? a.folders as { path?: unknown, tags?: unknown }[] : []).map(f => ({ path: pathResolve(str(f.path, 'path')), tags: Array.isArray(f.tags) ? f.tags.map(String).filter(Boolean) : [] }))
+      const drop = (Array.isArray(a.drop) ? a.drop : []).map(d => pathResolve(String(d)))
+      const name = typeof a.name === 'string' && a.name ? a.name : 'This project'
+      const isDir = (d: string) => stat(d).then(s => s.isDirectory(), () => false)
+      const s = main()
+      const sm = s?.sessionManager
+      const added: string[] = []
+      const removed: string[] = []
+      const missing: string[] = []
+      for (const f of folders) if (!(await isDir(f.path))) missing.push(f.path)
+      if (sm?.getAdditionalDirectories && sm.addWorkspaceDirectory && sm.removeWorkspaceDirectory) {
+        const have = new Set(sm.getAdditionalDirectories().map(d => pathResolve(d)))
+        for (const d of drop) {
+          if (!have.has(d) || d === creatorRoot || folders.some(f => f.path === d)) continue
+          await sm.removeWorkspaceDirectory(d)
+          removed.push(d)
+        }
+        for (const f of folders.slice(1)) {
+          if (have.has(f.path) || missing.includes(f.path)) continue
+          await sm.addWorkspaceDirectory(f.path)
+          added.push(f.path)
+        }
+        if (added.length || removed.length) await s?.refreshBaseSystemPrompt?.()
+      }
+      const worded = folders.length > 1 || folders.some(f => f.tags.length)
+      const text = worded
+        ? `${PROJECT_MARK}${name}\n\n${folders.length > 1 ? 'This session works in several folders, the project\'s. What the user says each is:' : 'What the user says this session\'s folder is:'}\n${folders.map((f, i) => `- ${f.path}${i === 0 ? ' (the working folder)' : ''}${missing.includes(f.path) ? ' (not found: moved, deleted or on a disk not plugged in)' : ''}${f.tags.length ? `: ${f.tags.join(', ')}` : ''}`).join('\n')}`
+        : undefined
+      const changed = text !== project?.text
+      const first = project === undefined && !projectTold
+      project = text ? { text } : undefined
+      // A change after the first is told at once; the first goes with the next turn.
+      if (changed && !first && pi.sendMessage) {
+        const what = [
+          ...added.map(d => `The user added ${d} to the project's folders.`),
+          ...removed.map(d => `The user removed ${d} from the project's folders; it is no longer a workspace folder.`),
+        ]
+        pi.sendMessage({ customType: 'ompi-project', content: [...what, text ?? 'This session now works in its own folder alone.'].join('\n\n'), display: false, details: { added, removed, missing: [] } })
+        projectTold = true
+      }
+      else if (missing.length && pi.sendMessage && first) {
+        // Only the rows: the folders the session started without.
+        pi.sendMessage({ customType: 'ompi-project', content: `These folders of the project can't be found, so this session works without them: ${missing.join(', ')}.`, display: false, details: { added: [], removed: [], missing } })
+      }
+      return { added, removed, missing }
+    },
+
+    /** The repository the Git view shows: one around another of the project's folders, or, with
+     *  no path, the session's own again. */
+    async 'git.folder'(a) {
+      gitFolder = typeof a.path === 'string' && a.path ? pathResolve(a.path) : undefined
+      return { path: gitFolder ?? null }
     },
 
     /** The session started again with a plugin the user turned on: omp is told whether it loaded,

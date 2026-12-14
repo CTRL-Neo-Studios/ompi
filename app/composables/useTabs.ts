@@ -15,8 +15,8 @@ import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
 import { useSettings } from './useSettings'
-import { NO_PROJECT, useWorkspaces, workspaceId } from './useWorkspaces'
-import type { Workspace } from './useWorkspaces'
+import { NO_PROJECT, projectInfo, useWorkspaces, workspaceId } from './useWorkspaces'
+import type { ProjectInfo, Workspace } from './useWorkspaces'
 import { useUi } from './useUi'
 import { CREATOR } from '~/utils/modes'
 import type { SettingsSection } from './useUi'
@@ -147,8 +147,10 @@ export function useTabs(): Tabs {
       const scope = effectScope(true)
       scopes.set(tab.id, scope)
       s = scope.run(() => {
-        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make, project: () => projectFor(sess.target.cwd) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
         watch(sess.scope, () => void persist())
+        // A change to the project's folders or words reaches the running session at once (W56.D6).
+        watch(() => JSON.stringify(projectFor(sess.target.cwd)), () => void sess.sendProject().catch((e: unknown) => logError(`Couldn't give a session its project: ${errorText(e)}`)))
         watchVersions(sess)
         // Recorded by session file, so the session is back in its mode after a restart.
         watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
@@ -403,7 +405,7 @@ export function useTabs(): Tabs {
 
 export async function newSessionIn(ws: Workspace): Promise<void> {
   if (ws.id === NO_PROJECT) return void (await newConversation())
-  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model, extraDirs: ws.prefs.extraDirs })
+  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model })
 }
 
 /** A conversation without a project (plans/W23-no-project.md): an empty folder of its own, made
@@ -425,6 +427,16 @@ export async function newCreatorConversation(text?: string): Promise<void> {
     const ui = useUi()
     ui.composerInsert.value = { text, append: false, seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
   }
+}
+
+/** A session's project (plans/W56-projects.md §3.3): the project's folders, the session's own
+ *  folder in place of the project's (a worktree's session works in the worktree). None for a
+ *  conversation without a project. */
+function projectFor(cwd: string): ProjectInfo | undefined {
+  const w = useWorkspaces().byPath(cwd)
+  if (!w || w.id === NO_PROJECT) return undefined
+  const p = projectInfo(w)
+  return { ...p, folders: [{ path: cwd, tags: p.folders[0]!.tags }, ...p.folders.slice(1)] }
 }
 
 export function useTabTitle(tabId: string): string {
