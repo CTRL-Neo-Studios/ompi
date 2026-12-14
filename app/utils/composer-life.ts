@@ -1,4 +1,4 @@
-import { CELL, noise, smooth } from './field'
+import { noise, smooth } from './field'
 
 export type Ending = 'finished' | 'failed' | 'stopped'
 export const ENDING_MS: Record<Ending, number> = { finished: 1200, failed: 1500, stopped: 1000 }
@@ -59,12 +59,11 @@ export function selectionPoints(lines: ArrayLike<Line>, box: Box, viewport: Pick
 /** Six damped springs. The largest goes first; the others chase it, not a jumping caret. */
 export class Matrix {
   readonly blobs = Array.from({ length: COUNT }, (_, i) => ({
-    x: 0.5 + 0.4 * Math.sin(i * 2.4), y: 0.55 + 0.26 * Math.sin(i * 4), vx: 0, vy: 0,
+    x: 0.5 + 0.4 * Math.sin(i * 2.4), y: 0.55 + 0.26 * Math.sin(i * 4), vx: 0, vy: 0, rx: 0, ry: 0,
   }))
 
   private time = 0
   private released = 1
-  private density = new Float32Array(0)
   fast = false
   glow = 1
   error = 0
@@ -87,6 +86,7 @@ export class Matrix {
     this.time += dt * (running ? 1.25 : interested ? 1 : 0.56)
     const t = this.time
     const lead = this.blobs[0]!
+    const scale = Math.min(1.25, Math.max(0.68, width / 720))
     for (let i = 0; i < COUNT; i++) {
       const b = this.blobs[i]!
       const phase = i * 2.4
@@ -128,41 +128,12 @@ export class Matrix {
       b.vx = (b.vx - speed * ax) * decay
       b.vy = (b.vy - speed * ay) * decay
       if (Math.abs(b.vx) * width + Math.abs(b.vy) * height > 85) this.fast = true
-    }
-  }
 
-  /** Sum compact, smooth kernels on the dot grid. Overlapping tails make a bridge before
-   *  the centres meet. No per-pixel simulation or full-grid pass per blob. */
-  draw(width: number, height: number, dot: (x: number, y: number, intensity: number) => void): void {
-    const cols = Math.ceil(width / CELL)
-    const rows = Math.ceil(height / CELL)
-    if (this.density.length !== cols * rows) this.density = new Float32Array(cols * rows)
-    const field = this.density
-    field.fill(0)
-    const scale = Math.min(1.25, Math.max(0.68, width / 720)) / CELL
-    for (let i = 0; i < COUNT; i++) {
-      const b = this.blobs[i]!
-      const cx = b.x * width / CELL - 0.5
-      const cy = b.y * height / CELL - 0.5
-      const r = (i ? 80 - 6 * i : 108) * scale * (1 + 0.075 * Math.sin(this.time * 1.1 + i))
+      // Radii in CSS pixels. Stretch in motion without increasing the area behind the text.
+      const radius = (i ? 132 - 9 * i : 174) * scale * (1 + 0.075 * Math.sin(t * 1.1 + i))
       const stretch = 1 + Math.min(0.5, Math.abs(b.vx) * 0.4)
-      const rx = r * stretch
-      const ry = r * 0.82 / stretch
-      const left = Math.max(0, Math.ceil(cx - rx))
-      const right = Math.min(cols - 1, Math.floor(cx + rx))
-      const bottom = Math.min(rows - 1, Math.floor(cy + ry))
-      for (let y = Math.max(0, Math.ceil(cy - ry)); y <= bottom; y++) {
-        const row = 1 - ((y - cy) / ry) ** 2
-        for (let x = left; x <= right; x++) {
-          const v = row - ((x - cx) / rx) ** 2
-          if (v > 0) field[y * cols + x]! += v * v * v
-        }
-      }
-    }
-    for (let i = 0; i < field.length; i++) {
-      const d = field[i]!
-      if (d < 0.04) continue
-      dot((i % cols + 0.5) * CELL, (Math.floor(i / cols) + 0.5) * CELL, this.glow * d / (0.32 + d))
+      b.rx = radius * stretch
+      b.ry = radius * 0.82 / stretch
     }
   }
 }

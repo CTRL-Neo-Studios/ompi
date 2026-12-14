@@ -1,8 +1,8 @@
-// One canvas in front. Technical draws the window; Default draws just the composer's grid.
+// One canvas in front. Technical draws the window; Default draws just the composer's glow.
 // Geometry changes are observed, never polled by the animation loop.
 import { ref, shallowRef, watch } from 'vue'
 import type { Ref, ShallowRef } from 'vue'
-import { advance, glowField, palette, patch, ripple, smooth, tint, wave } from '~/utils/field'
+import { advance, glowField, palette, smooth, tint, wave } from '~/utils/field'
 import type { Calm, Motion } from '~/utils/field'
 import { Matrix, SEND_MS } from '~/utils/composer-life'
 import { perfOff } from '~/utils/perf'
@@ -32,7 +32,7 @@ const REST_MS = 100
 /** With reduced motion the clock is stopped: frames only follow the layout. */
 const STILL_MS = 500
 const BEAT_MS = 240
-/** Stop the window, rim and meter after inactivity. Only the composer's small grid drifts. */
+/** Stop the window, rim and meter after inactivity. Only the composer's glow drifts. */
 const IDLE_MS = 5000
 /** Elements whose arrival or removal changes what the field draws around. */
 const TRACKED = '.island, .composer'
@@ -46,6 +46,21 @@ function accentRgb(probe: HTMLElement, scratch: CanvasRenderingContext2D): [numb
   scratch.fillRect(0, 0, 1, 1)
   const [r, g, b] = scratch.getImageData(0, 0, 1, 1).data
   return [r ?? 128, g ?? 128, b ?? 128]
+}
+
+/** Bake one soft spot per colour, not a blur pass over the editor on every frame. */
+function gaussian(rgb: readonly number[]): HTMLCanvasElement {
+  const stamp = document.createElement('canvas')
+  stamp.width = stamp.height = 128
+  const c = stamp.getContext('2d')!
+  const gradient = c.createRadialGradient(64, 64, 0, 64, 64, 64)
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24
+    gradient.addColorStop(t, `rgba(${rgb},${Math.exp(-6.125 * t * t)})`)
+  }
+  c.fillStyle = gradient
+  c.fillRect(0, 0, 128, 128)
+  return stamp
 }
 
 export function useField(): FieldApi {
@@ -78,6 +93,8 @@ export function useField(): FieldApi {
       errorProbe.style.color = 'var(--ui-error)'
       panel.append(errorProbe)
       let errorColours = colours.value
+      let spot: HTMLCanvasElement
+      let errorSpot: HTMLCanvasElement
       const scratch = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
       const still = matchMedia('(prefers-reduced-motion: reduce)')
       const shell = panel.closest('.shell')
@@ -253,8 +270,12 @@ export function useField(): FieldApi {
         const key = `${getComputedStyle(probe).color}|${dark}`
         if (key === paletteKey) return
         paletteKey = key
-        colours.value = palette(accentRgb(probe, scratch), dark)
-        errorColours = palette(accentRgb(errorProbe, scratch), dark)
+        const accent = accentRgb(probe, scratch)
+        const error = accentRgb(errorProbe, scratch)
+        colours.value = palette(accent, dark)
+        errorColours = palette(error, dark)
+        spot = gaussian(accent)
+        errorSpot = gaussian(error)
       }
 
       // `--rim` is written only when its value or its island changes.
@@ -269,7 +290,7 @@ export function useField(): FieldApi {
         rimValue = value
       }
 
-      /** Idle drift updates the small grid alone. No meter ticks, rim writes or layout reads. */
+      /** Idle drift updates the glow alone. No meter ticks, rim writes or layout reads. */
       const drifting = () => living() && !!matrix && !!composerRect?.width && document.hasFocus()
       const moving = () => !still.matches && !document.hidden && !perfOff('field') && (drifting()
         || ((root.dataset.preset === 'default' || root.dataset.preset === 'technical')
@@ -336,9 +357,8 @@ export function useField(): FieldApi {
         }
       }
 
-      function fit(context: CanvasRenderingContext2D, width: number, height: number) {
+      function fit(context: CanvasRenderingContext2D, width: number, height: number, k = devicePixelRatio || 1) {
         const { canvas } = context
-        const k = devicePixelRatio || 1
         if (canvas.width !== Math.round(width * k) || canvas.height !== Math.round(height * k)) {
           canvas.width = Math.round(width * k)
           canvas.height = Math.round(height * k)
@@ -347,40 +367,51 @@ export function useField(): FieldApi {
         context.clearRect(0, 0, width, height)
       }
 
-      /** Default: draw the dot grid independently of the slower CSS rim. */
+      /** Default: the soft layer needs no device-pixel detail. Its CSS opacity caps even a
+       *  six-way overlap at the caret, independent of typing speed. */
       function paintPanel(alive: boolean, updateRim: boolean) {
         if (!matrix || !island || !islandRect || !composerRect) return
         const c = matrix
         const b = composerRect
-        fit(c, b.width, b.height)
+        fit(c, b.width, b.height, 0.5)
         const red = alive ? swarm.error : 0
-        const dot = (x: number, y: number, t: number) => {
-          c.beginPath()
-          c.arc(x, y, 1.1 + 2.2 * Math.min(1, t), 0, Math.PI * 2)
-          if (red > 0.02) c.globalAlpha = 1 - red
-          c.fillStyle = tint(colours.value, t)
-          c.fill()
-          if (red > 0.02) {
-            c.globalAlpha = red
-            c.fillStyle = tint(errorColours, t)
-            c.fill()
-            c.globalAlpha = 1
+        const rx = Math.min(b.width * 0.5, root.classList.contains('dark') ? 340 : 300)
+        if (alive) {
+          const strength = 0.56 * swarm.glow
+          for (const blob of swarm.blobs) {
+            const x = blob.x * b.width - blob.rx
+            const y = blob.y * b.height - blob.ry
+            c.globalAlpha = strength * (1 - red)
+            c.drawImage(spot, x, y, blob.rx * 2, blob.ry * 2)
+            if (red > 0.02) {
+              c.globalAlpha = strength * red
+              c.drawImage(errorSpot, x, y, blob.rx * 2, blob.ry * 2)
+            }
           }
         }
-
-        const light = !root.classList.contains('dark')
-        const rx = Math.min(b.width * 0.5, light ? 300 : 340)
-        if (alive) swarm.draw(b.width, b.height, dot)
         else {
-          patch(b, [b.width * 0.5, b.height * 0.69, rx, b.height * 0.55], light ? 1 : 1.2, 0.62, motion.clock, (x, y) => [x + b.left, y + b.top], dot)
+          c.globalAlpha = 0.55
+          c.drawImage(spot, b.width / 2 - rx, 0, rx * 2, b.height * 1.38)
         }
         if (alive && lifeState.sentAt) {
           const sent = (last - lifeState.sentAt) / SEND_MS
           if (sent >= 0 && sent < 1) {
             lifeBusy = true
-            ripple(b, [0, 0, b.width, b.height], [b.width - 29, b.height - 30], sent, dot)
+            // A soft expanding wave from the send button.
+            const x = b.width - 29
+            const y = b.height - 30
+            const radius = Math.hypot(x, y) * sent
+            const inner = Math.max(0, radius - 60)
+            const ring = c.createRadialGradient(x, y, inner, x, y, radius + 60)
+            if (inner > 0) ring.addColorStop(0, 'transparent')
+            ring.addColorStop((radius - inner) / (radius + 60 - inner), tint(colours.value, 1))
+            ring.addColorStop(1, 'transparent')
+            c.globalAlpha = 0.65 * (1 - sent)
+            c.fillStyle = ring
+            c.fillRect(0, 0, b.width, b.height)
           }
         }
+        c.globalAlpha = 1
 
         // The rim takes the field's colour along the box, strongest over a crest.
         if (!perfOff('rim') && (updateRim || island !== rimOn || red > 0 || rimFailed)) {

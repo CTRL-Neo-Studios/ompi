@@ -292,10 +292,10 @@ html[data-preset="default"] .field-under.matrix {
   display: block;
   z-index: -1;
   border-radius: inherit;
-  opacity: .19;
+  opacity: .12;
   transform: translateZ(0);
 }
-html[data-preset="default"].dark .field-under.matrix { opacity: .25; }
+html[data-preset="default"].dark .field-under.matrix { opacity: .15; }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited

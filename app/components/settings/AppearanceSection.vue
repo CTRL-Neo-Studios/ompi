@@ -450,7 +450,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="composer-living"
         label="Living composer"
-        description="The dots gather around your caret, spread across selected text and drift apart at rest. When you leave the editor, they follow the pointer inside the composer. The bottom lights appear only as you type. Default layout; still with reduced motion."
+        description="Soft pools of light gather at your caret, spread across selections and drift apart at rest. When the editor loses focus, they follow the pointer inside the composer. The bottom lights appear only as you type. Default layout; still with reduced motion."
       >
         <USwitch
           :model-value="settings.composer.living"

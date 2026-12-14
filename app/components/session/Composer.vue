@@ -1160,7 +1160,7 @@ const placeholder = computed(() =>
   border-color: var(--ui-primary);
   background: color-mix(in srgb, var(--ui-bg) 78%, var(--ui-primary));
 }
-/* Frost the transcript without blurring the dot matrix. */
+/* Keep the transcript frosted beneath the composer's glow. */
 :root[data-preset="default"] .composer {
   --shine: #ffffffea;
   padding-bottom: 13px;

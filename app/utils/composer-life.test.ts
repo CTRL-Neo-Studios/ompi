@@ -33,26 +33,16 @@ describe('the living composer', () => {
     expect(Math.abs(m.blobs[0]!.x - x)).toBeGreaterThan(0.05)
   })
 
-  test('the light between two dots grows as their fields merge', () => {
-    const m = new Matrix()
-    const centre = () => {
-      let brightness = 0
-      m.draw(720, 120, (x, y, value) => {
-        if (x === 364 && y === 60) brightness = value
-      })
-      return brightness
-    }
-    for (const b of m.blobs) b.x = 0
-    const a = m.blobs[0]!
-    const b = m.blobs[1]!
-    a.x = 0.42
-    a.y = b.y = 0.5
-    const alone = centre()
-    b.x = 0.57
-    expect(alone).toBeGreaterThan(0)
-    expect(centre()).toBeGreaterThan(alone)
-    b.x = 0.9
-    expect(centre()).toBe(alone)
+  test('chasing the caret stretches the leader without flooding more of the writing surface', () => {
+    const still = new Matrix()
+    const moving = new Matrix()
+    tick(still, { ...idle, focused: true, caret: 0.5 }, 3)
+    tick(moving, { ...idle, focused: true, caret: 0.95 }, 3)
+    const a = still.blobs[0]!
+    const b = moving.blobs[0]!
+    expect(b.rx).toBeGreaterThan(a.rx)
+    expect(b.ry).toBeLessThan(a.ry)
+    expect(b.rx * b.ry).toBeCloseTo(a.rx * a.ry)
   })
 
   test('visitors follow visible selected ink across lines, not empty space or clipped paragraphs', () => {

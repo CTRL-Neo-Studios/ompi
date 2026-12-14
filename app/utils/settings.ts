@@ -116,7 +116,7 @@ export interface Settings {
   composer: {
     /** Rich Markdown input and formatted sent messages. */
     markdown: boolean
-    /** The matrix and typing lights in the Default layout. */
+    /** The drifting glow and typing lights in the Default layout. */
     living: boolean
   }
   updates: {
