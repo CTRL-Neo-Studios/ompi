@@ -1,12 +1,14 @@
 # A little more life in the tabs
 
-Status: design proposal, not scheduled. Builds on [the shell](W58-shell.md), [notifications](W60-top-row-and-notifications.md) and [the centered capsules](W62-shell-and-composer.md). Part of the [workspace proposal](workspace-refinements.md).
+Status: first pass implemented. Builds on [the shell](W58-shell.md), [notifications](W60-top-row-and-notifications.md) and [the centered capsules](W62-shell-and-composer.md). Part of the [workspace proposal](workspace-refinements.md).
 
 ## What should be easier
 
 Find the right conversation among similar titles, see which one needs an answer, and glance at another session without leaving a draft. Keep the 44 px row, fixed controls at both ends, centered capsules and room to drag the window. Don't add a second row.
 
 ## First pass
+
+With a tab focused, use ←/→ or Home/End to preview other tabs without leaving the current conversation. Enter or Space opens the focused tab.
 
 **Selection.** Keep one filled capsule. Give it a faint, stationary pool of the accent, like the composer's soft light. Move the fill between visible tabs on a switch, not the titles themselves. For a long jump, scroll the destination into view and fade the fill in there. Changing a title or closing a tab shouldn't send a highlight sailing across the window.
 

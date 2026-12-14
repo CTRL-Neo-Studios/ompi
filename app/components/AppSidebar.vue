@@ -3,9 +3,7 @@
 // projects (as many as Settings › Appearance › Sidebar says, plus any with a session open; Home
 // has the rest), each a folder of its conversations, one row each however many files hold it,
 // none indented (plans/W29 §3.1), Usage at the foot. New session, Search, Home and Settings are
-// in the top row (plans/W60 §3.4). A session shows a spinner while it runs, a dot while it waits
-// for the user, and "Finished" while a turn it ended unseen, with the user in another session,
-// waits to be read (W48).
+// in the top row (plans/W60 §3.4). Session marks match the open tabs.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
@@ -22,6 +20,8 @@ import { conversations, shortAgo, sizeText } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 import { unread } from '~/composables/useNotifier'
+import { sessionSignal } from '~/utils/notify'
+import type { SessionSignal } from '~/utils/notify'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -68,10 +68,8 @@ interface Row {
   /** How many other files hold this conversation; 0 on copy rows. */
   copies: number
   active: boolean
-  running: boolean
-  waiting: boolean
-  /** Its turn finished while the user was in another session, and it hasn't been opened since (W48). */
-  unread: boolean
+  signal?: SessionSignal
+  destination: SessionMeta
   /** Agents working in it (the task tool's); they can outlast the turn that started them. */
   agents: number
 }
@@ -90,10 +88,23 @@ const projects = computed(() =>
     const limit = limits.value[w.id] ?? SHOWN_PER_WORKSPACE
     const shown = roots.slice(0, limit)
     const state = (files: SessionMeta[]) => {
-      const viewIds = files.map(f => openFiles.value.get(f.file)).filter(v => v !== undefined)
-      const st = files.map(f => tabs.liveStatus(f.file)).find(Boolean) ?? viewIds.map(v => tabs.statusOf(v)).find(Boolean)
-      const agents = Math.max(0, ...viewIds.map(v => tabs.statusOf(v).agents))
-      return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming || agents > 0, waiting: !!st?.needsInput, unread: files.some(f => unread.has(f.file)), agents }
+      let active = false
+      let agents = 0
+      let signal: SessionSignal | undefined
+      let destination = files[0]!
+      for (const meta of files) {
+        const id = openFiles.value.get(meta.file)
+        const view = id ? tabs.statusOf(id) : undefined
+        if (id && id === tabs.activeId.value) active = true
+        agents = Math.max(agents, view?.agents ?? 0)
+        const next = sessionSignal(view, tabs.liveStatus(meta.file), unread.has(meta.file))
+        // A collapsed copy may be the one asking or holding the unread reply.
+        if (next && (!signal || (next === 'Needs you' && signal !== next) || (next === 'Working' && signal === 'Unread reply'))) {
+          signal = next
+          destination = meta
+        }
+      }
+      return { active, agents, signal, destination }
     }
     // A row stands for every file of its conversation: it is current while any of them is open.
     const rows = (n: SessionNode): Row[] => {
@@ -359,7 +370,7 @@ onBeforeUnmount(() => unregister?.())
                 :class="{ 'on': r.active, 'text-dimmed': !r.label || !r.node }"
                 style="padding-left: 31px"
                 :aria-current="r.active ? 'page' : undefined"
-                @click="open(r.meta, p.w)"
+                @click="open(r.destination, p.w)"
               >
                 <UIcon
                   v-if="!r.node || r.node.forkedFrom"
@@ -374,7 +385,7 @@ onBeforeUnmount(() => unregister?.())
                 />
                 <span
                   class="label"
-                  :class="{ 'font-medium text-highlighted': r.waiting || r.unread }"
+                  :class="{ 'font-medium text-highlighted': r.signal === 'Needs you' || r.signal === 'Unread reply' }"
                 >{{ r.label ?? 'Untitled' }}</span>
                 <UIcon
                   v-if="r.meta.cwd !== p.w.path && ws.worktreeOf(r.meta.cwd)"
@@ -385,7 +396,7 @@ onBeforeUnmount(() => unregister?.())
                 <component
                   :is="armed.has(r.meta.file) ? UTooltip : Bare"
                   v-if="r.copies"
-                  :text="`omp kept ${r.copies === 1 ? 'a copy' : `${r.copies} copies`} of this conversation, written when it was open in two places. This row opens the newest.`"
+                  :text="`omp kept ${r.copies === 1 ? 'a copy' : `${r.copies} copies`} of this conversation, written when it was open in two places. ${r.destination.file === r.meta.file ? 'This row opens the newest.' : 'This row opens the marked session.'}`"
                 >
                   <span class="copies num">+{{ r.copies }}</span>
                 </component>
@@ -394,21 +405,10 @@ onBeforeUnmount(() => unregister?.())
                   class="copies num"
                   :title="r.agents === 1 ? '1 agent working' : `${r.agents} agents working`"
                 >{{ r.agents }}</span>
-                <i
-                  v-if="r.running"
-                  class="spin"
-                  title="Running"
+                <SessionMark
+                  v-if="r.signal"
+                  :signal="r.signal"
                 />
-                <i
-                  v-else-if="r.waiting"
-                  class="size-1.5 shrink-0 rounded-full bg-warning"
-                  title="Waiting for you"
-                />
-                <span
-                  v-else-if="r.unread"
-                  class="done group-hover:invisible group-has-data-[state=open]:invisible"
-                  title="Finished while you were elsewhere"
-                >Finished</span>
                 <small
                   v-else-if="r.meta.ended"
                   class="group-hover:invisible group-has-data-[state=open]:invisible"
@@ -542,8 +542,6 @@ onBeforeUnmount(() => unregister?.())
 .item > .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item > small { font-size: 12px; color: var(--ui-text-dimmed); }
 .copies { flex: none; font-size: 11px; color: var(--ui-text-dimmed); }
-/* Like an unread mark: the accent's tint, small, in the place of the time. */
-.done { flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--ui-primary); background: color-mix(in srgb, var(--ui-primary) 14%, transparent); }
 /* Rows with a hover menu: the "…" replaces the time on the right. */
 .row { position: relative; }
 .row > .item { padding-right: 30px; }
