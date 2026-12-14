@@ -14,6 +14,8 @@ export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projec
 export interface UiState {
   paletteOpen: Ref<boolean>
   paletteTerm: Ref<string>
+  backToSearch: Ref<(() => void) | undefined>
+  searchTarget: Ref<{ entryId: string, query: string } | undefined>
   destinationOpen: Ref<boolean>
   /** The Usage dialog (UI-OVERHAUL §7), from the sidebar's foot or the header's readout. */
   usageOpen: Ref<boolean>
@@ -53,6 +55,8 @@ export function useUi(): UiState {
   ui ??= {
     paletteOpen: ref(false),
     paletteTerm: ref(''),
+    backToSearch: ref(),
+    searchTarget: ref(),
     destinationOpen: ref(false),
     usageOpen: ref(false),
     sidePanelOpen: useLocalStorage('ompi:right-sidebar', false),

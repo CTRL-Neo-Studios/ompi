@@ -369,7 +369,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         }
         "session_live" => to_value(commands::live_sessions(host)),
         "session_pin" => to_value(commands::session_pin(arg(&args, "id")?, arg(&args, "pinned")?).await?),
-        "session_search" => to_value(commands::session_search(arg(&args, "query")?, arg(&args, "limit")?).await?),
+        "session_search" => to_value(commands::session_search(arg(&args, "query")?, arg(&args, "limit")?, arg(&args, "files")?).await?),
         "session_text" => to_value(commands::session_text(arg(&args, "file")?).await?),
         "storage_report" => to_value(commands::storage_report().await?),
         "storage_clean" => to_value(commands::storage_clean().await?),

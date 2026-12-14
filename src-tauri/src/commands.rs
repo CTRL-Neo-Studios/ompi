@@ -501,12 +501,11 @@ pub async fn session_pin(id: String, pinned: bool) -> Res<()> {
     tokio::task::spawn_blocking(move || sessions::pin(&agent, &id, pinned)).await.map_err(|e| e.to_string())?
 }
 
-/// The sessions that said `query`, newest first, at most `limit` (plans/W50-sessions.md §3.1).
-/// The first search reads the whole store.
+/// Matches from at most `limit` session files in the chosen project.
 #[tauri::command]
-pub async fn session_search(query: String, limit: usize) -> Res<Vec<search::SearchHit>> {
+pub async fn session_search(query: String, limit: usize, files: Option<Vec<std::path::PathBuf>>) -> Res<Vec<search::SearchHit>> {
     let agent = omp::get().await?.info.agent_dir.clone();
-    tokio::task::spawn_blocking(move || search::search(&agent, &query, limit)).await.map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || search::search(&agent, &query, limit, files)).await.map_err(|e| e.to_string())
 }
 
 /// A session's prompts and replies as Markdown, for the clipboard.

@@ -182,6 +182,21 @@ const readout = computed(() => {
     </UTooltip>
 
     <template v-if="session">
+      <UTooltip
+        v-if="ui.backToSearch.value"
+        text="Back to search results"
+      >
+        <UButton
+          icon="i-lucide-arrow-left"
+          aria-label="Back to search results"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          @click="ui.backToSearch.value()"
+        >
+          <span class="hidden md:inline">Results</span>
+        </UButton>
+      </UTooltip>
       <UPopover
         v-if="noProject"
         v-model:open="noteOpen"

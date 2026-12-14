@@ -6,7 +6,7 @@ import { tilde } from '~/utils/paths'
 import { background } from '~/utils/background'
 
 const props = defineProps<{ id: string }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [opened: boolean] }>()
 const ws = useWorkspaces()
 const tabs = useTabs()
 const edit = useProjectFolders()
@@ -64,7 +64,7 @@ const limit = ref(30)
             :key="meta.file"
             type="button"
             class="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-elevated"
-            @click="emit('close'); tabs.openSession({ cwd: meta.cwd, file: meta.file, workspaceId: id })"
+            @click="emit('close', true); tabs.openSession({ cwd: meta.cwd, file: meta.file, workspaceId: id })"
           >
             <span class="min-w-0 flex-1 truncate">
               {{ label || meta.lastPrompt || 'Untitled' }}
@@ -101,7 +101,7 @@ const limit = ref(30)
       <UButton
         label="New session"
         icon="i-lucide-plus"
-        @click="emit('close'); background(() => newSessionIn(project!), report)"
+        @click="emit('close', true); background(() => newSessionIn(project!), report)"
       />
     </template>
   </UModal>

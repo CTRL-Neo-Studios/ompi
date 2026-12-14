@@ -1,7 +1,7 @@
 // One action list feeds the ⌘K palette, keyboard shortcuts and menus.
 import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
-import type { ComputedRef } from 'vue'
+import type { Ref } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { openGit, openView, revealEntry, useUi } from './useUi'
 import { SCOPES, useWorkspaces } from './useWorkspaces'
@@ -10,8 +10,7 @@ import { useSessionTools } from './useSessionTools'
 import { background } from '~/utils/background'
 import { firstLine } from '~/utils/omp/outline'
 import type { Item } from '~/utils/omp/transcript'
-import { baseName } from '~/utils/paths'
-import { conversationOf, conversations } from '~/utils/sessions'
+import { conversationOf } from '~/utils/sessions'
 import { kbds } from '~/utils/shortcuts'
 
 /** Every action's onSelect, with failures reported instead of dropped. */
@@ -31,24 +30,14 @@ function guarded(items: CommandPaletteItem[], report: (message: string) => void)
 const promptItems = (items: readonly Item[]): CommandPaletteItem[] =>
   items.flatMap(i => (i.kind === 'user' ? [{ label: firstLine(i.text) || '(attachments)', icon: 'i-lucide-message-square', onSelect: () => revealEntry(i.entryId) }] : [])).reverse()
 
-export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, messages: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, onCloseAutoFocus: (event: Event) => void } {
+export function useActions(scope: Ref<string>) {
   const tabs = useTabs()
   const ws = useWorkspaces()
   const newSessionHere = useNewSessionHere()
   const create = useNewProject()
-  const openHistory = useOpenHistory()
+  const appearance = useSettings()
   const u = useUi()
   const report = useReport()()
-  // Let Search release its focus trap before opening the destination picker or focusing the editor.
-  const overview = useProjectOverview()
-  let afterClose: (() => unknown) | undefined
-  function onCloseAutoFocus(event: Event) {
-    if (!afterClose) return
-    event.preventDefault()
-    const action = afterClose
-    afterClose = undefined
-    background(action, report)
-  }
   const move = useMoveSession()
   const tools = useSessionTools()
   const pluginViews = usePluginViews()
@@ -58,30 +47,25 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
     u.composerInsert.value = { text, seq: (u.composerInsert.value?.seq ?? 0) + 1 }
   }
 
-  const threads = computed(() => conversations(ws.sessions.value))
-  const searching = computed(() => !!u.paletteTerm.value.trim() && !u.paletteMessages.value)
-  const sessionItem = ({ meta: m, label }: typeof threads.value[number]) => ({
-    label: label || m.lastPrompt || 'Untitled session',
-    suffix: ws.byPath(m.cwd, m.file)?.name ?? baseName(m.cwd),
-    icon: 'i-lucide-message-square',
-    onSelect: () => openHistory(m),
-  })
-
   const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
-    const s = tabs.activeSession.value
+    const active = tabs.activeSession.value
+    const s = !scope.value || active?.target.workspaceId === scope.value ? active : undefined
+    const projects = ws.workspaces.value.filter(w => !scope.value || w.id === scope.value)
     const out: CommandPaletteGroup<CommandPaletteItem>[] = [
       {
         id: 'views',
-        label: 'Recent',
+        label: 'Views',
         items: [
           { label: 'Close this view', icon: 'i-lucide-x', kbds: kbds('closeView'), onSelect: () => tabs.activeId.value && tabs.close(tabs.activeId.value) },
           { label: 'Reopen closed view', icon: 'i-lucide-rotate-ccw', kbds: kbds('reopenView'), onSelect: () => tabs.reopenClosed() },
-          ...tabs.recent.value.slice(1).map((t, i) => ({
-            label: `Go to: ${useTabTitle(t.id)}`,
-            icon: 'i-lucide-arrow-right',
-            ...(i < 9 ? { kbds: ['meta', String(i + 1)] } : {}),
-            onSelect: () => tabs.activate(t.id),
-          })),
+          ...tabs.recent.value.slice(1).flatMap((t, i) => scope.value && t.kind === 'session' && t.target.workspaceId !== scope.value
+            ? []
+            : [{
+                label: `Go to: ${useTabTitle(t.id)}`,
+                icon: 'i-lucide-arrow-right',
+                ...(i < 9 ? { kbds: ['meta', String(i + 1)] } : {}),
+                onSelect: () => tabs.activate(t.id),
+              }]),
         ],
       },
       {
@@ -92,7 +76,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             label: 'New session',
             icon: 'i-lucide-plus',
             kbds: kbds('newSession'),
-            onSelect: () => { afterClose = newSessionHere },
+            onSelect: newSessionHere,
           },
           {
             label: 'New conversation without a project',
@@ -112,35 +96,17 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             kbds: kbds('home'),
             onSelect: () => tabs.open({ kind: 'empty' }),
           },
-          {
-            label: 'New session in…',
-            icon: 'i-lucide-folder-plus',
-            children: ws.workspaces.value.map(w => ({ label: w.name, suffix: w.path, icon: 'i-lucide-folder', onSelect: () => newSessionIn(w) })),
-          },
-          {
-            label: 'Open session…',
-            icon: 'i-lucide-history',
-            children: threads.value.slice(0, 300).map(sessionItem),
-          },
+          ...(projects.length
+            ? [{
+                label: 'New session in…',
+                icon: 'i-lucide-folder-plus',
+                children: projects.map(w => ({ label: w.name, suffix: w.path, icon: 'i-lucide-folder', onSelect: () => newSessionIn(w) })),
+              }]
+            : []),
           { label: 'New project…', icon: 'i-lucide-folder-plus', onSelect: () => create() },
         ],
       },
     ]
-    if (searching.value) {
-      out.unshift({
-        id: 'projects',
-        label: 'Projects',
-        items: ws.workspaces.value.map(w => ({
-          label: w.name,
-          icon: 'i-lucide-layers',
-          onSelect: () => { afterClose = () => overview(w.id) },
-        })),
-      }, {
-        id: 'threads',
-        label: 'Conversations',
-        items: threads.value.map(sessionItem),
-      })
-    }
     if (s) {
       const meta = ws.sessions.value.find(m => m.file === s.sessionFile.value)
       out.push({
@@ -209,7 +175,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
       // Commands, skills and the rest show once there is a query: each row costs ~1.5 ms to mount,
       // and listing them all on open more than doubled the palette's open time (PERFORMANCE.md).
       // The composer's `/` menu lists them without a query.
-      for (const [src, items] of bySource) out.push({ id: `cmd-${src}`, label: SOURCE_LABEL[src] ?? src, items, postFilter: (term, found) => (term ? found : []) })
+      for (const [src, items] of bySource) out.push({ id: `cmd-${src}`, label: SOURCE_LABEL[src] ?? src, items })
     }
     out.push({
       id: 'app',
@@ -222,6 +188,15 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],
     })
+    out.push({
+      id: 'theme',
+      label: 'Theme',
+      items: (['system', 'day', 'night'] as const).map(mode => ({
+        label: mode === 'system' ? 'System theme' : mode === 'day' ? 'Light theme' : 'Dark theme',
+        icon: mode === 'system' ? 'i-lucide-monitor' : mode === 'day' ? 'i-lucide-sun' : 'i-lucide-moon',
+        onSelect: () => appearance.update('appearance', { mode }),
+      })),
+    })
     return out.map(g => ({ ...g, items: guarded(g.items ?? [], report) }))
   })
 
@@ -231,5 +206,5 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
     return s ? [{ id: 'messages', label: 'Go to message', items: guarded(promptItems(s.items.value), report) }] : []
   })
 
-  return { groups, messages, onCloseAutoFocus }
+  return { groups, messages }
 }

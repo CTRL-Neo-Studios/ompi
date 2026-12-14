@@ -1,6 +1,6 @@
 # Home, Search and New session
 
-Status: Home, New session and its destination picker implemented. Home launches the shared Search overlay, which now matches project and conversation names directly. The full Search redesign remains a proposal. See [workspace refinements](workspace-refinements.md), [the top row](W60-top-row-and-notifications.md) and [projects](W63-projects-as-records.md).
+Status: Home, New session, its destination picker and Search implemented. See [workspace refinements](workspace-refinements.md), [the top row](W60-top-row-and-notifications.md) and [projects](W63-projects-as-records.md).
 
 | Entry point | Intent | First useful thing |
 |---|---|---|
@@ -14,7 +14,7 @@ New session uses the same destination picker above the composer and from the top
 
 ## Search: recognize a result before opening it
 
-Keep the existing search overlay and keyboard shortcuts. Search already finds text inside conversations and jumps to the matching message. The opportunity is to make that capability obvious, and to keep actions from competing with history.
+Open Search from Home, the top row or ⌘K. After opening a conversation, use **← Results** in its header to return to the same search. Opening a project shows its overview over the results.
 
 - With an empty query, show a handful of open or recent conversations, then common actions. Put the project name beside each title. Don't make people enter “Open session…” to see titles.
 - Put **All projects** at the right of the search field. Pick any project to narrow the results, or clear that choice to search everywhere again. Below the field, offer **All · Sessions · Messages · Projects · Actions**. Switching either filter preserves the query and focus. Keep in-conversation Find separate.

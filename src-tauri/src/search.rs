@@ -66,59 +66,67 @@ fn said(path: &Path) -> Vec<Said> {
     }
 }
 
-/// Every session file of the store with its mtime and what it says, reading the files that
-/// changed since the last search.
-fn cached(agent_dir: &str) -> Vec<(PathBuf, SystemTime, Arc<Vec<Said>>)> {
+/// Scope only narrows the store's own enumeration; never open a caller-provided path.
+fn cached(agent_dir: &str, scope: Option<&HashSet<PathBuf>>) -> Vec<(PathBuf, SystemTime, Arc<Vec<Said>>)> {
     let root = sessions::root(agent_dir);
-    let files = sessions::files(&root);
+    let mut files = sessions::files(&root);
     // Held while reading: a search typed meanwhile waits for these reads instead of repeating them.
     let mut cache = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    let seen: HashSet<&Path> = files.iter().map(|f| f.0.as_path()).collect();
+    cache.retain(|p, _| !p.starts_with(&root) || seen.contains(p.as_path()));
+    if let Some(paths) = scope {
+        files.retain(|f| paths.contains(&f.0));
+    }
     let stale: Vec<&(PathBuf, u64, SystemTime)> = files.iter().filter(|f| cache.get(&f.0).is_none_or(|c| (c.0, c.1) != (f.1, f.2))).collect();
     let read = sessions::in_parallel(&stale, |f| {
         let mut all = said(&f.0);
         all.sort_by_key(|s| std::cmp::Reverse(s.at_ms));
         Arc::new(all)
     });
-    let seen: HashSet<&Path> = files.iter().map(|f| f.0.as_path()).collect();
-    cache.retain(|p, _| !p.starts_with(&root) || seen.contains(p.as_path()));
     for (i, all) in read {
         let (path, len, mtime) = stale[i];
         cache.insert(path.clone(), (*len, *mtime, all));
     }
-    files.iter().filter_map(|(p, _, mtime)| Some((p.clone(), *mtime, cache.get(p)?.2.clone()))).collect()
+    files.into_iter().filter_map(|(p, _, mtime)| cache.get(&p).map(|c| (p, mtime, c.2.clone()))).collect()
 }
 
-/// The sessions that said every term of `query`, newest first: one hit per file, its newest
-/// message holding them all. Words match anywhere and in any order, case aside; text in double
-/// quotes matches as a phrase.
-pub fn search(agent_dir: &str, query: &str, limit: usize) -> Vec<SearchHit> {
+/// Limit conversations, not messages: a long thread shouldn't crowd out other results.
+/// Prefer the words together, then the newest match. Quoted phrases stay together.
+pub fn search(agent_dir: &str, query: &str, limit: usize, files: Option<Vec<PathBuf>>) -> Vec<SearchHit> {
     let terms = terms(query);
-    if terms.is_empty() || limit == 0 {
+    if terms.is_empty() || limit == 0 || files.as_ref().is_some_and(Vec::is_empty) {
         return Vec::new();
     }
-    let all = cached(agent_dir);
-    let mut found: Vec<(&Path, SystemTime, &Said, usize)> = all
-        .iter()
-        .filter_map(|(path, mtime, said)| {
-            // Newest first: the first message that matches is the file's hit.
-            said.iter().find_map(|s| {
-                let at = find(&s.text, &terms[0])?;
-                terms[1..].iter().all(|t| find(&s.text, t).is_some()).then_some((path.as_path(), *mtime, s, at))
-            })
-        })
-        .collect();
-    found.sort_by(|a, b| (b.2.at_ms, b.1).cmp(&(a.2.at_ms, a.1)));
-    found
-        .into_iter()
-        .take(limit)
-        .map(|(path, _, s, at)| SearchHit {
+    let scope = files.map(|v| v.into_iter().collect());
+    let all = cached(agent_dir, scope.as_ref());
+    let phrase = terms.join(" ");
+    let mut found = Vec::new();
+    for (path, mtime, said) in &all {
+        let mut matches = Vec::new();
+        for s in said.iter() {
+            let Some(at) = find(&s.text, &terms[0]) else { continue };
+            if !terms[1..].iter().all(|t| find(&s.text, t).is_some()) {
+                continue;
+            }
+            let together = if terms.len() == 1 { Some(at) } else { find(&s.text, &phrase) };
+            matches.push((together.is_some(), s, together.unwrap_or(at)));
+        }
+        if matches.is_empty() {
+            continue;
+        }
+        matches.sort_by_key(|m| !m.0);
+        found.push(((matches[0].0, matches[0].1.at_ms, *mtime), path, matches));
+    }
+    found.sort_by_key(|m| std::cmp::Reverse(m.0));
+    found.into_iter().take(limit).flat_map(|(_, path, matches)| {
+        matches.into_iter().map(move |(_, s, at)| SearchHit {
             file: path.to_string_lossy().into_owned(),
             entry_id: s.id.clone(),
             role: if s.user { "user" } else { "assistant" },
             snippet: snippet(&s.text, at),
             at_ms: s.at_ms,
         })
-        .collect()
+    }).collect()
 }
 
 /// A query's terms, lowercased: its words, and phrases in double quotes (an unclosed quote runs
@@ -227,8 +235,7 @@ mod tests {
             message("a3", "2026-12-01T10:02:00.000Z", "toolResult", serde_json::json!([{ "type": "text", "text": "nuxt tool output" }])),
         ]);
         let b = session(&d, "b", &[message("b1", "2026-12-02T10:00:00.000Z", "user", serde_json::json!([{ "type": "text", "text": "Über NUXT" }]))]);
-        let hits = |q: &str| search(&agent, q, 10).into_iter().map(|h| (h.file, h.entry_id, h.role)).collect::<Vec<_>>();
-        // One hit per file, its newest matching message; files newest first.
+        let hits = |q: &str| search(&agent, q, 10, None).into_iter().map(|h| (h.file, h.entry_id, h.role)).collect::<Vec<_>>();
         assert_eq!(hits("nuxt"), [(b.clone(), "b1".into(), "user"), (a.clone(), "a1".into(), "user")]);
         assert_eq!(hits("VITE build"), [(a.clone(), "a2".into(), "assistant")]);
         assert_eq!(hits("über"), [(b.clone(), "b1".into(), "user")]);
@@ -237,11 +244,27 @@ mod tests {
         // Thinking and tool output aren't searched.
         assert_eq!(hits("musing"), []);
         assert_eq!(hits("output"), []);
-        assert_eq!(search(&agent, "nuxt", 1).len(), 1);
-        assert_eq!(search(&agent, "  \"\" ", 10).len(), 0);
+        assert_eq!(search(&agent, "nuxt", 1, None).len(), 1);
+        assert_eq!(search(&agent, "  \"\" ", 10, None).len(), 0);
         // A changed file is read again.
         session(&d, "b", &[message("b1", "2026-12-02T10:00:00.000Z", "user", "something else".into())]);
         assert_eq!(hits("nuxt"), [(a, "a1".into(), "user")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn scopes_before_limiting_and_keeps_other_messages_from_the_best_thread() {
+        let (d, agent) = store();
+        let a = session(&d, "a", &[
+            message("first", "2026-12-01T10:00:00Z", "user", "Gaussian blobs".into()),
+            message("next", "2026-12-02T10:00:00Z", "assistant", "Blobs with a Gaussian blur".into()),
+        ]);
+        let b = session(&d, "b", &[message("latest", "2026-12-03T10:00:00Z", "user", "Gaussian blobs".into())]);
+        let ids = |files| search(&agent, "gaussian blobs", 1, files).into_iter().map(|h| h.entry_id).collect::<Vec<_>>();
+        assert_eq!(ids(None), ["latest"]);
+        assert_eq!(ids(Some(vec![a.into()])), ["first", "next"]);
+        assert!(ids(Some(vec![])).is_empty());
+        assert_eq!(ids(Some(vec![b.into()])), ["latest"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

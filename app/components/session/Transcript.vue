@@ -18,6 +18,7 @@ import type { ItemGroup } from '~/utils/omp/transcript'
 import { groupItems, rewindable } from '~/utils/omp/transcript'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { findMatches, firstFrom, occurrences, promptNear, stepMatch } from '~/utils/find'
+import { matchPattern, searchTerms } from '~/utils/search'
 
 const props = defineProps<{
   session: Session
@@ -420,6 +421,39 @@ watch(() => props.active, (on) => {
   noteAnchor(el)
 }, { flush: 'post' })
 
+// A deep result may arrive before the tab mounts or before its older pages have loaded.
+watchPostEffect(() => {
+  const hit = ui.searchTarget.value
+  if (!hit || !props.active || !scroller.value || groupOf(hit.entryId) < 0) return
+  ui.searchTarget.value = undefined
+  void jumpTo(hit, hit.query)
+})
+
+function flashMatch(target: HTMLElement, query: string) {
+  const pattern = matchPattern(searchTerms(query))
+  if (!pattern) return
+  const walk = document.createTreeWalker(target, NodeFilter.SHOW_TEXT)
+  for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+    const match = pattern.exec(node.data)
+    if (!match) continue
+    const range = new Range()
+    range.setStart(node, match.index)
+    range.setEnd(node, match.index + match[0].length)
+    const rect = range.getBoundingClientRect()
+    if (!rect.height) continue
+    const mark = new Highlight(range)
+    CSS.highlights.set('search-result', mark)
+    const el = scroller.value!
+    el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
+    setTimeout(() => {
+      if (CSS.highlights.get('search-result') === mark) CSS.highlights.delete('search-result')
+    }, 1800)
+    return
+  }
+  // Rendered Markdown may not contain the literal source.
+  target.animate({ backgroundColor: 'var(--ui-bg-accented)' }, 1200)
+}
+
 // Show in transcript (the sidebar's changed files, the browser's screenshot, the outline): mount
 // the block, then scroll it to the reading line, under the header, where the outline's mark reads
 // (§3.3); a step folded into a run of work (W18) has its block gone to. Blocks it passes may change
@@ -427,9 +461,10 @@ watch(() => props.active, (on) => {
 // the scroll has settled and goes again until the block is there, or the view can't go further;
 // the band is tended once it has landed. The outline's Rewind to here asks for the rewind's
 // preview as it goes.
-watch(() => ui.revealRequest.value, async (r) => {
+watch(ui.revealRequest, r => r && jumpTo(r))
+async function jumpTo(r: { entryId: string, action?: string }, search?: string) {
   const el = scroller.value
-  if (!r || !props.active || !el) return
+  if (!props.active || !el) return
   const i = groupOf(r.entryId)
   if (i < 0) return
   if (r.action === 'rewind') emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
@@ -439,16 +474,19 @@ watch(() => ui.revealRequest.value, async (r) => {
   if (!target) return
   jumping = true
   for (let tries = 0; tries < 4; tries++) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    target.scrollIntoView({ behavior: search ? 'instant' : 'smooth', block: 'start' })
     await new Promise(resolve => setTimeout(resolve, 600))
     const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
     if (atEnd || Math.abs(target.getBoundingClientRect().top - readingLine(el)) <= 24) break
   }
   jumping = false
+  if (!props.active || !target.isConnected) return
+  if (search) flashMatch(target, search)
   // The turn gone to is the one marked, also when the view ends before it reaches the line.
-  noteGroup(groups.value[i]!.id)
+  const group = groups.value[groupOf(r.entryId)]
+  if (group) noteGroup(group.id)
   schedule()
-})
+}
 
 /** The block of an entry, by index. */
 function groupOf(entryId: string): number {
@@ -673,6 +711,7 @@ function toPrompt(dir: 1 | -1) {
 
 <style>
 /* Find's matches (FindBar), the current one stronger. */
+::highlight(search-result) { background-color: color-mix(in oklab, var(--ui-primary) 40%, transparent); }
 ::highlight(find) { background-color: color-mix(in oklab, var(--ui-warning) 30%, transparent); }
 ::highlight(find-current) { background-color: color-mix(in oklab, var(--ui-warning) 75%, transparent); }
 </style>
