@@ -408,6 +408,14 @@ export async function newSessionIn(ws: Workspace): Promise<void> {
   useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model })
 }
 
+/** New session (⌘N, the top row's +): in the project in front, else the last used; with no project
+ *  at all, the system's picker makes one (W60.D6). */
+export async function newSessionHere(): Promise<void> {
+  const ws = useWorkspaces()
+  const w = ws.byPath(useTabs().activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0] ?? await addWorkspaceFolder()
+  if (w) await newSessionIn(w)
+}
+
 /** A conversation without a project (plans/W23-no-project.md): an empty folder of its own, made
  *  now; it starts on "Ask first" with memory off (the host's overlay). Resolves with its view. */
 export async function newConversation(): Promise<string> {

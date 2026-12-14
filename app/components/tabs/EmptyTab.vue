@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// Home (QoL1 §3.1, view kind `empty`, ⌘T): a greeting and a prompt box that starts a session in
-// the picked project; every project as a card with its activity; recent conversations. The
+// Home (QoL1 §3.1, view kind `empty`, ⌘T): a greeting; every project as a card with its
+// activity, with Open a folder… by their filter; recent conversations. It starts nothing by
+// itself (plans/W60 §3.3): a card, New session in the top row or a project's menu does. The
 // sidebar lists only the most recent projects, so this is where the rest are.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
@@ -25,55 +26,8 @@ const greeting = computed(() => {
 })
 const recent = computed(() => conversations(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
 
-// The project: the one picked here, else the most recently used.
-const ADD = '·add'
-const picked = ref<string>()
-const projectId = computed({
-  get: () => picked.value ?? ws.workspaces.value[0]?.id,
-  set: (v) => {
-    if (v !== ADD) return (picked.value = v)
-    background(async () => {
-      const w = await addWorkspaceFolder()
-      if (w) picked.value = w.id
-    }, report)
-  },
-})
-const project = computed(() => (projectId.value === NO_PROJECT ? ws.noProject.value : ws.workspaces.value.find(w => w.id === projectId.value)))
-const projectItems = computed(() => [
-  ...ws.workspaces.value.map(w => ({ label: w.name, value: w.id, description: w.path, icon: 'i-lucide-folder' })),
-  ...(ws.noProject.value ? [{ label: 'No project', value: NO_PROJECT, description: 'An empty folder of its own', icon: 'i-lucide-message-square-dashed' }] : []),
-  { label: 'Open a folder…', value: ADD, icon: 'i-lucide-folder-plus' },
-])
-
-const text = ref('')
-const sending = ref(false)
-async function send() {
-  const w = project.value
-  const message = text.value.trim()
-  if (!w || !message || sending.value) return
-  sending.value = true
-  try {
-    const id = w.id === NO_PROJECT ? await newConversation() : tabs.openSession({ cwd: w.path, workspaceId: w.id, model: w.prefs.model })
-    const s = tabs.sessionOf(id)
-    if (!s) return
-    await s.ensureRunning()
-    await s.prompt(message)
-    text.value = ''
-  }
-  catch (e) {
-    report(e)
-  }
-  finally {
-    sending.value = false
-  }
-}
-
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-    e.preventDefault()
-    void send()
-  }
-}
+/** A folder made a project, and a session in it. */
+const openFolder = () => background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)
 
 // ── Projects ──────────────────────────────────────────────────────────────────────────────
 
@@ -133,50 +87,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
           </h1>
 
           <div
-            v-if="ws.workspaces.value.length"
-            class="composer soft-edge start"
-          >
-            <UTextarea
-              v-model="text"
-              :rows="2"
-              :maxrows="10"
-              autoresize
-              autofocus
-              variant="none"
-              :placeholder="project && project.id !== NO_PROJECT ? `Ask omp to do something in ${project.name}…` : 'Ask omp to do something…'"
-              :ui="{ base: 'px-0 text-base' }"
-              class="w-full"
-              @keydown="onKeydown"
-            />
-            <div class="flex items-center gap-2">
-              <USelectMenu
-                v-model="projectId"
-                :items="projectItems"
-                value-key="value"
-                :filter-fields="['label', 'description']"
-                :search-input="{ placeholder: 'Search projects…' }"
-                icon="i-lucide-folder"
-                variant="ghost"
-                size="sm"
-                :ui="{ content: 'min-w-72' }"
-                class="max-w-64"
-                aria-label="Project"
-              />
-              <span class="flex-1" />
-              <UButton
-                icon="i-lucide-arrow-up"
-                size="sm"
-                color="neutral"
-                class="size-7 justify-center rounded-lg p-0"
-                :loading="sending"
-                :disabled="!text.trim() || !project"
-                aria-label="Start the session"
-                @click="send"
-              />
-            </div>
-          </div>
-          <div
-            v-else
+            v-if="!ws.workspaces.value.length"
             class="flex flex-col items-start gap-3"
           >
             <p class="text-muted">
@@ -185,7 +96,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             <UButton
               icon="i-lucide-folder-plus"
               label="Open a folder…"
-              @click="background(() => addWorkspaceFolder(), report)"
+              @click="openFolder"
             />
           </div>
         </section>
@@ -212,6 +123,14 @@ function actions(w: Workspace): DropdownMenuItem[][] {
               variant="soft"
               class="w-56"
               aria-label="Filter projects"
+            />
+            <UButton
+              icon="i-lucide-folder-plus"
+              label="Open a folder…"
+              size="sm"
+              color="neutral"
+              variant="soft"
+              @click="openFolder"
             />
           </div>
           <div class="grid">
@@ -288,17 +207,6 @@ function actions(w: Workspace): DropdownMenuItem[][] {
                 </component>
               </div>
             </div>
-            <button
-              type="button"
-              class="card add"
-              @click="background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)"
-            >
-              <UIcon
-                name="i-lucide-folder-plus"
-                class="size-4"
-              />
-              Open a folder…
-            </button>
           </div>
           <p
             v-if="query && !cards.length"
@@ -337,7 +245,6 @@ function actions(w: Workspace): DropdownMenuItem[][] {
 </template>
 
 <style scoped>
-.composer.start { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 8px; border: 1px solid transparent; border-radius: 12px; background: var(--ui-bg); }
 .home-label { font-size: 12px; font-weight: 500; color: var(--ui-text-dimmed); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .card { position: relative; min-width: 0; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-bg); transition: border-color .15s ease-out, background-color .15s ease-out; }
@@ -351,8 +258,6 @@ function actions(w: Workspace): DropdownMenuItem[][] {
 .act { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
 .act:hover, .act[data-state="open"] { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
 .act:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
-.card.add { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 76px; border-style: dashed; font-size: 14px; color: var(--ui-text-muted); }
-.card.add:hover { color: var(--ui-text-highlighted); background: var(--ui-bg-elevated); }
 .recent {
   display: flex;
   align-items: center;

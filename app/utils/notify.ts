@@ -1,4 +1,6 @@
-// When a session the user isn't looking at needs them, say so with a system notification.
+// When a session the user isn't looking at needs them or finished, say so (plans/W60 §3.2): in
+// ompi while it is in front, with a system notification while it isn't; a line in the list
+// either way.
 import type { HostStatus } from './omp/types'
 import type { Settings } from './settings'
 
@@ -12,17 +14,21 @@ export interface NotifyContext {
   titleOf(file: string | null): string | undefined
 }
 
-export interface Notification { title: string, body: string }
+/** `show`: a notice in ompi, a system notification, or neither (its switch is off): the list's
+ *  line alone. */
+export interface Notification { title: string, body: string, kind: 'needs' | 'finished', show?: 'app' | 'system' }
 
 /** The notification for a status change, if one is due. `prev` is the session's last status. */
 export function notificationFor(prev: HostStatus | undefined, next: HostStatus, ctx: NotifyContext): Notification | undefined {
   if (ctx.focused && next.handle === ctx.frontHandle) return undefined
   const title = ctx.titleOf(next.sessionFile) ?? 'A session'
+  // Never both (W60.D3): ompi's own while it is in front, the system's while it isn't.
+  const show = ctx.focused ? (ctx.prefs.inApp ? 'app' : undefined) : (ctx.prefs.system ? 'system' : undefined)
   if (ctx.prefs.needsInput && next.needsInput && !prev?.needsInput && next.phase !== 'exited') {
-    return { title, body: 'Needs your answer to continue.' }
+    return { title, body: 'Needs your answer to continue.', kind: 'needs', show }
   }
   if (ctx.prefs.finished && prev?.phase === 'streaming' && next.phase === 'idle' && !next.needsInput) {
-    return { title, body: 'Finished its turn.' }
+    return { title, body: 'Finished its turn.', kind: 'finished', show }
   }
   return undefined
 }

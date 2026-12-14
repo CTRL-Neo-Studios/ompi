@@ -594,3 +594,14 @@ From `plans/W57-branch-dropdown.md` §5–§6, 13 December 2026.
 | Untracked files in what differs from the working tree | Left out, said in the tab | `GitCompareTab.vue` |
 | Favourites and folded groups kept with ompi's settings, so they move with them | Kept in local storage on this computer | `useLocalStorage` in `GitBranches.vue` |
 | Not seen | The dark palette; the native window; a remote that needs signing in | The dev build |
+
+## 20. The top row and notifications, left by W60
+
+From `plans/W60-top-row-and-notifications.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| The list across launches | Kept while ompi runs (W60.D4) | `notes` in `useNotifier.ts` |
+| Notifications for more than the two moments (an update of ompi, a job ending, omp's reports) | Not built | `notificationFor` |
+| The open tabs' dropdown (the user's first idea) | Dropped for the buttons (W60.D1) | `TopTabs.vue` |
+| Not seen | A system notification; a question's notice; Windows; the native window | The dev build |

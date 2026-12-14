@@ -74,11 +74,7 @@ defineShortcuts({
       else openView('terminal')
     }),
     settings: always(() => tabs.open({ kind: 'settings' })),
-    newSession: always(() => {
-      const w = ws.byPath(tabs.activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0]
-      if (w) return newSessionIn(w)
-      tabs.open({ kind: 'empty' })
-    }),
+    newSession: always(newSessionHere),
     newConversation: always(newConversation),
     goToTab: goToTab(0),
   }),

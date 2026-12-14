@@ -1,6 +1,7 @@
 # W60 — The top row's buttons, notifications in ompi, and a lighter Home — plan
 
-Written 13 December 2026. Status: proposed; the decisions (§4) wait for the user.
+Written 13 December 2026. Status: decisions agreed as proposed on 13 December; built the same day
+(W60.1–W60.4), seen in the e2e harness (§6).
 Direction: interface first, commands second (`AGENTS.md`), and its rule "What earns space".
 Asked for by the user on 13 December, after trying W58's tabs. Their words, as sent:
 
@@ -118,7 +119,7 @@ session and reads the line; opening the session another way reads its lines too.
 | The list | Reference | Opened from the bell |
 | The bell's dot | Reference | Only while a line is unread |
 
-## 4. Decisions (proposed, waiting for the user)
+## 4. Decisions (agreed as proposed, 13 December)
 
 | # | Question | Proposed | The other way |
 |---|---|---|---|
@@ -143,4 +144,36 @@ omp's own reports); grouping lines by session; sounds.
 
 ## 6. Findings
 
-None yet.
+**Built.**
+
+- The top row (`TopTabs.vue`): the two groups, each 8 px from the row's edge, the tabs' 14 px fade
+  after them; the `+` gone. Home and Settings are lit while shown.
+- New session is one function now (`newSessionHere` in `useTabs.ts`) for ⌘N and the top row; with
+  no project at all it opens the system's picker (before, ⌘N opened Home, the sidebar's row the
+  picker).
+- Notifications: `notificationFor` (`utils/notify.ts`) says what and where (`show`: in ompi, the
+  system's, or neither when that switch is off), with tests; `useNotifier.ts` keeps the list,
+  shows the notice (a toast; a question's stays until opened or dismissed, and goes when its session
+  is opened) or sends the system notification. Settings › Notifications has "In ompi" and "System
+  notifications" (both on), in its search too.
+- Toasts start under the top row (36 px), so none covers the bell; on Windows as before.
+- Home (`EmptyTab.vue`): the composer and the project picker gone; Open a folder… right of the
+  projects' filter, in place of the dashed card at the grid's end (one way in, not two).
+- The sidebar (`AppSidebar.vue`): New session, Search, Home and Settings gone; Usage stays.
+
+**In the e2e harness:**
+
+| Done | What happened |
+|---|---|
+| Opened | The top row: ⌂ ⌕ + at the left, the tabs fading between, 🔔 ⚙ at the right over the strip's column; the sidebar starts with the projects |
+| Home | Lit; Home without the composer: the greeting, "Projects 1" with Open a folder… at the right, Recent |
+| Search | The palette |
+| Settings › Notifications | The two new switches over the two moments |
+| "When a session finishes its turn" on; a prompt in one session, then Home | "Write a short poem… Finished its turn." with Open at the top right, under the row; the bell's dot; the sidebar's "Finished" |
+| The bell | The line, unread, "now"; Mark all read, Clear |
+| The line | Opened the session; the bell's dot gone |
+| + | A new session in the project in front |
+| The left sidebar folded, 760 px wide | The left group right of the window's buttons (68 px) |
+
+- **Not seen:** a system notification (the harness has no window to leave); a question's notice
+  (gemma asked none); Windows; the native window.

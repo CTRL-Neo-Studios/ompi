@@ -14,7 +14,7 @@ describe('parseSettings', () => {
     expect(parseSettings({ appearance: { layout: 'retro', mode: 'night', day: 'latte', night: '', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open', working: 'timeline', rail: true }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true }, updates: { channel: 'nightly' } })).toEqual({
       appearance: { layout: 'default', mode: 'night', day: 'latte', night: 'deeper-dark', accent: 'violet' },
       transcript: { tools: 'expanded', thinking: 'folded', work: true, working: 'segments', rail: true },
-      notifications: { needsInput: true, finished: true },
+      notifications: { needsInput: true, finished: true, inApp: true, system: true },
       artifacts: { make: true },
       browser: { live: true },
       sidebar: { projects: 12, deleteEmpty: true },
@@ -38,32 +38,44 @@ describe('notificationFor', () => {
   const ctx = (c: Partial<NotifyContext> = {}): NotifyContext => ({
     focused: false,
     frontHandle: 1,
-    prefs: { needsInput: true, finished: true },
+    prefs: { needsInput: true, finished: true, inApp: true, system: true },
     titleOf: f => (f === '/s/a.jsonl' ? 'Fix the parser' : undefined),
     ...c,
   })
 
   test('a session starting to wait on the user notifies once', () => {
     const asking = status({ phase: 'streaming', needsInput: true })
-    expect(notificationFor(status({ phase: 'streaming' }), asking, ctx())).toEqual({ title: 'Fix the parser', body: 'Needs your answer to continue.' })
+    expect(notificationFor(status({ phase: 'streaming' }), asking, ctx())).toEqual({ title: 'Fix the parser', body: 'Needs your answer to continue.', kind: 'needs', show: 'system' })
     expect(notificationFor(asking, asking, ctx())).toBeUndefined()
   })
 
   test('nothing while the user is looking at that session', () => {
     expect(notificationFor(status({}), status({ needsInput: true }), ctx({ focused: true }))).toBeUndefined()
-    // Focused, but on another tab: still worth telling.
-    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ focused: true, frontHandle: 2 }))?.body).toBe('Needs your answer to continue.')
+    // Focused, but on another tab: still worth telling, in ompi.
+    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ focused: true, frontHandle: 2 }))).toMatchObject({ body: 'Needs your answer to continue.', show: 'app' })
+  })
+
+  test('in ompi while it is in front, the system\'s while behind, never both; a switch off leaves the list\'s line', () => {
+    const ask = (c: Partial<NotifyContext>) => notificationFor(status({}), status({ needsInput: true }), ctx({ frontHandle: 2, ...c }))?.show
+    const prefs = (p: Partial<NotifyContext['prefs']>) => ({ needsInput: true, finished: true, inApp: true, system: true, ...p })
+    expect(ask({ focused: true })).toBe('app')
+    expect(ask({ focused: false })).toBe('system')
+    expect(ask({ focused: true, prefs: prefs({ inApp: false }) })).toBeUndefined()
+    expect(ask({ focused: false, prefs: prefs({ system: false }) })).toBeUndefined()
+    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ frontHandle: 2, prefs: prefs({ system: false }) }))?.kind).toBe('needs')
+    // The session in front with ompi behind: the system's, as before.
+    expect(ask({ focused: false, frontHandle: 1 })).toBe('system')
   })
 
   test('a finished turn notifies only when asked for', () => {
     const done = status({ phase: 'idle' })
-    expect(notificationFor(status({ phase: 'streaming' }), done, ctx())).toEqual({ title: 'Fix the parser', body: 'Finished its turn.' })
-    expect(notificationFor(status({ phase: 'streaming' }), done, ctx({ prefs: { needsInput: true, finished: false } }))).toBeUndefined()
+    expect(notificationFor(status({ phase: 'streaming' }), done, ctx())).toEqual({ title: 'Fix the parser', body: 'Finished its turn.', kind: 'finished', show: 'system' })
+    expect(notificationFor(status({ phase: 'streaming' }), done, ctx({ prefs: { needsInput: true, finished: false, inApp: true, system: true } }))).toBeUndefined()
     expect(notificationFor(status({ phase: 'starting' }), done, ctx())).toBeUndefined()
   })
 
   test('turned off, or the session exited, or untitled', () => {
-    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ prefs: { needsInput: false, finished: false } }))).toBeUndefined()
+    expect(notificationFor(status({}), status({ needsInput: true }), ctx({ prefs: { needsInput: false, finished: false, inApp: true, system: true } }))).toBeUndefined()
     expect(notificationFor(status({}), status({ needsInput: true, phase: 'exited' }), ctx())).toBeUndefined()
     expect(notificationFor(status({}), status({ needsInput: true, sessionFile: null }), ctx())?.title).toBe('A session')
   })

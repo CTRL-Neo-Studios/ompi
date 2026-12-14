@@ -93,6 +93,10 @@ export interface Settings {
     needsInput: boolean
     /** A session that isn't in front finishes its turn. */
     finished: boolean
+    /** Said in ompi while it is in front (plans/W60 §3.2). */
+    inApp: boolean
+    /** Said with a system notification while ompi is behind. */
+    system: boolean
   }
   artifacts: {
     /** omp is told to make artifacts (plans/ARTIFACTS.md §3.2). */
@@ -131,7 +135,7 @@ export const SIDEBAR_PROJECTS = { min: 3, max: 50 } as const
 export const DEFAULT_SETTINGS: Settings = {
   appearance: { layout: 'default', mode: 'system', day: 'light', night: 'deeper-dark', accent: 'palette' },
   transcript: { tools: 'preview', thinking: 'folded', work: true, working: 'segments', rail: false },
-  notifications: { needsInput: true, finished: false },
+  notifications: { needsInput: true, finished: false, inApp: true, system: true },
   artifacts: { make: true },
   browser: { live: true },
   sidebar: { projects: 12, deleteEmpty: true },
@@ -175,6 +179,8 @@ const Schema = z.object({
   notifications: z.object({
     needsInput: field(z.boolean(), d.notifications.needsInput),
     finished: field(z.boolean(), d.notifications.finished),
+    inApp: field(z.boolean(), d.notifications.inApp),
+    system: field(z.boolean(), d.notifications.system),
   }).catch(d.notifications),
   artifacts: z.object({
     make: field(z.boolean(), d.artifacts.make),

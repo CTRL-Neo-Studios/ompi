@@ -479,6 +479,8 @@ div[data-tauri-decorum-tb] {
    plugins/os.client.ts): the row lies under decorum's 32 px bar, whose three buttons take its
    right end; the row's empty part drags the window (plans/W27-windows.md §3.5). */
 html:not([data-os="windows"]) .shell.no-left > .top-tabs-cell { padding-left: 68px; }
+/* Toasts start under the top row, so they never cover its bell and Settings (plans/W60 §3.1). */
+ol[data-slot="viewport"] { margin-top: 36px; }
 html[data-os="windows"] {
   .shell { grid-template-rows: 32px minmax(0, 1fr); }
   .shell > .top-tabs-cell { padding-right: 140px; }
