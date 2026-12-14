@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // What "no project" means for a conversation (plans/W23-no-project.md §3.3), and the two ways
 // out: move it to a project (omp's `/move`), or give it a folder to work in (omp's `/add-dir`).
-// Shown in the conversation's empty state and behind "No project" in the header.
+// Shown behind "No project" in the header.
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'

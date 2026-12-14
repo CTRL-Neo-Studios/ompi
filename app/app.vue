@@ -9,11 +9,17 @@ import type { MenuItems } from '~/utils/menus'
 const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
-const { groups, messages } = useActions()
+const { groups, messages, onCloseAutoFocus } = useActions()
 const newSessionHere = useNewSessionHere()
 // What was said in every session, as the palette is typed in (plans/W50-sessions.md §3.1).
-const paletteTerm = ref('')
+const { paletteTerm } = ui
 const said = useSessionSearch(paletteTerm)
+// The default dialog focus selects all text, so the next key would replace Home's first letters.
+function onOpenAutoFocus(event: Event) {
+  if (tabs.active.value?.kind !== 'empty') return
+  event.preventDefault()
+  if (event.target instanceof HTMLElement) event.target.querySelector('input')?.focus()
+}
 useSettings()
 useNotifier()
 const updater = useUpdater()
@@ -42,7 +48,11 @@ watch(
 const report = useReport()()
 const always = (handler: () => unknown) => ({ handler: () => background(handler, report), usingInput: true })
 // Go to message's palette lists the prompts until it closes; it opens next on everything.
-watch(ui.paletteOpen, open => open || (ui.paletteMessages.value = false))
+watch(ui.paletteOpen, (open) => {
+  if (open) return
+  ui.paletteMessages.value = false
+  paletteTerm.value = ''
+})
 
 // The tab chords (plans/W58-shell.md §3.2): ⌘T opens Home, ⌘W closes the tab shown, ⌘1–9 go to
 // the first to ninth tab in the row (W58.D4), Ctrl-Tab goes back through tabs by how recently
@@ -323,10 +333,12 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
       <UDashboardSearch
         v-model:open="ui.paletteOpen.value"
         v-model:search-term="paletteTerm"
+        :content="{ onOpenAutoFocus, onCloseAutoFocus }"
+        autofocus
         :loading="said.loading.value"
         :groups="ui.paletteMessages.value ? messages : [...groups, ...said.group.value]"
         :color-mode="!ui.paletteMessages.value"
-        :placeholder="ui.paletteMessages.value ? 'Go to a message in this session…' : 'Search actions, sessions, commands…'"
+        :placeholder="ui.paletteMessages.value ? 'Go to a message in this session…' : 'Search projects, conversations, messages, actions…'"
         shortcut=""
       />
     </UDashboardGroup>

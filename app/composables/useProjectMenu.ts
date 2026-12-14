@@ -5,9 +5,15 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import ProjectFoldersModal from '~/components/ProjectFoldersModal.vue'
+import { LazyProjectOverviewModal } from '#components'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { errorText } from '~/utils/background'
+
+export function useProjectOverview() {
+  const overlay = useOverlay()
+  return (id: string) => overlay.create(LazyProjectOverviewModal, { destroyOnClose: true }).open({ id })
+}
 
 export function useProjectFolders() {
   const overlay = useOverlay()

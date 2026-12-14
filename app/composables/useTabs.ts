@@ -67,7 +67,7 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
       // The session's own file: `/wt` and `/move` rename it (plans/W16 §6).
       const file = session?.sessionFile.value ?? tab.target.file
       const meta = file ? useWorkspaces().sessionByFile(file) : undefined
-      return meta?.title ?? (tab.target.file ? 'Untitled session' : 'New session')
+      return meta?.title ?? (tab.target.file && !session?.atStart.value ? 'Untitled session' : 'New session')
     },
     icon: () => 'i-lucide-message-square',
   },
@@ -279,7 +279,7 @@ export function useTabs(): Tabs {
 
   const quiet = (id: string): boolean => {
     const s = sessions.get(id)
-    return !s || (!s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
+    return !s || (!s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
   }
 
   /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
@@ -472,29 +472,41 @@ export function useTabs(): Tabs {
   return shared
 }
 
-export async function newSessionIn(ws: Workspace): Promise<void> {
-  if (ws.id === NO_PROJECT) return void (await newConversation())
-  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model })
+export async function newSessionIn(ws: Workspace, source?: Session): Promise<void> {
+  const target = ws.id === NO_PROJECT ? await oneOffTarget() : { cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model }
+  const tabs = useTabs()
+  // Recheck after the folder dialog or one-off allocation. Never retarget a running process.
+  if (source && source === tabs.activeSession.value && source.atStart.value && !source.drafting.value
+    && !source.submitting.value && !source.target.file && !source.state.value?.sessionName
+    && !source.dialogs.value.length && !source.pendingPlan.value && !source.scheduled.value.length
+    && !useTerminals().of(source).length) {
+    tabs.open({ kind: 'session', target }, { replace: tabs.activeId.value })
+  }
+  else tabs.openSession(target)
 }
 
 /** The top row, shortcut and palette all respect the project in front, including No project. */
 export function useNewSessionHere() {
   const ws = useWorkspaces()
   const tabs = useTabs()
-  const create = useNewProject()
+  const ui = useUi()
   return async () => {
     await ws.ready
     const active = tabs.activeSession.value
-    const w = (active && ws.byId(active.target.workspaceId)) ?? ws.workspaces.value[0]
-    return w ? newSessionIn(w) : create()
+    const w = active && ws.byId(active.target.workspaceId)
+    if (w) return newSessionIn(w)
+    ui.destinationOpen.value = true
   }
+}
+
+async function oneOffTarget() {
+  return { cwd: await host.noProjectNew(), workspaceId: NO_PROJECT }
 }
 
 /** A conversation without a project (plans/W23-no-project.md): an empty folder of its own, made
  *  now; it starts on "Ask first" with memory off (the host's overlay). Resolves with its view. */
 export async function newConversation(): Promise<string> {
-  const cwd = await host.noProjectNew()
-  return useTabs().openSession({ cwd, workspaceId: NO_PROJECT })
+  return useTabs().openSession(await oneOffTarget())
 }
 
 /** A conversation without a project in Creator Mode (plans/W24-creator-mode.md §3.1), with

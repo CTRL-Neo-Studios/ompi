@@ -1,6 +1,6 @@
 # Home, Search and New session
 
-Status: exploration, not scheduled. A small redesign of three existing surfaces, not a new navigation layer. See [workspace refinements](workspace-refinements.md), [the top row](W60-top-row-and-notifications.md) and [projects](W63-projects-as-records.md).
+Status: Home, New session and its destination picker implemented. Home launches the shared Search overlay, which now matches project and conversation names directly. The full Search redesign remains a proposal. See [workspace refinements](workspace-refinements.md), [the top row](W60-top-row-and-notifications.md) and [projects](W63-projects-as-records.md).
 
 | Entry point | Intent | First useful thing |
 |---|---|---|
@@ -10,7 +10,7 @@ Status: exploration, not scheduled. A small redesign of three existing surfaces,
 
 ![Home, Search, the centered new-session composer and the destination picker](mockups/entry-points.svg)
 
-**Suggested first pass: New session.** Try the centered composer in a project and in No project, including the transition into a conversation. Reuse the same project identity and destination picker on Home and in the top row. Search stays one overlay, whether opened from Home, the magnifying glass or the keyboard.
+New session uses the same destination picker above the composer and from the top row. Search stays one overlay, whether opened from Home, the magnifying glass or the keyboard.
 
 ## Search: recognize a result before opening it
 
@@ -52,13 +52,13 @@ Use the same rule for the New session shortcut and palette action. Anchor the pi
 
 ## Home: lead with a return path
 
-Keep Home free of a composer. Today the whole project grid and older out-of-project folders precede Recent. A large collection pushes the most likely destination below the fold.
+Home has no composer. Recent conversations come first, even with a large project collection.
 
 - **Returning user:** a compact greeting and a wide “Search projects, conversations, messages…” field with the platform shortcut. Focus or type to open Search with the first keystroke intact. This is a launcher, not a second search engine or a prompt box.
 - **Continue comes before Projects.** Show three to five recent conversations across projects, including intentional one-offs. Each row pairs a project mark with a title and one useful line of context; align the project name and relative time at the right. Prefer an outstanding request to a generic excerpt. Avoid duplicates and generated summaries.
 - **Compact cards:** project mark, name and visible + above a short “3 folders · 28 sessions” line. Move activity heatmaps to the project overview. Use a **New project…** tile and a quiet **No project · Start a one-off conversation** link. On narrow windows stack the cards and keep both starting paths easy to reach.
 - **All projects** opens the full collection with the existing name/folder filter. The cards on Home are only the most recently used projects, not a limit on what the user can open.
-- **Be explicit about where a click goes.** A conversation resumes it. A project name opens its overview with its folders and sessions. Its plus starts fresh. Until an overview exists, label any shortcut to the last session with that session's title instead of surprising the user.
+- **Be explicit about where a click goes.** A conversation resumes it. A project name opens its overview with its folders, activity and sessions. Its plus starts fresh.
 - **First use:** lead with **New project…** and **No project**, with a one-line explanation of each. No empty sections, onboarding checklist or activity chart. If older history exists, keep it available below.
 - **Older history:** keep **Not in a project** collapsed at the foot. This means older sessions on disk without a project, not intentional No project conversations. Retain the existing project-creation path before resuming unassigned history.
 

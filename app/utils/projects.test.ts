@@ -3,6 +3,8 @@ import type { SessionMeta } from './omp/types'
 import { sameFolder } from './paths'
 import { migrateProjects, projectIndex, projectInfo } from './projects'
 import type { Project } from './projects'
+import { recentThreads } from './home'
+import { conversations } from './sessions'
 
 const session = (file: string, cwd: string): SessionMeta => ({ file, cwd, id: file, title: null, created: '', modifiedMs: 0, lastActivityMs: 0, lastPrompt: null, parentSession: null, continuationOf: null })
 const index = (projects: Project[], sessions: SessionMeta[], owners: Record<string, string> = {}) => projectIndex(projects, owners, sessions, cwd => cwd === '/tree' ? '/app' : cwd, cwd => cwd.startsWith('/one-offs/'))
@@ -29,6 +31,26 @@ test('stored sessions stay in their project even when two projects share the mai
   expect(result.lookup('/app', 'a')?.id).toBe('hub')
   expect(result.lookup('/tree', 'a')?.id).toBe('hub')
   expect(result.outside).toEqual([])
+})
+
+test('Continue keeps identical titles in their own project, folds copies and ignores pins, blanks and outside history', () => {
+  const other = { ...hub, id: 'other' }
+  const history = [
+    { ...session('blank', '/app'), title: null },
+    { ...session('outside', '/old'), title: 'Old' },
+    { ...session('copy', '/app'), continuationOf: 'original', title: 'API' },
+    { ...session('once', '/one-offs/a'), lastPrompt: 'Translate this' },
+    { ...session('second', '/app'), title: 'API' },
+    { ...session('original', '/app'), title: 'API' },
+    { ...session('fourth', '/lib'), title: 'Settings' },
+    ...Array.from({ length: 6 }, (_, i) => ({ ...session(`old${i}`, '/app'), title: 'Pinned', pinned: true })),
+  ].map((s, i) => ({ ...s, lastActivityMs: 100 - i }))
+  const { all, oneOffs } = index([hub, other], history, { second: 'other' })
+  const one = { ...all[0]!, id: 'no-project', sessions: oneOffs }
+  const rows = recentThreads([...all, one].map(project => ({ project, threads: conversations(project.sessions) })))
+  expect(rows.map(r => [r.project.id, r.thread.meta.file])).toEqual([
+    ['hub', 'copy'], ['no-project', 'once'], ['other', 'second'], ['hub', 'fourth'],
+  ])
 })
 
 test('resuming in another member folder or worktree preserves every other folder and the right tags', () => {

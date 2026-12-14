@@ -192,6 +192,23 @@ describe('session lifecycle', () => {
     expect(f.prompts).toEqual([])
   })
 
+  test('a refused first message never opens the transcript; retrying opens it once accepted', async () => {
+    const fail: string[] = []
+    const h = fakeHost({ fail })
+    const s = createSession(target, 'write', 'first', h.api)
+    await s.ensureRunning()
+    const pages: boolean[] = []
+    const stop = watch(s.atStart, start => pages.push(start), { immediate: true, flush: 'sync' })
+    fail.push('prompt')
+    await expect(s.prompt('hello')).rejects.toThrow('prompt failed')
+    expect(pages).toEqual([true])
+    fail.pop()
+    await s.prompt('hello')
+    expect(pages).toEqual([true, false])
+    expect(h.prompts.map(p => p.message)).toEqual(['hello'])
+    stop()
+  })
+
   test('a sync that fails marks the conversation until one works, and doesn\'t stop the next', async () => {
     const u1 = { type: 'message', id: 'u1', parentId: null, timestamp: 't', message: { role: 'user', content: 'hi' } }
     let down = false
@@ -245,6 +262,17 @@ describe('session lifecycle', () => {
     const sent = h.requests.map(r => String(r.message ?? '')).filter(m => m.startsWith('/ompi ')).map(m => JSON.parse(Buffer.from(m.slice(6), 'base64url').toString('utf8')) as { op: string, errors?: string[] })
     expect(sent.find(r => r.op === 'creator.loaded')).toMatchObject({ name: 'coin', errors: ['~/p/node_modules/coin/index.ts: boom'] })
     expect(s.notices.value.map(n => n.text)).toContain('A plugin didn\'t load: ~/p/node_modules/coin/index.ts: boom')
+  })
+
+  test('choosing Plan before writing keeps the start page until the first message', async () => {
+    const mode = { type: 'mode_change', id: 'plan', parentId: null, timestamp: 't', mode: 'plan' }
+    const h = fakeHost({ entries: async () => ({ entries: [mode], leafId: mode.id }) })
+    const s = createSession(target, 'write', 'plan-start', h.api)
+    await s.ensureRunning()
+    expect(s.items.value[0]).toMatchObject({ kind: 'event', text: 'Plan mode on' })
+    expect(s.atStart.value).toBe(true)
+    await s.prompt('Plan the layout')
+    expect(s.atStart.value).toBe(false)
   })
 
   test('a fresh session starts idle with the workspace scope', async () => {

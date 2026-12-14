@@ -128,23 +128,31 @@ function onWheel(e: WheelEvent): void {
           />
         </button>
       </UTooltip>
-      <UTooltip
-        text="New session"
-        :kbds="kbds('newSession')"
-        :content="{ side: 'bottom' }"
+      <UPopover
+        :open="ui.destinationOpen.value"
+        :content="{ align: 'start', sideOffset: 6 }"
+        @update:open="open => open ? background(newSessionHere, report) : ui.destinationOpen.value = false"
       >
-        <button
-          type="button"
-          class="icon"
-          aria-label="New session"
-          @click="background(newSessionHere, report)"
+        <UTooltip
+          text="New session"
+          :kbds="kbds('newSession')"
+          :content="{ side: 'bottom' }"
         >
-          <UIcon
-            name="i-lucide-plus"
-            class="size-4"
-          />
-        </button>
-      </UTooltip>
+          <button
+            type="button"
+            class="icon"
+            aria-label="New session"
+          >
+            <UIcon
+              name="i-lucide-plus"
+              class="size-4"
+            />
+          </button>
+        </UTooltip>
+        <template #content>
+          <NewSessionPicker @close="ui.destinationOpen.value = false" />
+        </template>
+      </UPopover>
     </div>
     <div
       ref="row"

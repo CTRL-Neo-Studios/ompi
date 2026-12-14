@@ -630,6 +630,16 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  shortcut: kept in this page only; a reload of the window ends the loop. */
   const loop = ref<Loop>()
   const drafting = ref(false)
+  const submitting = ref(false)
+  // Switching Plan on or off writes a timeline marker, not a first message.
+  const setupOnly = computed(() => items.value.every((item) => {
+    if (item.kind !== 'event') return false
+    const entry = tree.value.byId.get(item.entryId)
+    return entry?.type === 'mode_change' && !entry.data?.goal
+  }))
+  // An optimistic prompt isn't a conversation until omp accepts it or starts the turn.
+  const atStart = computed(() => !openAgent.value && setupOnly.value && !live.value.messages.length
+    && !streaming.value && (!pendingPrompt.value || submitting.value) && !(phase.value === 'starting' && target.file))
   let loopTimer: ReturnType<typeof setTimeout> | undefined
   let loopBusy = false
   watch(() => [loop.value, core.value.activity, core.value.settled, drafting.value, core.value.dialogs.length, core.value.pendingPrompt, core.value.info?.queuedMessages] as const, () => {
@@ -1240,9 +1250,16 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
     /** Send a message. A session that isn't running starts again first, as Restart does. */
     async prompt(message: string, images?: ImageBlock[]): Promise<void> {
-      if (handle.value === undefined && !startPromise) await start()
-      await ready()
-      return prompt(message, images)
+      const first = atStart.value && !submitting.value
+      if (first) submitting.value = true
+      try {
+        if (handle.value === undefined && !startPromise) await start()
+        await ready()
+        await prompt(message, images)
+      }
+      finally {
+        if (first) submitting.value = false
+      }
     },
     async followUp(message: string): Promise<void> {
       await ready()
@@ -1398,10 +1415,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     }),
     /** The loop ompi runs (§3.3). */
     loop: computed(() => loop.value),
-    /** The composer has a draft (or not): a loop's next round waits for it. */
-    setDrafting(on: boolean): void {
-      drafting.value = on
-    },
+    atStart,
+    submitting,
+    drafting,
     /** Send `spec.prompt` now, and again after each turn until its stop says so. */
     async startLoop(spec: LoopSpec): Promise<void> {
       await ready()

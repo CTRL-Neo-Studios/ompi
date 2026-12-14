@@ -204,7 +204,7 @@ const readout = computed(() => {
         </template>
       </UPopover>
       <UPopover
-        v-else
+        v-else-if="!session.atStart.value"
         v-model:open="projectsOpen"
         :content="{ align: 'start', sideOffset: 6 }"
       >
@@ -227,6 +227,7 @@ const readout = computed(() => {
         </template>
       </UPopover>
       <span
+        v-if="noProject || !session.atStart.value"
         class="text-muted"
         aria-hidden="true"
       >/</span>
@@ -321,7 +322,7 @@ const readout = computed(() => {
       />Compacting…
     </span>
     <HeaderBranch
-      v-if="session"
+      v-if="session && !session.atStart.value"
       :key="view?.id"
       :session="session"
     />

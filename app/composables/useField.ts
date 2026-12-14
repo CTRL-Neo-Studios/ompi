@@ -458,7 +458,7 @@ export function useField(): FieldApi {
       }
 
       wake()
-      wakeMounted = wake
+      wakeMounted = moved
       if (import.meta.dev) {
         Object.assign(window, {
           __ompiField: {

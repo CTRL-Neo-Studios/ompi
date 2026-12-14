@@ -13,6 +13,8 @@ export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projec
 
 export interface UiState {
   paletteOpen: Ref<boolean>
+  paletteTerm: Ref<string>
+  destinationOpen: Ref<boolean>
   /** The Usage dialog (UI-OVERHAUL §7), from the sidebar's foot or the header's readout. */
   usageOpen: Ref<boolean>
   /** The right sidebar (⌘\), as the user last set it; closed until they open it. Only session
@@ -50,6 +52,8 @@ let ui: UiState | undefined
 export function useUi(): UiState {
   ui ??= {
     paletteOpen: ref(false),
+    paletteTerm: ref(''),
+    destinationOpen: ref(false),
     usageOpen: ref(false),
     sidePanelOpen: useLocalStorage('ompi:right-sidebar', false),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),

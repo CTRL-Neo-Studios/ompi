@@ -1,6 +1,7 @@
 // bun test app/utils/omp
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { DOMParser } from 'linkedom'
+import { requestPreview } from '../home'
 import type { ChoiceField, TextField } from './form'
 import { cardQuestion, fieldError, fieldQuestions, formData, formErrors, initialInput, parseHtmlForm, pick, setOther, spansText } from './form'
 
@@ -31,6 +32,11 @@ const DECK = `<form>
     <card name="stale_badge" no="Later"><img src="shots/badge.png" alt="Badge after logout"><p>Badge count lags after logout</p></card>
   </booldeck>
 </form>`
+
+test('Home previews the question, not the raw form, context or prefilled answer', () => {
+  expect(requestPreview({ id: '1', method: 'form', html: STORE })).toBe('Session store')
+  expect(requestPreview({ id: '2', method: 'form', html: DECK })).toBe('N+1 queries in /orders')
+})
 
 describe('parsing', () => {
   test('omp\'s example: context, a fieldset with a radio group, a number field', () => {

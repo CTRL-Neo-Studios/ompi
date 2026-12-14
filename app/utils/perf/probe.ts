@@ -1070,7 +1070,10 @@ async function home(path: string): Promise<void> {
   const cards = () => document.querySelectorAll('.card:not(.add)').length
   const sidebarProjects = () => document.querySelectorAll('nav.side section[data-project]').length
   Object.assign(detail, { projects: folders.length, added, settingsLongest: settingsFrames, homeLongest: homeFrames, cards: cards(), sidebarProjects: sidebarProjects() })
-  // Filter as typed: each key to the frame that shows its result.
+  // Filter as typed in the full collection, not Home's recent cards.
+  shown('button[aria-label="All projects"]')?.click()
+  await nextFrame()
+  detail.allCards = cards()
   const filter = shown('input[aria-label="Filter projects"]')
   if (filter instanceof HTMLInputElement) {
     filter.focus()

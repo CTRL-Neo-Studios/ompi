@@ -232,7 +232,8 @@ const sideEarlier = ref(false)
 // Goal… and Loop… from the Mode menu (plans/W43-modes.md §3.2, §3.3); a loop's round waits
 // while a draft is being written.
 const modeForm = ref<'goal' | 'loop'>()
-watch(text, t => props.session.setDrafting(!!t.trim()), { immediate: true })
+const { drafting } = props.session
+watchEffect(() => (drafting.value = !!text.value || !!files.value.length || !!images.value.length || !!pasteAsk.value))
 
 // Send later (§3.8).
 const atTime = ref<string>()
@@ -396,14 +397,15 @@ async function send(mode: 'send' | 'followUp') {
   const message = compose()
   if (!message && !images.value.length) return
   const imgs = images.value
-  const kept = { files: files.value, pastes: pastes.value }
+  const kept = { text: text.value, files: files.value, pastes: pastes.value }
   sent()
+  if (s.atStart.value) focusInput()
   try {
     if (mode === 'followUp' && s.streaming.value) await s.followUp(message)
     else await s.prompt(message, imgs)
   }
   catch (e) {
-    text.value = raw
+    text.value = kept.text
     files.value = kept.files
     images.value = imgs
     pastes.value = kept.pastes
@@ -628,7 +630,7 @@ const placeholder = computed(() =>
       ? 'Describe what to plan…'
       : props.session.streaming.value
         ? `Steer the current turn (${kbds('queue').map(getKbdKey).join(macOS.value ? '' : '+')} queues a follow-up)…`
-        : 'Ask omp to do something…'),
+        : props.session.atStart.value ? 'What are we working on?' : 'Ask omp to do something…'),
 )
 </script>
 

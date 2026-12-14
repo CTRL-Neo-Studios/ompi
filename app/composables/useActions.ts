@@ -31,7 +31,7 @@ function guarded(items: CommandPaletteItem[], report: (message: string) => void)
 const promptItems = (items: readonly Item[]): CommandPaletteItem[] =>
   items.flatMap(i => (i.kind === 'user' ? [{ label: firstLine(i.text) || '(attachments)', icon: 'i-lucide-message-square', onSelect: () => revealEntry(i.entryId) }] : [])).reverse()
 
-export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, messages: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]> } {
+export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, messages: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, onCloseAutoFocus: (event: Event) => void } {
   const tabs = useTabs()
   const ws = useWorkspaces()
   const newSessionHere = useNewSessionHere()
@@ -39,6 +39,16 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   const openHistory = useOpenHistory()
   const u = useUi()
   const report = useReport()()
+  // Let Search release its focus trap before opening the destination picker or focusing the editor.
+  const overview = useProjectOverview()
+  let afterClose: (() => unknown) | undefined
+  function onCloseAutoFocus(event: Event) {
+    if (!afterClose) return
+    event.preventDefault()
+    const action = afterClose
+    afterClose = undefined
+    background(action, report)
+  }
   const move = useMoveSession()
   const tools = useSessionTools()
   const pluginViews = usePluginViews()
@@ -47,6 +57,15 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   const insert = (text: string) => {
     u.composerInsert.value = { text, seq: (u.composerInsert.value?.seq ?? 0) + 1 }
   }
+
+  const threads = computed(() => conversations(ws.sessions.value))
+  const searching = computed(() => !!u.paletteTerm.value.trim() && !u.paletteMessages.value)
+  const sessionItem = ({ meta: m, label }: typeof threads.value[number]) => ({
+    label: label || m.lastPrompt || 'Untitled session',
+    suffix: ws.byPath(m.cwd, m.file)?.name ?? baseName(m.cwd),
+    icon: 'i-lucide-message-square',
+    onSelect: () => openHistory(m),
+  })
 
   const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
     const s = tabs.activeSession.value
@@ -73,7 +92,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             label: 'New session',
             icon: 'i-lucide-plus',
             kbds: kbds('newSession'),
-            onSelect: newSessionHere,
+            onSelect: () => { afterClose = newSessionHere },
           },
           {
             label: 'New conversation without a project',
@@ -101,17 +120,27 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           {
             label: 'Open session…',
             icon: 'i-lucide-history',
-            children: conversations(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
-              label: label ?? 'Untitled session',
-              suffix: ws.byPath(m.cwd, m.file)?.name ?? baseName(m.cwd),
-              icon: 'i-lucide-message-square',
-              onSelect: () => openHistory(m),
-            })),
+            children: threads.value.slice(0, 300).map(sessionItem),
           },
           { label: 'New project…', icon: 'i-lucide-folder-plus', onSelect: () => create() },
         ],
       },
     ]
+    if (searching.value) {
+      out.unshift({
+        id: 'projects',
+        label: 'Projects',
+        items: ws.workspaces.value.map(w => ({
+          label: w.name,
+          icon: 'i-lucide-layers',
+          onSelect: () => { afterClose = () => overview(w.id) },
+        })),
+      }, {
+        id: 'threads',
+        label: 'Conversations',
+        items: threads.value.map(sessionItem),
+      })
+    }
     if (s) {
       const meta = ws.sessions.value.find(m => m.file === s.sessionFile.value)
       out.push({
@@ -202,5 +231,5 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
     return s ? [{ id: 'messages', label: 'Go to message', items: guarded(promptItems(s.items.value), report) }] : []
   })
 
-  return { groups, messages }
+  return { groups, messages, onCloseAutoFocus }
 }

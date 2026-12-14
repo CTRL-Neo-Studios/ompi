@@ -267,6 +267,18 @@ const empty = computed(() => !session.value.items.value.length && !session.value
 
 /** This tab is the one shown: the transcript stays mounted while hidden and notes its place. */
 const active = computed(() => tabs.activeId.value === props.tab.id)
+const atStart = resolved.atStart
+// Measure only on the first send. The same editor, canvas and request slot stay mounted.
+watch(atStart, async (start) => {
+  const el = island.value
+  if (start || !active.value || !el || !matchMedia('(min-height: 600px) and (prefers-reduced-motion: no-preference)').matches) return
+  const before = el.getBoundingClientRect().bottom
+  await nextTick()
+  const dy = before - el.getBoundingClientRect().bottom
+  if (dy >= 0 || !el.isConnected) return
+  const slide = el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+  slide.onfinish = () => useField().pulse()
+})
 
 // Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
 // and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
@@ -384,7 +396,7 @@ watch(
         </p>
         <!-- A resumed session shows its newest entries from the file while omp starts. -->
         <SessionLoading
-          v-if="session.phase.value === 'starting' && empty"
+          v-if="!atStart && session.phase.value === 'starting' && empty"
           class="view-in"
           :stage="session.startStage.value"
           :resumed="!!session.sessionFile.value"
@@ -396,13 +408,8 @@ watch(
           :session="session"
           class="view-in"
         />
-        <NewSessionStart
-          v-else-if="empty"
-          :session="session"
-        />
-
         <Transcript
-          v-else
+          v-else-if="!atStart"
           ref="transcript"
           :session="session"
           :live="hasLive"
@@ -478,9 +485,17 @@ watch(
         </div>
 
         <!-- The island: the request slot fused to the top of the composer. -->
-        <div class="sticky bottom-0 z-10 pb-4">
+        <div
+          class="z-10 pb-4"
+          :class="atStart ? 'draft-page' : 'sticky bottom-0'"
+        >
+          <NewSessionContext
+            v-if="atStart"
+            :session="session"
+          />
           <!-- The transcript fades into a blur that grows toward the composer. -->
           <ProgressiveBlur
+            v-else
             edge="bottom"
             :layers="6"
             :step="2"
@@ -575,6 +590,10 @@ watch(
               @tui-command="onTuiCommand"
             />
           </div>
+          <NewSessionStart
+            v-if="atStart"
+            :session="session"
+          />
         </div>
       </UContainer>
     </template>
@@ -582,6 +601,20 @@ watch(
 </template>
 
 <style scoped>
+.draft-page { position: relative; display: flex; flex-direction: column; margin-top: auto; padding-top: calc(var(--ui-header-height) + 1rem); }
+.start-extra { order: -1; margin-bottom: 1.5rem; }
+.draft-page:has(.tall) .start-extra { display: none; }
+@media (max-height: 540px) {
+  .draft-page { padding-top: var(--ui-header-height); }
+  .start-extra { display: none; }
+}
+@media (min-height: 600px) and (prefers-reduced-motion: no-preference) {
+  .draft-page { margin-block: auto; padding-block: var(--ui-header-height); }
+  /* Menus open above the editor. Reserve half its height plus the top row and header. */
+  .draft-page :deep(.composer > .bottom-full) { max-height: clamp(6rem, 50dvh - 50% - 5rem, 20rem); overflow-y: auto; }
+  /* Outside the centering calculation: late history and the first keystroke never move the editor. */
+  .start-extra { position: absolute; inset: calc(100% - 1rem) 0 auto; margin: 0; }
+}
 .to-end { translate: -50% 0; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
