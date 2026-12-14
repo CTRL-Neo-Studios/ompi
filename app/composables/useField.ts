@@ -127,6 +127,9 @@ export function useField(): FieldApi {
       let quick = 0
       /** The patch is still on its way to where the rules want it, or the rules want it moving. */
       let lifeBusy = false
+      /** It travels or swells fast enough that 25 fps reads as steps (caret to the middle, an
+       *  ending): every display frame then, for the second or so it lasts. */
+      let travelling = false
       let lastDt = 0
 
       // Cached geometry. `refs`: the set of islands may have changed; `dirty`: some rect may have
@@ -291,7 +294,7 @@ export function useField(): FieldApi {
           // Reduced motion: one still frame at the middle; an ending shows only as its colour.
           ;[lx, vx, spread, wide, glow, quick] = [0.5, 0, 0.5, 0, 1, 0]
           error = want.error
-          lifeBusy = false
+          lifeBusy = travelling = false
           return
         }
         const dt = lastDt
@@ -304,6 +307,7 @@ export function useField(): FieldApi {
         quick += (want.quick - quick) * k
         error += (want.error - error) * (1 - Math.exp(-dt * 10))
         lifeBusy = !want.steady || Math.abs(want.x - lx) > 0.002 || Math.abs(vx) > 0.002 || Math.abs(want.glow - glow) > 0.005 || Math.abs(want.spread - spread) > 0.003 || error > 0.01
+        travelling = Math.abs(vx) > 0.15 || Math.abs(want.spread - spread) > 0.04 || Math.abs(want.wide - wide) > 0.04
       }
 
       // `--rim` is written only when its value or its island changes.
@@ -325,7 +329,7 @@ export function useField(): FieldApi {
         && (busy() || motion.energy >= 0.02 || kick > 0.01 || (living() && lifeBusy) || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))
 
       /** How long a frame lasts at the current rate. */
-      const frameMs = () => (still.matches ? STILL_MS : !busy() && motion.energy < 0.02 && kick <= 0.01 && !(living() && lifeBusy) ? REST_MS : FRAME_MS)
+      const frameMs = () => (still.matches ? STILL_MS : living() && travelling ? 0 : !busy() && motion.energy < 0.02 && kick <= 0.01 && !(living() && lifeBusy) ? REST_MS : FRAME_MS)
 
       // A drawing fault is reported once and the loop carries on: the field is decoration.
       let reported = false
@@ -344,7 +348,9 @@ export function useField(): FieldApi {
           if (!reported) console.error('[field]', e)
           reported = true
         }
-        if (moving()) timer = window.setTimeout(wake, frameMs() - 1)
+        if (!moving()) return
+        if (living() && travelling) raf = requestAnimationFrame(draw)
+        else timer = window.setTimeout(wake, frameMs() - 1)
       }
 
       /** Draws a frame. */
@@ -385,7 +391,7 @@ export function useField(): FieldApi {
             ease(want)
             motion.clock += dt * 0.05 * quick
           }
-          else lifeBusy = false
+          else lifeBusy = travelling = false
           paintPanel(!!want)
           breathe(!!want?.resting && !lifeBusy && !still.matches && document.hasFocus() && !document.hidden)
         }

@@ -47,7 +47,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing planned | |
+| W60 | The top row's buttons and notifications in ompi: Home, Search and New session kept at the tabs' left, Notifications and Settings at their right, with even room; a session that needs an answer or finished says so in ompi while ompi is in front and with a system notification while it isn't, each with its switch, and a list under the bell; Home without its composer, Open a folder… by the projects' filter; the sidebar without the rows the top row holds. Asked for by the user on 13 December. Planned; decisions waiting | [plans/W60-top-row-and-notifications.md](plans/W60-top-row-and-notifications.md) |
 
 ## Later
 

@@ -231,6 +231,12 @@ content / GPU:
 - A run's cost (§3.6's third limit) wasn't measured: the field already draws at 25 fps while
   streaming, and the patch adds no frames there.
 
+- **After your look** (13 December, "jittery, extremely laggy" from the caret to the middle): the
+  patch travelled at the field's 25 fps, so a long move showed as steps. While it travels fast
+  (faster than 0.15 of the composer's width a second) or swells, it now draws every display frame
+  (`travelling` in `useField.ts`), for the second or so that lasts; typing's small moves stay at 25.
+  In the harness the move from the caret to the middle drew 57 frames in 0.5 s, 8–9 ms apart.
+
 - Once, after reloading the harness page, a session's pane failed with "No session for tab …"; it
   didn't come back in a dozen reloads. Reloading inside the Tern pane also left it on
   `about:blank` twice, so the page's reload there is suspect; noted, not chased.
