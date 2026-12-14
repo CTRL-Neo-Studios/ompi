@@ -605,3 +605,13 @@ From `plans/W60-top-row-and-notifications.md` §5–§6, 13 December 2026.
 | Notifications for more than the two moments (an update of ompi, a job ending, omp's reports) | Not built | `notificationFor` |
 | The open tabs' dropdown (the user's first idea) | Dropped for the buttons (W60.D1) | `TopTabs.vue` |
 | Not seen | A system notification; a question's notice; Windows; the native window | The dev build |
+
+## 21. The dancing lights, left by W61
+
+From `plans/W61-dancing-lights.md` §5–§6, 13 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| Lights in Technical | Not built, with W59's Technical part | `paintWindow` in `useField.ts` |
+| Fireflies drifting at rest | Left out for the cost (W61.D1) | `stepRow` in `useField.ts` |
+| Not seen | A failed run; reduced motion; the native window | The dev build |

@@ -49,7 +49,7 @@ const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: numb
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
-trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), () => useTabs().activeSession.value === props.session, useEnding(props.session))
+trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), () => useTabs().activeSession.value === props.session, useEnding(props.session), props.session.heard)
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()
@@ -614,6 +614,12 @@ const placeholder = computed(() =>
     class="composer soft-edge"
     :class="{ fused, tall }"
   >
+    <!-- The dancing lights (plans/W61): drawn by the field, above the glass, which would blur
+         them into a glow; in the foot's padding, under the controls. -->
+    <canvas
+      class="lights-row"
+      aria-hidden="true"
+    />
     <!-- Something dragged from the file manager: while it's anywhere in the window the composer
          shows it takes files; over it, what a drop does. -->
     <div
@@ -1103,6 +1109,8 @@ const placeholder = computed(() =>
 }
 :root[data-preset="default"].dark .composer { box-shadow: inset 0 1px 0 #ffffff26; }
 :root[data-preset="default"] .composer.fused { box-shadow: none; }
+.lights-row { position: absolute; right: 12px; bottom: 1px; left: 12px; display: none; height: 8px; pointer-events: none; }
+:root[data-preset="default"] .lights-row { display: block; }
 .mark { position: absolute; top: 12px; right: 38px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 /* omp's own tint for its keywords: a warm gradient on the word. */
 .kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }

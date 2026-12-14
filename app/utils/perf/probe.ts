@@ -71,7 +71,10 @@ const OFF_CSS: Record<string, string> = {
   acts: '.acts{display:none!important}',
   // The living composer (plans/W59): its breathing; its following stops where the field checks
   // `perfOff('life')`.
-  life: '.breathing,.breathing::after{animation:none!important}',
+  life: '.breathing,.breathing::after,.breathing .lights-row{animation:none!important}',
+  // The dancing lights (plans/W61) alone, W59's patch kept: nothing to hide, the field checks
+  // `perfOff('lights')`.
+  lights: '',
   // History hidden, the live turn kept: UChatMessages' `article`s and any entry row without it.
   chat: 'article:not(:has([data-live-turn])),[id^="entry-"]:not(:has([data-live-turn])){content-visibility:hidden!important}',
 }
@@ -310,7 +313,7 @@ function clockStep(): number {
 
 /** Turn kill-switches on by name; an empty list turns them all off. */
 function off(names: string[]): void {
-  for (const n of names) if (!OFF_CSS[n]) console.warn('[perf] no kill-switch', n)
+  for (const n of names) if (!(n in OFF_CSS)) console.warn('[perf] no kill-switch', n)
   let style = document.getElementById('ompi-perf-off')
   if (!style) {
     style = document.createElement('style')

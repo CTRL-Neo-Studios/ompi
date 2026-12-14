@@ -296,8 +296,9 @@ html[data-preset="technical"] .field-under { position: fixed; }
    rim breathe as an opacity animation the compositor runs, with no frame drawn. */
 @keyframes breathe { 50% { opacity: .5; } }
 html[data-preset="default"] .field-under.breathing,
-html[data-preset="default"] .island.breathing::after { animation: breathe 5s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .breathing, .breathing::after { animation: none !important; } }
+html[data-preset="default"] .island.breathing::after,
+html[data-preset="default"] .island.breathing .lights-row { animation: breathe 5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .breathing, .breathing::after, .breathing .lights-row { animation: none !important; } }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited

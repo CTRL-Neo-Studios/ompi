@@ -8,8 +8,9 @@ import type { Session } from '~/composables/useSession'
 import { ENDING_MS, typed } from '~/utils/composer-life'
 import type { Ending, LifeInput } from '~/utils/composer-life'
 
-/** The composer in front, as the rules read it; `now` and `running` are the field's. */
-export const lifeState: Omit<LifeInput, 'now' | 'running'> = { focused: false, typedAt: 0, typing: 0 }
+/** The composer in front, as the rules read it; `now` and `running` are the field's. `heard`: its
+ *  session's count of omp's chunks and last tool start, for the lights (plans/W61 §3.3). */
+export const lifeState: Omit<LifeInput, 'now' | 'running'> & { heard?: { chunks: number, toolAt: number } } = { focused: false, typedAt: 0, typing: 0 }
 
 let wakeField: (() => void) | undefined
 /** The field's wake, set while it is mounted. */
@@ -36,9 +37,9 @@ const TYPING = new Set(['Backspace', 'Delete', 'Enter', 'Tab'])
 /**
  * Follow the composer `root` (its `.composer` box) while `active` (its session is in front): the
  * caret's place in the plain text box (`textarea`) or the Markdown editor, the selection, keys,
- * and the session's `ending`.
+ * the session's `ending`, and what omp sends it (`heard`).
  */
-export function trackComposer(root: Ref<HTMLElement | null | undefined>, textarea: () => HTMLTextAreaElement | undefined, active: () => boolean, ending: Ref<{ kind: Ending, at: number } | undefined>): void {
+export function trackComposer(root: Ref<HTMLElement | null | undefined>, textarea: () => HTMLTextAreaElement | undefined, active: () => boolean, ending: Ref<{ kind: Ending, at: number } | undefined>, heard: { chunks: number, toolAt: number }): void {
   let raf = 0
   /** A copy of the text box's text, laid out as it is, to find where a character sits. */
   let mirror: HTMLDivElement | undefined
@@ -126,6 +127,7 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
     }
     // Focused on mount, before it was followed (the composer takes the caret as it opens).
     if (el?.contains(document.activeElement)) focusIn()
+    if (el && active()) lifeState.heard = heard
   }, { immediate: true })
   document.addEventListener('selectionchange', selection)
   // An ending told to the field: the session in front's, with a wake when its gesture ends.
@@ -138,6 +140,7 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
   // Brought to the front: its state is the field's now.
   watch(active, (on) => {
     if (!on) return
+    lifeState.heard = heard
     lifeState.focused = !!root.value?.contains(document.activeElement)
     lifeState.selection = undefined
     lifeState.ending = undefined

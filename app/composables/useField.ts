@@ -20,10 +20,10 @@
 // anything. The rAF callback is registered first in the frame, so layout is usually still clean.
 import { ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
-import { advance, glowField, palette, patch, smooth, tint, wave } from '~/utils/field'
+import { BANDS, CELL, advance, glowField, palette, patch, smooth, tint, wave } from '~/utils/field'
 import type { Calm, Motion } from '~/utils/field'
-import { life } from '~/utils/composer-life'
-import type { Life } from '~/utils/composer-life'
+import { EMBERS, addLights, chunkLight, endLights, keyLights, life, rowLevel, stepLights, toolSweep } from '~/utils/composer-life'
+import type { Life, Light } from '~/utils/composer-life'
 import { perfOff } from '~/utils/perf'
 import { lifeState, onLifeChange } from './useComposerLife'
 import { useSettings } from './useSettings'
@@ -130,6 +130,19 @@ export function useField(): FieldApi {
       /** It travels or swells fast enough that 25 fps reads as steps (caret to the middle, an
        *  ending): every display frame then, for the second or so it lasts. */
       let travelling = false
+      // The dancing lights along the composer's foot (plans/W61-dancing-lights.md): the ones lit,
+      // the still dots where the last ones stopped, and what was last heard from the composer in
+      // front, so each key, chunk, tool and ending lights once.
+      let lights: Light[] = []
+      let embers: number[] = []
+      /** The composer's strip they are drawn in, above its glass (`.lights-row`). */
+      let strip: HTMLCanvasElement | undefined
+      let stripCtx: CanvasRenderingContext2D | null = null
+      let seenTyped = 0
+      let seenHeard: object | undefined
+      let seenChunks = 0
+      let seenTool = 0
+      let seenEnding = 0
       let lastDt = 0
 
       // Cached geometry. `refs`: the set of islands may have changed; `dirty`: some rect may have
@@ -261,6 +274,11 @@ export function useField(): FieldApi {
         p = panel.getBoundingClientRect()
         islandRect = island?.getBoundingClientRect()
         composerRect = composer?.getBoundingClientRect()
+        const row = composer?.querySelector<HTMLCanvasElement>('canvas.lights-row') ?? undefined
+        if (row !== strip) {
+          strip = row
+          stripCtx = row?.getContext('2d') ?? null
+        }
         headerRect = technical ? panel.querySelector(':scope > header')?.getBoundingClientRect() : undefined
         leftRect = technical ? left?.getBoundingClientRect() : undefined
         rightRect = technical ? right?.getBoundingClientRect() : undefined
@@ -308,6 +326,51 @@ export function useField(): FieldApi {
         error += (want.error - error) * (1 - Math.exp(-dt * 10))
         lifeBusy = !want.steady || Math.abs(want.x - lx) > 0.002 || Math.abs(vx) > 0.002 || Math.abs(want.glow - glow) > 0.005 || Math.abs(want.spread - spread) > 0.003 || error > 0.01
         travelling = Math.abs(vx) > 0.15 || Math.abs(want.spread - spread) > 0.04 || Math.abs(want.wide - wide) > 0.04
+      }
+
+      /** What happened since the last frame lights the row (W61 §3.2); then each light moves on.
+       *  A light still lit keeps the frames coming; a fast one (an ending, a tool) every display
+       *  frame, as the patch travelling does. */
+      function stepRow(now: number, dt: number) {
+        const heard = lifeState.heard
+        // Another session in front: its counts are where it is, not news.
+        if (heard !== seenHeard) {
+          seenHeard = heard
+          seenChunks = heard?.chunks ?? 0
+          seenTool = heard?.toolAt ?? 0
+          lights = []
+        }
+        if (still.matches) {
+          lights = []
+          seenTyped = lifeState.typedAt
+          return
+        }
+        let born: Light[] = []
+        if (lifeState.typedAt !== seenTyped) {
+          seenTyped = lifeState.typedAt
+          if (lifeState.focused && lifeState.caret !== undefined) born = keyLights(lifeState.caret, now)
+        }
+        // At most one chunk's light a frame: a burst between frames is one light.
+        if (heard && heard.chunks !== seenChunks) {
+          seenChunks = heard.chunks
+          born = [...born, chunkLight(heard.chunks, now)]
+        }
+        if (heard && heard.toolAt !== seenTool) {
+          seenTool = heard.toolAt
+          born = [...born, toolSweep(now)]
+        }
+        if (born.length) lights = addLights(lights, born)
+        const ending = lifeState.ending
+        if (ending && ending.at !== seenEnding) {
+          seenEnding = ending.at
+          lights = endLights(lights, ending.kind, now)
+        }
+        if (!lights.length) return
+        const stepped = stepLights(lights, dt, now)
+        lights = stepped.lights
+        if (stepped.ended.length) embers = [...embers, ...stepped.ended].slice(-EMBERS)
+        lifeBusy = true
+        travelling ||= lights.some(l => Math.abs(l.v) > 0.5)
       }
 
       // `--rim` is written only when its value or its island changes.
@@ -390,6 +453,7 @@ export function useField(): FieldApi {
           if (want) {
             ease(want)
             motion.clock += dt * 0.05 * quick
+            stepRow(now, dt)
           }
           else lifeBusy = travelling = false
           paintPanel(!!want)
@@ -454,6 +518,7 @@ export function useField(): FieldApi {
           const lit = alive ? Math.max(0, glow) : 1
           patch(p, at as [number, number, number, number], (light ? 0.95 : 1.25) * lit * (1 + 0.5 * kick), 0.4, motion.clock, toWindow, dot)
           ctx!.restore()
+          paintRow(alive && !perfOff('lights'), b.width, red)
 
           // 2 · The rim takes the field's colour along the box, strongest over a crest. The stops
           // are already quantised (a palette band, a whole percent), so most frames write nothing.
@@ -469,6 +534,45 @@ export function useField(): FieldApi {
             })
             rim(island, `linear-gradient(90deg, ${stops.join(', ')})`)
           }
+        }
+      }
+
+      /** The lights' row (W61 §3.1), in the composer's strip: 8 px tall along its foot, 12 px in at
+       *  each side, under the controls, where nothing is read; one dot every CELL px. A tool's
+       *  sweep is drawn in the palette's lower bands; the embers and the caret's place dim and
+       *  still. `w`: the composer's width, as places along the row are shares of it, like the
+       *  caret's. `red`: how much of the error colour. */
+      function paintRow(alive: boolean, w: number, red: number) {
+        const c = stripCtx
+        if (!c || !strip) return
+        const k = devicePixelRatio || 1
+        const width = Math.max(0, w - 24)
+        if (strip.width !== Math.round(width * k) || strip.height !== Math.round(8 * k)) {
+          strip.width = Math.round(width * k)
+          strip.height = Math.round(8 * k)
+        }
+        c.setTransform(k, 0, 0, k, 0, 0)
+        c.clearRect(0, 0, width, 8)
+        if (!alive || width <= 0) return
+        const now = last
+        const reach = (CELL * 1.6) / w
+        const lit = lights.filter(l => !l.tool)
+        const sweeps = lights.filter(l => l.tool)
+        const caret = lifeState.focused ? lifeState.caret : undefined
+        for (let x = CELL / 2; x < width; x += CELL) {
+          const at = (x + 12) / w
+          const near = (p: number) => Math.max(0, 1 - Math.abs(at - p) / reach)
+          let t = rowLevel(at, lit, now, reach)
+          t = Math.max(t, 0.55 * rowLevel(at, sweeps, now, reach * 2))
+          for (const e of embers) t = Math.max(t, 0.22 * near(e))
+          if (caret !== undefined) t = Math.max(t, 0.45 * near(caret))
+          if (t * BANDS < 1) continue
+          // Lit dots stand out from the glass: from the palette's middle band up.
+          const band = 0.35 + 0.65 * Math.min(1, t)
+          c.beginPath()
+          c.arc(x, 4, 0.9 + 1.6 * Math.min(1, t), 0, Math.PI * 2)
+          c.fillStyle = tint(red > 0.5 ? errorColours : colours.value, band)
+          c.fill()
         }
       }
 
@@ -501,7 +605,7 @@ export function useField(): FieldApi {
 
       wake()
       wakeMounted = wake
-      if (import.meta.dev) Object.assign(window, { __ompiField: { canvas, frames: () => frame, motion: () => motion, on: () => on.value, life: () => ({ x: lx, spread, wide, glow, error, busy: lifeBusy, breathing: canvas.classList.contains('breathing'), told: { ...lifeState } }) } })
+      if (import.meta.dev) Object.assign(window, { __ompiField: { canvas, frames: () => frame, motion: () => motion, on: () => on.value, life: () => ({ x: lx, spread, wide, glow, error, busy: lifeBusy, breathing: canvas.classList.contains('breathing'), told: { ...lifeState }, lights: lights.map(l => ({ ...l })), embers: [...embers] }) } })
       return () => {
         wakeMounted = undefined
         onLifeChange(undefined)
