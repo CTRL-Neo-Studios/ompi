@@ -371,7 +371,7 @@ const isHere = (path: string) => sameFolder(path) === sameFolder(here.value)
 const short = (path: string) => tilde(path, ws.home.value)
 const sessionsIn = (path: string) => ws.sessions.value.filter(s => sameFolder(s.cwd) === sameFolder(path)).length
 function openThere(w: Worktree): void {
-  const p = ws.byPath(w.path) ?? ws.byPath(here.value)
+  const p = ws.byId(props.session.target.workspaceId)
   if (p) tabs.openSession({ cwd: w.path, workspaceId: p.id, model: p.prefs.model })
 }
 async function removeWorktree(w: Worktree): Promise<void> {

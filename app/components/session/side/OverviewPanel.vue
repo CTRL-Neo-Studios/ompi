@@ -24,7 +24,7 @@ const toast = useToast()
 
 // The project's folders (plans/W56-projects.md §3.5).
 const project = computed(() => props.session.target.project?.())
-const workspace = computed(() => useWorkspaces().byPath(props.session.target.cwd))
+const workspace = computed(() => ws.byId(props.session.target.workspaceId))
 const folders = useProjectFolders()
 const terminals = useTerminals()
 const folderMenu = (path: string): MenuItems => [
@@ -89,7 +89,7 @@ const ws = useWorkspaces()
 /** Shown when the session works outside its project's folder: a worktree, or after `/move`. */
 const folder = computed(() => {
   const cwd = props.session.target.cwd
-  return sameFolder(ws.byPath(cwd)?.path ?? '') === sameFolder(cwd) ? undefined : tilde(cwd, ws.home.value)
+  return sameFolder(workspace.value?.path ?? '') === sameFolder(cwd) ? undefined : tilde(cwd, ws.home.value)
 })
 watch(() => [props.session.settled.value, props.session.handle.value, props.session.target.cwd] as const, async () => {
   if (props.session.handle.value === undefined) return
@@ -347,7 +347,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 
     <!-- The project's folders and words (plans/W56-projects.md §3.5): reference, folded. -->
     <SideSection
-      v-if="project && (project.folders.length > 1 || project.folders.some(f => f.tags.length))"
+      v-if="project"
       title="Folders"
       :summary="String(project.folders.length)"
     >
@@ -377,7 +377,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
         class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
         @click="folders(workspace)"
       >
-        Folders…<UIcon
+        Project settings…<UIcon
           name="i-lucide-chevron-right"
           class="size-3.5"
         />

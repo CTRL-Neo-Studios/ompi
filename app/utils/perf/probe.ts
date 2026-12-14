@@ -1007,7 +1007,7 @@ async function startup(path: string, seconds: number): Promise<void> {
   // The workspace lives under the temp folder, which the sidebar hides unless it was added.
   const registered = !ws.byPath(path)
   const from = registered ? performance.now() : 0
-  if (registered) await ws.addFolder(path)
+  if (registered) await ws.createProject(path, { name: path })
   const collapsed = ui.sidebarCollapsed.value
   ui.sidebarCollapsed.value = false
   try {
@@ -1052,7 +1052,7 @@ async function home(path: string): Promise<void> {
   let added = 0
   for (const f of folders) {
     if (ws.byPath(f)) continue
-    await ws.addFolder(f)
+    await ws.createProject(f, { name: f.split('/').at(-1) })
     added++
   }
   await sleep(1500)
@@ -1069,7 +1069,7 @@ async function home(path: string): Promise<void> {
     homeFrames.push(await longest(() => t.open({ kind: 'empty' })))
   }
   const cards = () => document.querySelectorAll('.card:not(.add)').length
-  const sidebarProjects = () => document.querySelectorAll('nav.side section').length
+  const sidebarProjects = () => document.querySelectorAll('nav.side section[data-project]').length
   Object.assign(detail, { projects: folders.length, added, settingsLongest: settingsFrames, homeLongest: homeFrames, cards: cards(), sidebarProjects: sidebarProjects() })
   // Filter as typed: each key to the frame that shows its result.
   const filter = shown('input[aria-label="Filter projects"]')

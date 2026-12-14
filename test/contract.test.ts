@@ -169,6 +169,8 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     const lib = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-lib-')))
     const gone = `${lib}-gone`
     await Bun.write(`${lib}/strings.ts`, 'export const shout = 1\n')
+    await Bun.write(`${lib}/shared/lib.ts`, 'export const lib = 1\n')
+    await Bun.write(`${omp.cwd}/shared/app.ts`, 'export const app = 1\n')
     const set = (libTags: string[], more: { path: string, tags: string[] }[] = [], drop: string[] = []) =>
       omp.bridge('project.set', { name: 'Drive hub', folders: [{ path: omp.cwd, tags: ['main'] }, ...(libTags.length ? [{ path: lib, tags: libTags }] : []), ...more], drop })
     const prompt = async () => [(await data({ type: 'get_state' })).systemPrompt].flat().join('\n')
@@ -182,6 +184,10 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       // `@` finds a file in the added folder by its whole path.
       const found = ((await omp.bridge('files.find', { query: 'strings' })) as { matches: { path: string, dir: boolean }[] }).matches
       expect(found).toContainEqual({ path: join(lib, 'strings.ts'), dir: false })
+      const find = async (query: string) => ((await omp.bridge('files.find', { query })) as { matches: { path: string }[] }).matches.map(m => m.path)
+      expect(await find('shared/')).toEqual(expect.arrayContaining(['shared/app.ts', join(lib, 'shared/lib.ts')]))
+      expect(await find(`${basename(lib)}/str`)).toContain(join(lib, 'strings.ts'))
+      expect(await find('')).toContain(lib)
       // New words reach omp as a message with the project's words.
       expect(await set(['utils library', 'published package'])).toMatchObject({ ok: true, added: [], removed: [] })
       const told = (await projectEntries()).at(-1)
@@ -196,11 +202,13 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       // Taken out of the project: the session loses it, and says so in a row.
       expect(await set([], [], [lib])).toMatchObject({ ok: true, added: [], removed: [lib] })
       expect(await prompt()).not.toContain(lib)
+      expect(await find('shared/')).not.toContain(join(lib, 'shared/lib.ts'))
       expect((await projectEntries()).at(-1)?.details).toEqual({ added: [], removed: [lib], missing: [] })
     }
     finally {
       await omp.bridge('git.folder', { path: null })
       rmSync(lib, { recursive: true, force: true })
+      rmSync(join(omp.cwd, 'shared'), { recursive: true, force: true })
     }
   }, 60_000)
 

@@ -9,6 +9,7 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
+import { projectPaths } from '~/utils/projects'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import type { SessionMeta } from '~/utils/omp/types'
@@ -29,6 +30,7 @@ const { settings } = useSettings()
 const drop = useDropRouter()
 const toast = useToast()
 const report = useReport()()
+const create = useNewProject()
 
 const SHOWN_PER_WORKSPACE = 8
 /** Rows each "Show more" adds: a project with thousands of sessions mounted at once froze the
@@ -75,16 +77,15 @@ interface Row {
 }
 
 /** The projects listed: the most recent ones, then any older one with a session open in a view,
- *  so the session in front never loses its row. Conversations without a project last, while any. */
+ *  so the session in front never loses its row. No project is always available for one-offs. */
 const listed = computed(() => {
   const all = ws.workspaces.value
   const n = settings.value.sidebar.projects
-  const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [ws.homeOf(tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd)] : [])))
-  const none = ws.noProject.value
-  return [...all.filter((w, i) => i < n || open.has(w.path)), ...(none?.sessions.length ? [none] : [])]
+  const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [t.target.workspaceId] : [])))
+  return all.filter((w, i) => i < n || open.has(w.id))
 })
 const projects = computed(() =>
-  listed.value.map((w) => {
+  [...listed.value, ...(ws.noProject.value ? [ws.noProject.value] : [])].map((w) => {
     const roots = conversations(w.sessions)
     const limit = limits.value[w.id] ?? SHOWN_PER_WORKSPACE
     const shown = roots.slice(0, limit)
@@ -241,10 +242,7 @@ onMounted(() => {
   unregister = drop.register({
     el: () => root.value,
     priority: 1,
-    async onDrop(paths) {
-      for (const p of paths) await ws.addFolder(p)
-      toast.add({ title: paths.length === 1 ? 'Project added' : `${paths.length} projects added`, icon: 'i-lucide-folder-plus' })
-    },
+    onDrop: paths => create(paths),
   })
 })
 onBeforeUnmount(() => unregister?.())
@@ -295,16 +293,11 @@ onBeforeUnmount(() => unregister?.())
             class="h-5 w-full"
           />
         </div>
-        <p
-          v-else-if="!projects.length"
-          class="px-2 text-muted"
-        >
-          No projects yet. Open a folder, or drop one here.
-        </p>
 
         <section
           v-for="p in projects"
           :key="p.w.id"
+          :data-project="p.w.id === NO_PROJECT ? undefined : p.w.id"
         >
           <div
             v-menu="() => workspaceActions(p.w)"
@@ -312,18 +305,27 @@ onBeforeUnmount(() => unregister?.())
           >
             <button
               type="button"
-              class="item text-default"
-              :title="p.w.id === NO_PROJECT ? 'Conversations without a project, each in an empty folder of its own' : p.w.path"
-              :aria-expanded="!folded[p.w.id]"
-              @click="folded[p.w.id] = !folded[p.w.id]"
+              class="item project text-default"
+              :title="p.w.id === NO_PROJECT ? 'One-off conversations, each in an empty folder of its own' : projectPaths(p.w).join('\n')"
+              :aria-expanded="p.rows.length ? !folded[p.w.id] : undefined"
+              @click="p.rows.length ? folded[p.w.id] = !folded[p.w.id] : background(() => newSessionIn(p.w), report)"
             >
-              <!-- The folder opens and closes with the project, so nothing on the right competes
-                   with the shortcuts, counts and times the other rows end in. -->
               <UIcon
-                :name="p.w.id === NO_PROJECT ? 'i-lucide-message-square-dashed' : folded[p.w.id] ? 'i-lucide-folder' : 'i-lucide-folder-open'"
+                :name="p.w.id === NO_PROJECT ? 'i-lucide-message-square-dashed' : folded[p.w.id] ? 'i-lucide-chevron-right' : 'i-lucide-layers'"
                 class="size-4"
               />
               <span class="label">{{ p.w.name }}</span>
+            </button>
+            <button
+              type="button"
+              class="more start"
+              :aria-label="p.w.id === NO_PROJECT ? 'New conversation without a project' : `New session in ${p.w.name}`"
+              @click="background(() => newSessionIn(p.w), report)"
+            >
+              <UIcon
+                name="i-lucide-plus"
+                class="size-4"
+              />
             </button>
             <UDropdownMenu
               :items="workspaceActions(p.w)"
@@ -473,13 +475,13 @@ onBeforeUnmount(() => unregister?.())
         <button
           type="button"
           class="item text-dimmed"
-          @click="background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)"
+          @click="background(() => create(), report)"
         >
           <UIcon
             name="i-lucide-folder-plus"
             class="size-4"
           />
-          <span class="label">Open a folder…</span>
+          <span class="label">New project…</span>
         </button>
       </div>
 
@@ -545,6 +547,8 @@ onBeforeUnmount(() => unregister?.())
 /* Rows with a hover menu: the "…" replaces the time on the right. */
 .row { position: relative; }
 .row > .item { padding-right: 30px; }
+.row > .project { padding-right: 52px; }
+.more.start { right: 28px; }
 .more {
   position: absolute;
   top: 50%;

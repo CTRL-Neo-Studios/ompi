@@ -396,8 +396,6 @@ export function useField(): FieldApi {
           if (want) {
             ease(want)
             motion.clock += dt * 0.05 * quick
-            // A send's ripple (plans/W62 §3.2) runs every display frame while it spreads.
-            if (now - lifeState.sentAt < SEND_MS) lifeBusy = travelling = true
           }
           else lifeBusy = travelling = false
           paintPanel(!!want)
@@ -461,9 +459,14 @@ export function useField(): FieldApi {
           const at = light ? [bx + b.width * x, by + b.height * 0.92, rx, b.height * 0.45] : [bx + b.width * x, by + b.height * 0.56, rx, b.height * 0.52]
           const lit = alive ? Math.max(0, glow) : 1
           patch(p, at as [number, number, number, number], (light ? 0.95 : 1.25) * lit * (1 + 0.5 * kick), 0.4, motion.clock, toWindow, dot)
-          // A send ripples out from the send button, at the composer's right foot, across it all.
-          const sent = (last - lifeState.sentAt) / SEND_MS
-          if (alive && sent >= 0 && sent < 1) ripple(p, [bx, by, b.width, b.height], [bx + b.width - 28, by + b.height - 22], sent, dot)
+          // Spread from the send button's centre at display rate, only after an actual send.
+          if (alive && !still.matches && lifeState.sentAt) {
+            const sent = (last - lifeState.sentAt) / SEND_MS
+            if (sent >= 0 && sent < 1) {
+              lifeBusy = travelling = true
+              ripple(p, [bx, by, b.width, b.height], [bx + b.width - 29, by + b.height - 30], sent, dot)
+            }
+          }
           ctx!.restore()
 
           // 2 · The rim takes the field's colour along the box, strongest over a crest. The stops

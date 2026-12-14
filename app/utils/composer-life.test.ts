@@ -78,6 +78,14 @@ describe('the living composer (plans/W59 §3.2)', () => {
       // A second after the last key it is back to rest.
       expect(rowTarget(0.3, { ...typing, now: now + 2000 })).toBeLessThan(0.35)
     })
+    test('typing a follow-up near either edge keeps one rounded peak above the streaming reply', () => {
+      for (const caret of [0.03, 0.97]) {
+        const hs = along(row({ focused: true, caret, typedAt: now, typing: 3, running: true, chunks: 11, chunkAt: now }))
+        expect(hs.indexOf(Math.max(...hs))).toBe(Math.round(caret * 100))
+        expect(Math.max(...hs)).toBeLessThan(1)
+        expect(hs.every((h, k) => h > rowTarget(k / 100, row()))).toBe(true)
+      }
+    })
     test('omp\'s chunks lift where its reply has walked to; its chunks walk back and forth', () => {
       const hs = along(row({ running: true, chunks: 4, chunkAt: now - 20 }))
       expect(Math.abs(hs.indexOf(Math.max(...hs)) - Math.round(chunkPlace(4) * 100))).toBeLessThanOrEqual(5)

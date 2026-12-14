@@ -45,6 +45,8 @@ import { join } from '~/utils/paths'
 export interface SessionTarget {
   cwd: string
   workspaceId: string
+  /** A named move from No project can target one of several projects with the same folder. */
+  moveTo?: { id: string, path: string }
   /** Existing session file to resume; absent for a new session. */
   file?: string
   /** The mode the session starts in (its last one); Build when absent. */
@@ -982,12 +984,15 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   // ── The project (plans/W56-projects.md) ─────────────────────────────────────────────────
 
+  const projectRevision = ref(0)
   /** Give the bridge the project now: the session gains and loses folders to match, and the words
    *  join omp's prompt. */
   async function sendProject(reload = true): Promise<void> {
     const p = target.project?.()
     if (!p || handle.value === undefined || !caps.value.modes) return
     const r = await bridge.call('project.set', p, ProjectReply)
+    if (gitFolder.value && !p.folders.some(f => f.path === gitFolder.value)) await setGitFolder(undefined)
+    if (r.added.length || r.removed.length) projectRevision.value++
     // The bridge's message is in the file now; a turn going on brings it in when it ends.
     if (reload && !streaming.value && (r.added.length || r.removed.length)) await reloadEntries()
   }
@@ -1312,6 +1317,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     memoryFiles: afterStart(() => bridge.call('memory.files', {}, z.object({ dir: z.string(), files: z.array(z.object({ name: z.string(), text: z.string() })) }))),
     /** The project's folders again after a change (plans/W56 §3.3); nothing before the start. */
     sendProject: () => sendProject(),
+    projectRevision,
     /** The folder whose repository the Git view shows, when not the session's own (W56.D5). */
     gitFolder,
     setGitFolder: afterStart(setGitFolder),

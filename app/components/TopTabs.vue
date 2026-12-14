@@ -18,6 +18,7 @@ import { kbds } from '~/utils/shortcuts'
 import type { SessionMeta } from '~/utils/omp/types'
 
 const tabs = useTabs()
+const newSessionHere = useNewSessionHere()
 const ws = useWorkspaces()
 const overlay = useOverlay()
 const tools = useSessionTools()
@@ -39,8 +40,8 @@ const fileOf = (t: Tab) => (t.kind === 'session' ? tabs.sessionOf(t.id)?.session
 function tip(t: Tab): string {
   const title = useTabTitle(t.id)
   if (t.kind !== 'session') return title
-  const cwd = tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd
-  return `${ws.isNoProject(cwd) ? 'No project' : ws.byPath(cwd)?.name ?? baseName(cwd)} / ${title}`
+  const target = tabs.sessionOf(t.id)?.target ?? t.target
+  return `${ws.byId(target.workspaceId)?.name ?? baseName(target.cwd)} / ${title}`
 }
 
 function closeOthers(id: string): void {

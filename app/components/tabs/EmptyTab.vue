@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Home (QoL1 §3.1, view kind `empty`, ⌘T): a greeting; every project as a card with its
-// activity, with Open a folder… by their filter; recent conversations. It starts nothing by
+// activity, New project…, and access to older conversations outside ompi. It starts nothing by
 // itself (plans/W60 §3.3): a card, New session in the top row or a project's menu does. The
 // sidebar lists only the most recent projects, so this is where the rest are.
 import type { DropdownMenuItem } from '@nuxt/ui'
@@ -10,7 +10,8 @@ import type { Workspace } from '~/composables/useWorkspaces'
 import { UDropdownMenu } from '#components'
 import { Bare } from '~/utils/bare'
 import { background } from '~/utils/background'
-import { tilde } from '~/utils/paths'
+import { baseName, tilde } from '~/utils/paths'
+import { projectPaths } from '~/utils/projects'
 import { conversations, projectFacts, shortAgo } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 
@@ -24,17 +25,18 @@ const greeting = computed(() => {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
-const recent = computed(() => conversations(ws.sessions.value).filter(n => ws.workspaces.value.some(w => w.path === ws.homeOf(n.meta.cwd))).slice(0, 8))
-
-/** A folder made a project, and a session in it. */
-const openFolder = () => background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)
+const create = useNewProject()
+const openHistory = useOpenHistory()
+const expanded = ref<string>()
+const recent = computed(() => ws.workspaces.value.flatMap(w => conversations(w.sessions).slice(0, 8).map(n => ({ ...n, w })))
+  .sort((a, b) => b.latestMs - a.latestMs).slice(0, 8))
 
 // ── Projects ──────────────────────────────────────────────────────────────────────────────
 
 /** A filter shows once the grid is longer than a screenful. */
 const FILTER_FROM = 12
 const query = ref('')
-const facts = computed(() => projectFacts(ws.sessions.value, now.value.getTime(), ws.homeOf))
+const facts = computed(() => new Map(ws.workspaces.value.map(w => [w.id, projectFacts(w.sessions, now.value.getTime())])))
 /** Projects with a session open in a view, and whether one runs or waits for the user. */
 const live = computed(() => {
   const out = new Map<string, { running: boolean, waiting: boolean }>()
@@ -42,16 +44,16 @@ const live = computed(() => {
     const s = t.kind === 'session' ? tabs.sessionOf(t.id) : undefined
     if (!s) continue
     const st = tabs.statusOf(t.id)
-    const was = out.get(ws.homeOf(s.target.cwd))
-    out.set(ws.homeOf(s.target.cwd), { running: !!was?.running || st.streaming || st.agents > 0, waiting: !!was?.waiting || st.needsInput })
+    const was = out.get(s.target.workspaceId)
+    out.set(s.target.workspaceId, { running: !!was?.running || st.streaming || st.agents > 0, waiting: !!was?.waiting || st.needsInput })
   }
   return out
 })
 const cards = computed(() => {
   const q = query.value.trim().toLowerCase()
   return ws.workspaces.value
-    .filter(w => !q || w.name.toLowerCase().includes(q) || w.path.toLowerCase().includes(q))
-    .map(w => ({ w, path: tilde(w.path, ws.home.value), facts: facts.value.get(w.path), live: live.value.get(w.path) }))
+    .filter(w => !q || w.name.toLowerCase().includes(q) || projectPaths(w).some(path => path.toLowerCase().includes(q)))
+    .map(w => ({ w, folders: projectPaths(w).map(p => baseName(p) || p).join(' · '), facts: facts.value.get(w.id), live: live.value.get(w.id) }))
 })
 
 /** The project's newest session, or a new one if it has none (as the header's crumb does). */
@@ -91,13 +93,22 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             class="flex flex-col items-start gap-3"
           >
             <p class="text-muted">
-              Open a project folder to start a session in it.
+              Create a project with one or more folders, or start a one-off conversation.
             </p>
-            <UButton
-              icon="i-lucide-folder-plus"
-              label="Open a folder…"
-              @click="openFolder"
-            />
+            <div class="flex flex-wrap items-center gap-2">
+              <UButton
+                icon="i-lucide-folder-plus"
+                label="New project…"
+                @click="background(() => create(), report)"
+              />
+              <UButton
+                icon="i-lucide-message-square-dashed"
+                label="No project"
+                variant="ghost"
+                color="neutral"
+                @click="background(newConversation, report)"
+              />
+            </div>
           </div>
         </section>
 
@@ -126,11 +137,11 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             />
             <UButton
               icon="i-lucide-folder-plus"
-              label="Open a folder…"
+              label="New project…"
               size="sm"
               color="neutral"
               variant="soft"
-              @click="openFolder"
+              @click="background(() => create(), report)"
             />
           </div>
           <div class="grid">
@@ -161,7 +172,10 @@ function actions(w: Workspace): DropdownMenuItem[][] {
                     title="A session is waiting for you"
                   />
                 </span>
-                <span class="truncate font-mono text-xs text-dimmed">{{ c.path }}</span>
+                <span
+                  class="truncate text-xs text-dimmed"
+                  :title="projectPaths(c.w).join('\n')"
+                >{{ c.folders }}</span>
                 <span class="num mt-1 truncate text-xs text-muted">
                   <template v-if="c.facts">{{ c.facts.sessions }} {{ c.facts.sessions === 1 ? 'session' : 'sessions' }} · {{ shortAgo(c.facts.lastActivityMs, now.getTime()) }}</template>
                   <template v-else>No sessions yet</template>
@@ -216,6 +230,54 @@ function actions(w: Workspace): DropdownMenuItem[][] {
           </p>
         </section>
 
+        <details v-if="ws.outside.value.length">
+          <summary class="home-label cursor-pointer">
+            Not in a project · {{ ws.outside.value.length }}
+          </summary>
+          <p class="my-2 text-xs text-muted">
+            These conversations are still on disk. Create a project to continue one.
+          </p>
+          <div
+            v-for="group in ws.outside.value"
+            :key="group.path"
+          >
+            <div class="flex items-center gap-2">
+              <button
+                class="recent min-w-0 flex-1"
+                :aria-expanded="expanded === group.path"
+                @click="expanded = expanded === group.path ? undefined : group.path"
+              >
+                <UIcon
+                  :name="expanded === group.path ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+                  class="size-4 shrink-0"
+                />
+                <span class="truncate">{{ tilde(group.path, ws.home.value) }}</span>
+                <small class="num text-dimmed">{{ group.sessions.length }}</small>
+              </button>
+              <button
+                class="recent text-xs"
+                @click="background(() => create([group.path]), report)"
+              >
+                Make a project…
+              </button>
+            </div>
+            <div
+              v-if="expanded === group.path"
+              class="ms-6 flex flex-col"
+            >
+              <button
+                v-for="n in conversations(group.sessions)"
+                :key="n.meta.file"
+                class="recent"
+                @click="background(() => openHistory(n.meta), report)"
+              >
+                <span class="min-w-0 flex-1 truncate">{{ n.label ?? 'Untitled' }}</span>
+                <small class="text-dimmed">{{ shortAgo(n.meta.lastActivityMs, now.getTime()) }}</small>
+              </button>
+            </div>
+          </div>
+        </details>
+
         <section
           v-if="recent.length"
           class="flex flex-col gap-0.5"
@@ -232,10 +294,10 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             :key="n.meta.file"
             type="button"
             class="recent"
-            @click="tabs.openSession({ cwd: n.meta.cwd, workspaceId: ws.byPath(n.meta.cwd)!.id, file: n.meta.file })"
+            @click="tabs.openSession({ cwd: n.meta.cwd, workspaceId: n.w.id, file: n.meta.file })"
           >
             <span class="min-w-0 flex-1 truncate">{{ n.label ?? 'Untitled' }}</span>
-            <span class="shrink-0 text-xs text-dimmed">{{ ws.byPath(n.meta.cwd)?.name }}</span>
+            <span class="shrink-0 text-xs text-dimmed">{{ n.w.name }}</span>
             <span class="num w-8 shrink-0 text-right text-xs text-dimmed">{{ shortAgo(n.meta.lastActivityMs, now.getTime()) }}</span>
           </button>
         </section>

@@ -4,7 +4,7 @@
 // only tells the worker what changed: the caret and keys (`lifeState`, as the field hears them),
 // omp's chunks and tools (`session.heard`), a send, how a run ended, the palette, and whether to
 // run at all.
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { effectScope, onBeforeUnmount, onMounted, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { Session } from '~/composables/useSession'
 import { perfOff } from '~/utils/perf'
@@ -14,7 +14,7 @@ import { lifeState, onLifeChange } from './useComposerLife'
 
 let worker: Worker | undefined
 let ids = 0
-const post = (m: LightsMsg, transfer: Transferable[] = []) => worker?.postMessage(m, transfer)
+const post = (m: LightsMsg, options?: StructuredSerializeOptions) => worker?.postMessage(m, options)
 /** This thread's `performance.now()` on the clock the worker keeps. */
 const shared = (t: number) => (t ? performance.timeOrigin + t : 0)
 
@@ -31,8 +31,11 @@ function start(): void {
     on: settings.value.composer.living && document.hasFocus() && !document.hidden && !perfOff('life') && !perfOff('lights'),
     still: still.matches,
   })
-  watch(() => settings.value.composer.living, run)
-  watch(field.palettes, p => post({ type: 'palette', lit: p.lit, error: p.error }), { immediate: true })
+  // The shared worker outlives the first composer that mounted it.
+  effectScope(true).run(() => {
+    watch(() => settings.value.composer.living, run)
+    watch(field.palettes, p => post({ type: 'palette', lit: p.lit, error: p.error }), { immediate: true })
+  })
   for (const type of ['focus', 'blur'] as const) addEventListener(type, run)
   document.addEventListener('visibilitychange', run)
   still.addEventListener('change', run)
@@ -64,11 +67,11 @@ export function useLightsRow(canvas: Readonly<Ref<HTMLCanvasElement | null>>, se
     if (!el || !('transferControlToOffscreen' in el)) return
     if (!worker) start()
     const off = el.transferControlToOffscreen()
-    post({ type: 'add', id, canvas: off }, [off])
+    post({ type: 'add', id, canvas: off }, { transfer: [off] })
     added = true
     ro = new ResizeObserver(([e]) => {
       const r = e!.contentRect
-      post({ type: 'size', id, w: r.width, h: r.height, dpr: devicePixelRatio || 1, span: r.width + 24 })
+      post({ type: 'size', id, w: r.width, h: r.height, dpr: devicePixelRatio || 1 })
     })
     ro.observe(el)
     watch(active, (on) => {

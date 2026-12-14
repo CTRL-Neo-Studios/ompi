@@ -172,7 +172,7 @@ async function checkOutWorktree(): Promise<void> {
     title: `#${N} is checked out in a new worktree`,
     description: cwd,
     actions: [{ label: 'Open a session there', onClick: () => {
-      const w = ws.byPath(cwd) ?? ws.byPath(props.session.target.cwd)
+      const w = ws.byId(props.session.target.workspaceId)
       if (w) tabs.openSession({ cwd, workspaceId: w.id, model: w.prefs.model })
     } }],
   })

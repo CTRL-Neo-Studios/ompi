@@ -2,6 +2,7 @@
 // around the composer, where the field's patch in it should be, how wide, how bright, how quick,
 // and how much of the error colour. Pure, so the table holds in tests; `useField` eases towards
 // what it says each frame, so nothing jumps.
+import { noise } from './field'
 
 export type Ending = 'finished' | 'failed' | 'stopped'
 
@@ -119,7 +120,7 @@ export function life(i: LifeInput): Life {
 }
 
 // The dancing lights (plans/W61-dancing-lights.md, reworked by plans/W62 §3.3): a spectrum along
-// the composer's foot, columns of dots whose heights move all the time, gently at rest; typing
+// the composer's foot, slender lights whose heights move all the time, gently at rest; typing
 // sets the whole row dancing with its highest where the caret is; omp's chunks lift the place
 // its reply has walked to; a tool, a send and a finish run a front along it. Heights are 0–1.
 
@@ -148,19 +149,8 @@ export function chunkPlace(n: number): number {
   return 0.06 + 0.88 * (t < 1 ? t : 2 - t)
 }
 
-/** Smooth value noise along one line, in [0, 1]. */
-function wobble(x: number): number {
-  const i = Math.floor(x)
-  const f = x - i
-  const h = (n: number) => {
-    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453
-    return s - Math.floor(s)
-  }
-  return h(i) + (h(i + 1) - h(i)) * f * f * (3 - 2 * f)
-}
-const gauss = (d: number, w: number) => Math.exp(-((d / w) ** 2))
 /** A front at `at` along the row, `w` wide. */
-const front = (x: number, at: number, w: number) => gauss(x - at, w)
+const front = (x: number, at: number, w: number) => Math.exp(-(((x - at) / w) ** 2))
 
 /** How long a send's front takes to cross the row, from the send button at its right. */
 export const SEND_MS = 900
@@ -169,19 +159,19 @@ const TOOL_MS = 420
 /** The height the row wants at `x` (0–1 along it). */
 export function rowTarget(x: number, i: RowInput): number {
   const t = i.now / 1000
-  // At rest it never stops: a low swell that wanders along the row.
-  let h = 0.16 + 0.14 * wobble(x * 7 + t * 0.6) * wobble(x * 3 - t * 0.35 + 9)
-  // Typing: the whole row dances, highest over the caret (a spectrum's peak).
-  const kick = Math.min(1, i.typing * Math.exp(-(i.now - i.typedAt) / 500) / 1.6)
-  if (kick > 0.01) {
-    h += kick * 0.32 * wobble(x * 24 + t * 9)
-    if (i.focused && i.caret !== undefined) h += kick * gauss(x - i.caret, 0.07) * (0.7 + 0.3 * wobble(x * 40 + t * 12))
-  }
-  // omp writing: busier all along, lifted where its reply has walked to.
-  if (i.running) {
-    h += 0.12 * wobble(x * 14 + t * 4)
+  // Two slow swells passing through each other. No noise sampling while idle.
+  let h = 0.21 + 0.055 * Math.sin(x * 13 - t * 1.35) + 0.035 * Math.sin(x * 24 + t * 0.9)
+  const kick = i.now - i.typedAt < HOLD_MS ? Math.min(1, i.typing * Math.exp(-(i.now - i.typedAt) / KICK_MS) / 1.6) : 0
+  // omp writing: keep the reply's travelling lift below a follow-up being typed.
+  if (i.running && kick < 1) {
     const fresh = Math.exp(-(i.now - i.chunkAt) / 300)
-    if (fresh > 0.01) h += 0.7 * fresh * gauss(x - chunkPlace(i.chunks), 0.08)
+    const lift = fresh > 0.01 ? 0.7 * fresh * front(x, chunkPlace(i.chunks), 0.08) : 0
+    h += (1 - kick) * (0.13 * noise(x * 12, t * 3) + lift)
+  }
+  // Raise the whole row, then blend toward the peak so fast typing never clips it flat.
+  if (kick > 0.01) {
+    h += kick * (0.08 + 0.24 * noise(x * 19, t * 6))
+    if (i.focused && i.caret !== undefined) h += kick * front(x, i.caret, 0.07) * (0.95 + 0.045 * Math.sin(t * 9) - h)
   }
   const tool = (i.now - i.toolAt) / TOOL_MS
   if (tool >= 0 && tool < 1) h += 0.6 * front(x, tool, 0.05)

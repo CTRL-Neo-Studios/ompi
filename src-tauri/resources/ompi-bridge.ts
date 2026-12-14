@@ -10,7 +10,7 @@
 // The interfaces below describe omp internals that are not public API. `hello` reports
 // which ones exist so ompi can hide features whose functions disappeared in a newer omp.
 
-import { dirname as pathDirname, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
+import { basename as pathBase, dirname as pathDirname, isAbsolute, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { homedir } from 'node:os'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -1214,24 +1214,39 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
     },
 
-    /** Files and folders in the session's folder that match `query`, as omp's `@` list finds
-     *  them: ignored ones left out, dot-files in, best first (plans/W15 §3.1). `src/comp` searches
-     *  inside `src/`. Paths are relative to the session's folder; a folder's has no `/` at the end. */
+    /** Search each root, even when several contain `src/`. Only the working folder's results
+     *  are relative: an absolute mention in another root stays unambiguous. */
     async 'files.find'(a, ctx) {
       const { fuzzyFind } = await loadNatives()
       if (!fuzzyFind) throw new Error('this omp version can\'t search files for ompi')
       const cwd = sessionCwd(ctx)
       const query = typeof a.query === 'string' ? a.query : ''
       const slash = Math.max(query.lastIndexOf('/'), query.lastIndexOf('\\'))
-      const inside = slash > 0 && (await stat(pathResolve(cwd, query.slice(0, slash))).then(s => s.isDirectory(), () => false))
-      const base = inside ? query.slice(0, slash + 1) : ''
-      const find = (path: string, q: string) => fuzzyFind({ query: q, path, hidden: true, gitignore: true, cache: true, maxResults: 60, timeoutMs: 1500 }).then(f => f.matches, () => [])
-      const here = (await find(pathResolve(cwd, base), inside ? query.slice(slash + 1) : query)).map(m => ({ path: base + m.path.replace(/\/$/, ''), dir: m.isDirectory }))
-      // The session's other folders (a project's, plans/W56 §3.6), by their whole path: omp's own
-      // `@` list searches the working folder alone. Not inside a subfolder of the working one.
-      const others = inside ? [] : main()?.sessionManager?.getAdditionalDirectories?.() ?? []
-      const there = (await Promise.all(others.map(async d => (await find(d, query)).slice(0, 20).map(m => ({ path: pathJoin(d, m.path.replace(/\/$/, '')), dir: m.isDirectory }))))).flat()
-      return { matches: [...here, ...there] }
+      const others = isAbsolute(query) || query.startsWith('../') || query.startsWith('..\\') ? [] : main()?.sessionManager?.getAdditionalDirectories?.() ?? []
+      const prefix = slash < 0 ? '' : query.slice(0, slash + 1)
+      const groups = await Promise.all([cwd, ...others].map(async (root, i) => {
+        const name = i ? pathBase(root) : ''
+        const named = i && prefix.startsWith(`${name}/`)
+        const relative = named ? prefix.slice(name.length + 1) : prefix
+        const sub = relative ? pathResolve(root, relative) : root
+        if (i && !inside(sub, root)) return []
+        const nested = prefix && (!relative || await stat(sub).then(s => s.isDirectory(), () => false))
+        const matches = await fuzzyFind({ query: nested ? query.slice(slash + 1) : query, path: nested ? sub : root, hidden: true, gitignore: true, cache: true, maxResults: i ? 20 : 60, timeoutMs: 1500 }).then(f => f.matches, () => [])
+        const rows = matches.map((m) => {
+          const path = (nested ? relative : '') + m.path.replace(/\/$/, '')
+          return { path: i ? pathJoin(root, path) : path, dir: m.isDirectory }
+        })
+        if (i && slash < 0 && name.toLowerCase().startsWith(query.toLowerCase())) rows.unshift({ path: root, dir: true })
+        return rows
+      }))
+      // Keep a large first repository from pushing all other roots below the menu's limit.
+      if (groups.length === 1) return { matches: groups[0] }
+      const matches = []
+      const longest = Math.max(...groups.map(g => g.length))
+      for (let i = 0; i < longest; i++) {
+        for (const group of groups) if (group[i]) matches.push(group[i])
+      }
+      return { matches }
     },
 
     /** The repository's worktrees, the main checkout first (plans/W16 §3.3): each one's branch

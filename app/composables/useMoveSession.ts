@@ -23,8 +23,35 @@ export function worktreeNote(changes: number, cleanSource: boolean, running: boo
   ].filter(Boolean).join(' ')
 }
 
+/** Moving to a folder which isn't part of any project needs the same explicit choice as starting. */
+export function useMoveDestination() {
+  const edit = useProjectFolders()
+  const ws = useWorkspaces()
+  return async (cwd: string) => {
+    const picked = await openDialog({ directory: true, multiple: false, title: 'Move this session to a project folder', defaultPath: cwd })
+    if (typeof picked !== 'string') return
+    if (ws.isNoProject(picked)) throw new Error('Choose a folder outside No project.')
+    if (ws.byPath(picked)) return picked
+    const created = await edit(undefined, [picked])
+    return created?.path
+  }
+}
+
+/** Keep the chosen project until omp reports the new working folder. */
+export async function moveToProject(s: Session, { id, path }: { id: string, path: string }): Promise<void> {
+  s.target.moveTo = { id, path }
+  try {
+    await s.prompt(`/move ${path}`)
+  }
+  catch (e) {
+    s.target.moveTo = undefined
+    throw e
+  }
+}
+
 export function useMoveSession() {
   const overlay = useOverlay()
+  const destination = useMoveDestination()
   const toast = useToast()
   const fail = (e: unknown) => toast.add({ title: 'Couldn\'t move the session', description: errorText(e), color: 'error' })
 
@@ -52,7 +79,7 @@ export function useMoveSession() {
 
   async function toFolder(s: Session): Promise<void> {
     try {
-      const picked = await openDialog({ directory: true, multiple: false, title: 'Move this session to a folder', defaultPath: s.target.cwd })
+      const picked = await destination(s.target.cwd)
       if (typeof picked === 'string') await s.prompt(`/move ${picked}`)
     }
     catch (e) {

@@ -72,7 +72,7 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'notifications', row: 'finished', label: 'When a session finishes its turn', words: 'notify alert done' },
   { section: 'modes', row: '', label: 'Modes', words: 'instructions system prompt custom mode build plan' },
   { section: 'projects', row: '', label: 'Projects', words: 'workspace folder access scope model rules always allow' },
-  ...ws.workspaces.value.map(w => ({ section: 'projects' as const, row: `project-${w.id}`, label: w.name, words: `project ${w.path}` })),
+  ...ws.workspaces.value.map(w => ({ section: 'projects' as const, row: `project-${w.id}`, label: w.name, words: `project ${w.path} ${w.prefs.extraDirs.join(' ')}` })),
   { section: 'accounts', row: '', label: 'Accounts', words: 'sign in log in login logout sign out provider api key credentials subscription anthropic claude openai codex gemini' },
   { section: 'models', row: 'default-thinking', label: 'Default thinking', words: 'model reasoning effort level minimal low medium high xhigh max auto' },
   ...KNOWN_ROLES.map(r => ({ section: 'models' as const, row: `role-${r.role}`, label: `Model for ${r.role}`, words: `role model ${r.description}` })),

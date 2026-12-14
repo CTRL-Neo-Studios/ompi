@@ -201,7 +201,10 @@ const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk
             :name="busyMode.icon"
           />
           <span>{{ busyMode?.name ?? mode.name }}</span>
-          <UIcon name="i-lucide-chevron-down" />
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="chevron"
+          />
         </button>
       </UTooltip>
     </UDropdownMenu>
@@ -232,11 +235,11 @@ const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk
           >{{ model ? model.name || model.id : 'Model' }}</span>
           <span
             v-if="thinking && thinking !== 'off'"
-            class="text-dimmed"
+            class="thinking text-muted"
           >· {{ thinking }}</span>
           <span
             v-if="prewalk"
-            class="text-primary"
+            class="truncate text-primary"
             title="Prewalk: hands off to this model at the first edit"
           >→ {{ prewalk.name }}</span>
           <UIcon
@@ -244,7 +247,10 @@ const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk
             name="i-lucide-zap"
             class="text-primary"
           />
-          <UIcon name="i-lucide-chevron-down" />
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="chevron"
+          />
         </button>
       </UTooltip>
       <template #content>
@@ -382,9 +388,12 @@ const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk
 </template>
 
 <style scoped>
-.row { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--ui-text-muted); font-size: 13px; }
-.pick { display: flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; white-space: nowrap; transition: background-color .15s ease-out, color .15s ease-out; }
-.pick.icon { padding: 3px 6px; }
+.row { display: flex; align-items: center; gap: 3px; min-width: 0; color: var(--ui-text-toned); font-size: 13px; }
+.pick { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 8px; border-radius: 8px; white-space: nowrap; transition: background-color .15s ease-out, color .15s ease-out; }
+.pick.icon { justify-content: center; width: 32px; padding: 0; border-radius: 50%; background: var(--ui-bg-muted); }
+.pick.model { font-weight: 500; }
+.thinking { font-weight: 400; }
+.chevron { opacity: .65; }
 /* A run's ending, once, in small (plans/W59 §3.3): a lift, the error colour, a dip. */
 .ended-finished { animation: ended-lift .6s var(--ease-out); }
 .ended-failed { animation: ended-fail 1.5s ease-out; }
@@ -399,10 +408,21 @@ const togglePrewalk = () => run('change Prewalk', () => props.session.setPrewalk
 .row > * { flex-shrink: 0; }
 .row > .chip { flex-shrink: 1000; min-width: 28px; }
 .row > .model { flex-shrink: 1; min-width: 72px; }
-.row > .flex-1 { flex-shrink: 1; min-width: 4px; }
+.row > .flex-1 { flex-shrink: 1; }
+@container (width < 560px) {
+  .row { gap: 1px; }
+  .pick { padding-inline: 5px; }
+  .thinking { display: none; }
+}
+@container (width < 460px) {
+  .row { flex-wrap: wrap; }
+  .row > .model { flex: 1 1 72px; max-width: max-content; }
+  .row > .flex-1 { flex: none; margin-inline-start: auto; }
+}
 .pick:enabled:hover, .pick[data-state="open"] { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
 .pick:disabled { opacity: .5; }
 .pick:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
-.pick :deep(svg), .pick > .iconify { width: 12px; height: 12px; flex: none; }
-.pick.icon :deep(svg), .pick.icon > .iconify { width: 15px; height: 15px; }
+.pick :deep(svg), .pick > .iconify { width: 15px; height: 15px; flex: none; }
+.pick > .chevron { width: 12px; height: 12px; }
+.pick.icon :deep(svg), .pick.icon > .iconify { width: 16px; height: 16px; }
 </style>

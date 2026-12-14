@@ -96,14 +96,13 @@ test('activity counts a session on the day it was made and the day it was last a
   expect(days.reduce((a, b) => a + b, 0)).toBe(4)
 })
 
-test('project facts group by folder and fold copies', () => {
+test('project facts include member folders and fold copies', () => {
   const now = Date.UTC(2026, 11, 6, 12)
   const facts = projectFacts([
     meta('/s/a', now - 1000, null, null, { cwd: '/p/one', created: new Date(now).toISOString() }),
     meta('/s/b', now - 5000, null, null, { cwd: '/p/one', created: new Date(now).toISOString(), continuationOf: 'a' }),
     meta('/s/c', now - 9000, null, null, { cwd: '/p/two', created: new Date(now).toISOString() }),
   ], now)
-  expect(facts.get('/p/one')).toMatchObject({ sessions: 1, lastActivityMs: now - 1000 })
-  expect(facts.get('/p/two')?.sessions).toBe(1)
-  expect(facts.get('/p/three')).toBeUndefined()
+  expect(facts).toMatchObject({ sessions: 2, lastActivityMs: now - 1000 })
+  expect(projectFacts([], now)).toBeUndefined()
 })

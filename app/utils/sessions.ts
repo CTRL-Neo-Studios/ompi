@@ -143,25 +143,14 @@ export interface ProjectFacts {
   days: number[]
 }
 
-/** What a project's card shows, for every project at once: one pass over the session list, by
- *  `projectOf` (a worktree's sessions count with its checkout's). Forks made on purpose count as conversations
- *  of their own; the files a conversation went back from or was copied into don't. */
-export function projectFacts(list: readonly SessionMeta[], now = Date.now(), projectOf = (cwd: string) => cwd): Map<string, ProjectFacts> {
-  const byCwd = new Map<string, SessionMeta[]>()
-  for (const s of list) {
-    const l = byCwd.get(projectOf(s.cwd))
-    if (l) l.push(s)
-    else byCwd.set(projectOf(s.cwd), [s])
+/** A card counts only this project's sessions, already ordered by activity. */
+export function projectFacts(list: readonly SessionMeta[], now = Date.now()): ProjectFacts | undefined {
+  if (!list.length) return
+  return {
+    sessions: list.filter(s => !folds(s)).length,
+    lastActivityMs: list[0]!.lastActivityMs,
+    days: activityByDay(list, now),
   }
-  const out = new Map<string, ProjectFacts>()
-  for (const [cwd, l] of byCwd) {
-    out.set(cwd, {
-      sessions: l.filter(s => !folds(s)).length,
-      lastActivityMs: Math.max(...l.map(s => s.lastActivityMs)),
-      days: activityByDay(l, now),
-    })
-  }
-  return out
 }
 
 /** A size as dialogs say it: a session file to delete, omp's store (plans/W50-sessions.md §3.6). */

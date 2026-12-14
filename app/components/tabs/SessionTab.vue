@@ -50,7 +50,7 @@ const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.
 const move = useMoveSession()
 async function onTuiCommand(name: string, args: string) {
   const s = session.value
-  const w = ws.byPath(s.target.cwd)
+  const w = ws.byId(s.target.workspaceId)
   switch (name) {
     case 'plan':
       if (!s.caps.value.plan) return toast.add({ title: 'Plan mode isn\'t available with this omp version', color: 'warning' })

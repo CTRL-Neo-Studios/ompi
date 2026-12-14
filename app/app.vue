@@ -10,6 +10,7 @@ const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
 const { groups, messages } = useActions()
+const newSessionHere = useNewSessionHere()
 // What was said in every session, as the palette is typed in (plans/W50-sessions.md §3.1).
 const paletteTerm = ref('')
 const said = useSessionSearch(paletteTerm)

@@ -11,19 +11,24 @@ const emit = defineEmits<{ done: [] }>()
 const ws = useWorkspaces()
 const toast = useToast()
 
-async function send(command: string, what: string): Promise<void> {
+async function send(command: Promise<void>, what: string): Promise<void> {
   try {
-    await props.session.prompt(command)
+    await command
     emit('done')
   }
   catch (e) {
     toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
   }
 }
-const projects = computed(() => [ws.workspaces.value.map(w => ({ label: w.name, description: w.path, icon: 'i-lucide-folder', onSelect: () => void send(`/move ${w.path}`, 'move it') }))])
+const projects = computed(() => [ws.workspaces.value.map(w => ({
+  label: w.name,
+  description: w.path,
+  icon: 'i-lucide-layers',
+  onSelect: () => void send(moveToProject(props.session, w), 'move it'),
+}))])
 async function giveFolder(): Promise<void> {
   const picked = await openDialog({ directory: true, multiple: false, title: 'A folder omp may work in' })
-  if (typeof picked === 'string') await send(`/add-dir ${picked}`, 'add the folder')
+  if (typeof picked === 'string') await send(props.session.prompt(`/add-dir ${picked}`), 'add the folder')
 }
 </script>
 

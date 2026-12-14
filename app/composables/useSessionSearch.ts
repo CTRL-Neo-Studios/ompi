@@ -6,13 +6,13 @@ import type { Ref } from 'vue'
 import { host } from '~/utils/omp/host'
 import type { SearchHit } from '~/utils/omp/types'
 import { shortAgo } from '~/utils/sessions'
-import { workspaceId } from '~/composables/useWorkspaces'
 
 /** Fewer letters match nearly every session. */
 const MIN = 3
 
 export function useSessionSearch(term: Ref<string>) {
   const tabs = useTabs()
+  const openHistory = useOpenHistory()
   const ws = useWorkspaces()
   const hits = ref<SearchHit[]>([])
   /** The first search reads every session, which takes a while once (§3.1). */
@@ -34,11 +34,11 @@ export function useSessionSearch(term: Ref<string>) {
   }, { debounce: 200 })
 
   /** Open `hit`'s session and go to its message once the session has loaded it. */
-  function open(hit: SearchHit): void {
-    const meta = ws.sessions.value.find(s => s.file === hit.file)
-    const cwd = meta?.cwd ?? ''
-    const w = ws.byPath(cwd)
-    const view = tabs.openSession({ cwd, workspaceId: w?.id ?? workspaceId(cwd), file: hit.file })
+  async function open(hit: SearchHit): Promise<void> {
+    const meta = ws.sessionByFile(hit.file)
+    if (!meta) return
+    const view = await openHistory(meta)
+    if (!view) return
     const s = tabs.sessionOf(view)
     if (!s) return
     const has = () => s.items.value.some(i => i.entryId === hit.entryId)

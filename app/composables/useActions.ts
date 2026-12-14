@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { openGit, openView, revealEntry, useUi } from './useUi'
-import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
+import { SCOPES, useWorkspaces } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
 import { useSessionTools } from './useSessionTools'
 import { background } from '~/utils/background'
@@ -34,6 +34,9 @@ const promptItems = (items: readonly Item[]): CommandPaletteItem[] =>
 export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, messages: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]> } {
   const tabs = useTabs()
   const ws = useWorkspaces()
+  const newSessionHere = useNewSessionHere()
+  const create = useNewProject()
+  const openHistory = useOpenHistory()
   const u = useUi()
   const report = useReport()()
   const move = useMoveSession()
@@ -70,10 +73,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             label: 'New session',
             icon: 'i-lucide-plus',
             kbds: kbds('newSession'),
-            onSelect: () => {
-              const w = ws.byPath(s?.target.cwd ?? '') ?? ws.workspaces.value[0]
-              return w ? newSessionIn(w) : tabs.open({ kind: 'empty' })
-            },
+            onSelect: newSessionHere,
           },
           {
             label: 'New conversation without a project',
@@ -103,15 +103,12 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             icon: 'i-lucide-history',
             children: conversations(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
               label: label ?? 'Untitled session',
-              suffix: baseName(m.cwd),
+              suffix: ws.byPath(m.cwd, m.file)?.name ?? baseName(m.cwd),
               icon: 'i-lucide-message-square',
-              onSelect: () => {
-                const w = ws.byPath(m.cwd)
-                tabs.openSession({ cwd: m.cwd, workspaceId: w?.id ?? workspaceId(m.cwd), file: m.file })
-              },
+              onSelect: () => openHistory(m),
             })),
           },
-          { label: 'Open a folder…', icon: 'i-lucide-folder-open', onSelect: () => addWorkspaceFolder() },
+          { label: 'New project…', icon: 'i-lucide-folder-plus', onSelect: () => create() },
         ],
       },
     ]
@@ -158,7 +155,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           { label: 'Forget remembered approvals', icon: 'i-lucide-eraser', onSelect: () => s.prompt('/forget-approvals') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(s) },
-          { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
+          { label: 'Move to another project…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
           // Pin, export, share, copy (plans/W50-sessions.md §3.2), once omp has written the file.
           ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
           { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },

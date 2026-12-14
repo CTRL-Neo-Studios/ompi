@@ -15,7 +15,7 @@ const tabs = useTabs()
 const ws = useWorkspaces()
 
 const cwd = computed(() => props.session.target.cwd)
-const project = computed(() => ws.byPath(cwd.value))
+const project = computed(() => ws.byId(props.session.target.workspaceId))
 const name = computed(() => project.value?.name ?? (baseName(cwd.value) || cwd.value))
 const sessions = computed(() => project.value?.sessions ?? [])
 // Read once: the page is a moment, and a strip redrawn every minute would be motion for nothing.
@@ -26,8 +26,8 @@ const last = computed(() => sessions.value[0]?.lastActivityMs)
 const recent = computed(() => conversations(sessions.value).slice(0, 3))
 
 function open(file: string): void {
-  const w = project.value
-  tabs.openSession({ cwd: cwd.value, workspaceId: w?.id ?? workspaceId(cwd.value), file })
+  const target = ws.sessionByFile(file)
+  if (target && project.value) tabs.openSession({ cwd: target.cwd, workspaceId: project.value.id, file })
 }
 const menuOf = (file: string): MenuItems => [
   [{ label: 'Open', icon: 'i-lucide-arrow-up-right', onSelect: () => open(file) }],
@@ -64,6 +64,7 @@ onMounted(() => useField().pulse())
       class="facts step num text-xs text-muted"
     >
       <span>{{ tilde(cwd, ws.home.value) }}</span>
+      <span v-if="project?.prefs.extraDirs.length">{{ project.prefs.extraDirs.length + 1 }} folders</span>
       <template v-if="count">
         <span>{{ count }} {{ count === 1 ? 'session' : 'sessions' }}</span>
         <span v-if="last">last active {{ shortAgo(last, now) }} ago</span>

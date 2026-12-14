@@ -3,7 +3,6 @@
 // the files it went back from, what each holds that it no longer has, and a choice of which to
 // delete, opening with the ones that hold no answer of their own. Resolves with how many went.
 import type { DropdownMenuItem } from '@nuxt/ui'
-import { NO_PROJECT } from '~/composables/useWorkspaces'
 import { errorText } from '~/utils/background'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import { host } from '~/utils/omp/host'
@@ -14,6 +13,7 @@ import { shortAgo, sizeText } from '~/utils/sessions'
 const props = defineProps<{ file: string, versions: SessionMeta[] }>()
 const emit = defineEmits<{ close: [deleted: number] }>()
 const tabs = useTabs()
+const openHistory = useOpenHistory()
 const ws = useWorkspaces()
 const toast = useToast()
 
@@ -46,9 +46,8 @@ const facts = (r: Row) => [
 ].join(' · ')
 
 function openVersion(s: SessionMeta) {
-  const w = ws.byPath(s.cwd)
   emit('close', 0)
-  tabs.openSession({ cwd: s.cwd, workspaceId: w?.id ?? NO_PROJECT, file: s.file })
+  void openHistory(s)
 }
 const rowMenu = (r: Row): DropdownMenuItem[][] => [
   [{ label: 'Open this version', icon: 'i-lucide-square-arrow-out-up-right', onSelect: () => openVersion(r.s) }],

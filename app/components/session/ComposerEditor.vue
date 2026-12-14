@@ -152,8 +152,8 @@ defineExpose({
     :enable-paste-rules="false"
     :editor-props="editorProps"
     autofocus="end"
-    class="composer-editor min-h-10 w-full pe-6"
-    :ui="{ base: '*:my-0 sm:px-0 px-0 py-1 [&_p]:leading-6 [&_pre]:my-1 [&_:is(ul,ol)]:my-0.5 [&_li]:my-0 text-base' }"
+    class="composer-editor min-h-11 w-full ps-1.5 pe-8"
+    :ui="{ base: '*:my-0 sm:px-0 px-0 py-1 [&_p]:leading-6 [&_pre]:my-1 [&_:is(ul,ol)]:my-0.5 [&_li]:my-0 text-base text-highlighted' }"
     @update:model-value="onUpdate"
   />
 </template>

@@ -8,6 +8,7 @@ import { host } from '~/utils/omp/host'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { Scope } from '~/utils/omp/types'
 import { baseName, tilde } from '~/utils/paths'
+import { projectPaths } from '~/utils/projects'
 
 const ws = useWorkspaces()
 const toast = useToast()
@@ -22,7 +23,7 @@ const openId = ref<string>()
 
 const shown = computed(() => {
   const q = query.value.trim().toLowerCase()
-  const list = ws.workspaces.value.filter(w => !q || w.name.toLowerCase().includes(q) || w.path.toLowerCase().includes(q))
+  const list = ws.workspaces.value.filter(w => !q || w.name.toLowerCase().includes(q) || projectPaths(w).some(path => path.toLowerCase().includes(q)))
   // `workspaces` is already ordered by recent activity.
   return sort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list
 })
@@ -32,16 +33,16 @@ const rulesOf = (w: Workspace) => Object.entries(w.prefs.rules ?? {})
 const short = (p: string) => tilde(p, ws.home.value)
 
 async function setScope(w: Workspace, scope: Scope) {
-  await ws.setPrefs(w.path, { scope })
+  await ws.setPrefs(w.id, { scope })
 }
 
 async function setModel(w: Workspace, model: string | undefined) {
-  await ws.setPrefs(w.path, { model })
+  await ws.setPrefs(w.id, { model })
 }
 
 async function removeRule(w: Workspace, tool: string) {
   const { [tool]: _, ...rules } = w.prefs.rules ?? {}
-  await ws.setPrefs(w.path, { rules })
+  await ws.setPrefs(w.id, { rules })
   try {
     await host.setWorkspaceRules(w.id, rules)
   }
@@ -58,11 +59,11 @@ async function removeRule(w: Workspace, tool: string) {
   >
     <template #actions>
       <UButton
-        label="Open a folder…"
+        label="New project…"
         icon="i-lucide-folder-plus"
         size="sm"
         variant="soft"
-        @click="background(() => addWorkspaceFolder(), report)"
+        @click="background(() => folders(), report)"
       />
     </template>
 
@@ -85,7 +86,7 @@ async function removeRule(w: Workspace, tool: string) {
       v-if="!shown.length"
       class="text-sm text-dimmed"
     >
-      {{ query ? `No project matches "${query}".` : 'No projects yet. Open a folder to add one.' }}
+      {{ query ? `No project matches "${query}".` : 'No projects yet. Create one with one or more folders.' }}
     </p>
     <div
       v-else
@@ -97,14 +98,14 @@ async function removeRule(w: Workspace, tool: string) {
         :key="w.id"
       >
         <button
-          v-menu="() => [[{ label: openId === w.id ? 'Close' : 'Open', onSelect: () => (openId = openId === w.id ? undefined : w.id) }, { label: 'Hide from the sidebar', icon: 'i-lucide-eye-off', onSelect: () => ws.hideFolder(w.path) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
+          v-menu="() => [[{ label: openId === w.id ? 'Close' : 'Open', onSelect: () => (openId = openId === w.id ? undefined : w.id) }, { label: 'Hide from the sidebar', icon: 'i-lucide-eye-off', onSelect: () => ws.hideProject(w.id, true) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
           type="button"
           class="proj"
           :aria-expanded="openId === w.id"
           @click="openId = openId === w.id ? undefined : w.id"
         >
           <UIcon
-            name="i-lucide-folder"
+            name="i-lucide-layers"
             class="size-4 shrink-0 text-dimmed"
           />
           <span class="min-w-0 flex-1">
@@ -138,10 +139,10 @@ async function removeRule(w: Workspace, tool: string) {
         >
           <SettingRow
             label="Folders"
-            :description="w.prefs.extraDirs.length ? `Also ${othersOf(w)}. Every session here works in all of them.` : 'Only its own. Add others a session here should work in too, and say what each is.'"
+            :description="w.prefs.extraDirs.length ? `Also ${othersOf(w)}. Every session here works in all of them.` : 'Add folders, rename the project or describe each folder for omp.'"
           >
             <UButton
-              label="Folders…"
+              label="Project settings…"
               icon="i-lucide-folders"
               size="sm"
               color="neutral"
@@ -205,7 +206,7 @@ async function removeRule(w: Workspace, tool: string) {
               icon="i-lucide-eye-off"
               size="sm"
               variant="ghost"
-              @click="background(() => ws.hideFolder(w.path), report)"
+              @click="background(() => ws.hideProject(w.id, true), report)"
             />
           </div>
         </div>
@@ -219,7 +220,7 @@ async function removeRule(w: Workspace, tool: string) {
         <div
           v-for="w in ws.hiddenWorkspaces.value"
           :key="w.id"
-          v-menu="() => [[{ label: 'Show in sidebar', onSelect: () => ws.showFolder(w.path) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
+          v-menu="() => [[{ label: 'Show in sidebar', onSelect: () => ws.hideProject(w.id, false) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
           class="flex items-center gap-3 py-2"
         >
           <span class="min-w-0 flex-1">
@@ -231,7 +232,7 @@ async function removeRule(w: Workspace, tool: string) {
             size="xs"
             color="neutral"
             variant="ghost"
-            @click="background(() => ws.showFolder(w.path), report)"
+            @click="background(() => ws.hideProject(w.id, false), report)"
           />
         </div>
       </div>

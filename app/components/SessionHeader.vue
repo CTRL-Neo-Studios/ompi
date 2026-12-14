@@ -24,7 +24,8 @@ const session = computed(() => tabs.activeSession.value)
 // Tool calls hidden in this session, over Settings (plans/W44 §3.11).
 const { settings } = useSettings()
 const toolsHidden = computed(() => session.value?.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
-const project = computed(() => (session.value ? ws.byPath(session.value.target.cwd) : undefined))
+const project = computed(() => (session.value ? ws.byId(session.value.target.workspaceId) : undefined))
+const create = useNewProject()
 const title = computed(() => (view.value ? useTabTitle(view.value.id) : ''))
 const file = computed(() => session.value?.sessionFile.value ?? (view.value?.kind === 'session' ? view.value.target.file : undefined))
 const meta = computed(() => (file.value ? ws.sessionByFile(file.value) : undefined))
@@ -39,7 +40,7 @@ const projectGroups = computed(() => [
     items: ws.workspaces.value.map(w => ({
       label: w.name,
       suffix: tilde(w.path, ws.home.value),
-      icon: 'i-lucide-folder',
+      icon: 'i-lucide-layers',
       active: w.id === project.value?.id,
       // Switching goes to the project's latest session, or starts one if it has none.
       onSelect: () => {
@@ -53,11 +54,18 @@ const projectGroups = computed(() => [
     id: 'add',
     ignoreFilter: true,
     items: [{
-      label: 'Open a folder…',
+      label: 'New project…',
       icon: 'i-lucide-folder-plus',
       onSelect: () => {
         projectsOpen.value = false
-        background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)
+        background(() => create(), report)
+      },
+    }, {
+      label: 'No project',
+      icon: 'i-lucide-message-square-dashed',
+      onSelect: () => {
+        projectsOpen.value = false
+        background(newConversation, report)
       },
     }],
   },
@@ -101,7 +109,7 @@ function projectMenu(): MenuItems {
   const path = w?.path ?? session.value?.target.cwd
   if (!path) return []
   return [
-    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }, { label: 'Folders…', icon: 'i-lucide-folders', onSelect: () => folders(w) }] : []),
+    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }, { label: 'Project settings…', icon: 'i-lucide-folders', onSelect: () => folders(w) }] : []),
     revealItem(path),
     copyItem('Copy path', path),
   ]

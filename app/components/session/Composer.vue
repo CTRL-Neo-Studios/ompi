@@ -65,9 +65,10 @@ const menu = useTemplateRef<HTMLElement>('menu')
 // files (omp's own search) and the other kinds that match well, `@m:` `@git:` and the like one
 // kind, `^` models, `#` pull requests and issues.
 const caret = ref('')
-/** The caret text the list was dismissed at (Esc); typing on brings it back. */
-const atDismissed = ref<string>()
-const token = computed(() => (!slash.value?.length && caret.value !== atDismissed.value ? mentionToken(caret.value) : undefined))
+/** Escape dismisses this occurrence, not future searches for the same text. */
+const atDismissed = ref(false)
+watch(caret, () => (atDismissed.value = false))
+const token = computed(() => (!slash.value?.length && !atDismissed.value ? mentionToken(caret.value) : undefined))
 /** The kind the row above the list narrows it to; back to All when the mention is done. */
 const scope = ref<MentionScope>('all')
 watch(() => !!token.value, on => on || (scope.value = 'all'))
@@ -82,14 +83,19 @@ watch(text, () => void nextTick(readCaret))
 const found = ref<FileHit[]>([])
 /** Each search's number: an answer to an older one is dropped. */
 let asked = 0
-watch(() => at.value?.query, async (query) => {
+watch([() => at.value?.query, props.session.projectRevision], async ([query]) => {
   const n = ++asked
   if (query === undefined) return void (found.value = [])
   const hits = await props.session.findFiles(query).catch(() => [])
   if (n === asked) found.value = hits
 })
-/** A path relative to the session's folder, as the list and omp use; undefined outside it. */
-const inFolder = (path: string): string | undefined => inside(props.session.target.cwd, path) || undefined
+/** Match the bridge's relative paths here and absolute paths in the other folders. */
+const roots = computed(() => props.session.target.project?.()?.folders ?? [])
+function inFolder(path: string): string | undefined {
+  const here = inside(props.session.target.cwd, path)
+  if (here) return here
+  if (roots.value.some(f => inside(f.path, path))) return path
+}
 // Files with uncommitted changes get a dot; read once each time the list opens.
 const dirty = ref<ReadonlySet<string>>(new Set())
 watch(() => !!at.value, async (open) => {
@@ -401,7 +407,7 @@ function onKeydown(e: KeyboardEvent) {
   if (hits.length) {
     if (e.key === 'Escape') {
       e.preventDefault()
-      atDismissed.value = caret.value
+      atDismissed.value = true
       return
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -616,9 +622,9 @@ const placeholder = computed(() =>
     class="composer soft-edge"
     :class="{ fused, tall }"
   >
-    <!-- The dancing lights (plans/W61, W62): drawn in a worker (`useLightsRow`), above the glass,
-         which would blur them into a glow; in the foot's padding, under the controls. -->
+    <!-- The spectrum lives on the inside edge, clear of the controls and above the glass. -->
     <canvas
+      v-show="settings.composer.living"
       ref="lights"
       class="lights-row"
       aria-hidden="true"
@@ -643,7 +649,7 @@ const placeholder = computed(() =>
       color="neutral"
       variant="ghost"
       size="xs"
-      class="absolute top-1.5 right-1.5 z-1 text-dimmed"
+      class="absolute top-2.5 right-3 z-1 size-7 justify-center rounded-full p-0 text-muted"
       :aria-label="tall ? 'Make the prompt box short' : 'Make the prompt box tall'"
       :aria-pressed="tall"
       @click="tall = !tall; focusInput()"
@@ -717,7 +723,7 @@ const placeholder = computed(() =>
         v-if="!picks.length"
         class="px-2 py-1 text-xs text-dimmed"
       >
-        Nothing here yet: type to search.
+        {{ token?.query ? 'No matches.' : 'Nothing here yet: type to search.' }}
       </p>
       <button
         v-for="(p, i) in picks"
@@ -998,7 +1004,12 @@ const placeholder = computed(() =>
       :placeholder="placeholder"
       :submit-on-enter="false"
       variant="naked"
-      :ui="{ root: 'gap-1.5 rounded-none p-0 before:hidden', body: 'min-h-10 pe-6', base: 'px-0' }"
+      :ui="{
+        root: 'gap-2 rounded-none p-0 before:hidden',
+        body: 'min-h-11 ps-1.5 pe-8',
+        base: 'px-0 py-1 text-base leading-6 text-highlighted placeholder:text-muted',
+        footer: '@container',
+      }"
       @keydown="onKeydown"
       @keyup="readCaret"
       @mouseup="readCaret"
@@ -1031,7 +1042,7 @@ const placeholder = computed(() =>
               {{ i ? ' · ' : '' }}<span class="kw">{{ k.word }}</span> {{ keywordNote(k) }}
             </template>
           </p>
-          <div class="flex w-full min-w-0 items-center gap-1">
+          <div class="flex w-full min-w-0 items-end gap-1">
             <SessionControls
               :session="session"
               class="min-w-0 flex-1"
@@ -1048,7 +1059,7 @@ const placeholder = computed(() =>
                 color="neutral"
                 variant="ghost"
                 size="sm"
-                class="size-7 justify-center p-0"
+                class="size-8 shrink-0 justify-center rounded-full p-0 text-muted"
                 aria-label="Send later"
                 title="Send later"
               />
@@ -1056,8 +1067,8 @@ const placeholder = computed(() =>
             <UChatPromptSubmit
               :status="status"
               color="neutral"
-              size="sm"
-              class="ms-1 size-7 justify-center rounded-lg p-0"
+              size="md"
+              class="ms-1 size-8 shrink-0 justify-center rounded-full p-0 disabled:bg-accented disabled:text-muted disabled:opacity-100 motion-safe:transition-[background-color,color,scale] motion-safe:enabled:active:scale-95"
               :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value"
               @stop="session.abort()"
               @click.prevent="send('send')"
@@ -1072,14 +1083,18 @@ const placeholder = computed(() =>
 <style scoped>
 .composer {
   position: relative;
-  padding: 12px 12px 8px;
+  padding: 12px;
   background: var(--ui-bg);
   /* The edge is drawn by `.soft-edge` (main.css). */
   border: 1px solid transparent;
   border-radius: 12px;
-  transition: border-radius .22s var(--ease-out), box-shadow .22s var(--ease-out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer { transition: border-radius .22s var(--ease-out), border-color .2s var(--ease-out); }
 }
 .composer.fused { border-radius: 0 0 12px 12px; }
+.composer :deep(:is(textarea, .ProseMirror)) { caret-color: var(--ui-primary); }
+.composer :deep(.ProseMirror [data-placeholder]::before) { color: var(--ui-text-muted); }
 /* About 60% of the panel: room to write a long message and see it whole. The textarea sizes
    itself inline as it grows, hence the !important. */
 .composer.tall :deep(:is(textarea, .composer-editor)) { height: 55vh !important; max-height: none; }
@@ -1103,20 +1118,22 @@ const placeholder = computed(() =>
   border-color: var(--ui-primary);
   background: color-mix(in srgb, var(--ui-bg) 78%, var(--ui-primary));
 }
-/* Default: frosted, with a hairline of light along the top (the field shows through in Phase 7). */
+/* A quieter writing surface up top; let more of the field through at the foot. */
 :root[data-preset="default"] .composer {
-  background: color-mix(in srgb, var(--ui-bg) 58%, transparent);
-  -webkit-backdrop-filter: blur(24px) saturate(1.3);
-  backdrop-filter: blur(24px) saturate(1.3);
-  box-shadow: inset 0 1px 0 #ffffff;
+  --shine: #ffffffea;
+  padding-bottom: 13px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--ui-bg) 78%, transparent), color-mix(in srgb, var(--ui-bg) 50%, transparent));
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: inset 0 1px var(--shine), 0 2px 4px -2px #0001, 0 8px 18px -10px #0002;
 }
-:root[data-preset="default"].dark .composer { box-shadow: inset 0 1px 0 #ffffff26; }
-:root[data-preset="default"] .composer.fused { box-shadow: none; }
-/* A canvas keeps its own width between `left` and `right`: the width is set outright. */
+:root[data-preset="default"].dark .composer { --shine: #ffffff18; }
+:root[data-preset="default"] .composer.fused { --shine: transparent; }
+:root[data-preset="default"] .composer:focus-within { border-color: color-mix(in srgb, var(--ui-primary) 12%, transparent); }
 /* Its own layer, so its frames don't repaint the frosted composer around it. */
-.lights-row { position: absolute; bottom: 1px; left: 12px; display: none; width: calc(100% - 24px); height: 12px; pointer-events: none; transform: translateZ(0); }
+.lights-row { position: absolute; bottom: 0; left: 0; display: none; width: 100%; height: 12px; pointer-events: none; transform: translateZ(0); }
 :root[data-preset="default"] .lights-row { display: block; }
-.mark { position: absolute; top: 12px; right: 38px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
+.mark { position: absolute; top: 15px; right: 46px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 /* omp's own tint for its keywords: a warm gradient on the word. */
 .kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }
 </style>
