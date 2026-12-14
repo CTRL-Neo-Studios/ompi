@@ -49,9 +49,9 @@ const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: numb
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
-trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), () => useTabs().activeSession.value === props.session, props.session)
-// The dancing lights along its foot, drawn off the main thread (plans/W62 §3.3).
-useLightsRow(useTemplateRef<HTMLCanvasElement>('lights'), props.session, () => useTabs().activeSession.value === props.session)
+const active = () => useTabs().activeSession.value === props.session
+trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), active, props.session)
+useLightsRow(useTemplateRef<HTMLCanvasElement>('lights'), active)
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()
@@ -326,6 +326,7 @@ const agentBusy = computed(() => !!agent.value?.busy)
 const agentWakes = computed(() => !!agent.value && !agent.value.busy && !agent.value.advisor && props.session.caps.value.agents)
 
 async function send(mode: 'send' | 'followUp') {
+  stopTyping()
   const s = props.session
   const raw = text.value.trim()
   tall.value = false
@@ -622,6 +623,11 @@ const placeholder = computed(() =>
     class="composer soft-edge"
     :class="{ fused, tall }"
   >
+    <!-- Above the transcript blur, below the writing surface. -->
+    <canvas
+      class="field-under matrix"
+      aria-hidden="true"
+    />
     <!-- The spectrum lives on the inside edge, clear of the controls and above the glass. -->
     <canvas
       v-show="settings.composer.living"
@@ -1118,7 +1124,7 @@ const placeholder = computed(() =>
   border-color: var(--ui-primary);
   background: color-mix(in srgb, var(--ui-bg) 78%, var(--ui-primary));
 }
-/* A quieter writing surface up top; let more of the field through at the foot. */
+/* Frost the transcript without blurring the dot matrix. */
 :root[data-preset="default"] .composer {
   --shine: #ffffffea;
   padding-bottom: 13px;

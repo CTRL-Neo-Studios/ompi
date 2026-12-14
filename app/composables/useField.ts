@@ -1,9 +1,8 @@
-// The field (UI-OVERHAUL §5). One canvas, drawn at about 24 fps while a reply streams and at 10 fps
+// The field (UI-OVERHAUL §5). One active canvas, drawn at about 24 fps while streaming and at 10 fps
 // at rest. In Technical it covers the whole window (`glowField`): dots lit at the crests of the
 // wave, dimmed behind every column of text, kept out of the header and from under the composer
-// (the panel's edges), lifting while a reply streams. In Default it sits under the panel's
-// content and shows in three places and nowhere else:
-//   1. inside the composer, a patch clipped to its outline that the frosted glass diffuses;
+// (the panel's edges), lifting while a reply streams. In Default it shows in three places:
+//   1. inside the composer, a patch over the frosted glass, clipped to its outline;
 //   2. the composer's rim, lit dimly by the field beneath each point (`--rim` on `.island`);
 //   3. the context meter's dots, which take the field's colour (`beat`, `colourAt`).
 // A patch behind a streaming reply was a fourth place; it read as the field leaking into the
@@ -35,12 +34,11 @@ export interface FieldApi {
   beat: Ref<number>
   /** The band colour for intensity `t` at the current palette. */
   colour: (t: number) => string
-  /** The palette's colours and the error colour's, for what draws in the field's colours
-   *  elsewhere (the dancing lights' worker, plans/W62 §3.3). */
-  palettes: ShallowRef<{ lit: string[], error: string[] }>
+  /** The accent palette shared with the dancing lights. */
+  colours: ShallowRef<string[]>
   /** The field's height at a window point, now. */
   sample: (x: number, y: number) => number
-  /** Draw into `canvas`, sized to `panel`. Returns a stop function. */
+  /** Follow the active composer inside `panel`, or draw into `canvas` in Technical. */
   mount: (canvas: HTMLCanvasElement, panel: HTMLElement) => () => void
   /** Wake the field once, as a view enters (QoL1 §3.4): brighter and quicker for about a second. */
   pulse: () => void
@@ -75,7 +73,6 @@ export function useField(): FieldApi {
   const on = ref(false)
   const beat = ref(0)
   const colours = shallowRef<string[]>(palette([128, 128, 128], true))
-  const palettes = shallowRef({ lit: colours.value, error: colours.value })
   let motion: Motion = { energy: 0, clock: 0 }
   /** A one-off wake (`pulse`), 1 falling to 0 over about a second: brighter, quicker. */
   let kick = 0
@@ -86,7 +83,7 @@ export function useField(): FieldApi {
     on,
     beat,
     colour: t => tint(colours.value, t),
-    palettes,
+    colours,
     sample: (x, y) => wave(x, y, motion.clock),
     mount(canvas, panel) {
       const ctx = canvas.getContext('2d')
@@ -149,7 +146,7 @@ export function useField(): FieldApi {
       const shown = new WeakMap<Element, boolean>()
       let p = new DOMRect()
       let island: HTMLElement | undefined
-      let composer: HTMLElement | undefined
+      let matrix: CanvasRenderingContext2D | null | undefined
       let islandRect: DOMRect | undefined
       let composerRect: DOMRect | undefined
       let headerRect: DOMRect | undefined
@@ -262,8 +259,9 @@ export function useField(): FieldApi {
         if (refs) collect()
         dirty = false
         island = islands.find(e => shown.get(e))
-        composer = island?.querySelector<HTMLElement>('.composer') ?? undefined
-        p = panel.getBoundingClientRect()
+        const composer = island?.querySelector<HTMLElement>('.composer')
+        matrix = composer?.querySelector<HTMLCanvasElement>('.matrix')?.getContext('2d')
+        if (technical) p = panel.getBoundingClientRect()
         islandRect = island?.getBoundingClientRect()
         composerRect = composer?.getBoundingClientRect()
         headerRect = technical ? panel.querySelector(':scope > header')?.getBoundingClientRect() : undefined
@@ -279,7 +277,6 @@ export function useField(): FieldApi {
         paletteKey = key
         colours.value = palette(accentRgb(probe, scratch), dark)
         errorColours = palette(accentRgb(errorProbe, scratch), dark)
-        palettes.value = { lit: colours.value, error: errorColours }
       }
 
       // Breathing at rest (W59.D2): the canvas and the rim rise and fall as a CSS animation the
@@ -287,10 +284,9 @@ export function useField(): FieldApi {
       let breathingOn: HTMLElement | undefined
       function breathe(on: boolean) {
         const el = on ? island : undefined
-        if (el === breathingOn && canvas.classList.contains('breathing') === on) return
+        if (el === breathingOn) return
         breathingOn?.classList.remove('breathing')
         el?.classList.add('breathing')
-        canvas.classList.toggle('breathing', on)
         breathingOn = el
       }
 
@@ -403,92 +399,74 @@ export function useField(): FieldApi {
         }
       }
 
-      function fit(width: number, height: number) {
+      function fit(context: CanvasRenderingContext2D, width: number, height: number) {
+        const { canvas } = context
         const k = devicePixelRatio || 1
         if (canvas.width !== Math.round(width * k) || canvas.height !== Math.round(height * k)) {
           canvas.width = Math.round(width * k)
           canvas.height = Math.round(height * k)
         }
-        ctx!.setTransform(k, 0, 0, k, 0, 0)
-        ctx!.clearRect(0, 0, width, height)
+        context.setTransform(k, 0, 0, k, 0, 0)
+        context.clearRect(0, 0, width, height)
       }
 
       /** Default: the composer and its rim, inside the panel; `alive`: placed by the living
        *  composer's rules (W59) rather than fixed. */
       function paintPanel(alive: boolean) {
-        // The canvas follows the panel, which changes size with the sidebars.
-        fit(p.width, p.height)
-        const toWindow = (x: number, y: number): [number, number] => [x + p.left, y + p.top]
+        if (!matrix || !island || !islandRect || !composerRect) return
+        const c = matrix
+        const b = composerRect
+        fit(c, b.width, b.height)
+        const toWindow = (x: number, y: number): [number, number] => [x + b.left, y + b.top]
         const red = alive ? error : 0
         const dot = (x: number, y: number, t: number) => {
-          ctx!.beginPath()
-          ctx!.arc(x, y, 1.1 + 2.2 * Math.min(1, t), 0, Math.PI * 2)
+          c.beginPath()
+          c.arc(x, y, 1.1 + 2.2 * Math.min(1, t), 0, Math.PI * 2)
+          if (red > 0.02) c.globalAlpha = 1 - red
+          c.fillStyle = tint(colours.value, t)
+          c.fill()
           if (red > 0.02) {
-            ctx!.globalAlpha = 1 - red
-            ctx!.fillStyle = tint(colours.value, t)
-            ctx!.fill()
-            ctx!.globalAlpha = red
-            ctx!.fillStyle = tint(errorColours, t)
-            ctx!.fill()
-            ctx!.globalAlpha = 1
-          }
-          else {
-            ctx!.fillStyle = tint(colours.value, t)
-            ctx!.fill()
+            c.globalAlpha = red
+            c.fillStyle = tint(errorColours, t)
+            c.fill()
+            c.globalAlpha = 1
           }
         }
 
-        // 1 · Inside the composer only: clipped to its outline and faded before its edges.
-        if (island && composer && islandRect && composerRect) {
-          const b = composerRect
-          const bx = b.left - p.left
-          const by = b.top - p.top
-          const fused = composer.classList.contains('fused')
-          ctx!.save()
-          ctx!.beginPath()
-          ctx!.roundRect(bx + 1, by + 1, b.width - 2, b.height - 2, fused ? [0, 0, 11, 11] : 11)
-          ctx!.clip()
-          // On a light ground the glow behind the placeholder costs it contrast, so it sits low and
-          // to the right there, under the controls, and a little fainter (UI-POLISH F5).
-          const light = !root.classList.contains('dark')
-          // Living, it moves along the composer and widens; it keeps to its own height (W59 §3.1).
-          const x = alive ? lx : light ? 0.62 : 0.5
-          const half = (alive ? spread : 0.5) * (light ? 0.84 : 1) * b.width
-          const capped = Math.min(half, light ? 300 : 340)
-          const rx = capped + (half - capped) * (alive ? Math.min(1, wide) : 0)
-          const at = light ? [bx + b.width * x, by + b.height * 0.92, rx, b.height * 0.45] : [bx + b.width * x, by + b.height * 0.56, rx, b.height * 0.52]
-          const lit = alive ? Math.max(0, glow) : 1
-          patch(p, at as [number, number, number, number], (light ? 0.95 : 1.25) * lit * (1 + 0.5 * kick), 0.4, motion.clock, toWindow, dot)
-          // Spread from the send button's centre at display rate, only after an actual send.
-          if (alive && !still.matches && lifeState.sentAt) {
-            const sent = (last - lifeState.sentAt) / SEND_MS
-            if (sent >= 0 && sent < 1) {
-              lifeBusy = travelling = true
-              ripple(p, [bx, by, b.width, b.height], [bx + b.width - 29, by + b.height - 30], sent, dot)
-            }
+        // Keep the strongest dots below the writing line, even on light backgrounds.
+        const light = !root.classList.contains('dark')
+        const x = alive ? lx : light ? 0.62 : 0.5
+        const half = (alive ? spread : 0.5) * (light ? 0.84 : 1) * b.width
+        const capped = Math.min(half, light ? 300 : 340)
+        const rx = capped + (half - capped) * (alive ? Math.min(1, wide) : 0)
+        const lit = alive ? Math.max(0, glow) : 1
+        patch(b, [b.width * x, b.height * 0.69, rx, b.height * 0.55], (light ? 1 : 1.2) * lit * (1 + 0.5 * kick), 0.62, motion.clock, toWindow, dot)
+        if (alive && !still.matches && lifeState.sentAt) {
+          const sent = (last - lifeState.sentAt) / SEND_MS
+          if (sent >= 0 && sent < 1) {
+            lifeBusy = travelling = true
+            ripple(b, [0, 0, b.width, b.height], [b.width - 29, b.height - 30], sent, dot)
           }
-          ctx!.restore()
+        }
 
-          // 2 · The rim takes the field's colour along the box, strongest over a crest. The stops
-          // are already quantised (a palette band, a whole percent), so most frames write nothing.
-          if (!perfOff('rim')) {
-            const r = islandRect
-            const mid = alive ? b.left + b.width * lx : r.left + r.width / 2
-            const band = red > 0.5 ? errorColours : colours.value
-            const stops = Array.from({ length: 13 }, (_, i) => {
-              const x = r.left + (r.width * i) / 12
-              const fall = 1 - Math.abs(x - mid) / Math.max(rx, 60)
-              const t = Math.min(1, lit * smooth(0, 0.7, fall) * (0.4 + 0.75 * smooth(0.36, 0.78, wave(x, b.top + b.height * 0.56, motion.clock))))
-              return `color-mix(in srgb, ${tint(band, 0.4 + 0.6 * t)} ${Math.round(t * 62)}%, transparent)`
-            })
-            rim(island, `linear-gradient(90deg, ${stops.join(', ')})`)
-          }
+        // The rim takes the field's colour along the box, strongest over a crest.
+        if (!perfOff('rim')) {
+          const r = islandRect
+          const mid = alive ? b.left + b.width * lx : r.left + r.width / 2
+          const band = red > 0.5 ? errorColours : colours.value
+          const stops = Array.from({ length: 13 }, (_, i) => {
+            const x = r.left + (r.width * i) / 12
+            const fall = 1 - Math.abs(x - mid) / Math.max(rx, 60)
+            const t = Math.min(1, lit * smooth(0, 0.7, fall) * (0.4 + 0.75 * smooth(0.36, 0.78, wave(x, b.top + b.height * 0.56, motion.clock))))
+            return `color-mix(in srgb, ${tint(band, 0.4 + 0.6 * t)} ${Math.round(t * 62)}%, transparent)`
+          })
+          rim(island, `linear-gradient(90deg, ${stops.join(', ')})`)
         }
       }
 
       /** Technical: the whole window, under the sidebars and the session (ui-direction.html, `glow`). */
       function paintWindow(now: number) {
-        fit(W, H)
+        fit(ctx!, W, H)
         // Everything you read keeps the light off it (UI-POLISH: the mockup's levels let the dots
         // through the interface): the transcript above the composer, each open sidebar, and on
         // views without a composer (Settings, a new session) the whole panel. The header and the
@@ -515,7 +493,19 @@ export function useField(): FieldApi {
 
       wake()
       wakeMounted = wake
-      if (import.meta.dev) Object.assign(window, { __ompiField: { canvas, frames: () => frame, motion: () => motion, on: () => on.value, life: () => ({ x: lx, spread, wide, glow, error, busy: lifeBusy, breathing: canvas.classList.contains('breathing'), told: { ...lifeState } }) } })
+      if (import.meta.dev) {
+        Object.assign(window, {
+          __ompiField: {
+            get canvas() {
+              return on.value ? matrix?.canvas : canvas
+            },
+            frames: () => frame,
+            motion: () => motion,
+            on: () => on.value,
+            life: () => ({ x: lx, spread, wide, glow, error, busy: lifeBusy, breathing: !!breathingOn, told: { ...lifeState } }),
+          },
+        })
+      }
       return () => {
         wakeMounted = undefined
         stopLife()

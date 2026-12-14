@@ -178,10 +178,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
   const gitWork = ref<string>()
-  /** omp's chunks of text and its last tool start, counted as they arrive for the composer's
-   *  lights (plans/W61 §3.3); `tick`, set by the lights of the composer in front, hears each batch
-   *  that changed them. */
-  const heard: { chunks: number, toolAt: number, tick?: () => void } = { chunks: 0, toolAt: 0 }
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -481,7 +477,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const batch = queued
     queued = []
     let i = 0
-    const was = heard.chunks + heard.toolAt
     while (i < batch.length) {
       let effects: Effect[] = []
       const state = perfSpan('reduce', () => {
@@ -489,8 +484,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         while (i < batch.length && !effects.length) {
           const { raw, at } = batch[i++]!
           const frame = parseFrame(raw)
-          if (frame.type === 'message_update' && frame.assistantMessageEvent.delta) heard.chunks++
-          else if (frame.type === 'tool_execution_start') heard.toolAt = performance.now()
           const r = reduce(s, { type: 'frame', frame, at })
           s = r.state
           effects = r.effects
@@ -505,7 +498,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       // A sync or reload that failed leaves the turn's live text up, and the conversation marked.
       if (effects.length) await runEffects(effects).catch(markStale)
     }
-    if (heard.chunks + heard.toolAt !== was) heard.tick?.()
   }
 
   async function runEffects(effects: Effect[]): Promise<void> {
@@ -1346,7 +1338,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     gitRun: afterStart((program: 'git' | 'gh', args: string[], cwd?: string) => bridge.call('git.run', { program, args, cwd }, RunResult, RUN_WAIT_MS)),
     /** What the Git view is doing that goes on the live line ("Pushing dev"), while it runs. */
     gitWork,
-    heard,
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),

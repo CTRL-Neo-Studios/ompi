@@ -622,6 +622,6 @@ From `plans/W62-shell-and-composer.md` §6, 14 December 2026.
 
 | What | Seen | Where to start |
 |---|---|---|
-| The lights' cost at rest | About 5 points of a core in W62 at 15 fps. Now 12 fps with a single stroke; CPU use not remeasured | `REST_MS` in `workers/lights.worker.ts` |
+| The lights' cost at rest | The lights now stop drawing when typing stops. The matrix stays visible. | `workers/lights.worker.ts` |
 | "No session for tab …" | Fixed: the pane takes its session as it mounts (`sessionFor`); never reproduced, so the fix rests on reading the code | `TAB_KINDS.session` in `useTabs.ts` |
 | Not seen | The native window (the 44 px row with the window's buttons needs the app rebuilt); reduced motion; a failed run | The dev build |

@@ -2,7 +2,7 @@
 // around the composer, where the field's patch in it should be, how wide, how bright, how quick,
 // and how much of the error colour. Pure, so the table holds in tests; `useField` eases towards
 // what it says each frame, so nothing jumps.
-import { noise } from './field'
+import { noise, smooth } from './field'
 
 export type Ending = 'finished' | 'failed' | 'stopped'
 
@@ -54,7 +54,7 @@ const WANDER_MS = 9000
 /** Typing a follow-up holds the patch at the caret this long after the last key. */
 const HOLD_MS = 3000
 /** A key's kick halves about every 350 ms: gone in about a second. */
-const KICK_MS = 500
+export const KICK_MS = 500
 /** Fast typing adds up, to this. */
 const KICK_MAX = 3
 
@@ -70,10 +70,12 @@ export function life(i: LifeInput): Life {
   let spread = 0.5
   let wide = 0
   let glow = 0.9
-  const held = i.focused && i.now - i.typedAt < HOLD_MS
+  const held = i.focused && i.typedAt > 0 && i.now - i.typedAt < HOLD_MS
+  const kick = i.typing * Math.exp(-(i.now - i.typedAt) / KICK_MS)
   if (i.focused) {
     x = i.caret ?? 0.5
-    spread = 0.3
+    // A narrow highlight while typing opens back out when the caret is parked at an edge.
+    spread = 0.55 - 0.25 * Math.min(1, kick)
     glow = 1.05
   }
   if (i.selection) {
@@ -87,7 +89,6 @@ export function life(i: LifeInput): Life {
     spread = 0.36
     glow = 1.15
   }
-  const kick = i.typing * Math.exp(-(i.now - i.typedAt) / KICK_MS)
   glow += 0.25 * kick
   let quick = 0.8 * kick
   const near = i.pointer?.near ?? 0
@@ -119,85 +120,21 @@ export function life(i: LifeInput): Life {
   return { x: Math.min(1, Math.max(0, x)), spread, wide, glow, quick, error, resting: steady && !i.focused, steady }
 }
 
-// The dancing lights (plans/W61-dancing-lights.md, reworked by plans/W62 §3.3): a spectrum along
-// the composer's foot, slender lights whose heights move all the time, gently at rest; typing
-// sets the whole row dancing with its highest where the caret is; omp's chunks lift the place
-// its reply has walked to; a tool, a send and a finish run a front along it. Heights are 0–1.
-
-/** What the row answers to. Times are one clock's ms (the field's or the worker's). */
-export interface RowInput {
-  now: number
-  focused: boolean
-  caret?: number
-  typedAt: number
-  typing: number
-  running: boolean
-  /** omp's chunks so far, and when the last came. */
-  chunks: number
-  chunkAt: number
-  toolAt: number
-  sentAt: number
-  ending?: { kind: Ending, at: number }
-}
-
-/** How far along the row each chunk walks the place, back and forth. */
-const CHUNK_STEP = 0.045
-/** Where the `n`th chunk of a reply lifts the row: walking from the left, back and forth between
- *  0.06 and 0.94. */
-export function chunkPlace(n: number): number {
-  const t = (n * CHUNK_STEP) % 2
-  return 0.06 + 0.88 * (t < 1 ? t : 2 - t)
-}
-
-/** A front at `at` along the row, `w` wide. */
-const front = (x: number, at: number, w: number) => Math.exp(-(((x - at) / w) ** 2))
-
-/** How long a send's front takes to cross the row, from the send button at its right. */
+/** The matrix ripple after sending, independent of the typing lights. */
 export const SEND_MS = 900
-const TOOL_MS = 420
 
-/** The height the row wants at `x` (0–1 along it). */
-export function rowTarget(x: number, i: RowInput): number {
-  const t = i.now / 1000
-  // Two slow swells passing through each other. No noise sampling while idle.
+/** Bridge short gaps between keys, then fade to a completely clear strip. */
+export const rowOpacity = (age: number) => 1 - smooth(300, 550, age)
+
+/** The typing spectrum at `x` along the row, with its peak at the caret. */
+export function rowTarget(x: number, t: number, kick: number, caret?: number): number {
   let h = 0.21 + 0.055 * Math.sin(x * 13 - t * 1.35) + 0.035 * Math.sin(x * 24 + t * 0.9)
-  const kick = i.now - i.typedAt < HOLD_MS ? Math.min(1, i.typing * Math.exp(-(i.now - i.typedAt) / KICK_MS) / 1.6) : 0
-  // omp writing: keep the reply's travelling lift below a follow-up being typed.
-  if (i.running && kick < 1) {
-    const fresh = Math.exp(-(i.now - i.chunkAt) / 300)
-    const lift = fresh > 0.01 ? 0.7 * fresh * front(x, chunkPlace(i.chunks), 0.08) : 0
-    h += (1 - kick) * (0.13 * noise(x * 12, t * 3) + lift)
-  }
-  // Raise the whole row, then blend toward the peak so fast typing never clips it flat.
-  if (kick > 0.01) {
-    h += kick * (0.08 + 0.24 * noise(x * 19, t * 6))
-    if (i.focused && i.caret !== undefined) h += kick * front(x, i.caret, 0.07) * (0.95 + 0.045 * Math.sin(t * 9) - h)
-  }
-  const tool = (i.now - i.toolAt) / TOOL_MS
-  if (tool >= 0 && tool < 1) h += 0.6 * front(x, tool, 0.05)
-  // A send: a ripple from the send button, right to left, fading as it goes.
-  const sent = (i.now - i.sentAt) / SEND_MS
-  if (sent >= 0 && sent < 1) h += 0.9 * (1 - sent) * front(x, 0.97 - sent * 1.1, 0.06)
-  if (i.ending) {
-    const e = (i.now - i.ending.at) / ENDING_MS[i.ending.kind]
-    if (e >= 0 && e < 1) {
-      // Finished: two fronts from the middle out to the ends.
-      if (i.ending.kind === 'finished') h += 0.85 * (1 - e * 0.5) * (front(x, 0.5 + e * 0.55, 0.06) + front(x, 0.5 - e * 0.55, 0.06))
-      // Failed: the row sinks away. Stopped: cut down at once, back by the gesture's end.
-      else h *= i.ending.kind === 'failed' ? (1 - e) ** 2 : 0.3 + 0.7 * e
-    }
-  }
-  return Math.min(1, Math.max(0, h))
+  h += kick * (0.08 + 0.24 * noise(x * 19, t * 6))
+  if (caret !== undefined) h += kick * Math.exp(-(((x - caret) / 0.07) ** 2)) * (0.95 + 0.045 * Math.sin(t * 9) - h)
+  return h
 }
 
 /** A column's height `dt` seconds on: up in about 0.1 s, down in about 0.3, so lights come and go
  *  smoothly both ways (plans/W62 §3.3). */
 export const easeHeight = (h: number, target: number, dt: number): number =>
   h + (target - h) * (1 - Math.exp(-dt / (target > h ? 0.06 : 0.16)))
-
-/** How much of the error colour the row takes now: a failure, once. */
-export function rowError(i: RowInput): number {
-  if (i.ending?.kind !== 'failed') return 0
-  const e = (i.now - i.ending.at) / ENDING_MS.failed
-  return e >= 0 && e < 1 ? 1 : 0
-}

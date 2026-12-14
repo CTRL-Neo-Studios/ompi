@@ -450,7 +450,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="composer-living"
         label="Living composer"
-        description="The glow in the composer follows your caret and what you select, lifts as you type, wanders while omp works, answers how a run ended, and breathes when nothing is going on. Default layout; still with reduced motion."
+        description="The dotted background follows your caret and selection, responds to omp and breathes at rest. The lights along the bottom only appear as you type. Default layout; still with reduced motion."
       >
         <USwitch
           :model-value="settings.composer.living"

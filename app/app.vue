@@ -252,7 +252,7 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
             :class="{ bare: !showLeft && !showRight }"
             :inert="stageWide"
           >
-            <!-- The field (UI-OVERHAUL §5): under the panel's content, Default preset only. -->
+            <!-- Technical's window field. Default's canvas sits inside the composer. -->
             <canvas
               ref="field"
               class="field-under"

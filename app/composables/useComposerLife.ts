@@ -33,8 +33,11 @@ export function useEnding(session: Session): Ref<{ kind: Ending, at: number } | 
   return ending
 }
 
-/** Keys that are typing: a character, or one that changes the text. */
-const TYPING = new Set(['Backspace', 'Delete', 'Enter', 'Tab'])
+export function stopTyping(): void {
+  if (!lifeState.typedAt) return
+  lifeState.typedAt = lifeState.typing = 0
+  poke()
+}
 
 /**
  * Follow the composer `root` (its `.composer` box) while `active` (its session is in front): the
@@ -115,13 +118,14 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
     if (!active() || root.value?.contains(document.activeElement)) return
     lifeState.focused = false
     lifeState.selection = undefined
+    lifeState.typedAt = lifeState.typing = 0
     poke()
   })
-  const key = (e: KeyboardEvent) => {
-    if (!active()) return
-    // Arrows, Home and End move the caret: measured once the key has done its work.
+  // A real edit in either editor, including IME composition. Navigation, send and paste aren't typing.
+  const input = (e: InputEvent) => {
+    if (!active() || !(e.target instanceof HTMLElement) || (e.target !== textarea() && !e.target.isContentEditable)) return
     later()
-    if (e.metaKey || e.ctrlKey || (e.key.length !== 1 && !TYPING.has(e.key))) return
+    if (!/^(insert(Text|CompositionText|LineBreak|Paragraph)|delete(Content|Word|SoftLine|HardLine)(Backward|Forward))$/.test(e.inputType)) return
     const now = performance.now()
     lifeState.typing = typed(lifeState.typing, lifeState.typedAt, now)
     lifeState.typedAt = now
@@ -131,7 +135,7 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
 
   watch(root, (el, old) => {
     // `selectionchange` and `select` on the text box itself: WebKit tells a text box's caret moves there.
-    for (const [type, fn] of [['focusin', focusIn], ['focusout', focusOut], ['keydown', key], ['keyup', later], ['mouseup', later], ['input', later], ['selectionchange', later], ['select', later]] as const) {
+    for (const [type, fn] of [['focusin', focusIn], ['focusout', focusOut], ['keyup', later], ['mouseup', later], ['input', input], ['selectionchange', later], ['select', later]] as const) {
       old?.removeEventListener(type, fn as EventListener)
       el?.addEventListener(type, fn as EventListener)
     }
@@ -152,6 +156,7 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
     lifeState.focused = !!root.value?.contains(document.activeElement)
     lifeState.selection = undefined
     lifeState.ending = undefined
+    lifeState.typedAt = lifeState.typing = 0
     if (lifeState.focused) later()
     else poke()
   })
