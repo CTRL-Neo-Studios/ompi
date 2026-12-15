@@ -372,12 +372,20 @@ watch(
             </template>
           </template>
         </UAlert>
-        <ModelPicker
+        <UModal
           v-if="resumePicker"
           v-model:open="resumePicker"
-          :session="session"
-          :on-pick="model => session.resumeWith(model)"
-        />
+          title="Choose a model"
+          :ui="{ content: 'max-w-[510px]' }"
+        >
+          <template #content>
+            <ModelPicker
+              :session="session"
+              :on-pick="model => session.resumeWith(model)"
+              @close="resumePicker = false"
+            />
+          </template>
+        </UModal>
 
         <!-- Only the newest part of a very large session is loaded (useSession `walkBack`). -->
         <p

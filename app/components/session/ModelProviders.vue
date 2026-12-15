@@ -1,105 +1,49 @@
 <script setup lang="ts">
-// The strip beside a model list: All models on top, then one button per provider that has models,
-// each a brand icon (or two letters) with its name and count in a tooltip, and last "Add a
-// provider…", which opens Settings › Accounts.
-import type { ProviderCount } from '~/utils/providers'
-import { providerIcon, providerInitials } from '~/utils/providers'
+import { providerIcon, type ProviderCount } from '~/utils/providers'
 
-defineProps<{ providers: ProviderCount[], total: number }>()
+const props = defineProps<{ providers: ProviderCount[] }>()
 const provider = defineModel<string | undefined>('provider')
+const emit = defineEmits<{ add: [], returnFocus: [] }>()
+function returnFocus(event: Event) {
+  event.preventDefault()
+  emit('returnFocus')
+}
+const items = computed(() => [
+  [{ label: 'All providers', icon: 'i-lucide-layers', active: !provider.value, onSelect: () => { provider.value = undefined } }],
+  props.providers.map(p => ({
+    label: p.id, icon: providerIcon(p.id) ?? 'i-lucide-cpu', count: p.count, active: provider.value === p.id,
+    onSelect: () => { provider.value = p.id },
+  })),
+  [{ label: 'Add a provider…', icon: 'i-lucide-plus', onSelect: () => emit('add') }],
+])
 </script>
 
 <template>
-  <div
-    class="strip"
-    role="tablist"
-    aria-label="Providers"
-    aria-orientation="vertical"
+  <UDropdownMenu
+    :items="items"
+    :content="{ align: 'end', onCloseAutoFocus: returnFocus }"
+    :ui="{ content: 'w-56 max-h-72' }"
   >
-    <UTooltip
-      :text="`All models · ${total.toLocaleString()}`"
-      :content="{ side: 'left' }"
-    >
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="!provider"
-        aria-label="All models"
-        @click="provider = undefined"
-      >
-        <UIcon name="i-lucide-layers" />
-      </button>
-    </UTooltip>
-    <span
-      class="rule"
-      aria-hidden="true"
+    <UButton
+      :label="provider || 'Providers'"
+      :aria-label="`Filter by provider: ${provider || 'All providers'}`"
+      :color="provider ? 'primary' : 'neutral'"
+      :variant="provider ? 'soft' : 'ghost'"
+      size="xs"
+      trailing-icon="i-lucide-chevron-down"
+      class="max-w-32"
+      truncate
     />
-    <UTooltip
-      v-for="p in providers"
-      :key="p.id"
-      :text="`${p.id} · ${p.count.toLocaleString()}`"
-      :content="{ side: 'left' }"
-    >
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="provider === p.id"
-        :aria-label="p.id"
-        @click="provider = p.id"
-      >
-        <UIcon
-          v-if="providerIcon(p.id)"
-          :name="providerIcon(p.id)!"
-        />
-        <span
-          v-else
-          class="mono"
-        >{{ providerInitials(p.id) }}</span>
-      </button>
-    </UTooltip>
-    <UTooltip
-      text="Add a provider…"
-      :content="{ side: 'left' }"
-    >
-      <button
-        type="button"
-        aria-label="Add a provider"
-        @click="openSettings('accounts')"
-      >
-        <UIcon name="i-lucide-plus" />
-      </button>
-    </UTooltip>
-  </div>
+    <template #item-trailing="{ item }">
+      <span
+        v-if="'count' in item"
+        class="num text-xs text-muted"
+      >{{ item.count }}</span>
+      <UIcon
+        v-if="'active' in item && item.active"
+        name="i-lucide-check"
+        class="size-3.5"
+      />
+    </template>
+  </UDropdownMenu>
 </template>
-
-<style scoped>
-.strip {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  width: 44px;
-  padding: 8px 0;
-  overflow-y: auto;
-  scrollbar-width: none;
-  border-right: 1px solid var(--ui-border);
-}
-.strip::-webkit-scrollbar { display: none; }
-button {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  color: var(--ui-text-muted);
-  transition: background-color .15s ease-out, color .15s ease-out;
-}
-button:hover { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
-button[aria-selected="true"] { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
-button:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
-button :deep(svg), button > span:not(.mono) { width: 16px; height: 16px; }
-.mono { font-size: 11px; font-weight: 600; letter-spacing: -.01em; }
-.rule { flex: none; width: 18px; height: 1px; margin: 4px 0; background: var(--ui-border); }
-</style>

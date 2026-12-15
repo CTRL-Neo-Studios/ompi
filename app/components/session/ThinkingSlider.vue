@@ -29,7 +29,7 @@ function onInput(e: Event) {
 <template>
   <div
     class="think"
-    :data-off="index === 0"
+    :data-off="level === 'off'"
     :style="{ '--w': `${fraction * 100}%`, '--c1': stops[0], '--c2': stops[1], '--c3': stops[2] }"
   >
     <div class="label">
@@ -45,7 +45,7 @@ function onInput(e: Event) {
         <i
           v-for="i in TICKS"
           :key="i"
-          :class="{ on: i <= lit, head: i === lit }"
+          :class="{ on: i <= lit, head: i === Math.max(1, lit) }"
           :style="{ '--i': i }"
         />
       </div>
@@ -56,7 +56,7 @@ function onInput(e: Event) {
         step="1"
         :value="index"
         :disabled="disabled || levels.length < 2"
-        :aria-valuetext="level"
+        :aria-valuetext="level ?? 'default'"
         aria-label="Thinking level"
         @input="onInput"
       >
@@ -94,6 +94,7 @@ input:disabled { cursor: default; }
 :root:not([data-preset="minimal"]) .track { height: 20px; background: none; border-radius: 0; }
 :root[data-preset="digitization"] .ticks { gap: 2px; }
 :root[data-preset="digitization"] .ticks i { border-radius: 0; transition-timing-function: steps(4); }
+:root[data-preset="digitization"] .ticks i.head { transform: none; }
 :root[data-preset="digitization"] .ticks i.on:not(.head) {
   background: var(--ui-primary);
   mask: radial-gradient(circle, #000 var(--dot, 1px), transparent 0) center / 4px 4px;

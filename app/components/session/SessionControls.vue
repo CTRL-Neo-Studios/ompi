@@ -14,17 +14,22 @@ const modes = useModes()
 const tabs = useTabs()
 const ui = useUi()
 
-const levels = ref<string[]>([])
+const model = computed(() => props.session.state.value?.model)
+const levels = shallowRef<string[]>([])
 watch(
-  () => [props.session.handle.value, props.session.state.value?.model?.id],
-  async ([h]) => {
-    if (h === undefined) return
-    levels.value = await props.session.thinkingLevels().catch(() => [])
+  [() => props.session.handle.value, () => model.value?.provider, () => model.value?.id],
+  async ([handle], _, cleanup) => {
+    levels.value = []
+    if (handle === undefined) return
+    let stale = false
+    cleanup(() => {
+      stale = true
+    })
+    const supported = await props.session.thinkingLevels().catch(() => [])
+    if (!stale) levels.value = supported
   },
   { immediate: true },
 )
-
-const model = computed(() => props.session.state.value?.model)
 // The living composer reaches the model's name (plans/W59 §3.3): it shimmers while the model
 // works, and takes the run's ending once, in small.
 const { settings } = useSettings()
@@ -55,7 +60,6 @@ async function run(what: string, fn: () => Promise<void>) {
 // --- model popover
 
 const modelsOpen = ref(false)
-const { search, loading, picker, groups, provider, providers, all } = useModelList(props.session, modelsOpen)
 // ⌘M and the palette's "Change model…" open it on the session in front.
 watch(() => ui.modelPickerRequest.value, () => {
   if (tabs.activeSession.value === props.session && props.session.handle.value !== undefined) modelsOpen.value = true
@@ -257,6 +261,12 @@ const options = computed<DropdownMenuItem[][]>(() => {
           class="pick model"
           :disabled="session.handle.value === undefined"
         >
+          <span
+            v-if="model"
+            :key="`${model.provider}/${model.id}`"
+            class="model-surface"
+            aria-hidden="true"
+          />
           <UChatShimmer
             v-if="lively && session.streaming.value"
             :text="model ? model.name || model.id : 'Model'"
@@ -288,25 +298,12 @@ const options = computed<DropdownMenuItem[][]>(() => {
         </button>
       </UTooltip>
       <template #content>
-        <div class="flex w-[min(500px,calc(100vw-2rem))] flex-col">
-          <div class="flex h-80 min-h-0">
-            <ModelProviders
-              v-model:provider="provider"
-              :providers="providers"
-              :total="all.length || (picker?.total ?? 0)"
-            />
-            <UCommandPalette
-              v-model:search-term="search"
-              :groups="groups"
-              :loading="loading"
-              :virtualize="{ estimateSize: 52 }"
-              :placeholder="provider ? `Search ${provider} models` : 'Search models'"
-              :fuse="{ resultLimit: 400, fuseOptions: { keys: ['label', 'suffix'] } }"
-              class="model-list h-full min-w-0 flex-1"
-              @update:open="modelsOpen = $event"
-            />
-          </div>
-          <div class="border-t border-default pt-2">
+        <ModelPicker
+          v-slot="{ total }"
+          :session="session"
+          @close="modelsOpen = false"
+        >
+          <div class="shrink-0 border-t border-default pt-2">
             <ThinkingSlider
               v-if="levels.length"
               :levels="levels"
@@ -314,8 +311,10 @@ const options = computed<DropdownMenuItem[][]>(() => {
               @change="l => run('change thinking', () => session.setThinking(l))"
             />
             <div class="flex items-center justify-between gap-2 px-3.5 pb-2.5 text-xs text-muted">
-              <span v-if="provider"><span class="num">{{ providers.find(p => p.id === provider)?.count ?? 0 }}</span> from {{ provider }}. Applies to this session.</span>
-              <span v-else><span class="num">{{ picker?.total ?? 0 }}</span> models, ranked by omp. Applies to this session.</span>
+              <span><span
+                v-if="total != null"
+                class="num"
+              >{{ total }} {{ total === 1 ? 'model' : 'models' }} · </span>This session only</span>
               <USwitch
                 :model-value="fast"
                 label="Fast"
@@ -325,7 +324,7 @@ const options = computed<DropdownMenuItem[][]>(() => {
               />
             </div>
           </div>
-        </div>
+        </ModelPicker>
       </template>
     </UPopover>
 
@@ -396,7 +395,15 @@ const options = computed<DropdownMenuItem[][]>(() => {
 .pick.icon { justify-content: center; width: 32px; padding: 0; border-radius: 50%; background: var(--ui-bg-muted); }
 .pick.mode { max-width: 24%; }
 .mode-icon { display: none; }
-.pick.model { min-width: 0; margin-inline-end: auto; font-weight: 500; }
+.pick.model { position: relative; isolation: isolate; min-width: 0; margin-inline-end: auto; font-weight: 500; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-preset="digitization"] .model-surface {
+    position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+    background: var(--ui-primary); mask: url('/bayer-edge.svg') left center / 64px 8px repeat-y;
+    opacity: 0; animation: switch-model .32s steps(6);
+  }
+}
+@keyframes switch-model { 30% { opacity: .24; } }
 .thinking { font-weight: 400; }
 .chevron { opacity: .65; }
 /* A run's ending, once, in small (plans/W59 §3.3): a lift, the error colour, a dip. */
