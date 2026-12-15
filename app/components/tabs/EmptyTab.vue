@@ -43,6 +43,12 @@ async function browse(open: boolean) {
   else showAll.value?.focus()
 }
 
+watch(ui.browseProjects, (requested) => {
+  if (!requested) return
+  ui.browseProjects.value = false
+  void browse(true)
+}, { immediate: true })
+
 // Bridge keystrokes while the shared palette is still mounting.
 function focusSearch(event: FocusEvent) {
   // Escape returns focus to the launcher without opening the palette again.

@@ -1,6 +1,6 @@
 # A quieter workspace for ompi
 
-Status: design proposal, not scheduled. Follow [What earns space](W12-focus.md): the conversation has priority. The [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) have their own sketches.
+Status: first pass of the left sidebar, [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) implemented. Other changes remain proposals. Follow [What earns space](W12-focus.md): the conversation has priority.
 
 ## 1. Give each part of the window a job
 
@@ -19,6 +19,8 @@ Preserve a comfortable reading width even with the sidebars closed. Long prose s
 Let a project have an optional icon and muted accent. Carry them through the sidebar, project switcher, Home and tab preview. A small selection highlight connects the current session to its parent. Consider a hint of the project color in the composer's glow, never in body text or in place of warning and error colors. No project stays neutral. Names remain readable without color.
 
 A project overview belongs behind an explicit action on the project, not between a user and their last conversation. Put its folders, activity, recent conversations and settings there. A project still means [one or more folders](W63-projects-as-records.md), never a folder inferred from history.
+
+In the left sidebar, use **+** to start a session, the project name to fold its conversations, or **… → Project overview** to inspect it. The current conversation and those waiting for an answer stay in the list even outside the latest page. A folded project keeps its status mark. **All projects** opens the full list on Home when some projects are outside the sidebar.
 
 ## 3. A conversation that reads well after the work is done
 

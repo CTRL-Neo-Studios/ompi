@@ -91,6 +91,22 @@ export function conversationOf(list: readonly SessionMeta[], file: string): Sess
   return conversations(list).find(n => [n.meta, ...n.copies, ...n.versions].some(s => sameFolder(s.file) === key))
 }
 
+/** Keep the current conversation and outstanding requests in reach without mounting every
+ *  intervening row. A copy or an earlier version still belongs to its parent's row. */
+export function sidebarPage(threads: SessionNode[], limit: number, keep?: ReadonlySet<string>): SessionNode[] {
+  if (threads.length <= limit) return threads
+  const page = threads.slice(0, limit)
+  if (!keep?.size) return page
+  const kept = (m: SessionMeta) => keep.has(m.file)
+  const includesKept = (n: SessionNode) => kept(n.meta) || n.copies.some(kept) || n.versions.some(kept)
+  if (keep.size === 1 && page.some(includesKept)) return page
+  for (let i = limit; i < threads.length; i++) {
+    const n = threads[i]!
+    if (includesKept(n)) page.push(n)
+  }
+  return page
+}
+
 /** Most recent activity first; between equal histories, the newest file, which is where omp
  *  itself resumes a copied session. */
 const newestFirst = (a: SessionMeta, b: SessionMeta) =>

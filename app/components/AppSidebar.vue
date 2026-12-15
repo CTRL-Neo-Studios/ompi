@@ -16,7 +16,7 @@ import DeleteVersionsModal from '~/components/DeleteVersionsModal.vue'
 import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
 import { background, errorText } from '~/utils/background'
-import { conversations, shortAgo, sizeText } from '~/utils/sessions'
+import { conversations, shortAgo, sidebarPage, sizeText } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 import { unread } from '~/composables/useNotifier'
@@ -82,11 +82,27 @@ const listed = computed(() => {
   const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [t.target.workspaceId] : [])))
   return all.filter((w, i) => i < n || open.has(w.id))
 })
+
+// Group history only when the index changes, not on every tab switch, fold or status update.
+const groups = computed(() => [...listed.value, ...(ws.noProject.value ? [ws.noProject.value] : [])]
+  .map(w => ({ w, roots: conversations(w.sessions) })))
+const currentProject = computed(() => tabs.activeSession.value?.target.workspaceId)
+const keep = computed(() => {
+  const byProject = new Map<string, Set<string>>()
+  for (const [file, id] of openFiles.value) {
+    const s = tabs.sessionOf(id)
+    if (!s || (id !== tabs.activeId.value && !s.dialogs.value.length && !s.pendingPlan.value && !tabs.liveStatus(file)?.needsInput)) continue
+    const project = s.target.workspaceId
+    let files = byProject.get(project)
+    if (!files) byProject.set(project, files = new Set())
+    files.add(file)
+  }
+  return byProject
+})
 const projects = computed(() =>
-  [...listed.value, ...(ws.noProject.value ? [ws.noProject.value] : [])].map((w) => {
-    const roots = conversations(w.sessions)
+  groups.value.map(({ w, roots }) => {
     const limit = limits.value[w.id] ?? SHOWN_PER_WORKSPACE
-    const shown = roots.slice(0, limit)
+    const shown = sidebarPage(roots, limit, keep.value.get(w.id))
     const state = (files: SessionMeta[]) => {
       let active = false
       let agents = 0
@@ -114,7 +130,19 @@ const projects = computed(() =>
         ...(listCopies ? n.copies.map(c => ({ meta: c, label: c.title, copies: 0, ...state([c]) })) : []),
       ]
     }
-    return { w, rows: shown.flatMap(rows), more: roots.length - limit, limit, fewer: limit > SHOWN_PER_WORKSPACE && roots.length > SHOWN_PER_WORKSPACE }
+    const visible = shown.flatMap(rows)
+    const current = currentProject.value === w.id
+    let foldedSignal: SessionSignal | undefined
+    if (folded.value[w.id]) {
+      if (visible.some(r => r.signal === 'Needs you')) foldedSignal = 'Needs you'
+      else if (visible.some(r => r.signal === 'Working')) foldedSignal = 'Working'
+      else if (visible.some(r => r.signal === 'Unread reply')) foldedSignal = 'Unread reply'
+    }
+    return {
+      w, current, rows: visible, foldedSignal,
+      selectHeader: current && (folded.value[w.id] || !visible.some(r => r.active)),
+      more: roots.length - shown.length, limit, fewer: limit > SHOWN_PER_WORKSPACE && roots.length > SHOWN_PER_WORKSPACE,
+    }
   }),
 )
 
@@ -236,11 +264,13 @@ async function arm(file: string, e?: FocusEvent) {
 }
 
 const projectMenu = useProjectMenu()
+const overview = useProjectOverview()
 function workspaceActions(w: Workspace): DropdownMenuItem[][] {
   if (w.id === NO_PROJECT) return [[{ label: 'New conversation', icon: 'i-lucide-plus', kbds: kbds('newConversation'), onSelect: () => background(newConversation, report) }], projectMenu(w)]
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
+      { label: 'Project overview', icon: 'i-lucide-layout-dashboard', onSelect: () => { overview(w.id) } },
       { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
     projectMenu(w),
@@ -248,6 +278,10 @@ function workspaceActions(w: Workspace): DropdownMenuItem[][] {
 }
 
 const root = useTemplateRef<HTMLElement>('root')
+// Follow navigation, not incoming messages or a user's manual scroll.
+watch([tabs.activeId, currentProject, ui.sidebarCollapsed], () => {
+  root.value?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+}, { flush: 'post' })
 let unregister: (() => void) | undefined
 onMounted(() => {
   unregister = drop.register({
@@ -309,6 +343,9 @@ onBeforeUnmount(() => unregister?.())
           v-for="p in projects"
           :key="p.w.id"
           :data-project="p.w.id === NO_PROJECT ? undefined : p.w.id"
+          class="project-group"
+          :class="{ current: p.current, standalone: p.w.id === NO_PROJECT }"
+          :aria-label="p.w.name"
         >
           <div
             v-menu="() => workspaceActions(p.w)"
@@ -316,16 +353,30 @@ onBeforeUnmount(() => unregister?.())
           >
             <button
               type="button"
-              class="item project text-default"
+              class="item project"
+              :class="{ on: p.selectHeader }"
+              :aria-current="p.selectHeader ? 'page' : undefined"
               :title="p.w.id === NO_PROJECT ? 'One-off conversations, each in an empty folder of its own' : projectPaths(p.w).join('\n')"
               :aria-expanded="p.rows.length ? !folded[p.w.id] : undefined"
               @click="p.rows.length ? folded[p.w.id] = !folded[p.w.id] : background(() => newSessionIn(p.w), report)"
+              @keydown.left.prevent="p.rows.length && (folded[p.w.id] = true)"
+              @keydown.right.prevent="p.rows.length && (folded[p.w.id] = false)"
             >
-              <UIcon
-                :name="p.w.id === NO_PROJECT ? 'i-lucide-message-square-dashed' : folded[p.w.id] ? 'i-lucide-chevron-right' : 'i-lucide-layers'"
-                class="size-4"
+              <ProjectMark
+                :project="p.w"
+                class="size-5! rounded-md! text-xs!"
               />
-              <span class="label">{{ p.w.name }}</span>
+              <span class="truncate">{{ p.w.name }}</span>
+              <UIcon
+                v-if="p.rows.length"
+                name="i-lucide-chevron-down"
+                class="chevron size-3.5 shrink-0"
+              />
+              <SessionMark
+                v-if="p.foldedSignal"
+                :signal="p.foldedSignal"
+                class="ms-auto"
+              />
             </button>
             <button
               type="button"
@@ -355,7 +406,10 @@ onBeforeUnmount(() => unregister?.())
             </UDropdownMenu>
           </div>
 
-          <div v-if="!folded[p.w.id]">
+          <div
+            v-if="p.rows.length && !folded[p.w.id]"
+            class="threads"
+          >
             <div
               v-for="r in p.rows"
               :key="r.meta.file"
@@ -366,27 +420,29 @@ onBeforeUnmount(() => unregister?.())
             >
               <button
                 type="button"
-                class="item"
-                :class="{ 'on': r.active, 'text-dimmed': !r.label || !r.node }"
-                style="padding-left: 31px"
+                class="item thread"
+                :class="{ on: r.active, marked: r.signal || r.meta.ended === 'error' }"
+                :title="r.label || r.meta.lastPrompt || 'Untitled'"
                 :aria-current="r.active ? 'page' : undefined"
                 @click="open(r.destination, p.w)"
               >
-                <UIcon
-                  v-if="!r.node || r.node.forkedFrom"
-                  :name="r.node ? 'i-lucide-git-fork' : 'i-lucide-copy'"
-                  class="-ms-5 size-3.5 text-dimmed"
-                />
-                <UIcon
-                  v-if="r.node?.pinned"
-                  name="i-lucide-pin"
-                  class="size-3 shrink-0 text-dimmed"
-                  title="Pinned"
-                />
-                <span
-                  class="label"
-                  :class="{ 'font-medium text-highlighted': r.signal === 'Needs you' || r.signal === 'Unread reply' }"
-                >{{ r.label ?? 'Untitled' }}</span>
+                <span class="label flex items-center gap-1.5">
+                  <span
+                    class="truncate"
+                    :class="{ 'font-medium text-highlighted': r.signal === 'Needs you' || r.signal === 'Unread reply' }"
+                  >{{ r.label || r.meta.lastPrompt || 'Untitled' }}</span>
+                  <UIcon
+                    v-if="r.node?.pinned"
+                    name="i-lucide-pin"
+                    class="size-3 shrink-0 text-dimmed"
+                    title="Pinned"
+                  />
+                  <UIcon
+                    v-if="!r.node || r.node.forkedFrom"
+                    :name="r.node ? 'i-lucide-git-fork' : 'i-lucide-copy'"
+                    class="size-3.5 shrink-0 text-dimmed"
+                  />
+                </span>
                 <UIcon
                   v-if="r.meta.cwd !== p.w.path && ws.worktreeOf(r.meta.cwd)"
                   name="i-lucide-git-branch"
@@ -411,13 +467,12 @@ onBeforeUnmount(() => unregister?.())
                 />
                 <small
                   v-else-if="r.meta.ended"
-                  class="group-hover:invisible group-has-data-[state=open]:invisible"
                   :class="r.meta.ended === 'error' ? 'text-error!' : ''"
                   :title="`${ENDED[r.meta.ended].why}, ${shortAgo(r.meta.lastActivityMs, now.getTime())} ago`"
                 >{{ ENDED[r.meta.ended].word }}</small>
                 <small
                   v-else
-                  class="num group-hover:invisible group-has-data-[state=open]:invisible"
+                  class="num"
                 >{{ shortAgo(r.meta.lastActivityMs, now.getTime()) }}</small>
               </button>
               <component
@@ -441,29 +496,30 @@ onBeforeUnmount(() => unregister?.())
             <button
               v-if="p.more > 0"
               type="button"
-              class="item text-dimmed"
-              style="padding-left: 31px"
+              class="item page"
               @click="limits[p.w.id] = p.limit + MORE_STEP"
             >
-              <span class="label">Show {{ Math.min(p.more, MORE_STEP) }} more</span>
+              <span class="label">Show more</span>
+              <small class="num">{{ p.more }} left</small>
             </button>
             <button
               v-if="p.fewer"
               type="button"
-              class="item text-dimmed"
-              style="padding-left: 31px"
+              class="item page"
               @click="delete limits[p.w.id]"
             >
               <span class="label">Show fewer</span>
             </button>
           </div>
         </section>
+      </div>
 
+      <div class="foot">
         <button
           v-if="ws.workspaces.value.length > listed.length"
           type="button"
-          class="item mt-1 text-dimmed"
-          @click="tabs.open({ kind: 'empty' })"
+          class="item"
+          @click="ui.browseProjects.value = true; tabs.open({ kind: 'empty' })"
         >
           <UIcon
             name="i-lucide-layout-grid"
@@ -474,7 +530,7 @@ onBeforeUnmount(() => unregister?.())
         </button>
         <button
           type="button"
-          class="item text-dimmed"
+          class="item"
           @click="background(() => create(), report)"
         >
           <UIcon
@@ -483,9 +539,6 @@ onBeforeUnmount(() => unregister?.())
           />
           <span class="label">New project…</span>
         </button>
-      </div>
-
-      <div class="shrink-0 pt-1 pb-1">
         <button
           type="button"
           class="item"
@@ -538,15 +591,44 @@ onBeforeUnmount(() => unregister?.())
 }
 .item:hover { background: var(--ui-bg-elevated); }
 .item:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
-.item.on { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
+.project-group { --selection: var(--ui-primary); }
+.project-group + .project-group { margin-top: 12px; }
+.standalone { --selection: var(--ui-text-muted); }
+.project-group + .standalone { margin-top: 20px; }
+.project { min-height: 34px; font-weight: 550; color: var(--ui-text); }
+.current .project { color: var(--ui-text-highlighted); font-weight: 600; }
+.chevron { color: var(--ui-text-dimmed); opacity: .6; }
+.project[aria-expanded="false"] .chevron { transform: rotate(-90deg); opacity: 1; }
+.project:hover .chevron, .project:focus-visible .chevron { opacity: 1; }
+.threads { position: relative; margin-left: 18px; padding-left: 8px; }
+.threads::before { content: ''; position: absolute; inset: 1px auto 3px 0; width: 1px; background: var(--ui-border-muted); }
+.current .threads::before { background: color-mix(in srgb, var(--selection) 25%, transparent); }
+.thread, .page { gap: 6px; min-height: 30px; padding-inline: 10px 8px; font-size: 13px; }
+.thread.on::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--selection);
+}
+.item.on { background: color-mix(in srgb, var(--selection) 10%, transparent); color: var(--ui-text-highlighted); font-weight: 500; }
+.page { color: var(--ui-text-muted); font-size: 12px; }
+.foot { flex: none; border-top: 1px solid var(--ui-border-muted); padding-block: 6px 2px; }
+.foot .item { min-height: 32px; padding-inline: 10px; gap: 10px; font-size: 13px; }
 .item > .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item > small { font-size: 12px; color: var(--ui-text-dimmed); }
 .copies { flex: none; font-size: 11px; color: var(--ui-text-dimmed); }
-/* Rows with a hover menu: the "…" replaces the time on the right. */
+/* One trailing column. Only live marks and failures stay beside the menu while it's visible. */
 .row { position: relative; }
-.row > .item { padding-right: 30px; }
+@media (hover: hover) {
+  .row:is(:hover, :focus-within, :has(.more[data-state="open"])) {
+    > .thread:not(.marked) > small { opacity: 0; }
+    > .thread.marked { padding-right: 30px; }
+  }
+}
 .row > .project { padding-right: 52px; }
-.more.start { right: 28px; }
 .more {
   position: absolute;
   top: 50%;
@@ -561,6 +643,14 @@ onBeforeUnmount(() => unregister?.())
   opacity: 0;
   transition: opacity .15s ease-out;
 }
-.row:hover > .more, .more:focus-visible, .more[data-state="open"] { opacity: 1; }
+.project ~ .more:not(.start) { right: 28px; }
+.more.start { opacity: .72; }
+.row:hover > .more, .row:focus-within > .more, .more[data-state="open"] { opacity: 1; }
+.more:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+@media (hover: none) {
+  .more { opacity: 1; }
+  .row > .thread { padding-right: 30px; }
+}
+@media (prefers-reduced-motion: reduce) { .item, .more { transition: none; } }
 .more:hover, .more[data-state="open"] { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
 </style>

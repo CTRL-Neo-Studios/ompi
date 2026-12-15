@@ -17,6 +17,8 @@ export interface UiState {
   backToSearch: Ref<(() => void) | undefined>
   searchTarget: Ref<{ entryId: string, query: string } | undefined>
   destinationOpen: Ref<boolean>
+  /** From the sidebar, open Home directly at its full project list. */
+  browseProjects: Ref<boolean>
   /** The Usage dialog (UI-OVERHAUL §7), from the sidebar's foot or the header's readout. */
   usageOpen: Ref<boolean>
   /** The right sidebar (⌘\), as the user last set it; closed until they open it. Only session
@@ -58,6 +60,7 @@ export function useUi(): UiState {
     backToSearch: ref(),
     searchTarget: ref(),
     destinationOpen: ref(false),
+    browseProjects: ref(false),
     usageOpen: ref(false),
     sidePanelOpen: useLocalStorage('ompi:right-sidebar', false),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),

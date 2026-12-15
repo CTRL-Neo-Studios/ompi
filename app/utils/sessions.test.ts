@@ -1,7 +1,7 @@
 // bun test app/utils
 import { expect, test } from 'bun:test'
 import type { SessionMeta } from './omp/types'
-import { ACTIVITY_DAYS, activityByDay, conversationOf, conversations, mergeSessions, projectFacts, shortAgo } from './sessions'
+import { ACTIVITY_DAYS, activityByDay, conversationOf, conversations, mergeSessions, projectFacts, shortAgo, sidebarPage } from './sessions'
 
 const meta = (file: string, lastActivityMs: number, parentSession: string | null = null, title: string | null = null, extra: Partial<SessionMeta> = {}): SessionMeta =>
   ({ file, id: file, cwd: '/p', title, created: '', modifiedMs: lastActivityMs, lastActivityMs, lastPrompt: null, parentSession, continuationOf: null, ...extra })
@@ -31,6 +31,18 @@ test('a conversation that went back sixteen times is one row, opening its newest
 test('a pinned conversation lists first, pinned by any of its files', () => {
   const rows = conversations([meta('new', 9), meta('old', 1, null, 'Old'), meta('older', 0, null, 'Older'), meta('b', 2, 'older', null, { pinned: true })])
   expect(rows.map(n => [n.meta.file, n.pinned])).toEqual([['b', true], ['new', false], ['old', false]])
+})
+
+test('a short sidebar page keeps selected and waiting conversations without duplicating copies or displacing pins', () => {
+  const threads = conversations([
+    meta('pin', 1, null, 'Pinned', { pinned: true }), meta('recent', 9), meta('other', 8),
+    meta('a', 2), meta('copy', 5, 'a', null, { continuationOf: 'a' }),
+    meta('/b.jsonl', 3), meta('/edit.jsonl', 4, '/b.jsonl'),
+  ])
+  const keep = new Set(['recent', 'a', 'copy', '/b.jsonl'])
+  expect(sidebarPage(threads, 2, keep).map(n => n.meta.file)).toEqual(['pin', 'recent', 'copy', '/edit.jsonl'])
+  expect(sidebarPage(threads, 2).map(n => n.meta.file)).toEqual(['pin', 'recent'])
+  expect(sidebarPage(threads, 4, keep).map(n => n.meta.file)).toEqual(['pin', 'recent', 'other', 'copy', '/edit.jsonl'])
 })
 
 test('a fork names its origin however the path is spelled', () => {
