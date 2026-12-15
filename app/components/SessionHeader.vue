@@ -380,6 +380,7 @@ const readout = computed(() => {
         size="sm"
         class="text-muted"
         aria-label="Toggle the details sidebar"
+        :aria-expanded="props.showRight"
         @click="ui.sidePanelOpen.value = !ui.sidePanelOpen.value"
       />
     </UTooltip>

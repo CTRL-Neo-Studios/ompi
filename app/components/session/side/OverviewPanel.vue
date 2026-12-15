@@ -153,7 +153,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 </script>
 
 <template>
-  <div class="side-pane">
+  <div class="side-pane overview">
     <SideSection
       v-if="jobs.running.length || jobs.recent.length"
       id="side-jobs"
@@ -315,18 +315,18 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
     <button
       v-if="session.agents.value.length"
       type="button"
-      class="side-sec flex items-center gap-1 text-left hover:text-highlighted"
+      class="flex min-h-[30px] items-center gap-1.5 text-left text-[13px] text-default hover:text-highlighted"
       @click="openView('agents')"
     >
-      <span>Agents</span>
-      <span class="num">· {{ agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished` }}</span>
+      <span class="mr-auto font-medium">Agents</span>
+      <span class="num text-xs text-dimmed">{{ agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished` }}</span>
       <UIcon
         name="i-lucide-arrow-right"
         class="size-3"
       />
     </button>
 
-    <SideSection title="Compact">
+    <SideSection title="Compact context">
       <div class="flex flex-col gap-1.5">
         <UInput
           v-model="compactNote"
@@ -502,6 +502,8 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 </template>
 
 <style scoped>
+.overview { gap: 4px; }
+.overview > section:has(> .fold[aria-expanded="true"]) { margin-bottom: 10px; }
 .kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
 .kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
 .kv.part { cursor: default; border-radius: 4px; }

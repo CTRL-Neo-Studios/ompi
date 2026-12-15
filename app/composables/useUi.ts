@@ -21,9 +21,9 @@ export interface UiState {
   browseProjects: Ref<boolean>
   /** The Usage dialog (UI-OVERHAUL §7), from the sidebar's foot or the header's readout. */
   usageOpen: Ref<boolean>
-  /** The right sidebar (⌘\), as the user last set it; closed until they open it. Only session
-   *  views have one, and narrow windows hide it regardless. */
+  /** Inspecting a result changes only the current conversation, not the startup preference. */
   sidePanelOpen: Ref<boolean>
+  pinDetails: Ref<boolean>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
@@ -62,7 +62,8 @@ export function useUi(): UiState {
     destinationOpen: ref(false),
     browseProjects: ref(false),
     usageOpen: ref(false),
-    sidePanelOpen: useLocalStorage('ompi:right-sidebar', false),
+    sidePanelOpen: ref(false),
+    pinDetails: useLocalStorage('ompi:right-sidebar', false),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
     viewRequest: ref(),
     modelPickerRequest: ref(0),

@@ -202,6 +202,16 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side.right { position: relative; }
 /* The strip keeps to the window's edge: the panel folds by its column closing over it. */
 .shell > .side.right > .ctx { position: absolute; top: 0; right: 0; bottom: 0; }
+.shell > .side.right.floating { overflow: visible; z-index: 31; }
+.shell > .side.right > .details-backdrop { position: absolute; inset-block: 0; right: 0; width: 100vw; background: rgb(0 0 0 / .12); }
+.shell > .side.right.floating > .ctx {
+  background: var(--ground);
+  border-radius: 10px 0 0 10px;
+  box-shadow: -8px 0 32px rgb(0 0 0 / .12), 0 0 0 1px var(--ui-border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell, .shell > .side { transition: none; }
+}
 /* The sidebar's inner edge: a strip beside the panel, shown on hover, that sets the view's width. */
 .shell > .side.right > .stage-grip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 10px; flex: none; cursor: col-resize; }
 .stage-grip::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 32px; translate: 0 -50%; border-radius: 1px; background: var(--ui-border-accented); opacity: 0; transition: opacity .15s ease-out; }

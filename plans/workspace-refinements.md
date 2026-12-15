@@ -1,6 +1,6 @@
 # A quieter workspace for ompi
 
-Status: first pass of the left sidebar, [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) implemented. Other changes remain proposals. Follow [What earns space](W12-focus.md): the conversation has priority.
+Status: first pass of both sidebars, [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) implemented. Other changes remain proposals. Follow [What earns space](W12-focus.md): the conversation has priority.
 
 ## 1. Give each part of the window a job
 
@@ -38,6 +38,8 @@ In the left sidebar, use **+** to start a session, the project name to fold its 
 When space shrinks, move secondary controls into the menu before truncating every label. Never bury a permission escalation, active restriction or interrupt. Preserve a visible way to discover actions without learning commands. Keep the same editor and attachment experience for an empty session and an ongoing one.
 
 ## 5. One way to inspect things
+
+The right rail groups conversation views, context and tools. Choose an icon to inspect something; choose it again to fold the panel. Each conversation keeps its own view. The pin in the panel header sets whether new conversations start with details open. Opening a result doesn't change that preference. If there's too little room to dock, the panel floats over the conversation.
 
 Extend the existing artifact stage and side panel to files, diffs, browser pages and terminals where practical. Reuse the same content and state as it changes size.
 
