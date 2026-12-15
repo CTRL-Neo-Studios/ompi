@@ -21,7 +21,21 @@ Native macOS development app, Digitization, focused editor, 40 turns, 30 seconds
 | `idle-cpu@t40` | 10.0% | 551 → 550 MB | 302 from the composer field |
 | `idle-cpu@t40+field` (field disabled) | 5.0% | 553 → 553 MB | 0 |
 
-This isolates the cost of drawing the field, not the effect of removing the timers. Next, reduce that cost without losing the idle drift or delaying the first keystroke. Compare in a production frontend. Neither sample measures long replies. Check the live browser overlay across tab switches and investigate the “No session for tab” seen during development hot reload, not on a fresh load.
+This isolates the cost of drawing the field, not the effect of removing the timers.
+
+### Composer field · idle drift
+
+After five seconds without input, the settled glow draws four times a second instead of ten. The blobs continue moving at the same speed. Typing, changing a selection or moving the pointer over an unfocused composer interrupts the wait.
+
+Same native idle measurement as above. The production frontend runs with a debug Rust host. The two production cases ran in sequence, so their memory readings aren't a comparison of the field's footprint.
+
+| Run | CPU | WebContent start → end | Animation frame requests |
+|---|---:|---:|---:|
+| Development, optimized | 7.4% | 547 → 546 MB | 139 |
+| Production frontend, optimized | 7.0% | 445 → 449 MB | 140 |
+| Production frontend, field disabled | 5.7% | 501 → 501 MB | 1 |
+
+Typing in the Markdown composer (`type@t40~md`) ran at 59.9 fps, with 14.7 ms from scheduled key to next frame at p95. Next: measure memory through long replies and recovery. Check the live browser overlay across tab switches and investigate the “No session for tab” seen during development hot reload, not on a fresh load.
 
 ## W65.2 · Settings and project management
 

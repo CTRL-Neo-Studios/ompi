@@ -27,8 +27,9 @@ export interface FieldApi {
 }
 
 const FRAME_MS = 40
-/** At rest the field only drifts, so 10 fps is enough. */
+/** Between interactions the rim still moves. Once it sleeps, only the soft glow drifts. */
 const REST_MS = 100
+const DRIFT_MS = 250
 /** With reduced motion the clock is stopped: frames only follow the layout. */
 const STILL_MS = 500
 const BEAT_MS = 240
@@ -108,7 +109,7 @@ export function useField(): FieldApi {
       let beatAt = 0
       let raf = 0
       /** Waits out the rest of a frame at a throttled rate; a rAF chain would wake the webview
-       *  60 times a second to draw 10. */
+       *  60 times a second to draw four. */
       let timer = 0
       let inputAt = performance.now()
 
@@ -140,7 +141,12 @@ export function useField(): FieldApi {
         clearTimeout(timer)
         if (!raf) raf = requestAnimationFrame(draw)
       }
-      const stopLife = onLifeChange(wake)
+      // Interrupt even a partially elapsed drift frame when the target changes.
+      function follow() {
+        lifeBusy = true
+        wake()
+      }
+      const stopLife = onLifeChange(follow)
       // Remember the position even when the caret owns attention. Blur can hand it over
       // without a new pointer event. Recheck containment if the composer moves.
       let pointerX = -1
@@ -156,9 +162,11 @@ export function useField(): FieldApi {
       }
       function pointerNear(e?: PointerEvent) {
         const inside = e && e.pointerType !== 'touch' && e.target instanceof Node && matrix?.canvas.parentElement?.contains(e.target)
+        if (!inside && pointerX < 0) return
         pointerX = inside ? e.clientX : -1
         pointerY = inside ? e.clientY : -1
         locatePointer()
+        if (!lifeState.focused && !still.matches && living()) follow()
       }
       function input() {
         const resting = performance.now() - inputAt >= IDLE_MS
@@ -296,35 +304,40 @@ export function useField(): FieldApi {
       const moving = () => !still.matches && !document.hidden && !perfOff('field') && (drifting()
         || ((composerField() || root.dataset.preset === 'technical')
           && (busy() || motion.energy >= 0.02 || kick > 0.01 || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))))
-      const frameMs = () => still.matches ? STILL_MS : lifeBusy || busy() || motion.energy >= 0.02 || kick > 0.01 ? FRAME_MS : REST_MS
+      function frameMs(now: number) {
+        if (still.matches) return STILL_MS
+        if (lifeBusy || busy() || motion.energy >= 0.02 || kick > 0.01) return FRAME_MS
+        return now - inputAt >= IDLE_MS && drifting() ? DRIFT_MS : REST_MS
+      }
 
       // A drawing fault is reported once and the loop carries on: the field is decoration.
       let reported = false
       function draw(now: number) {
         raf = 0
         if (document.hidden) return
-        const wait = frameMs()
+        const wait = frameMs(now)
         if (last && now - last < wait - 1) {
           timer = window.setTimeout(wake, wait - (now - last))
           return
         }
         try {
-          paint(now)
+          // Keep drift at wall-clock speed, but don't apply a whole idle interval to a new target.
+          const dt = last && !still.matches ? Math.min(Math.max(REST_MS, wait), now - last) / 1000 : 0
+          paint(now, dt)
         }
         catch (e) {
           if (!reported) console.error('[field]', e)
           reported = true
         }
         if (!moving()) return
-        timer = window.setTimeout(wake, frameMs() - 1)
+        timer = window.setTimeout(wake, frameMs(now) - 1)
       }
 
       /** Draws a frame. */
-      function paint(now: number) {
+      function paint(now: number, dt: number) {
         // `field` kill-switch (PERFORMANCE.md M2): no drawing and no layout reads at all.
         if (perfOff('field')) return
         const streaming = busy()
-        const dt = last && !still.matches ? Math.min(0.1, (now - last) / 1000) : 0
         last = now
         frame++
         const technical = root.dataset.preset === 'technical'

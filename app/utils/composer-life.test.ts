@@ -33,6 +33,23 @@ describe('the living composer', () => {
     expect(Math.abs(m.blobs[0]!.x - x)).toBeGreaterThan(0.05)
   })
 
+  test('sparser idle frames preserve drift and still let the leader change course first', () => {
+    const regular = new Matrix()
+    const sparse = new Matrix()
+    tick(regular, idle, 200)
+    for (let i = 0; i < 40; i++) sparse.step(idle, 720, 120, 0.25, 100_000 + 250 * i, false)
+    for (const [i, b] of sparse.blobs.entries()) {
+      const expected = regular.blobs[i]!
+      expect(Math.abs(b.x - expected.x) * 720).toBeLessThan(6)
+      expect(Math.abs(b.y - expected.y) * 120).toBeLessThan(2)
+      expect(b.rx).toBeCloseTo(expected.rx, 0)
+    }
+    const start = sparse.blobs[0]!.x
+    sparse.step({ ...idle, focused: true, caret: 0.05 }, 720, 120, 0.04, 110_000, false)
+    expect(sparse.blobs[0]!.x).toBeLessThan(start)
+    expect(sparse.fast).toBe(true)
+  })
+
   test('chasing the caret stretches the leader without flooding more of the writing surface', () => {
     const still = new Matrix()
     const moving = new Matrix()
