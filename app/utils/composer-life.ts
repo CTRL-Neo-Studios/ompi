@@ -141,6 +141,9 @@ export class Matrix {
 /** Bridge short gaps between keys, then fade to a completely clear strip. */
 export const rowOpacity = (age: number) => 1 - smooth(300, 550, age)
 
+/** Two pixels of light and one of air. Keep the spring continuous between steps. */
+export const pixelHeight = (height: number) => 3 * Math.round(height / 3)
+
 /** The typing spectrum at `x` along the row, with its peak at the caret. */
 export function rowTarget(x: number, t: number, kick: number, caret?: number): number {
   let h = 0.21 + 0.055 * Math.sin(x * 13 - t * 1.35) + 0.035 * Math.sin(x * 24 + t * 0.9)

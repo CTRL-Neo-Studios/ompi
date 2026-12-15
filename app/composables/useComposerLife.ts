@@ -143,11 +143,7 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
     el?.addEventListener('scroll', selection, true)
     resize.disconnect()
     if (el) resize.observe(el)
-    if (el && active()) {
-      lifeState.focused = editing()
-      lifeState.selection = lifeState.caret = lifeState.caretY = undefined
-      if (lifeState.focused) later()
-    }
+    if (el && active()) activate()
   }, { immediate: true })
   document.addEventListener('selectionchange', selection)
   // An ending told to the field: the session in front's, with a wake when its gesture ends.
@@ -158,14 +154,16 @@ export function trackComposer(root: Ref<HTMLElement | null | undefined>, textare
     setTimeout(poke, ENDING_MS[e.kind] + 50)
   })
   // Brought to the front: its state is the field's now.
-  watch(active, (on) => {
-    if (!on) return
+  function activate() {
     lifeState.focused = editing()
     lifeState.selection = lifeState.caret = lifeState.caretY = undefined
     lifeState.ending = undefined
-    lifeState.typedAt = lifeState.typing = 0
+    lifeState.sentAt = lifeState.typedAt = lifeState.typing = 0
     if (lifeState.focused) later()
     else poke()
+  }
+  watch(active, (on) => {
+    if (on) activate()
   })
   onScopeDispose(() => {
     cancelAnimationFrame(raf)

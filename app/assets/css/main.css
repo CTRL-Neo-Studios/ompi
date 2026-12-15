@@ -389,13 +389,12 @@ html:is([data-preset="clean"], [data-preset="digitization"]) .island::after {
   border-radius: 50%;
   animation: ompi-spin .8s linear infinite;
 }
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
 @keyframes ompi-spin { to { transform: rotate(360deg); } }
 
 /* A micrographic strip (public/micrographics, made by scripts/micrographics.ts): --n frames side
    by side, --ms each, played as a mask stepped along the strip. The mask is n boxes wide, so
    positions 0 to n/(n-1) × 100% in n steps show each frame in turn. No script runs, and every
-   glyph on the strip shares the one animation. `utils/micrographics.test.ts` checks --n against
+   glyph on the strip shares the one animation. `test/micrographics.test.ts` checks --n against
    the files. */
 @keyframes mg-step {
   to {
@@ -433,8 +432,36 @@ html:not([data-preset="minimal"]) .stream-caret {
   mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
   animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite !important;
 }
+/* Live marks occupy the existing icon column. The light moves through fixed cells, not text. */
+html[data-preset="digitization"] {
+  & .work-queued {
+    background: currentColor;
+    mask: conic-gradient(#000 25%, transparent 0) -1px 1px / 4px 4px;
+  }
+  & .spin.work-flow {
+    mask: linear-gradient(135deg, transparent 25%, #000 25% 50%, transparent 50% 75%, #000 75%) 0 0 / 6px 6px;
+    animation: work-lines .72s steps(6) infinite;
+  }
+  & .stream-caret,
+  & .parallel .spin,
+  & .tool-calls:has(> .working-call ~ .working-call) > .working-call > .tool-row > .spin {
+    background-color: transparent !important;
+    background-image: linear-gradient(90deg, var(--ui-primary), color-mix(in srgb, var(--ui-primary) 30%, transparent) 50%, var(--ui-primary));
+    background-size: 18px 100%;
+    mask: conic-gradient(#000 25%, #0005 0 50%, #000 0 75%, #0005 0) 0 0 / 6px 6px;
+    animation: work-light 1.08s steps(6) infinite;
+  }
+  & .stream-caret {
+    mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 3px),
+          repeating-linear-gradient(#000 0 2px, transparent 2px 3px);
+    mask-composite: intersect;
+    animation: work-light 1.08s steps(6) infinite !important;
+  }
+}
+@keyframes work-lines { to { mask-position: 6px 0; } }
+@keyframes work-light { to { background-position: 18px 0; } }
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-preset="minimal"]) :is(.spin, .stream-caret) { --ms: 440ms; }
+  html[data-preset] :is(.spin, .stream-caret) { animation: none !important; }
 }
 /* The pack's still glyphs as decoration (QOL1-PATCH1 D3: the new-session page, empty panels,
    Usage, About), in a text grey, never the accent, which marks status. Minimal shows none of the
@@ -461,12 +488,13 @@ html[data-preset="digitization"] :is(.top-tabs .tab .fill, .side .thread.on, .la
   from { opacity: 0; clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0 calc(100% - 64px) 0 0); }
 }
-/* Stationary, low-contrast grain on the light, not a filter over the editor. */
+/* Add the fixed screen to a smooth inset. Only the margins of the glow break into pixels. */
 html[data-preset="digitization"] .field-under.matrix {
-  mask: repeating-conic-gradient(#000 0 25%, #000a 25% 50%) 0 0 / 4px 4px;
-  opacity: .145;
+  mask-image: url('/composer-fringe.svg'),
+    linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent),
+    linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 16px), transparent);
+  mask-composite: add, intersect;
 }
-html[data-preset="digitization"].dark .field-under.matrix { opacity: .18; }
 
 /* A row of a turn's work (plans/W32-work-rows.md §3.2): an icon for its kind, a sentence on one
    line, figures at its end. Here a thought's (`ThoughtFold`, `WorkLine`): its own words, italic

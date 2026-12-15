@@ -398,18 +398,22 @@ export function useField(): FieldApi {
           const sent = (last - lifeState.sentAt) / SEND_MS
           if (sent >= 0 && sent < 1) {
             lifeBusy = true
-            // A soft expanding wave from the send button.
+            // A short crest and a softer wake pass through the same stationary fringe as the blobs.
+            const digital = root.dataset.preset === 'digitization'
             const x = b.width - 29
             const y = b.height - 30
-            const radius = Math.hypot(x, y) * sent
-            const inner = Math.max(0, radius - 60)
-            const ring = c.createRadialGradient(x, y, inner, x, y, radius + 60)
+            const distance = Math.hypot(x, y)
+            const radius = distance * (digital ? sent * (1.5 - 0.5 * sent) : sent)
+            const width = digital ? Math.min(110, Math.max(48, distance * 0.13)) : 60
+            const inner = Math.max(0, radius - width)
+            const outer = radius + (digital ? width * 0.4 : width)
+            const ring = c.createRadialGradient(x, y, inner, x, y, outer)
             if (inner > 0) ring.addColorStop(0, 'transparent')
-            ring.addColorStop((radius - inner) / (radius + 60 - inner), tint(colours.value, 1))
+            ring.addColorStop((radius - inner) / (outer - inner), tint(colours.value, 1))
             ring.addColorStop(1, 'transparent')
-            c.globalAlpha = 0.65 * (1 - sent)
+            c.globalAlpha = digital ? 0.8 * (1 - sent * sent) : 0.65 * (1 - sent)
             c.fillStyle = ring
-            c.fillRect(0, 0, b.width, b.height)
+            c.fillRect(x - outer, y - outer, outer * 2, outer * 2)
           }
         }
         c.globalAlpha = 1

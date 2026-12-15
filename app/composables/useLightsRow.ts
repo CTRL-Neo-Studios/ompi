@@ -24,7 +24,9 @@ function start(): void {
   // The shared worker outlives the first composer that mounted it.
   effectScope(true).run(() => {
     watch(() => settings.value.composer.living, update)
-    watch(field.colours, lit => post({ type: 'palette', lit }), { immediate: true })
+    watch([field.colours, () => settings.value.appearance.layout], ([lit, layout]) => {
+      post({ type: 'palette', lit, pixels: layout === 'digitization' })
+    }, { immediate: true })
   })
   for (const type of ['focus', 'blur'] as const) addEventListener(type, update)
   document.addEventListener('visibilitychange', update)

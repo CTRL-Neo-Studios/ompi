@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ENDING_MS, Matrix, easeHeight, rowOpacity, rowTarget, selectionPoints, typed } from './composer-life'
+import { ENDING_MS, Matrix, easeHeight, pixelHeight, rowOpacity, rowTarget, selectionPoints, typed } from './composer-life'
 import type { LifeInput } from './composer-life'
 
 const idle: LifeInput = { focused: false, typedAt: 0, typing: 0, sentAt: 0 }
@@ -101,6 +101,9 @@ describe('the living composer', () => {
       expect(rowOpacity(500)).toBeGreaterThan(0)
       expect(rowOpacity(600)).toBe(0)
       expect(rowOpacity(60_000)).toBe(0)
+    })
+    test('pixel lights keep the same complete squares through small height fluctuations', () => {
+      expect([0, 1, 2.8, 3.1, 4.4, 4.6, 11.9].map(pixelHeight)).toEqual([0, 0, 3, 3, 3, 6, 12])
     })
     test('the typing spectrum peaks at the caret, including at either edge', () => {
       for (const caret of [0.03, 0.3, 0.97]) {

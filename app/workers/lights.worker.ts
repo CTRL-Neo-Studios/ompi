@@ -1,5 +1,5 @@
 // One worker for all composers. Only a text edit starts a frame loop; the final frame clears it.
-import { KICK_MS, easeHeight, rowOpacity, rowTarget } from '../utils/composer-life'
+import { KICK_MS, easeHeight, pixelHeight, rowOpacity, rowTarget } from '../utils/composer-life'
 import { tint } from '../utils/field'
 
 export type LightsMsg
@@ -7,18 +7,31 @@ export type LightsMsg
     | { type: 'drop', id: number }
     | { type: 'size', id: number, w: number, h: number, dpr: number }
     | { type: 'input', id: number, typedAt: number, typing: number, caret?: number }
-    | { type: 'palette', lit: string[] }
+    | { type: 'palette', lit: string[], pixels: boolean }
     | { type: 'stop', id?: number }
 
-interface Strip { ctx: OffscreenCanvasRenderingContext2D, w: number, h: number, colours?: string[] }
+interface Strip { ctx: OffscreenCanvasRenderingContext2D, w: number, h: number, dpr: number, colours?: string[] }
 const strips = new Map<number, Strip>()
 let input: Extract<LightsMsg, { type: 'input' }> | undefined
 let lit: string[] = []
+let pixels = false
 let heights = new Float32Array(0)
 let last = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 const COL = 5
 const FRAME_MS = 33
+
+function resize(s: Strip) {
+  // One sample per CSS pixel for the square lights; only smooth strokes need Retina resolution.
+  const scale = pixels ? 1 : s.dpr
+  s.ctx.canvas.width = Math.round(s.w * scale)
+  s.ctx.canvas.height = Math.round(s.h * scale)
+  s.ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  s.ctx.lineWidth = 2
+  s.ctx.lineCap = pixels ? 'butt' : 'round'
+  s.ctx.setLineDash(pixels ? [2, 1] : [])
+  s.colours = undefined
+}
 
 function stop(): void {
   if (!input) return
@@ -63,8 +76,17 @@ function frame(): void {
     const target = rowTarget(x / s.w, now / 1000, kick, input.caret)
     const h = heights[i] = easeHeight(heights[i]!, target, dt)
     const taper = Math.min(1, (x - 7) / 12, (s.w - x - 7) / 12)
-    c.moveTo(x, s.h + 1)
-    c.lineTo(x, s.h + 1 - h * s.h * taper)
+    const height = h * s.h * taper
+    if (pixels) {
+      // Anchor each dash at the bottom so a rising tip adds whole squares.
+      const left = Math.round(x)
+      c.moveTo(left, s.h)
+      c.lineTo(left, s.h - pixelHeight(height))
+    }
+    else {
+      c.moveTo(x, s.h + 1)
+      c.lineTo(x, s.h + 1 - height)
+    }
   }
   c.stroke()
   timer = setTimeout(frame, FRAME_MS)
@@ -75,7 +97,7 @@ self.onmessage = (e: MessageEvent<LightsMsg>) => {
   switch (m.type) {
     case 'add': {
       const ctx = m.canvas.getContext('2d')
-      if (ctx) strips.set(m.id, { ctx, w: 0, h: 0 })
+      if (ctx) strips.set(m.id, { ctx, w: 0, h: 0, dpr: 1 })
       return
     }
     case 'drop':
@@ -87,12 +109,8 @@ self.onmessage = (e: MessageEvent<LightsMsg>) => {
       if (!s) return
       s.w = m.w
       s.h = m.h
-      s.ctx.canvas.width = Math.round(m.w * m.dpr)
-      s.ctx.canvas.height = Math.round(m.h * m.dpr)
-      s.ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0)
-      s.ctx.lineWidth = 2
-      s.ctx.lineCap = 'round'
-      s.colours = undefined
+      s.dpr = m.dpr
+      resize(s)
       return
     }
     case 'input':
@@ -102,6 +120,10 @@ self.onmessage = (e: MessageEvent<LightsMsg>) => {
       return
     case 'palette':
       lit = m.lit
+      if (pixels !== m.pixels) {
+        pixels = m.pixels
+        for (const strip of strips.values()) if (strip.w) resize(strip)
+      }
       return
     case 'stop':
       if (m.id === undefined || m.id === input?.id) stop()

@@ -1164,6 +1164,7 @@ const placeholder = computed(() =>
 /* Its own layer, so its frames don't repaint the frosted composer around it. */
 .lights-row { position: absolute; bottom: 0; left: 0; display: none; width: 100%; height: 12px; pointer-events: none; transform: translateZ(0); }
 :root:is([data-preset="clean"], [data-preset="digitization"]) .lights-row { display: block; }
+:root[data-preset="digitization"] .lights-row { image-rendering: pixelated; }
 .mark { position: absolute; top: 15px; right: 46px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 /* omp's own tint for its keywords: a warm gradient on the word. */
 .kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }
