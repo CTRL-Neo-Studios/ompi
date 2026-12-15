@@ -166,19 +166,32 @@ watch(() => [(usedPercent.value ?? 0) >= 50, usage.value?.contextWindow, session
   compactAt.value = b && keep && keep < b.contextWindow ? Math.round(((b.contextWindow - keep) / b.contextWindow) * 100) : undefined
 }, { immediate: true })
 
+// Cached tabs keep running jobs, but only a visible countdown needs a clock.
+const visibility = useDocumentVisibility()
+const visible = computed(() => tabs.activeId.value === props.tab.id && visibility.value === 'visible')
+const liveNow = ref(Date.now())
+watch(() => {
+  if (!visible.value || resolved.openAgent.value) return 0
+  if (resolved.jobs.value.running.length) return 1000
+  return resolved.loop.value?.spec.stop.kind === 'time' ? 15_000 : 0
+}, (interval, _, cleanup) => {
+  if (!interval) return
+  const tick = () => (liveNow.value = Date.now())
+  tick()
+  const timer = setInterval(tick, interval)
+  cleanup(() => clearInterval(timer))
+}, { immediate: true })
+
 // Background jobs while any runs: how many, how many ended, and the one in front with how long
 // it has run. A command's label is the command itself, so its last printed line says more; a job
 // the model named keeps its name in front of that line.
-const jobNow = ref(Date.now())
-const jobClock = useIntervalFn(() => (jobNow.value = Date.now()), 1000, { immediate: false })
-watch(() => session.value.jobs.value.running.length, n => (n ? jobClock.resume() : jobClock.pause()), { immediate: true })
 const work = computed(() => {
   const { running, recent } = session.value.jobs.value
   const lead = running[0]
   if (!lead) return undefined
   const line = session.value.jobLines.value[lead.id] || lead.caption
   const doing = lead.intent ? [lead.intent, line].filter(Boolean).join(' · ') : line || jobTitle(lead)
-  return { running: running.length, done: recent.length, doing, title: lead.label, time: clockText(jobMs(lead, jobNow.value) ?? 0) }
+  return { running: running.length, done: recent.length, doing, title: lead.label, time: clockText(jobMs(lead, liveNow.value) ?? 0) }
 })
 /** The turn whose changes went stale: the user sent a message, and the branch's entries still end
  *  with the turn before until they catch up. */
@@ -197,8 +210,6 @@ const scheduledNext = computed(() => {
   const today = next.toDateString() === new Date().toDateString()
   return { count: list.length, next: next.toLocaleString([], { weekday: today ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }
 })
-/** A loop by time counts down on its line (plans/W43 §3.3). */
-const loopNow = useNow({ interval: 15_000 })
 const compacting = resolved.compacting
 /** An open agent replaces the live line except for compaction, which must still be stoppable. */
 const live = computed(() => (session.value.openAgent.value
@@ -214,7 +225,7 @@ const live = computed(() => (session.value.openAgent.value
       terminal: terminals.live(session.value),
       scheduled: scheduledNext.value,
       goal: session.value.goal.value && goalLine(session.value.goal.value),
-      loop: session.value.loop.value && loopLine(session.value.loop.value, loopNow.value.getTime()),
+      loop: session.value.loop.value && loopLine(session.value.loop.value, liveNow.value),
       changed: turnChanged.value.length,
       compacting: compacting.value,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
@@ -594,7 +605,10 @@ watch(
               />
             </Transition>
             <!-- omp's page, live, over the conversation while a turn works in it (W34). -->
-            <BrowserPip :session="session" />
+            <BrowserPip
+              :session="session"
+              :active="visible"
+            />
             <RequestSlot
               ref="slot"
               :session="session"

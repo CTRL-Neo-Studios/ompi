@@ -8,7 +8,7 @@ import type { Session } from '~/composables/useSession'
 import { copyItem } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 
-const props = defineProps<{ session: Session }>()
+const props = defineProps<{ session: Session, active: boolean }>()
 const live = useLivePages()
 const { settings } = useSettings()
 const report = useReport()
@@ -29,11 +29,20 @@ const pages = computed(() => live.of(props.session.handle.value))
 const picked = ref<number>()
 const page = computed(() => pages.value.find(p => p.block === picked.value) ?? pages.value[0])
 const shown = computed(() => {
+  if (!props.active || !props.session.streaming.value || hidden.value || !settings.value.browser.live) return false
   const p = page.value
-  return !!p && settings.value.browser.live && props.session.streaming.value && !hidden.value && p.acted >= turn.value && live.heldBy(p.block) !== 'side'
+  return !!p && p.acted >= turn.value && live.heldBy(p.block) !== 'side'
 })
-const now = useNow({ interval: 400 })
-const acting = computed(() => !!page.value && now.value.getTime() - page.value.acted < 1500)
+// The dot has one deadline per action, not a clock per mounted conversation.
+const acting = ref(false)
+watchEffect((cleanup) => {
+  const remaining = shown.value ? page.value!.acted + 1500 - Date.now() : 0
+  acting.value = remaining > 0
+  if (remaining > 0) {
+    const timer = setTimeout(() => (acting.value = false), remaining)
+    cleanup(() => clearTimeout(timer))
+  }
+})
 /** The user acted in the page after omp did: omp sees it as they leave it. */
 const using = computed(() => !!page.value && page.value.used > page.value.acted)
 const site = computed(() => {
@@ -68,6 +77,7 @@ const area = ref({ left: 0, top: 0, right: 0, bottom: 0 })
 const panelEl = () => root.value?.closest<HTMLElement>('[data-slot="root"][id*="-panel-"]') ?? undefined
 const islandEl = () => root.value?.closest<HTMLElement>('.island') ?? undefined
 function measure(): void {
+  if (!shown.value) return
   const panel = panelEl()
   const island = islandEl()
   if (!panel || !island) return
@@ -80,7 +90,7 @@ function measure(): void {
 useResizeObserver(panelEl, measure)
 useResizeObserver(() => islandEl()?.parentElement ?? undefined, measure)
 useEventListener(window, 'resize', measure)
-watch(shown, on => on && nextTick(measure))
+watch(shown, on => on && measure(), { flush: 'post' })
 
 const size = computed(() => {
   const a = area.value
@@ -139,11 +149,12 @@ const expand = (block: number) => openView('browser', `#${block}`)
 
 <template>
   <div
+    v-if="shown"
     ref="root"
     class="contents"
   >
     <section
-      v-if="shown && page && area.right"
+      v-if="page && area.right"
       class="pip"
       :style="{ left: `${at.x}px`, top: `${at.y}px`, width: `${size.w}px`, height: `${size.h}px` }"
       :aria-label="`omp's browser: ${page.title || site || 'a page'}`"

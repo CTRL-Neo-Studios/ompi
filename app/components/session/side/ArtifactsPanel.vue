@@ -24,26 +24,42 @@ const history = ref<ArtifactHistory[]>([])
 const loading = ref(false)
 const error = ref('')
 
+// A path and setup entries can both exist in memory before the first message is saved.
+const savedFile = computed(() => props.session.entries.value.some(e => e.type === 'message') || props.session.partial.value
+  ? props.session.sessionFile.value
+  : undefined)
+let loadGen = 0
 async function load(): Promise<void> {
-  const file = props.session.sessionFile.value
-  if (!file) return
+  const file = savedFile.value
+  const gen = ++loadGen
+  if (!file) {
+    list.value = []
+    history.value = []
+    previews.value = {}
+    error.value = ''
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
-    const [files, made] = await Promise.all([host.artifacts(file), host.artifactHistory(file)])
+    const files = await host.artifacts(file)
+    if (gen !== loadGen) return
+    // History replays every transcript. With no artifact tiles there is nothing to replay.
+    const versions = files.some(f => artifactOfListing(f.name)) ? await host.artifactHistory(file) : []
+    if (gen !== loadGen) return
     list.value = files
-    history.value = made
+    history.value = versions
     error.value = ''
-    void loadPreviews(file)
+    if (versions.length) void loadPreviews(file, gen)
+    else previews.value = {}
   }
   catch (e) {
-    error.value = errorText(e)
+    if (gen === loadGen) error.value = errorText(e)
   }
   finally {
-    loading.value = false
+    if (gen === loadGen) loading.value = false
   }
 }
-// New artifacts appear as tools run: reload when a turn settles.
-watch([() => props.session.sessionFile.value, () => props.session.settled.value], () => void load(), { immediate: true })
 
 // A tile's preview: a table's first rows, a text's first lines, the picture itself. A page shows
 // its icon: drawing it would run it.
@@ -68,14 +84,14 @@ const previews = shallowRef<Record<string, Preview>>({})
 const previewKey = (name: string, at: number) => `${name}@${at}`
 // ponytail: the start of every artifact is read when the list loads, one call each; read only
 // the tiles in view if a session ever holds hundreds.
-async function loadPreviews(file: string): Promise<void> {
+async function loadPreviews(file: string, gen: number): Promise<void> {
   const next: Record<string, Preview> = {}
   await Promise.all(made.value.map(async (m) => {
     const key = previewKey(m.name, m.at)
     const p = previews.value[key] ?? previewOf(m.name, await host.artifactPreview(file, m.a.name).catch(() => undefined))
     if (p) next[key] = p
   }))
-  previews.value = next
+  if (gen === loadGen) previews.value = next
 }
 
 const made = computed(() => history.value.flatMap((h) => {
@@ -84,6 +100,11 @@ const made = computed(() => history.value.flatMap((h) => {
   const at = h.versions.at(-1)?.at ?? a.modified
   return [{ a, name: h.name, title: titleOf(h.name), kind: KIND_LABEL[kindOf(h.name)], icon: KIND_ICON[kindOf(h.name)], versions: h.versions.length, at, preview: previews.value[previewKey(h.name, at)] }]
 }))
+watch([savedFile, () => props.session.settled.value], ([file, settled], [previous]) => {
+  if (file !== previous || settled) void load()
+}, { immediate: true })
+onBeforeUnmount(() => loadGen++)
+
 const others = computed(() => list.value.filter(f => !artifactOfListing(f.name)))
 /** The other files are reference, and a long session has thousands (a subagent run's outputs):
  *  they render only while their list is open, and only the newest OTHERS_SHOWN (plans/W13 O8). */
@@ -222,12 +243,13 @@ function kind(name: string): string {
       <span class="flex-1">{{ made.length
         ? 'Pages, tables and files omp made in this session. Open one to view it.'
         : list.length ? 'omp hasn\'t made anything for you in this session yet.'
-          : session.sessionFile.value ? 'omp hasn\'t saved any files for this session yet.' : 'The session has no file yet.' }}</span>
+          : savedFile ? 'omp hasn\'t saved any files for this session yet.' : 'The session has no file yet.' }}</span>
       <UButton
         icon="i-lucide-refresh-cw"
         size="xs"
         variant="ghost"
         aria-label="Reload"
+        :disabled="!savedFile"
         :loading="loading"
         @click="load"
       />
