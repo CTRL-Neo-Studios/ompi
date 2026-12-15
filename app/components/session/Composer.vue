@@ -260,7 +260,8 @@ function sendAt(): void {
   void sendLater(at)
 }
 const laterMenu = computed(() => [
-  laterChoices(Date.now()).map(c => ({ label: c.label, icon: 'i-lucide-clock', onSelect: () => void sendLater(c.at) })),
+  // A draft can outlive the menu's initial render. Count from the click.
+  laterChoices(Date.now()).map((c, i) => ({ label: c.label, icon: 'i-lucide-clock', onSelect: () => void sendLater(laterChoices(Date.now())[i]!.at) })),
   [
     { label: 'At a time…', icon: 'i-lucide-alarm-clock', onSelect: () => (atTime.value = '') },
     { label: 'When the usage limit resets', icon: 'i-lucide-rotate-ccw', onSelect: () => void sendLater('reset') },
@@ -881,7 +882,7 @@ const placeholder = computed(() =>
         size="sm"
         autofocus
         @keydown.enter.prevent="sendAt"
-        @keydown.esc.prevent="atTime = undefined"
+        @keydown.esc.prevent="atTime = undefined; focusInput()"
       />
       <UButton
         label="Schedule"
@@ -894,7 +895,7 @@ const placeholder = computed(() =>
         size="xs"
         color="neutral"
         variant="link"
-        @click="atTime = undefined"
+        @click="atTime = undefined; focusInput()"
       />
     </div>
     <ModeForm
@@ -1068,25 +1069,11 @@ const placeholder = computed(() =>
           <div class="flex w-full min-w-0 items-end gap-1">
             <SessionControls
               :session="session"
+              :later-menu="session.caps.value.schedule && text.trim() && !agent ? laterMenu : undefined"
               class="min-w-0 flex-1"
               @attach="attach"
               @form="modeForm = $event"
             />
-            <UDropdownMenu
-              v-if="session.caps.value.schedule && text.trim() && !agent"
-              :items="laterMenu"
-              :content="{ align: 'end', side: 'top' }"
-            >
-              <UButton
-                icon="i-lucide-clock"
-                color="neutral"
-                variant="ghost"
-                size="sm"
-                class="size-8 shrink-0 justify-center rounded-full p-0 text-muted"
-                aria-label="Send later"
-                title="Send later"
-              />
-            </UDropdownMenu>
             <UChatPromptSubmit
               :status="status"
               color="neutral"

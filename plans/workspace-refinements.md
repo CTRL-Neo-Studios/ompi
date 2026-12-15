@@ -1,6 +1,6 @@
 # A quieter workspace for ompi
 
-Status: first pass of the conversation, both sidebars, [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) implemented. Other changes remain proposals. Follow [What earns space](W12-focus.md): the conversation has priority.
+Status: first pass of the composer, conversation, both sidebars, [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) implemented. Other changes remain proposals. Follow [What earns space](W12-focus.md): the conversation has priority.
 
 ## 1. Give each part of the window a job
 
@@ -33,9 +33,9 @@ Choose **Review** below a reply to see that turn's recorded edits grouped by fil
 
 ## 4. Make the writing surface the largest target
 
-| Always reachable in the row | Show when relevant | Under one clearly labeled menu |
+| Always reachable in the row | Show when relevant | Composer options |
 |---|---|---|
-| Attach, mode, model and reasoning, Send or Stop | Active goal or loop, scheduled and queued messages, unusual permission state | Advisor, Prewalk, extension controls and advanced options |
+| Attach, mode, model and reasoning, access, Send or Stop | Active goal or loop, scheduled and queued messages, active Computer use, Advisor status | Send later with a draft, Terminal, Advisor, Prewalk, Computer use and extension status |
 
 When space shrinks, move secondary controls into the menu before truncating every label. Never bury a permission escalation, active restriction or interrupt. Preserve a visible way to discover actions without learning commands. Keep the same editor and attachment experience for an empty session and an ongoing one.
 
