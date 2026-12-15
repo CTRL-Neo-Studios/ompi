@@ -41,6 +41,15 @@ const SECTIONS: { id: SettingsSection, label: string, icon: string, component: C
   { id: 'shortcuts', label: 'Shortcuts', icon: 'i-lucide-keyboard', component: ShortcutsSection },
   { id: 'about', label: 'About', icon: 'i-lucide-info', component: AboutSection },
 ]
+const devEntries: Entry[] = []
+if (import.meta.dev) {
+  const label = 'Material playground'
+  SECTIONS.push({
+    id: 'materials', label, icon: 'i-lucide-grid-3x3',
+    component: defineAsyncComponent(() => import('~/components/settings/MaterialPlayground.vue')),
+  })
+  devEntries.push({ section: 'materials', row: '', label, words: 'digitization dither bayer noise halftone atkinson diffusion pattern' })
+}
 const current = computed(() => SECTIONS.find(s => s.id === ui.settingsSection.value) ?? SECTIONS[0]!)
 
 /** What search looks through: each setting's name and the words someone might type for it. */
@@ -101,6 +110,7 @@ const INDEX = computed<Entry[]>(() => [
   { section: 'about', row: 'omp-version', label: 'omp version', words: 'about update' },
   { section: 'about', row: 'omp-data', label: 'Data folder', words: 'agent sessions store' },
   { section: 'about', row: 'ompi-log', label: 'Log', words: 'log logs error crash report details diagnostics bug' },
+  ...devEntries,
 ])
 const query = ref('')
 const results = computed(() => {
@@ -165,13 +175,16 @@ watch(() => ui.settingsSection.value, () => content.value?.scrollTo({ top: 0 }))
                   @click="go(r.section, r.row || undefined)"
                 >
                   <span class="truncate">{{ r.label }}</span>
-                  <small class="ms-auto shrink-0 text-dimmed">{{ SECTIONS.find(s => s.id === r.section)?.label }}</small>
+                  <small
+                    v-if="r.row"
+                    class="ms-auto shrink-0 text-dimmed"
+                  >{{ SECTIONS.find(s => s.id === r.section)?.label }}</small>
                 </button>
               </li>
             </ul>
             <ul
               v-else
-              class="flex gap-0.5 overflow-x-auto [scrollbar-width:none] @2xl:flex-col @2xl:overflow-visible [&::-webkit-scrollbar]:hidden"
+              class="flex gap-0.5 overflow-x-auto [scrollbar-width:none] @2xl:flex-col @2xl:overflow-y-auto [&::-webkit-scrollbar]:hidden"
             >
               <li
                 v-for="s in SECTIONS"

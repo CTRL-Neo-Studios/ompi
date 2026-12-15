@@ -74,4 +74,10 @@ Start with shared static masks and existing controls. The useful distinctions ar
 - Check scale at 1× and Retina density, including fractional zoom. Reject shimmer, moiré and patterns that resemble missing images. Test custom accents, high and low contrast, reduced motion, keyboard-only use, narrow layouts and all four presets.
 - Compare Clean and Digitization on the same workload in native WebKit: idle foreground and background, fast typing, switching tabs, scrolling a long transcript, opening the picker and streaming. Check frame time, CPU and GPU separately. A fast browser preview isn't evidence of native cost.
 
-For further experiments, first compare small specimens in a development-only material playground against real palettes. Tune scale, density, colour pairs and timing side by side. Start with picker and slider, then the field, live work, navigation and finally illustration. Keep only treatments that improve recognition or character without competing with the conversation.
+## 6. Material playground
+
+In development, open **Settings → Material playground**. All six samples use the same light. Try **Solid** for spacing, **Ramp** for colour transitions, **Glow** for the composer and **Sphere** for illustration. Select a pattern beside a sample's name to compare variants. Adjust scale, density and duration together, then choose **Replay** for one synchronized reveal. Reduced motion keeps the finished frame.
+
+**Current** follows the active palette and accent. Choose a built-in or saved palette and swap **Ink** and **Paper** to compare colour pairs without changing Appearance. **Reset** restores the starting comparison. Nothing is saved or applied to the workspace.
+
+Try treatments first on the picker and slider, then the field, live work, navigation and finally illustration. Keep only those that improve recognition or character without competing with the conversation.
