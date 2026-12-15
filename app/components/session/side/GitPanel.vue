@@ -499,9 +499,14 @@ const worktreeMenu = (w: Worktree): MenuItems => [
 
             <p
               v-if="!sections.length"
-              class="side-note"
+              class="side-note flex items-center gap-3"
             >
-              Nothing to commit: the working tree matches the last commit.
+              <span
+                v-if="!operation && !stashes.length && !session.changes.value.length"
+                class="etching sheets"
+                aria-hidden="true"
+              />
+              No changes to commit.
             </p>
 
             <section

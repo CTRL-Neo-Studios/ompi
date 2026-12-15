@@ -463,10 +463,24 @@ html[data-preset="digitization"] {
 @media (prefers-reduced-motion: reduce) {
   html[data-preset] :is(.spin, .stream-caret) { animation: none !important; }
 }
-/* The pack's still glyphs as decoration (QOL1-PATCH1 D3: the new-session page, empty panels,
-   Usage, About), in a text grey, never the accent, which marks status. Minimal shows none of the
-   pack. */
 html[data-preset="minimal"] .deco { display: none; }
+
+/* Still illustrations, screened once with the playground's Atkinson pattern. */
+.etching, html[data-preset="digitization"] .artifact-glyph { display: none; }
+:where(html[data-preset="digitization"]) .etching {
+  display: block;
+  flex: none;
+  width: 64px;
+  height: 48px;
+  pointer-events: none;
+  background: var(--ui-text-muted);
+  mask-repeat: no-repeat;
+  &.horizon { width: 176px; height: 56px; mask-image: url('/illustrations/horizon.svg'); }
+  &.telescope { width: 112px; height: 64px; mask-image: url('/illustrations/telescope.svg'); }
+  &.agents { mask-image: url('/illustrations/agents.svg'); }
+  &.sheets { mask-image: url('/illustrations/sheets.svg'); }
+  &.parcel { mask-image: url('/illustrations/parcel.svg'); }
+}
 
 /* In Digitization the selection changes, not the document behind it. */
 html[data-preset="digitization"] {

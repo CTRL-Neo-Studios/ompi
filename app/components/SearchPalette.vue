@@ -467,6 +467,10 @@ watch(open, (on) => {
           role="status"
           class="py-10 text-center text-sm text-muted"
         >
+          <span
+            class="etching telescope mx-auto mb-3"
+            aria-hidden="true"
+          />
           No matches
         </p>
       </div>

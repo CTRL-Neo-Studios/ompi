@@ -137,8 +137,12 @@ function actions(w: Workspace): DropdownMenuItem[][] {
           v-if="!all"
           class="space-y-4"
         >
-          <h1 class="text-2xl font-semibold tracking-tight text-highlighted">
+          <h1 class="flex items-center justify-between text-2xl font-semibold tracking-tight text-highlighted">
             {{ greeting }}.
+            <span
+              class="etching horizon"
+              aria-hidden="true"
+            />
           </h1>
           <UInput
             v-if="returning"
@@ -258,6 +262,10 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             v-if="query && !cards.length"
             class="text-sm break-words text-muted"
           >
+            <span
+              class="etching telescope mb-3"
+              aria-hidden="true"
+            />
             No project matches “{{ query }}”.
           </p>
           <div class="cards">
@@ -439,11 +447,16 @@ function actions(w: Workspace): DropdownMenuItem[][] {
 .link:hover { color: var(--ui-text-highlighted); }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 @container (width < 640px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container (width < 440px) { .cards { grid-template-columns: 1fr; } }
+@container (width < 440px) {
+  .cards { grid-template-columns: 1fr; }
+  .home .horizon { display: none; }
+}
 @media (max-height: 760px), (max-width: 540px) {
   .home { padding-top: calc(var(--ui-header-height) + 1rem); gap: 1rem; }
   .home .recent { padding-block: 6px; }
 }
+/* Clear the header's blur even in short windows. */
+:root[data-preset="digitization"] .home { padding-top: calc(var(--ui-header-height) + 2rem); }
 .card { position: relative; min-width: 0; border: 1px solid var(--ui-border); border-radius: 12px; }
 .card:hover { background: var(--ui-bg-muted); border-color: var(--ui-border-accented); }
 .card .open { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 12px 14px; text-align: left; font-size: 14px; border-radius: inherit; }

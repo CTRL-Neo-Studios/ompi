@@ -209,10 +209,15 @@ function kind(name: string): string {
       {{ error }}
     </p>
     <p class="side-note flex items-center gap-1">
+      <span
+        v-if="!list.length && !loading && !error"
+        class="etching parcel mr-2"
+        aria-hidden="true"
+      />
       <UIcon
         v-if="!made.length"
         name="i-mg-sparkle"
-        class="deco mr-1.5 size-7 shrink-0 text-dimmed"
+        class="deco artifact-glyph mr-1.5 size-7 shrink-0 text-dimmed"
       />
       <span class="flex-1">{{ made.length
         ? 'Pages, tables and files omp made in this session. Open one to view it.'

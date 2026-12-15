@@ -491,6 +491,11 @@ watch(
           class="z-10 pb-4"
           :class="atStart ? 'draft-page' : 'sticky bottom-0'"
         >
+          <span
+            v-if="atStart && !session.drafting.value && !session.submitting.value && !blocked && !strip"
+            class="etching horizon"
+            aria-hidden="true"
+          />
           <NewSessionContext
             v-if="atStart"
             :session="session"
@@ -616,6 +621,12 @@ watch(
 
 <style scoped>
 .draft-page { position: relative; display: flex; flex-direction: column; margin-top: auto; padding-top: calc(var(--ui-header-height) + 1rem); }
+/* Keep the first keystroke anchored. Alerts and widgets above the draft take priority. */
+.draft-page .horizon { position: absolute; bottom: calc(100% - var(--ui-header-height) + 1.5rem); align-self: center; }
+.draft-page:not(:only-child) .horizon { visibility: hidden; }
+@media (max-height: 600px) {
+  .draft-page .horizon { visibility: hidden; }
+}
 .start-extra { order: -1; margin-bottom: 1.5rem; }
 .draft-page:has(.tall) .start-extra { display: none; }
 @media (max-height: 540px) {
