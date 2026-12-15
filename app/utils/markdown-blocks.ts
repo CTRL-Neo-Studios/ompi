@@ -24,8 +24,6 @@ function closes(line: string, fence: string) {
   return !!close && close[1]![0] === fence[0] && close[1]!.length >= fence.length
 }
 
-// ponytail: rescans the whole text on every call (a fast line scan, far below one parse); resume from
-// the last split point if it ever shows up in a profile.
 export function splitBlocks(text: string): string[] {
   const blocks: string[] = []
   let start = 0

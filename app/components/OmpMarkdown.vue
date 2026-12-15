@@ -5,7 +5,7 @@
 import alert from '@comark/vue/plugins/alert'
 import security from '@comark/vue/plugins/security'
 import taskList from '@comark/vue/plugins/task-list'
-import { createMarkdownParser } from 'comark'
+import { createMarkdownParser, type NodeTransform } from 'comark'
 import { caret, fade } from 'comark/effects'
 import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/utils/markdown-blocks'
 import { perfTracer } from '~/utils/perf'
@@ -15,14 +15,28 @@ import OmpCode from '~/components/OmpCode.vue'
 import OmpPre from '~/components/OmpPre.vue'
 import OmpTable from '~/components/OmpTable.vue'
 import { visualsPlugin } from '~/utils/markdown-visuals'
-import { ProseA, ProseBlockquote, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProseStrong, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl } from '#components'
+import { ProseA, ProseH1, ProseH2, ProseH3, ProseH4, ProseImg } from '#components'
+import { blockquote, em, hr, li, ol, p, strong, tbody, td, th, thead, tr, ul } from '#build/ui/prose'
 
-// The prose components for what ompi's Markdown can hold (plans/PERFORMANCE-2.md §3.5). comark
-// looks a tag up here first; otherwise it finds Nuxt UI's global component, which Nuxt registers as
-// an async wrapper around it: two components per paragraph, list item or cell, not one.
-// `pre`, `code` and `table` are ompi's own: they draw what a reply draws besides its text (svg
-// and mermaid, maths, charts under tables) and are Nuxt UI's otherwise (utils/markdown-visuals.ts).
-const components = { ProseA, ProseBlockquote, ProseCode: OmpCode, ProseEm, ProseH1, ProseH2, ProseH3, ProseH4, ProseHr, ProseImg, ProseLi, ProseOl, ProseP, ProsePre: OmpPre, ProseStrong, ProseTable: OmpTable, ProseTbody, ProseTd, ProseTh, ProseThead, ProseTr, ProseUl }
+// Static prose only needs Nuxt UI's classes, not a reactive component per list item or cell.
+// Keep the components with behavior, including ompi's drawings, inline references and charts.
+const tags = { blockquote, em, hr, li, ol, p, strong, tbody, td, th, thead, tr, ul }
+const components = {
+  ...Object.fromEntries(Object.keys(tags).map(tag => [tag, tag])),
+  ProseA, ProseH1, ProseH2, ProseH3, ProseH4, ProseImg, ProseCode: OmpCode, ProsePre: OmpPre, ProseTable: OmpTable,
+}
+const styleProse: NodeTransform = ({ tag, props }) => {
+  if (!Object.hasOwn(tags, tag)) return
+  const theme = tags[tag as keyof typeof tags]
+  if (!theme.base) return
+  let base = theme.base
+  if ('variants' in theme) {
+    const align = props.align === 'right' || props.align === 'center' ? props.align : 'left'
+    base += ` ${theme.variants.align[align]}`
+  }
+  const { className, class: classes, ...attrs } = props
+  return { props: { ...attrs, class: classes || className ? [base, classes, className] : base } }
+}
 
 // One instance of each for every Markdown on the page: these hold no per-document state, and the
 // same objects keep a block's props equal between renders so it is never patched. Highlighting
@@ -77,8 +91,8 @@ const props = defineProps<{
   eager?: boolean
 }>()
 
-// While streaming, each closed block is its own Markdown whose document never changes, so a delta
-// re-parses only the open tail. Keys are indices: when the tail closes, its instance stays (it
+// While streaming, each closed block keeps its document. Only the open tail can change.
+// Keys are indices: when the tail closes, its instance stays (it
 // re-parses once without streaming, finishing its fade) and a new instance takes the new tail.
 // The block wrappers are `display: contents`, so the blocks' elements lay out as siblings and
 // margins collapse as in one document; the first/last margin rules reach through the wrappers.
@@ -89,14 +103,8 @@ const docs = shallowRef<Doc[]>([])
 // Per block: the text and liveness last asked for, whether a parse is running, and for an open
 // fence the parsed document of its head (text before the body, plus a closing fence).
 interface Slot { text: string, live: boolean, busy: boolean, head?: string, template?: Doc }
-const slots: Slot[] = []
-
-function show(i: number, doc: Doc) {
-  const next = docs.value.slice()
-  for (let j = next.length; j < i; j++) next[j] = EMPTY
-  next[i] = doc
-  docs.value = next
-}
+const slots: (Slot | undefined)[] = []
+let tailStart = 0
 
 // Parses block `i` until its document matches its latest text; deltas that land meanwhile are
 // coalesced into the next round. An open fence at the end of the tail is not re-parsed: its head
@@ -111,10 +119,17 @@ async function run(slot: Slot, i: number) {
       const fence = live ? openFence(text) : undefined
       if (fence && slot.head !== fence.head) {
         slot.template = await parse(`${fence.head}${fence.fence}`.trim())
+        if (slots[i] !== slot) return
         slot.head = fence.head
       }
       const nodes = fence && withBody(slot.template!.nodes, fence.body)
-      show(i, nodes ? { ...slot.template!, nodes: nodes as Doc['nodes'] } : await parse(text.trim(), { streaming: live }))
+      const doc = nodes ? { ...slot.template!, nodes: nodes as Doc['nodes'] } : await parse(text.trim(), { streaming: live })
+      // Highlighting can finish after a turn settles, is replaced or leaves the screen.
+      if (slots[i] !== slot) return
+      while (docs.value.length < i) docs.value.push(EMPTY)
+      docs.value[i] = doc
+      triggerRef(docs)
+      if (!live) slots[i] = undefined
       if (slot.text === text && slot.live === live) return
     }
   }
@@ -123,42 +138,55 @@ async function run(slot: Slot, i: number) {
   }
 }
 
-// The paced text. What is there when this mounts (a session opened mid-reply) shows at once.
-const pace: Pace = { shown: props.value.length, due: [] }
-const paced = shallowRef(props.value)
+// A split is final. Resume at the last unfinished block instead of slicing every previous
+// paragraph out of a longer string on every frame.
+function renderTo(end: number) {
+  const list = splitBlocks(props.value.slice(tailStart, end))
+  const first = Math.max(0, slots.length - 1)
+  list.forEach((text, j) => {
+    const i = first + j
+    const live = j === list.length - 1
+    if (!live) tailStart += text.length
+    const slot = slots[i] ??= { text, live, busy: false }
+    slot.text = text
+    slot.live = live
+    if (!slot.busy) void run(slot, i)
+  })
+}
+
+const pace: Pace = { shown: 0, due: [] }
 let frame = 0
 let last = 0
 function step(now: number) {
   // A frame's timestamp is its start, which can be before the arrival that asked for it.
   const dt = Math.max(0, now - last)
+  const before = Math.floor(pace.shown)
   paceStep(pace, props.value.length, Math.max(now, last), dt)
   last = Math.max(now, last)
-  paced.value = props.value.slice(0, Math.floor(pace.shown))
+  if (Math.floor(pace.shown) > before) renderTo(Math.floor(pace.shown))
   frame = pace.shown < props.value.length ? requestAnimationFrame(step) : 0
 }
-watch(() => props.value, (v) => {
-  if (!props.streaming) return
-  paceArrived(pace, v.length, performance.now())
+function resetStream() {
+  cancelAnimationFrame(frame)
+  frame = tailStart = 0
+  pace.due.length = slots.length = 0
+  if (docs.value.length) docs.value = []
+}
+onBeforeUnmount(resetStream)
+watch(() => props.streaming ? props.value : undefined, (text, previous) => {
+  if (text === undefined) return resetStream()
+  // A tab opened mid-reply shows what has arrived at once. A replacement isn't a delta.
+  if (previous === undefined || !text.startsWith(previous)) {
+    resetStream()
+    pace.shown = text.length
+    renderTo(text.length)
+    return
+  }
+  paceArrived(pace, text.length, performance.now())
   if (!frame) {
     last = performance.now()
     frame = requestAnimationFrame(step)
   }
-})
-onBeforeUnmount(() => cancelAnimationFrame(frame))
-
-watch(() => props.streaming && splitBlocks(paced.value), (list) => {
-  if (!list) return
-  slots.length = Math.min(slots.length, list.length)
-  if (docs.value.length > list.length) docs.value = docs.value.slice(0, list.length)
-  list.forEach((text, i) => {
-    const live = i === list.length - 1
-    let slot = slots[i]
-    if (slot?.text === text && slot.live === live) return
-    slot ??= slots[i] = { text, live, busy: false }
-    slot.text = text
-    slot.live = live
-    if (!slot.busy) void run(slot, i)
-  })
 }, { immediate: true })
 
 // Only fenced code is highlighted, so a message without a fence never needs the second parse. A
@@ -206,14 +234,17 @@ onBeforeUnmount(() => {
       v-bind="$attrs"
       class="stream-water max-w-none [&>:first-child>:first-child]:mt-0 [&>:last-child>:last-child]:mb-0"
     >
-      <Markdown
+      <MarkdownDocument
         v-for="(doc, i) in docs"
         :key="i"
+        v-memo="[doc, i === docs.length - 1]"
         :value="doc"
         :streaming="i === docs.length - 1"
         :effects="streamEffects"
         :components="components"
+        :transform-node="styleProse"
         class="contents"
+        :class="{ 'comark-stream': i === docs.length - 1 }"
       />
     </div>
     <Markdown
@@ -225,6 +256,7 @@ onBeforeUnmount(() => {
       :plugins="highlight ? plugins : plainPlugins"
       :options="options"
       :components="components"
+      :transform-node="styleProse"
       class="max-w-none *:first:mt-0 *:last:mb-0"
     />
   </Suspense>

@@ -53,7 +53,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| W65.1 | Measure memory during sustained streaming and after it stops, then finish the remaining native checks. | [W65](plans/W65-stability-settings-workspace.md#w651--stability-and-performance) |
+| W65.1 | Check the live browser overlay across tab switches, investigate hot-reload session loss and track longer-run memory recovery. | [W65](plans/W65-stability-settings-workspace.md#native-memory-retention) |
 | W65.2 | Redesign Settings, project management and preferences. | [W65](plans/W65-stability-settings-workspace.md#w652--settings-and-project-management) |
 | W65.3 | Artifacts and workspace: tabs, previews and editing alongside conversations. | [W65](plans/W65-stability-settings-workspace.md#w653--artifacts-and-workspace) |
 

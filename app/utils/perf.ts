@@ -7,7 +7,8 @@ export function enablePerf(): void {
   enabled = true
 }
 
-export const perfEnabled = (): boolean => enabled
+/** Omit User Timing entries for a memory control run, without disabling the workload. */
+export const perfEnabled = (): boolean => enabled && !perfOff('spans')
 
 declare global {
   interface Window {
@@ -24,7 +25,7 @@ export const perfOff = (name: string): boolean => enabled && !!window.__ompiPerf
 /** Time `fn` as a User Timing measure named `name` when the probe is on. Promises are timed to
  *  settlement. Returns what `fn` returns. */
 export function perfSpan<T>(name: string, fn: () => T): T {
-  if (!enabled) return fn()
+  if (!perfEnabled()) return fn()
   const start = performance.now()
   const out = fn()
   const end = () => performance.measure(name, { start, end: performance.now() })
@@ -38,7 +39,7 @@ const NO_SPAN = { end: () => {} }
  *  when the probe is on, for its long-frame trace. comark takes it as its `tracer` option. */
 export const perfTracer = {
   startSpan(name: string) {
-    if (!enabled) return NO_SPAN
+    if (!perfEnabled()) return NO_SPAN
     const start = performance.now()
     return { end: () => void performance.measure(name, { start, end: performance.now() }) }
   },

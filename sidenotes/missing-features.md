@@ -469,7 +469,7 @@ From `plans/W25-performance.md` §6.7, 9 December 2026: built app, WKWebView.
 
 | What | Measured | Where to start |
 |---|---|---|
-| WebKit's memory while replies stream | The soak: about 70 MB more with each streamed reply, never given back (388 MB → 1.7 GB in 10 minutes). The same replies leave the JS heap level in Chromium. | WebKit's own memory or JavaScriptCore's uncollected heap: Safari's Web Inspector on the built app, a timeline over a few replies |
+| WebKit's memory while replies stream | [W65](../plans/W65-stability-settings-workspace.md#native-memory-retention): idle growth across six rests fell from 245 to 165 MB; 603 MB after close. WebKit had not collected any of the six replies or their controls. | Check the longer-run plateau across launches, comparing reply and control counts alongside physical footprint. |
 | Single heavy turns while scrolling | Frames of 37–59 ms (generated) and 58–93 ms (a real conversation) when one turn mounts; a real turn holds about 200 components. | Cheaper turns: a settled thought without its collapsible and idle indicator, then prose without Nuxt UI's components (`plans/PERFORMANCE-2.md` D4) |
 | `prose-1000` | Frames of 349 ms at 1,000 deltas a second. | Not traced since `PERFORMANCE.md` |
 | `code-5000` | 41 fps, p95 47 ms: laying out the growing `pre`. | — |

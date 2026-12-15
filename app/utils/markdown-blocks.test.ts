@@ -65,10 +65,16 @@ describe('splitBlocks', () => {
       const text = doc.replaceAll('\n', eol)
       const full = splitBlocks(text)
       expect(full.join('')).toBe(text)
+      const closed: string[] = []
+      let start = 0
       for (let n = 0; n <= text.length; n++) {
         const blocks = splitBlocks(text.slice(0, n))
         expect(blocks.join('')).toBe(text.slice(0, n))
         expect(blocks.slice(0, -1)).toEqual(full.slice(0, blocks.length - 1))
+        const tail = splitBlocks(text.slice(start, n))
+        expect([...closed, ...tail]).toEqual(blocks)
+        closed.push(...tail.slice(0, -1))
+        start = n - tail.at(-1)!.length
       }
     }
   })

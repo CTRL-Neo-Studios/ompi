@@ -10,13 +10,13 @@ describe('synthetic streams', () => {
     const types = frames.map(f => parseFrame(f).type)
     expect(types).not.toContain('ignored')
     expect(types[0]).toBe('agent_start')
-    expect(types.slice(-2)).toEqual(['turn_end', 'agent_end'])
+    expect(types.slice(-3)).toEqual(['turn_end', 'agent_end', 'session_settled'])
   })
 
   test('prose-N sends N deltas a second, plus the turn\'s start and end', () => {
     const s = streamOf('prose-200', 3)!
     expect(s.rate).toBe(200)
-    expect([...s.frames]).toHaveLength(200 * 3 + 3)
+    expect([...s.frames].filter(f => f.type === 'message_update')).toHaveLength(200 * 3)
   })
 
   test('fixed-size replies are spread over the requested seconds', () => {

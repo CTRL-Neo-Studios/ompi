@@ -69,6 +69,7 @@ function* turn(body: Iterable<Raw>): Generator<Raw> {
   yield* body
   yield { type: 'turn_end' }
   yield { type: 'agent_end' }
+  yield { type: 'session_settled' }
 }
 
 /** A finite turn spread evenly over `seconds`. */

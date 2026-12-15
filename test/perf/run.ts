@@ -397,7 +397,7 @@ function runCpu(wall?: { start: number, end: number }): string {
 /** Peak WebKit content RSS over one run's window (MB). */
 const rssPeak = (wall?: { start: number, end: number }) => {
   const inside = within(wall)
-  return inside.length ? `${Math.max(...inside.map(s => rssOf(s, 'webcontent')))}` : ''
+  return inside.length ? Math.max(...inside.map(s => rssOf(s, 'webcontent'))) : undefined
 }
 /** WebKit content RSS over one run's window (MB), for the soak: start, end, peak, growth. */
 function rssOver(wall?: { start: number, end: number }) {
@@ -418,7 +418,11 @@ type Report = {
   updates: Record<string, number>
   wall?: { start: number, end: number }
   focused?: boolean
-  detail?: Record<string, unknown> & { soak?: { cycles: { p95: number, nodes: number }[], domStart: number, domEnd: number } }
+  detail?: Record<string, unknown> & { soak?: {
+    cycles: { at: number, ended: number, p95: number, nodes: number, repliesRemaining: number, controlsRemaining: number }[]
+    domStart: number
+    domEnd: number
+  } }
 }
 const f = (n: number | undefined) => n === undefined ? '' : n.toFixed(1)
 /** A workload's own measures in a few words: latencies as p95, counts and flags as they are. */
@@ -452,15 +456,22 @@ for (const r of runs) {
   const open = j.open ? `${Math.round(j.open.firstContentMs)} / ${Math.round(j.open.settledMs)}` : ''
   const over = j.frames.count ? f((100 * j.frames.over33) / j.frames.count) : ''
   const cpu = `${runCpu(j.wall)}${j.focused === false ? ' (unfocused)' : ''}`
-  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${rssPeak(j.wall)} | ${notes(j.detail)} | ${top} |`)
+  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${rssPeak(j.wall) ?? ''} | ${notes(j.detail)} | ${top} |`)
   const soak = j.detail?.soak
   if (soak) {
     // The probe can't see process memory: the runner's samples add it to the report.
     const rss = rssOver(j.wall)
-    await Bun.write(path, JSON.stringify({ ...j, rss }, null, 2))
     const c = soak.cycles
+    // Match the stream and idle phases to their actual boundaries, not the planned durations.
+    const cycles = c.map((cycle, i) => {
+      const streamPeakMB = rssPeak({ start: cycle.at, end: cycle.ended })
+      const idle = within({ start: cycle.ended, end: c[i + 1]?.at ?? j.wall!.end }).at(-1)
+      return { ...cycle, streamPeakMB, idleMB: idle && rssOf(idle, 'webcontent') }
+    })
+    await Bun.write(path, JSON.stringify({ ...j, rss, detail: { ...j.detail, soak: { ...soak, cycles } } }, null, 2))
     soaks.push(`${r.name}: ${c.length} cycles; frame p95 first / last ${f(c[0]?.p95)} / ${f(c.at(-1)?.p95)} ms; DOM nodes ${soak.domStart} → ${soak.domEnd}`
-      + (rss ? `; WebContent RSS ${rss.startMB} → ${rss.endMB} MB, peak ${rss.peakMB}, growth ${rss.growthMB} MB (${rss.perMinuteMB} MB/min)` : ''))
+      + `; uncollected reply wrappers / controls after each rest: ${c.map(x => `${x.repliesRemaining}/${x.controlsRemaining}`).join(', ')}`
+      + (rss ? `; WebContent RSS ${rss.startMB} → ${rss.endMB} MB, peak ${rss.peakMB}, growth ${rss.growthMB} MB (${rss.perMinuteMB} MB/min); after each rest: ${cycles.map(x => x.idleMB ?? '–').join(', ')} MB` : ''))
   }
 }
 console.log(`\n${label} (${build}), app exited ${codes.join(', ')}${timedOut ? ' after a timeout' : ''}: ${out}\n`)

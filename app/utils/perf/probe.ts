@@ -71,6 +71,8 @@ const OFF_CSS: Record<string, string> = {
   acts: '.acts{display:none!important}',
   // `useField` switches to the static patch and `useLightsRow` stops the worker.
   life: '',
+  // Keep frame timings and the real renderer but skip per-delta User Timing entries.
+  spans: '',
   // The dancing lights (plans/W61, W62) alone, W59's patch kept: their worker is told to stop
   // (`useLightsRow` checks `perfOff('lights')`).
   lights: '.lights-row{display:none!important}',
@@ -984,15 +986,44 @@ async function artifactStream(seconds: number): Promise<void> {
 /** Stream prose-200 for 20 s and idle 10 s, over and over for `seconds`; each turn ends and syncs.
  *  Per cycle: frame p95 and longest, DOM nodes, and the heap where the engine exposes it. */
 async function soak(seconds: number): Promise<void> {
-  const cycles: { at: number, p95: number, max: number, nodes: number, heapMB?: number }[] = []
+  const cycles = []
   const domStart = nodes()
+  const session = useTabs().activeSession.value
+  if (!session) throw new Error('No session to stream into')
+  // A disconnected reply can outlive its DOM removal. Compare it with an unrelated object
+  // held through the same stream: surviving until a later full collection isn't itself a leak.
+  const replies: WeakRef<Element>[] = []
+  const controls: WeakRef<object>[] = []
+  const remaining = (refs: WeakRef<object>[]) => refs.reduce((n, r) => r.deref() ? n + 1 : n, 0)
+  async function reply() {
+    const control = {}
+    const sample = setTimeout(() => {
+      const el = shown('[data-live-turn]')
+      if (el) replies.push(new WeakRef(el))
+    }, 10_000)
+    try {
+      await stream('prose-200', 20)
+    }
+    finally {
+      clearTimeout(sample)
+    }
+    controls.push(new WeakRef(control))
+  }
   for (const until = performance.now() + seconds * 1000; performance.now() < until;) {
     const from = frames.length
     const at = Date.now()
-    await stream('prose-200', 20)
+    await reply()
+    const ended = Date.now()
+    if (replies.length !== controls.length) throw new Error(`Reply ${cycles.length + 1} was not visible at mid-stream`)
     await sleep(10_000)
+    if (!session.settled.value || session.streaming.value || session.live.value.messages.length || shown('[data-live-turn]')) {
+      throw new Error(`Reply ${cycles.length + 1} did not settle during the idle window`)
+    }
     const s = stats(frames.slice(from))
-    cycles.push({ at, p95: s.p95, max: s.max, nodes: nodes(), heapMB: heapMB() })
+    cycles.push({
+      at, ended, p95: s.p95, max: s.max, nodes: nodes(), heapMB: heapMB(),
+      repliesRemaining: remaining(replies), controlsRemaining: remaining(controls),
+    })
   }
   detail.soak = { cycles, domStart, domEnd: nodes() }
 }
