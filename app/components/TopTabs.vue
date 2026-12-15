@@ -18,6 +18,7 @@ import { kbds } from '~/utils/shortcuts'
 import type { SessionMeta } from '~/utils/omp/types'
 
 const tabs = useTabs()
+const { settings } = useSettings()
 const newSessionHere = useNewSessionHere()
 const ws = useWorkspaces()
 const overlay = useOverlay()
@@ -126,14 +127,12 @@ watch(tabs.tabs, (list) => {
 // Animate the destination's fill only. Layout changes and closing a tab never move a title by script.
 watch([tabs.activeId, () => tabs.tabs.value.length], ([id, count], [previous, before]) => {
   requested.value = undefined
+  // Digitization resolves at the destination. No travelling fill or geometry reads.
+  if (!previous || id === previous || before !== count || settings.value.appearance.layout === 'digitization' || matchMedia('(prefers-reduced-motion: reduce)').matches) return reveal()
   const strip = row.value
   const fill = strip?.querySelector<HTMLElement>('.fill')
-  if (!strip || !fill) return
-  const old = previous && strip.querySelector(`[data-tab="${CSS.escape(previous)}"]`)
-  if (!old || id === previous || before !== count || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    reveal()
-    return
-  }
+  const old = strip?.querySelector(`[data-tab="${CSS.escape(previous)}"]`)
+  if (!strip || !fill || !old) return reveal()
   const a = old.getBoundingClientRect()
   const b = fill.getBoundingClientRect()
   const bounds = strip.getBoundingClientRect()

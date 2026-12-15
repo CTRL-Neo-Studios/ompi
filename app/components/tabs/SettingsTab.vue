@@ -50,6 +50,7 @@ if (import.meta.dev) {
   })
   devEntries.push({ section: 'materials', row: '', label, words: 'digitization dither bayer noise halftone atkinson diffusion pattern' })
 }
+const { settings } = useSettings()
 const current = computed(() => SECTIONS.find(s => s.id === ui.settingsSection.value) ?? SECTIONS[0]!)
 
 /** What search looks through: each setting's name and the words someone might type for it. */
@@ -215,6 +216,7 @@ watch(() => ui.settingsSection.value, () => content.value?.scrollTo({ top: 0 }))
             <div class="mx-auto w-full max-w-2xl px-6 pt-6 pb-16 @2xl:pt-[calc(var(--ui-header-height)+16px)]">
               <Transition
                 name="view"
+                :css="settings.appearance.layout !== 'digitization'"
                 mode="out-in"
               >
                 <component

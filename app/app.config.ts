@@ -14,6 +14,10 @@ export default defineAppConfig({
         color: 'neutral',
       },
     },
+    // A shared hook on the popup itself, including portalled submenus, not its trigger.
+    dropdownMenu: { slots: { content: 'nav-surface' } },
+    contextMenu: { slots: { content: 'nav-surface' } },
+    popover: { slots: { content: 'nav-surface' } },
     // Overlays dim the window with the ground colour and a light blur (the mockup's scrim). The
     // stock `bg-elevated/75` is nearly clear now that elevated is a translucent hover fill.
     modal: {
@@ -57,6 +61,7 @@ export default defineAppConfig({
       },
     },
     select: {
+      slots: { content: 'nav-surface' },
       defaultVariants: {
         variant: 'subtle',
       },
@@ -67,11 +72,13 @@ export default defineAppConfig({
       },
     },
     selectMenu: {
+      slots: { content: 'nav-surface' },
       defaultVariants: {
         variant: 'subtle',
       },
     },
     inputMenu: {
+      slots: { content: 'nav-surface' },
       defaultVariants: {
         variant: 'subtle',
       },

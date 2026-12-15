@@ -283,7 +283,7 @@ watch(open, (on) => {
     v-model:open="open"
     :title="prompts ? 'Go to message' : 'Search'"
     :content="{ onOpenAutoFocus: (e: Event) => { e.preventDefault(); focus() }, onCloseAutoFocus }"
-    :ui="{ content: 'max-w-2xl rounded-2xl' }"
+    :ui="{ content: 'nav-surface max-w-2xl rounded-2xl', overlay: 'search-scrim' }"
   >
     <template #content>
       <div class="flex items-center gap-2 px-3 py-2">

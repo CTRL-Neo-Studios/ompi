@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 8 8" shape-rendering="crispEdges">
+  <!-- An 8×8 Bayer ramp, dense at the opening edge, clear toward the labels. -->
+  <path stroke="black" d="M0 .5h8 M0 1.5h2m1 0h1m1 0h1m1 0h1 M0 2.5h1m1 0h3m1 0h2
+    M1 3.5h1m1 0h1m1 0h1m1 0h1 M0 4.5h1m1 0h1m1 0h1m1 0h1 M5 5.5h1 M2 6.5h1m3 0h1"/>
+</svg>

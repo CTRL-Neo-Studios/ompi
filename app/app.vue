@@ -11,7 +11,7 @@ const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
 const newSessionHere = useNewSessionHere()
-useSettings()
+const { settings } = useSettings()
 useNotifier()
 const updater = useUpdater()
 onMounted(() => void updater.offerAtLaunch())
@@ -276,8 +276,11 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
                 v-for="t in tabs.tabs.value"
                 :key="`${t.kind}:${t.id}`"
               >
-                <!-- Views cross-fade: the one leaving blurs out under the one coming in. -->
-                <Transition name="view">
+                <!-- Digitization resolves the tab's fill instead of blurring the conversation. -->
+                <Transition
+                  name="view"
+                  :css="settings.appearance.layout !== 'digitization'"
+                >
                   <div
                     v-if="visited.has(t.id)"
                     v-show="t.id === tabs.activeId.value"

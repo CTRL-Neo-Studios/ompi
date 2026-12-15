@@ -693,7 +693,7 @@ const placeholder = computed(() =>
     <div
       v-if="slash?.length"
       ref="menu"
-      class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
+      class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
     >
       <button
         v-for="(c, i) in slash"
@@ -722,7 +722,7 @@ const placeholder = computed(() =>
     <div
       v-else-if="picks.length || scopes.length > 1"
       ref="menu"
-      class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
+      class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
       role="listbox"
       aria-label="Mentions"
     >
