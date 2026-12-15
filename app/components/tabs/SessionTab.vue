@@ -185,6 +185,7 @@ const work = computed(() => {
 const staleTurn = ref<string>()
 watch(() => session.value.pendingPrompt.value, p => p && (staleTurn.value = session.value.turnChanges.value.from))
 const turnChanged = computed(() => {
+  if (!session.value.streaming.value) return []
   const t = session.value.turnChanges.value
   return t.from !== undefined && t.from === staleTurn.value ? [] : t.files
 })
@@ -339,7 +340,7 @@ watch(
   <UDashboardPanel
     :id="`chat-${tab.id}`"
     class="relative min-h-0"
-    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
+    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden [overflow-anchor:none] scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
   >
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">

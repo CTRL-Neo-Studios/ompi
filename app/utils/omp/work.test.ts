@@ -39,6 +39,14 @@ describe('runs of work', () => {
       { kind: 'step', index: 7 },
     ])
   })
+  test('a failure or a call awaiting approval stays between two folded runs', () => {
+    for (const status of ['error', 'running'] as const) {
+      const pair = () => step([call('read'), call('grep')])
+      expect(workRuns([pair(), step([call('bash', {}, { status })]), pair()])).toEqual([
+        { kind: 'run', from: 0, to: 1 }, { kind: 'step', index: 1 }, { kind: 'run', from: 2, to: 3 },
+      ])
+    }
+  })
   test('a run still going on at the end of the reply is one run', () => {
     expect(workRuns([step([say()]), step([call('read')]), step([think(), call('read')])])).toEqual([{ kind: 'step', index: 0 }, { kind: 'run', from: 1, to: 3 }])
   })

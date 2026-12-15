@@ -343,7 +343,7 @@ const readout = computed(() => {
     />
     <UTooltip
       v-if="session"
-      :text="toolsHidden ? 'Tool calls hidden in this session: only what omp writes shows. Click to show them.' : 'Hide tool calls in this session: only what omp writes'"
+      :text="toolsHidden ? 'Show routine tool calls in this conversation' : 'Hide routine tool calls in this conversation'"
     >
       <UButton
         :icon="toolsHidden ? 'i-lucide-wrench' : 'i-lucide-text'"

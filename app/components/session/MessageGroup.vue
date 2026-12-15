@@ -10,10 +10,12 @@ import { stepPlace } from '~/utils/omp/transcript'
 import { KIND_LABEL, kindOf, replyArtifacts } from '~/utils/omp/artifacts'
 import { THOUGHT, runSummary, underThought, workRuns, workingView } from '~/utils/omp/work'
 import type { Chunk, Segment } from '~/utils/omp/work'
+import { reviewFiles } from '~/utils/omp/insights'
 
 const props = defineProps<{
   session: Session
   group: ItemGroup
+  reviewSteps?: Item[]
   /** The live turn continues this reply. */
   live?: boolean
   /** The turn goes on and continues this reply, whether or not a step is streaming now: its
@@ -37,12 +39,11 @@ const stepKey = (s: Item) => (s.kind === 'event' ? `ev-${s.entryId}` : s.entryId
 const unfinished = computed(() => !!props.live || !!props.going)
 
 const { settings } = useSettings()
-/** Only what the model writes, once a run of work is done (plans/W44 §3.11): this session's
- *  choice in the header, else Settings. */
+/** The header overrides the default visibility of routine work for this session. */
 const hidden = computed(() => props.session.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
 const chunks = computed<Chunk[]>(() => {
   if (hidden.value) return workRuns(props.group.steps).filter(c => c.kind !== 'run' || (unfinished.value && c.to === props.group.steps.length))
-  return settings.value.transcript.work
+  return settings.value.transcript.work && settings.value.transcript.tools !== 'expanded'
     ? workRuns(props.group.steps)
     : props.group.steps.map((_, index) => ({ kind: 'step', index }))
 })
@@ -81,13 +82,9 @@ function rows(c: Chunk): Row[] {
 const shown = computed(() => new Map(chunks.value.map(c => [c, rows(c)])))
 /** What a line says its part did: its calls' icons and the lines they changed, where calls show. */
 function did(s: Segment) {
+  if (settings.value.transcript.working === 'thoughts') return { icons: [], added: 0, removed: 0 }
   const sum = runSummary(props.group.steps.slice(s.from, s.to))
-  return settings.value.transcript.working === 'thoughts' ? { icons: [], added: 0, removed: 0 } : { icons: sum.icons.filter(i => i !== THOUGHT), added: sum.added, removed: sum.removed }
-}
-/** The rows a run hides now: those of its steps that show neither whole nor as a line. */
-function foldedRows(c: Run): number {
-  const seen = new Set(shown.value.get(c)!.flatMap(r => ('step' in r ? [r.step] : range(r.line.from, r.line.to))))
-  return runSummary(range(c.from, c.to).filter(k => !seen.has(k)).map(k => props.group.steps[k]!)).rows
+  return { icons: sum.icons.filter(i => i !== THOUGHT), added: sum.added, removed: sum.removed }
 }
 /** The steps that show whole, in order: a step's place (first, last…) counts only these. */
 const visible = computed(() => chunks.value.flatMap(c => shown.value.get(c)!.flatMap(r => ('step' in r ? [r.step] : []))))
@@ -110,6 +107,7 @@ const tiles = computed(() => (unfinished.value
       note: `${KIND_LABEL[kindOf(t.name)]} · ${created(t.name, t.first) ? 'Created' : 'Updated'}${t.changes > 1 ? ` · ${t.changes} changes` : ''}`,
     }))))
 const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!.kind === 'assistant') ?? -1)
+const changes = computed(() => !unfinished.value && props.reviewSteps ? reviewFiles(props.reviewSteps) : [])
 </script>
 
 <template>
@@ -123,7 +121,6 @@ const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!
         :steps="group.steps.slice(c.from, c.to)"
         :working="working(c)"
         :open="isOpen(c)"
-        :folded="foldedRows(c)"
         @toggle="toggle(c)"
       />
       <!-- A run's rows stand together, on its rail if there is one; a step alone has no box. -->
@@ -169,6 +166,11 @@ const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!
                   v-bind="t"
                 />
               </div>
+              <TurnChanges
+                v-if="r.step === tilesAt && changes.length"
+                :files="changes"
+                :cwd="session.target.cwd"
+              />
             </MessageItem>
           </template>
         </template>
@@ -197,6 +199,11 @@ const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!
         v-bind="t"
       />
     </div>
+    <TurnChanges
+      v-if="tilesAt < 0 && changes.length"
+      :files="changes"
+      :cwd="session.target.cwd"
+    />
     <template v-if="unfinished && !tailRun">
       <LiveTurn
         v-if="live"

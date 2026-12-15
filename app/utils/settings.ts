@@ -35,9 +35,7 @@ export const FOLDS = [
   { value: 'expanded', label: 'Expanded', description: 'All of it' },
 ] as const
 export type Fold = typeof FOLDS[number]['value']
-/** The tool call setting's choices: the folds, and hidden, where only what the model writes
- *  shows once a run of work is done (omp's `display.toolActivity: hidden`, plans/W44 §3.11). */
-export const TOOL_FOLDS = [...FOLDS, { value: 'hidden', label: 'Hidden', description: 'Only what omp writes; its work shows while it runs' }] as const
+export const TOOL_FOLDS = [...FOLDS, { value: 'hidden', label: 'Hidden', description: 'Hide completed routine calls, not questions, failures or results' }] as const
 export type ToolFold = typeof TOOL_FOLDS[number]['value']
 
 /** How much of a thought shows before you open it: the same three, as a thought's row reads

@@ -288,7 +288,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="fold-tools"
         label="Tool calls"
-        description="Diffs and output under each call. Preview shows an edit's first lines and folds other output unless the call failed. Hidden shows only what omp writes, once its work is done; the conversation's header can hide them for one session."
+        description="Preview shows the first lines of edits and failures. Expanded keeps every call open. Hidden leaves questions, failures and reviewable results visible. The conversation header can hide calls for one session."
       >
         <div
           class="seg"
@@ -336,7 +336,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="fold-work"
         label="Fold work"
-        description="A run of thinking and tool calls folds under one line: what it did and how long it took, with an icon for each kind of step. A click opens it. What the model says, asks or makes always shows."
+        description="Group routine calls and thoughts under one line with the step count and elapsed time. Click it to see the steps. Expanded tool calls stay open."
       >
         <USwitch
           :model-value="transcript.work"

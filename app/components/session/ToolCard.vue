@@ -83,6 +83,7 @@ function initial(): Shown {
   return 'folded'
 }
 const shown = ref<Shown>(initial())
+watch(() => settings.value.transcript.tools, () => (shown.value = initial()))
 // A live call's result, and its pictures, arrive after the row is drawn.
 watch(() => view.value.images.length > 0, has => has && shown.value === 'folded' && settings.value.transcript.tools === 'preview' && (shown.value = 'preview'))
 watch(failed, f => f && shown.value === 'folded' && (shown.value = 'preview'))

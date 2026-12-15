@@ -1,6 +1,6 @@
 # A quieter workspace for ompi
 
-Status: first pass of both sidebars, [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) implemented. Other changes remain proposals. Follow [What earns space](W12-focus.md): the conversation has priority.
+Status: first pass of the conversation, both sidebars, [tabs](tab-refinements.md) and [Home, Search and New session](entry-points.md) implemented. Other changes remain proposals. Follow [What earns space](W12-focus.md): the conversation has priority.
 
 ## 1. Give each part of the window a job
 
@@ -23,6 +23,8 @@ A project overview belongs behind an explicit action on the project, not between
 In the left sidebar, use **+** to start a session, the project name to fold its conversations, or **… → Project overview** to inspect it. The current conversation and those waiting for an answer stay in the list even outside the latest page. A folded project keeps its status mark. **All projects** opens the full list on Home when some projects are outside the sidebar.
 
 ## 3. A conversation that reads well after the work is done
+
+Choose **Review** below a reply to see that turn's recorded edits grouped by file. The counts add up the individual edits, not a comparison against today's working tree. A file with no saved diff is identified as such. **Hide tool calls** hides routine work, not failures, questions or results.
 
 - Use a consistent text scale and spacing for Markdown, tool results and generated content. Give turns more separation than paragraphs within a turn. Use headings and whitespace before reaching for another nested card.
 - While working, keep one live line by the composer. Its parts open the relevant detail. Don't add a parallel progress dashboard.
