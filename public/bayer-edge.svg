@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="8" viewBox="0 0 32 4" shape-rendering="crispEdges">
+  <!-- A 4×4 Bayer matrix at eight descending thresholds, tiled vertically. -->
+  <path stroke="black" d="M0 .5h15m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1
+    M0 1.5h6m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1
+    M0 2.5h9m1 0h3m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m3 0h1m3 0h1
+    M1 3.5h3m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m3 0h1"/>
+</svg>

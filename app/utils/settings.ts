@@ -7,7 +7,8 @@ import { z } from 'zod'
  *  `<html data-preset>` carries it for the stylesheet. */
 export const LAYOUTS = [
   { value: 'minimal', label: 'Minimal', description: 'The bare layout, no decoration' },
-  { value: 'default', label: 'Default', description: 'Clean, with small graphics where they show status' },
+  { value: 'clean', label: 'Clean', description: 'Soft light, glass and small status graphics' },
+  { value: 'digitization', label: 'Digitization', description: 'Dithered edges, pixel grids and stepped motion' },
   { value: 'technical', label: 'Technical', description: 'One canvas, mono labels and a dot field behind it' },
 ] as const
 export type Layout = typeof LAYOUTS[number]['value']
@@ -114,7 +115,7 @@ export interface Settings {
   composer: {
     /** Rich Markdown input and formatted sent messages. */
     markdown: boolean
-    /** The drifting glow and typing lights in the Default layout. */
+    /** The drifting glow and typing lights in Clean and Digitization. */
     living: boolean
   }
   updates: {
@@ -127,7 +128,7 @@ export interface Settings {
 export const SIDEBAR_PROJECTS = { min: 3, max: 50 } as const
 
 export const DEFAULT_SETTINGS: Settings = {
-  appearance: { layout: 'default', mode: 'system', day: 'light', night: 'deeper-dark', accent: 'palette' },
+  appearance: { layout: 'digitization', mode: 'system', day: 'light', night: 'deeper-dark', accent: 'palette' },
   transcript: { tools: 'preview', thinking: 'folded', work: true, working: 'segments', rail: false },
   notifications: { needsInput: true, finished: false, inApp: true, system: true },
   artifacts: { make: true },
@@ -146,18 +147,17 @@ const d = DEFAULT_SETTINGS
 function fromPresets(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || 'layout' in raw || !('preset' in raw || 'theme' in raw)) return raw
   const { preset, theme, accent } = raw as Record<string, unknown>
-  const layout = LAYOUTS.some(l => l.value === preset) ? preset as Layout : d.appearance.layout
   return {
-    layout,
+    layout: preset,
     mode: ({ system: 'system', light: 'day', dark: 'night' } as Record<string, DayNight>)[String(theme)],
-    day: layout === 'technical' ? 'technical-light' : 'light',
-    night: { minimal: 'dark', default: 'deeper-dark', technical: 'technical-dark' }[layout],
+    day: preset === 'technical' ? 'technical-light' : 'light',
+    night: preset === 'technical' ? 'technical-dark' : preset === 'minimal' ? 'dark' : 'deeper-dark',
     accent,
   }
 }
 const Schema = z.object({
   appearance: z.preprocess(fromPresets, z.object({
-    layout: field(z.enum(LAYOUTS.map(p => p.value) as [Layout, ...Layout[]]), d.appearance.layout),
+    layout: z.preprocess(v => v === 'default' ? 'clean' : v, field(z.enum(LAYOUTS.map(p => p.value)), d.appearance.layout)),
     mode: field(z.enum(MODES.map(t => t.value) as [DayNight, ...DayNight[]]), d.appearance.mode),
     day: field(z.string().min(1), d.appearance.day),
     night: field(z.string().min(1), d.appearance.night),

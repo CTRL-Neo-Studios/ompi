@@ -231,7 +231,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-/* The caret: a still 2 px bar in the text colour (Minimal); Default swaps in the dot glyph (main.css). */
+/* Minimal keeps a still 2 px bar; the other layouts swap in the dot glyph (main.css). */
 .stream-caret {
   display: inline-block;
   width: 2px !important;

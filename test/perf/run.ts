@@ -20,6 +20,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { Subprocess } from 'bun'
 import { generate } from './gen-session'
+import { DEFAULT_SETTINGS, LAYOUTS } from '../../app/utils/settings'
 
 const { values: args } = parseArgs({
   options: {
@@ -157,7 +158,7 @@ const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string
     // t0: a new, empty session in the workspace (a stream needs a session to feed). Runs with a
     // store of their own open nothing.
     open: own ? undefined : workload === 'sweep' ? { cwd: repoFixture() } : t.startsWith('r') ? { cwd: workspace, file: realFixture() } : turns ? { cwd: workspace, file: fixture(turns, 0, mixed) } : { cwd: workspace },
-    preset: opt.preset ?? 'default',
+    preset: opt.preset ?? DEFAULT_SETTINGS.appearance.layout,
     off: opt.off ?? [],
     workload,
     seconds: secondsOf(workload),
@@ -175,7 +176,7 @@ const full = [
 const paint = (spec: string) => [
   run(spec, { suffix: '.default' }),
   ...['blur', 'field', 'rim', 'fade', 'layer', 'acts', 'chat'].map(s => run(spec, { suffix: `.off-${s}`, off: [s] })),
-  ...['technical', 'minimal'].map(p => run(spec, { suffix: `.${p}`, preset: p })),
+  ...LAYOUTS.filter(l => l.value !== DEFAULT_SETTINGS.appearance.layout).map(l => run(spec, { suffix: `.${l.value}`, preset: l.value })),
 ]
 const suites: Record<string, () => Run[]> = {
   quick: () => quick.map(s => run(s)),

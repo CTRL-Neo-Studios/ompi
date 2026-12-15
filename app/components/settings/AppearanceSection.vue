@@ -10,7 +10,7 @@ import type { MenuItems } from '~/utils/menus'
 import { BUILT_IN, COLOUR_FIELDS, accentColour, isBuiltIn, paletteFile, readPaletteFile } from '~/utils/palettes'
 import type { Palette } from '~/utils/palettes'
 import { ACCENTS, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, TOOL_FOLDS, WORKING } from '~/utils/settings'
-import type { Accent, Layout, DayNight, ToolFold } from '~/utils/settings'
+import type { Accent, DayNight, ToolFold } from '~/utils/settings'
 import { configArg } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
 import type { OmpConfigEntry } from '~/utils/omp/types'
@@ -118,11 +118,11 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="layout"
         label="Layout"
-        description="How much decoration the interface shows. Any palette goes with any layout."
+        description="Digitization is the default. Any palette goes with any layout."
         stacked
       >
         <div
-          class="grid w-full grid-cols-3 gap-2"
+          class="layouts grid w-full gap-2"
           role="radiogroup"
           aria-label="Layout"
         >
@@ -134,7 +134,7 @@ function menuOf(p: Palette): MenuItems {
             class="tile"
             :class="{ on: appearance.layout === l.value }"
             :aria-checked="appearance.layout === l.value"
-            @click="save(update('appearance', { layout: l.value as Layout }))"
+            @click="save(update('appearance', { layout: l.value }))"
           >
             <span class="text-sm font-medium text-highlighted">{{ l.label }}</span>
             <span class="text-xs text-muted">{{ l.description }}</span>
@@ -450,7 +450,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="composer-living"
         label="Living composer"
-        description="Soft pools of light gather at your caret, spread across selections and drift apart at rest. When the editor loses focus, they follow the pointer inside the composer. The bottom lights appear only as you type. Default layout; still with reduced motion."
+        description="In Clean and Digitization, soft pools of light gather at your caret, spread across selections and drift apart at rest. When the editor loses focus, they follow the pointer inside the composer. The bottom lights appear only as you type. Reduced motion keeps the glow still."
       >
         <USwitch
           :model-value="settings.composer.living"
@@ -529,6 +529,8 @@ function menuOf(p: Palette): MenuItems {
 .pal.on { box-shadow: 0 0 0 1.5px var(--ui-primary); }
 .strip { display: flex; flex: 1; height: 14px; margin-right: 4px; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--ui-border-muted); }
 .strip i { flex: 1; }
+.layouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.layouts .tile { position: relative; }
 .tile {
   display: flex;
   flex-direction: column;

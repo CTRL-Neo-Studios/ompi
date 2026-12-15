@@ -1,4 +1,4 @@
-// One canvas in front. Technical draws the window; Default draws just the composer's glow.
+// One canvas in front. Technical draws the window; Clean and Digitization draw the composer.
 // Geometry changes are observed, never polled by the animation loop.
 import { ref, shallowRef, watch } from 'vue'
 import type { Ref, ShallowRef } from 'vue'
@@ -10,7 +10,7 @@ import { lifeState, onLifeChange } from './useComposerLife'
 import { useSettings } from './useSettings'
 
 export interface FieldApi {
-  /** The field is showing in Default's places (composer, rim, meter). */
+  /** The field is showing in the composer, rim and meter. */
   on: Ref<boolean>
   /** Ticks a few times a second, for DOM that recolours on a slower beat than the canvas. */
   beat: Ref<number>
@@ -113,7 +113,8 @@ export function useField(): FieldApi {
       let inputAt = performance.now()
 
       const { settings } = useSettings()
-      const living = () => settings.value.composer.living && root.dataset.preset === 'default' && !perfOff('life')
+      const composerField = () => root.dataset.preset === 'clean' || root.dataset.preset === 'digitization'
+      const living = () => settings.value.composer.living && composerField() && !perfOff('life')
       const swarm = new Matrix()
       let lifeBusy = false
 
@@ -293,7 +294,7 @@ export function useField(): FieldApi {
       /** Idle drift updates the glow alone. No meter ticks, rim writes or layout reads. */
       const drifting = () => living() && !!matrix && !!composerRect?.width && document.hasFocus()
       const moving = () => !still.matches && !document.hidden && !perfOff('field') && (drifting()
-        || ((root.dataset.preset === 'default' || root.dataset.preset === 'technical')
+        || ((composerField() || root.dataset.preset === 'technical')
           && (busy() || motion.energy >= 0.02 || kick > 0.01 || (document.hasFocus() && performance.now() - inputAt < IDLE_MS))))
       const frameMs = () => still.matches ? STILL_MS : lifeBusy || busy() || motion.energy >= 0.02 || kick > 0.01 ? FRAME_MS : REST_MS
 
@@ -330,7 +331,7 @@ export function useField(): FieldApi {
         // Reads first, writes after.
         if (paletteDue) refreshPalette()
         if (dirty) measure(technical)
-        on.value = root.dataset.preset === 'default'
+        on.value = composerField()
         motion = still.matches ? { energy: streaming ? 1 : 0, clock: motion.clock } : advance(motion, streaming, dt)
         // With reduced motion a pulse is skipped; otherwise it runs the clock on a little faster.
         kick = still.matches || kick <= 0.01 ? 0 : kick * Math.exp(-dt * 3)
@@ -367,7 +368,7 @@ export function useField(): FieldApi {
         context.clearRect(0, 0, width, height)
       }
 
-      /** Default: the soft layer needs no device-pixel detail. Its CSS opacity caps even a
+      /** The soft layer needs no device-pixel detail. Its CSS opacity caps even a
        *  six-way overlap at the caret, independent of typing speed. */
       function paintPanel(alive: boolean, updateRim: boolean) {
         if (!matrix || !island || !islandRect || !composerRect) return

@@ -10,6 +10,15 @@ describe('parseSettings', () => {
     expect(parseSettings('garbage')).toEqual(DEFAULT_SETTINGS)
   })
 
+  test('new installations get Digitization; an existing Default keeps its look as Clean', () => {
+    expect(parseSettings(undefined).appearance.layout).toBe('digitization')
+    const colors = { mode: 'night', day: 'latte', night: 'mocha', accent: 'mono' } as const
+    expect(parseSettings({ appearance: { ...colors, layout: 'default' } }).appearance).toEqual({ ...colors, layout: 'clean' })
+    for (const layout of ['minimal', 'clean', 'digitization', 'technical'] as const) {
+      expect(parseSettings({ appearance: { layout } }).appearance.layout).toBe(layout)
+    }
+  })
+
   test('new composers format Markdown without overriding a saved plain-text preference', () => {
     expect(parseSettings({ composer: { living: false } }).composer.markdown).toBe(true)
     expect(parseSettings({ composer: { markdown: false } }).composer.markdown).toBe(false)
@@ -17,7 +26,7 @@ describe('parseSettings', () => {
 
   test('a bad value falls back alone; good ones are kept', () => {
     expect(parseSettings({ appearance: { layout: 'retro', mode: 'night', day: 'latte', night: '', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open', working: 'timeline', rail: true }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true }, updates: { channel: 'nightly' } })).toEqual({
-      appearance: { layout: 'default', mode: 'night', day: 'latte', night: 'deeper-dark', accent: 'violet' },
+      appearance: { layout: 'digitization', mode: 'night', day: 'latte', night: 'deeper-dark', accent: 'violet' },
       transcript: { tools: 'expanded', thinking: 'folded', work: true, working: 'segments', rail: true },
       notifications: { needsInput: true, finished: true, inApp: true, system: true },
       artifacts: { make: true },

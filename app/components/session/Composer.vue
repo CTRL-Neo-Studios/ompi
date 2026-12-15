@@ -1150,7 +1150,7 @@ const placeholder = computed(() =>
   background: color-mix(in srgb, var(--ui-bg) 78%, var(--ui-primary));
 }
 /* Keep the transcript frosted beneath the composer's glow. */
-:root[data-preset="default"] .composer {
+:root:is([data-preset="clean"], [data-preset="digitization"]) .composer {
   --shine: #ffffffea;
   padding-bottom: 13px;
   background: linear-gradient(to bottom, color-mix(in srgb, var(--ui-bg) 78%, transparent), color-mix(in srgb, var(--ui-bg) 50%, transparent));
@@ -1158,12 +1158,12 @@ const placeholder = computed(() =>
   backdrop-filter: blur(16px) saturate(1.2);
   box-shadow: inset 0 1px var(--shine), 0 2px 4px -2px #0001, 0 8px 18px -10px #0002;
 }
-:root[data-preset="default"].dark .composer { --shine: #ffffff18; }
-:root[data-preset="default"] .composer.fused { --shine: transparent; }
-:root[data-preset="default"] .composer:focus-within { border-color: color-mix(in srgb, var(--ui-primary) 12%, transparent); }
+:root:is([data-preset="clean"], [data-preset="digitization"]).dark .composer { --shine: #ffffff18; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .composer.fused { --shine: transparent; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .composer:focus-within { border-color: color-mix(in srgb, var(--ui-primary) 12%, transparent); }
 /* Its own layer, so its frames don't repaint the frosted composer around it. */
 .lights-row { position: absolute; bottom: 0; left: 0; display: none; width: 100%; height: 12px; pointer-events: none; transform: translateZ(0); }
-:root[data-preset="default"] .lights-row { display: block; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .lights-row { display: block; }
 .mark { position: absolute; top: 15px; right: 46px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 /* omp's own tint for its keywords: a warm gradient on the word. */
 .kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }

@@ -161,7 +161,7 @@ function resizePanel(e: PointerEvent): void {
   }, { once: true })
 }
 
-// The field draws under the panel's content while the Default preset is on.
+// One field follows the active composer, or the window in Technical.
 const panel = useTemplateRef<HTMLElement>('panel')
 const fieldCanvas = useTemplateRef<HTMLCanvasElement>('field')
 let stopField: (() => void) | undefined
@@ -258,7 +258,7 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
             :class="{ bare: !showLeft && !showRight }"
             :inert="stageWide || floating"
           >
-            <!-- Technical's window field. Default's canvas sits inside the composer. -->
+            <!-- Technical's window field. Clean and Digitization draw inside the composer. -->
             <canvas
               ref="field"
               class="field-under"

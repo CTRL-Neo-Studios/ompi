@@ -275,8 +275,8 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
    view's commit box, a pull request's comment; plans/W45, W47). A soft fill without an edge; what
    scrolls above fades into it (`v-fade-edges`), so no rule parts the two. */
 .dock-card { display: flex; flex: none; flex-direction: column; gap: 4px; margin: 0 8px 10px; padding: 6px 12px 8px; border-radius: 12px; background: var(--ui-bg-muted); }
-:root[data-preset="default"] .dock-card { background: color-mix(in srgb, var(--ui-bg-elevated) 70%, transparent); box-shadow: inset 0 1px 0 #ffffffa0; }
-:root[data-preset="default"].dark .dock-card { box-shadow: inset 0 1px 0 #ffffff14; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .dock-card { background: color-mix(in srgb, var(--ui-bg-elevated) 70%, transparent); box-shadow: inset 0 1px 0 #ffffffa0; }
+:root:is([data-preset="clean"], [data-preset="digitization"]).dark .dock-card { box-shadow: inset 0 1px 0 #ffffff14; }
 
 /* A Git tab in the sidebar (a pull request, a commit, a file's change, an issue; plans/W47,
    W49): what it is and its actions kept at the top, the rest scrolling under them. What it holds
@@ -298,14 +298,14 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 
 .field-under { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
 html[data-preset="technical"] .panel > .field-under { display: block; position: fixed; }
-html[data-preset="default"] .field-under.matrix {
+html:is([data-preset="clean"], [data-preset="digitization"]) .field-under.matrix {
   display: block;
   z-index: -1;
   border-radius: inherit;
   opacity: .12;
   transform: translateZ(0);
 }
-html[data-preset="default"].dark .field-under.matrix { opacity: .15; }
+html:is([data-preset="clean"], [data-preset="digitization"]).dark .field-under.matrix { opacity: .15; }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited
@@ -319,7 +319,7 @@ body:has(> [data-slot="overlay"]) { pointer-events: auto !important; }
    everything inside it; the rim takes it explicitly. */
 @property --rim { syntax: '*'; inherits: false; }
 .island { position: relative; }
-html[data-preset="default"] .island::after {
+html:is([data-preset="clean"], [data-preset="digitization"]) .island::after {
   --rim: inherit;
   content: '';
   position: absolute;
@@ -379,7 +379,7 @@ html[data-preset="default"] .island::after {
 @keyframes side-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .side-pane { animation: none; } }
 
-/* Something running: a ring tinted with the accent (Minimal); Default swaps in the dot glyph below. */
+/* Something running: a ring in Minimal, the dot glyph in other layouts. */
 .spin {
   width: 12px;
   height: 12px;
@@ -403,8 +403,7 @@ html[data-preset="default"] .island::after {
     mask-position: calc(100% * var(--n) / (var(--n) - 1)) 0;
   }
 }
-/* Default and Technical: the ring becomes the pack's loader (components 49–56, as in the mockup),
-   in the accent. */
+/* The pack's loader (components 49–56, as in the mockup), in the accent. */
 html:not([data-preset="minimal"]) .spin {
   --mg: url('/micrographics/strips/loader.svg');
   --n: 8;
@@ -441,6 +440,33 @@ html:not([data-preset="minimal"]) .stream-caret {
    Usage, About), in a text grey, never the accent, which marks status. Minimal shows none of the
    pack. */
 html[data-preset="minimal"] .deco { display: none; }
+
+/* Digitization: only the selection surface resolves, never the label or its focus ring. */
+html[data-preset="digitization"] :is(.top-tabs .tab .fill, .side .thread.on, .layouts .tile.on, .model-list [data-slot="item"][data-highlighted]) {
+  isolation: isolate;
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--selection, var(--ui-primary));
+    opacity: .16;
+    mask: url('/bayer-edge.svg') left center / 64px 8px repeat-y;
+    @media (prefers-reduced-motion: no-preference) { animation: resolve-edge 180ms steps(6); }
+  }
+}
+@keyframes resolve-edge {
+  from { opacity: 0; clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 calc(100% - 64px) 0 0); }
+}
+/* Stationary, low-contrast grain on the light, not a filter over the editor. */
+html[data-preset="digitization"] .field-under.matrix {
+  mask: repeating-conic-gradient(#000 0 25%, #000a 25% 50%) 0 0 / 4px 4px;
+  opacity: .145;
+}
+html[data-preset="digitization"].dark .field-under.matrix { opacity: .18; }
 
 /* A row of a turn's work (plans/W32-work-rows.md §3.2): an icon for its kind, a sentence on one
    line, figures at its end. Here a thought's (`ThoughtFold`, `WorkLine`): its own words, italic
@@ -498,7 +524,7 @@ html[data-os="windows"] {
 
 /* ── Technical ───────────────────────────────────────────────────────────────────────────────
    The mockup's rules (ui-direction.html), on the app's components. Same skeleton and
-   micrographics as Default. One canvas with no seams: the sidebars and the session share it,
+   micrographics as Clean. One canvas with no seams: the sidebars and the session share it,
    separated by space. The dot field glows faintly behind it all (useField). Glass only on what is
    active: the composer, a request waiting on you, dialogs. Square corners, except on dots. Sans
    for reading, mono for data and labels. The accent marks where you are and where you type. */

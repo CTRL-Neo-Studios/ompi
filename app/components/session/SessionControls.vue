@@ -302,7 +302,7 @@ const options = computed<DropdownMenuItem[][]>(() => {
               :virtualize="{ estimateSize: 52 }"
               :placeholder="provider ? `Search ${provider} models` : 'Search models'"
               :fuse="{ resultLimit: 400, fuseOptions: { keys: ['label', 'suffix'] } }"
-              class="h-full min-w-0 flex-1"
+              class="model-list h-full min-w-0 flex-1"
               @update:open="modelsOpen = $event"
             />
           </div>

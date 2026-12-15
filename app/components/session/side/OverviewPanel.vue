@@ -2,7 +2,7 @@
 // The Session view (UI-OVERHAUL §7, plans/W12-focus.md §3.3): what is live open, what is finished
 // or reference folded to one line, and a section with nothing to say not shown. How full the
 // context is shows as a percentage and a bar (Minimal) or a large figure over a grid of 100 dots,
-// one per percent (Default); what fills it opens on a click, and hovering a row picks out its share.
+// one per percent; what fills it opens on a click, and hovering a row picks out its share.
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import type { ContextBreakdown } from '~/utils/omp/types'
@@ -63,7 +63,7 @@ const compactAt = computed(() => {
   return { tokens, percent: Math.round((tokens / capacity.value) * 100) }
 })
 const dots = computed(() => contextDots(parts.value.length ? parts.value : [{ tokens: used.value }], capacity.value))
-// Default: each filled dot takes the field's colour where it sits, the newest hottest (§5).
+// Each filled dot takes the field's colour where it sits, the newest hottest (§5).
 const field = useField()
 const filledCount = computed(() => dots.value.filter(d => d.filled).length)
 const dotColour = (i: number) => {
@@ -521,7 +521,8 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 .matrix { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin: 16px 0 14px; }
 .matrix i { aspect-ratio: 1; border-radius: 50%; background: var(--ui-bg-accented); transition: opacity .15s ease-out; }
 .matrix i.f { background: var(--ui-text-highlighted); animation: pop .2s var(--ease-out) backwards; }
-:root[data-preset="default"] .matrix i.f { transition: opacity .15s ease-out, background-color .4s linear; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .matrix i.f { transition: opacity .15s ease-out, background-color .4s linear; }
+:root[data-preset="digitization"] .matrix i:not(.f, .at) { scale: .55; }
 @keyframes pop { from { background: var(--ui-bg-accented); transform: scale(.4); } }
 .matrix[data-pick] i.f { opacity: .22; }
 .matrix[data-pick="0"] i[data-part="0"], .matrix[data-pick="1"] i[data-part="1"], .matrix[data-pick="2"] i[data-part="2"],
