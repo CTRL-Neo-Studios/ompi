@@ -24,7 +24,7 @@ const GLYPH: Record<CiState, AgentStatus> = { queued: 'pending', running: 'runni
     <div class="head">
       <i
         v-if="ci.live"
-        class="spin"
+        class="spin work-flow"
         aria-hidden="true"
       />
       <span class="truncate font-medium text-highlighted">{{ ci.title }}</span>

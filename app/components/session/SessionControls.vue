@@ -34,12 +34,15 @@ watch(
 // works, and takes the run's ending once, in small.
 const { settings } = useSettings()
 const lively = computed(() => settings.value.composer.living && settings.value.appearance.layout !== 'minimal')
+const digitized = computed(() => settings.value.appearance.layout === 'digitization')
+const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
 const ending = useEnding(props.session)
 const endingNow = ref<string>()
 let endingTimer: ReturnType<typeof setTimeout> | undefined
-watch(ending, (e) => {
-  if (!e || !lively.value) return
+watch([ending, () => props.session.streaming.value], ([e, running]) => {
   clearTimeout(endingTimer)
+  endingNow.value = undefined
+  if (!e || running || !lively.value || reduced.value) return
   endingNow.value = e.kind
   endingTimer = setTimeout(() => (endingNow.value = undefined), ENDING_MS[e.kind])
 })
@@ -259,6 +262,7 @@ const options = computed<DropdownMenuItem[][]>(() => {
         <button
           type="button"
           class="pick model"
+          :class="digitized && endingNow"
           :disabled="session.handle.value === undefined"
         >
           <span
@@ -268,14 +272,14 @@ const options = computed<DropdownMenuItem[][]>(() => {
             aria-hidden="true"
           />
           <UChatShimmer
-            v-if="lively && session.streaming.value"
+            v-if="lively && session.streaming.value && !digitized && !reduced"
             :text="model ? model.name || model.id : 'Model'"
             class="truncate"
           />
           <span
             v-else
             class="truncate"
-            :class="endingNow && `ended-${endingNow}`"
+            :class="endingNow && !digitized && `ended-${endingNow}`"
           >{{ model ? model.name || model.id : 'Model' }}</span>
           <span
             v-if="thinking && thinking !== 'off'"
@@ -402,8 +406,26 @@ const options = computed<DropdownMenuItem[][]>(() => {
     background: var(--ui-primary); mask: url('/bayer-edge.svg') left center / 64px 8px repeat-y;
     opacity: 0; animation: switch-model .32s steps(6);
   }
+  .model:is(.finished, .failed, .stopped)::before {
+    content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+    opacity: 0; background: var(--ui-primary);
+    mask: url('/bayer-edge.svg') left center / 64px 8px repeat-y;
+    animation: resolve-work .36s steps(6);
+  }
+  .model.failed::before { background: var(--ui-error); }
+  .model.stopped::before {
+    --n: 5;
+    width: min(100%, 64px);
+    mask: url('/work-scatter.svg') 0 0 / 500% 16px repeat-y;
+    animation: mg-step .3s steps(5), scatter-work .3s steps(5);
+  }
 }
 @keyframes switch-model { 30% { opacity: .24; } }
+@keyframes resolve-work {
+  from { clip-path: inset(0 100% 0 0); }
+  55% { opacity: .3; clip-path: inset(0 0 0 0); }
+}
+@keyframes scatter-work { from { opacity: .4; } }
 .thinking { font-weight: 400; }
 .chevron { opacity: .65; }
 /* A run's ending, once, in small (plans/W59 §3.3): a lift, the error colour, a dip. */

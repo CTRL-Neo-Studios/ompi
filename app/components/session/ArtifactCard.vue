@@ -42,7 +42,7 @@ function menu(): MenuItems {
       <span class="flex items-center gap-1.5 text-xs text-muted">
         <i
           v-if="running"
-          class="spin"
+          class="spin work-flow"
           aria-hidden="true"
         />
         <span class="truncate">{{ note }}</span>

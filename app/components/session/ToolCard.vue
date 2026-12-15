@@ -134,6 +134,7 @@ function contextMenu(): MenuItems {
   <div
     v-menu="contextMenu"
     class="flex min-w-0 flex-col"
+    :class="{ 'working-call': running && !approval }"
   >
     <component
       :is="link ? 'button' : 'div'"
@@ -146,7 +147,7 @@ function contextMenu(): MenuItems {
     >
       <i
         v-if="running && !approval"
-        class="spin"
+        class="spin work-flow"
         aria-hidden="true"
       />
       <UIcon
@@ -455,6 +456,9 @@ function contextMenu(): MenuItems {
 .more:hover { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
 .more:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
 .diff > div { padding: 0 12px; white-space: pre; }
+:root[data-preset="digitization"] .working-call > .diff > :is(.text-success, .text-error) {
+  background: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 4px) 3px 0 / 3px 100% no-repeat;
+}
 .detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; }
 .detail pre { white-space: pre-wrap; word-break: break-word; color: var(--ui-text-muted); }
 .jobs { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; padding: 6px 12px; border-radius: 8px; background: var(--ui-bg-elevated); font-size: 13px; color: var(--ui-text); }

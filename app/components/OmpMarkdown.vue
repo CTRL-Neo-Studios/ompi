@@ -231,7 +231,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-/* Minimal keeps a still 2 px bar; the other layouts swap in the dot glyph (main.css). */
+/* Minimal keeps a still 2 px bar; the other layouts use a status mark (main.css). */
 .stream-caret {
   display: inline-block;
   width: 2px !important;
@@ -247,5 +247,12 @@ onBeforeUnmount(() => {
 .stream-water {
   -webkit-mask-image: linear-gradient(#000 calc(100% - 1.75em), #0006);
   mask-image: linear-gradient(#000 calc(100% - 1.75em), #0006);
+}
+/* The pixel caret carries the motion. Keep the newest line at full contrast. */
+html[data-preset="digitization"] {
+  & .stream-water { mask: none; }
+  /* A thought already has a leading matrix. An answer has the caret instead. */
+  & .thought-row .stream-caret { display: none !important; }
+  & .answer.stream-water + .thinking .matrix { display: none; }
 }
 </style>

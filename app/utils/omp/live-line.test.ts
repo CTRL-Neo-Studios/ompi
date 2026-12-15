@@ -14,6 +14,13 @@ describe('live line', () => {
     expect(parts.map(p => p.text)).toEqual(['Pushing dev', '1 of 3 agents running', '5 of 8 done', '2 jobs running', '1 file changed', 'Context 61%, compacts at 70%'])
   })
 
+  test('compaction takes the context slot once, ahead of jobs, even without a usage reading', () => {
+    const active = { changed: 0, jobs: 1, compacting: true }
+    const lines = ['Compacting context…', '1 job running']
+    expect(liveParts(active).map(p => p.text)).toEqual(lines)
+    expect(liveParts({ ...active, context: { percent: 96 } }).map(p => p.text)).toEqual(lines)
+  })
+
   test('context counts from ten points before the compaction point, or from 85% without one', () => {
     expect(liveParts({ changed: 0, context: { percent: 59, compactAt: 70 } })).toEqual([])
     expect(liveParts({ changed: 0, context: { percent: 60, compactAt: 70 } })).toHaveLength(1)

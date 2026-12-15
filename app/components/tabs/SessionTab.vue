@@ -199,10 +199,10 @@ const scheduledNext = computed(() => {
 })
 /** A loop by time counts down on its line (plans/W43 §3.3). */
 const loopNow = useNow({ interval: 15_000 })
-/** The live line above the composer (plans/W12-focus.md §3.1): what is in progress, each part
- *  opening its detail. An open agent's own view takes the place instead. */
+const compacting = resolved.compacting
+/** An open agent replaces the live line except for compaction, which must still be stoppable. */
 const live = computed(() => (session.value.openAgent.value
-  ? []
+  ? liveParts({ compacting: compacting.value, changed: 0 })
   : liveParts({
       // omp sending input to the desktop now, and the app it acts in (plans/W36 §3.3).
       computer: computerAtWork(session.value.live.value.tools.values(), windowApps(toolTexts(session.value.live.value.tools.values()))),
@@ -216,6 +216,7 @@ const live = computed(() => (session.value.openAgent.value
       goal: session.value.goal.value && goalLine(session.value.goal.value),
       loop: session.value.loop.value && loopLine(session.value.loop.value, loopNow.value.getTime()),
       changed: turnChanged.value.length,
+      compacting: compacting.value,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
     })))
 const strip = computed(() => live.value.length > 0)
@@ -223,9 +224,9 @@ const strip = computed(() => live.value.length > 0)
  *  the files changed. */
 const lead = computed(() => {
   switch (live.value[0]?.kind) {
-    case 'agents': return crew.value && { text: `${crew.value.lead.id}: ${crew.value.doing}` }
+    case 'agents': return crew.value && { text: `${crew.value.lead.id}: ${crew.value.doing}`, parallel: crew.value.running > 1 }
     case 'todo': return { text: todoSummary(session.value.todos.value).current }
-    case 'jobs': return work.value && { text: work.value.doing, title: work.value.title, time: work.value.time }
+    case 'jobs': return work.value && { text: work.value.doing, title: work.value.title, time: work.value.time, parallel: work.value.running > 1 }
     case 'changes': return { text: turnChanged.value.map(f => baseName(f.path)).join(', ') }
     default: return undefined
   }
@@ -457,14 +458,6 @@ watch(
           :description="session.retry.value"
         />
         <UAlert
-          v-if="session.compacting.value"
-          color="info"
-          variant="subtle"
-          icon="i-lucide-shrink"
-          description="Compacting context…"
-          :actions="[{ label: 'Stop', color: 'neutral', variant: 'outline', onClick: () => background(() => session.abort(), m => toast.add({ title: 'Couldn\'t stop compacting', description: m, color: 'error' })) }]"
-        />
-        <UAlert
           v-if="session.loadingPlugin.value"
           color="info"
           variant="subtle"
@@ -508,8 +501,9 @@ watch(
             edge="bottom"
             :layers="6"
             :step="2"
-            :tint="strip ? 0.55 : 0.3"
+            :tint="0.3"
             class="-z-10"
+            :class="{ 'live-backdrop': strip }"
             :style="{ top: '-36px' }"
           />
           <!-- The live line: what is in progress, each part opening its detail. -->
@@ -529,7 +523,7 @@ watch(
               <button
                 type="button"
                 class="part"
-                :class="{ lead: !i }"
+                :class="{ lead: !i, parallel: !i && lead?.parallel }"
                 :title="!i && lead?.title ? lead.title : PART[p.kind].title"
                 @click="openPart(p.kind)"
               >
@@ -540,10 +534,11 @@ watch(
                   />
                   <UIcon
                     v-else
-                    :name="PART[p.kind].icon"
+                    :name="p.kind === 'context' && compacting ? 'i-lucide-shrink' : PART[p.kind].icon"
                     class="size-4 shrink-0"
+                    :class="{ compress: p.kind === 'context' && compacting }"
                   />
-                  <b>{{ p.text }}</b>
+                  <b :role="p.kind === 'context' && compacting ? 'status' : undefined">{{ p.text }}</b>
                   <span
                     v-if="lead?.text"
                     class="detail"
@@ -553,6 +548,16 @@ watch(
                   {{ p.text }}
                 </template>
               </button>
+              <UButton
+                v-if="p.kind === 'context' && compacting"
+                label="Stop"
+                aria-label="Stop compacting"
+                size="xs"
+                color="neutral"
+                variant="outline"
+                class="shrink-0"
+                @click="background(() => session.abort(), m => toast.add({ title: 'Couldn’t stop compacting', description: m, color: 'error' }))"
+              />
               <!-- Stop: omp's interrupt releases held keys and buttons and the controls (W36.D4). -->
               <UButton
                 v-if="p.kind === 'computer'"
@@ -624,12 +629,23 @@ watch(
   /* Outside the centering calculation: late history and the first keystroke never move the editor. */
   .start-extra { position: absolute; inset: calc(100% - 1rem) 0 auto; margin: 0; }
 }
+/* The live line begins 36px into the blur, regardless of the editor's height. */
+.live-backdrop { background: linear-gradient(transparent, var(--blur-tint) 36px); }
 .to-end { translate: -50% 0; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
-.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 8px 7px; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
+.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
 .crew .part { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; text-align: left; white-space: nowrap; transition: color .15s ease-out; }
-.crew .part.lead { flex: 0 1 auto; overflow: hidden; }
+.crew .part.lead { flex: 0 1 auto; min-width: auto; }
+:root[data-preset="digitization"] .crew .compress {
+  background: var(--ui-primary);
+  mask: repeating-linear-gradient(transparent 0 2px, #000 2px 4px) center / 12px 12px no-repeat;
+  @media (prefers-reduced-motion: no-preference) { animation: compress 1.2s steps(5) infinite; }
+}
+@keyframes compress {
+  0%, 100% { transform: scaleY(1); }
+  65%, 80% { transform: scaleY(.45); }
+}
 .crew .part:not(.lead):hover { color: var(--ui-text-highlighted); }
 .crew b { flex: none; font-weight: 500; color: var(--ui-text-highlighted); }
 .crew .detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

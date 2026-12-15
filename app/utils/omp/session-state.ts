@@ -381,11 +381,9 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       const next = { ...s, compacting: false }
       return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : f.aborted ? next : notice(next, 'info', 'Context compacted'), { type: 'reload' })
     }
-    // The user asked for it (`/compact`, Compact now): answer at once, and keep Compacting… up
-    // while it works. How it ended is omp's line in the conversation ("Compacted. Tokens: …",
-    // "Nothing to compact…", "… failed: …"), so it isn't said twice.
+    // The live line answers `/compact` and Compact now; omp reports the outcome in the conversation.
     case 'manual_compaction_start':
-      return step(notice({ ...s, compacting: true }, 'info', 'Compacting the conversation…'))
+      return step({ ...s, compacting: true })
     case 'manual_compaction_end':
       return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' } as const] : []))
     // A side question (plans/W42 §3.7): omp's record each time its state changes, the answer's

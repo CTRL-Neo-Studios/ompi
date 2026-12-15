@@ -100,7 +100,7 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
     />
     <div
       v-else
-      class="flex flex-col gap-0.5 self-stretch text-[13px]"
+      class="tool-calls flex flex-col gap-0.5 self-stretch text-[13px]"
       :class="{ 'ps-[23px]': setIn(i), '-mt-1.5': segments[i - 1]?.kind === 'thinking' }"
     >
       <!-- A task call shows the agents it started (it falls back to a row when there are none). -->

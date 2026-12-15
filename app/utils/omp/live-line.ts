@@ -25,6 +25,7 @@ export interface LiveInput {
   goal?: string
   loop?: string
   changed: number
+  compacting?: boolean
   /** Context used, and where omp compacts (both in percent of the window); `compactAt` is absent
    *  when omp doesn't compact on its own or it isn't known. */
   context?: { percent: number, compactAt?: number }
@@ -40,6 +41,7 @@ export function liveParts(s: LiveInput): LivePart[] {
   const parts: LivePart[] = []
   // First: it's the user's own pointer and keyboard.
   if (s.computer !== undefined) parts.push({ kind: 'computer', text: s.computer ? `omp is using the computer · ${s.computer}` : 'omp is using the computer' })
+  if (s.compacting) parts.push({ kind: 'context', text: 'Compacting context…' })
   // A command waiting on the user comes next; one running is work like a job's.
   if (s.terminal?.waiting) parts.push({ kind: 'terminal', text: 'Terminal waits for input' })
   // A goal or a loop is what the session is doing as a whole: before the parts of it.
@@ -54,7 +56,7 @@ export function liveParts(s: LiveInput): LivePart[] {
   if (s.scheduled?.count) parts.push({ kind: 'scheduled', text: s.scheduled.count === 1 ? `1 message at ${s.scheduled.next}` : `${s.scheduled.count} messages, the next at ${s.scheduled.next}` })
   if (s.changed) parts.push({ kind: 'changes', text: `${plural(s.changed, 'file')} changed` })
   const c = s.context
-  if (c && c.percent >= (c.compactAt === undefined ? NO_POINT : c.compactAt - NEAR)) {
+  if (!s.compacting && c && c.percent >= (c.compactAt === undefined ? NO_POINT : c.compactAt - NEAR)) {
     parts.push({ kind: 'context', text: c.compactAt === undefined ? `Context ${c.percent}%` : `Context ${c.percent}%, compacts at ${c.compactAt}%` })
   }
   return parts

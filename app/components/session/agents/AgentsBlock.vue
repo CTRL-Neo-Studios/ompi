@@ -93,6 +93,7 @@ const arrows = computed(() => {
     <div
       ref="roster"
       class="roster"
+      :class="{ parallel: running > 1 }"
     >
       <button
         v-for="(a, i) in run.agents"

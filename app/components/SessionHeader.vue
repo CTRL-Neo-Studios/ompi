@@ -326,16 +326,6 @@ const readout = computed(() => {
       class="ms-auto"
       data-tauri-drag-region
     />
-    <span
-      v-if="session?.compacting.value"
-      class="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[13px] whitespace-nowrap text-info"
-      role="status"
-    >
-      <UIcon
-        name="i-lucide-shrink"
-        class="size-3.5"
-      />Compacting…
-    </span>
     <HeaderBranch
       v-if="session && !session.atStart.value"
       :key="view?.id"

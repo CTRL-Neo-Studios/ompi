@@ -16,12 +16,12 @@ const LABEL: Record<AgentStatus, string> = { pending: 'Waiting to start', runnin
   >
     <i
       v-if="status === 'running'"
-      class="spin"
+      class="spin work-flow"
     />
     <UIcon
       v-else
       :name="status === 'completed' ? 'i-lucide-check' : status === 'failed' ? 'i-lucide-x' : status === 'pending' ? 'i-lucide-dot' : 'i-lucide-minus'"
-      :class="status === 'completed' ? 'text-success' : status === 'failed' ? 'text-error' : 'text-dimmed'"
+      :class="[status === 'completed' ? 'text-success' : status === 'failed' ? 'text-error' : 'text-dimmed', { 'work-queued': status === 'pending' }]"
     />
   </span>
 </template>
