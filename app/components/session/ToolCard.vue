@@ -116,7 +116,7 @@ function contextMenu(): MenuItems {
   const file = session?.sessionFile.value
   const onDisk = file && artifact.value ? artifactPath(file, artifact.value) : undefined
   return [
-    ...(artifact.value ? [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', artifact.value!) }, ...(onDisk ? [revealItem(onDisk)] : [])] : []),
+    ...(artifact.value ? [...artifactOpenItems(artifact.value), ...(onDisk ? [revealItem(onDisk)] : [])] : []),
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),

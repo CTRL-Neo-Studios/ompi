@@ -2,6 +2,7 @@
 import { useLocalStorage } from '@vueuse/core'
 import { ref } from 'vue'
 import type { Ref } from 'vue'
+import { kindOf } from '~/utils/omp/artifacts'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md); `pull` a pull
@@ -30,7 +31,7 @@ export interface UiState {
    *  the entry whose turn the outline picks out, or the artifact to open; `lines`, the lines of
    *  the file Git shows to pick out (a review's finding); `quiet`, open an artifact's tab without
    *  showing it. */
-  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], quiet?: boolean, seq: number } | undefined>
+  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], source?: boolean, quiet?: boolean, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
@@ -83,10 +84,21 @@ export const viewHandled = { seq: 0 }
 /** Open the right sidebar on a view: `outline` with an entry picks out that turn, `artifact` takes
  *  an artifact's name in `local/artifacts/` and opens its tab. `quiet` opens that tab behind the
  *  one shown, and leaves the sidebar as it is. */
-export function openView(view: SideView, arg?: string, lines?: [number, number], quiet = false): void {
+export function openView(view: SideView, arg?: string, target?: [number, number] | 'source', quiet = false): void {
   const u = useUi()
   if (!quiet) u.sidePanelOpen.value = true
-  u.viewRequest.value = { view, arg, lines, quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
+  u.viewRequest.value = { view, arg, lines: Array.isArray(target) ? target : undefined, source: target === 'source', quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
+}
+
+export function hasSourceView(name: string): boolean {
+  const kind = kindOf(name)
+  return kind !== 'code' && (kind !== 'image' || /\.svg$/i.test(name))
+}
+
+export function artifactOpenItems(name: string) {
+  const items = [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', name) }]
+  if (hasSourceView(name)) items.push({ label: 'Open source', icon: 'i-lucide-code', onSelect: () => openView('artifact', name, 'source') })
+  return items
 }
 
 /** What the Git view can be asked for (plans/W33-git-window.md §3.5): a part, the branches, an

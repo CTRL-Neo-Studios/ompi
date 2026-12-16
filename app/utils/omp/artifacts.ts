@@ -62,6 +62,7 @@ export function droppedLines(before: string, mine: string, theirs: string): stri
 /** What a page's script in front reports (Rust `pages.rs`, `PRELUDE`). */
 export type PageMessage
   = | { kind: 'error', text: string }
+    | { kind: 'scroll', x: number, y: number }
     /** What the page wrote to its console. */
     | { kind: 'log', level: 'error' | 'warn' | 'log', text: string }
     | { kind: 'blocked', url: string, directive: string }
@@ -85,6 +86,8 @@ export function pageMessage(data: unknown): PageMessage | undefined {
   if (!data || typeof data !== 'object') return
   const d = data as Record<string, unknown>
   if (d.ompi !== 'artifact') return
+  if (d.kind === 'scroll' && typeof d.x === 'number' && typeof d.y === 'number' && Number.isFinite(d.x) && Number.isFinite(d.y))
+    return { kind: 'scroll', x: d.x, y: d.y }
   const text = short(d.text)
   const url = short(d.url)
   if (d.kind === 'error' && text !== undefined) return { kind: 'error', text }

@@ -278,7 +278,7 @@ export function useTabs(): Tabs {
 
   const quiet = (id: string): boolean => {
     const s = sessions.get(id)
-    return !s || (!s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
+    return !s || (!s.artifactSaves.size && !s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
   }
 
   /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
@@ -303,7 +303,7 @@ export function useTabs(): Tabs {
     // process may still be shutting down under the old one.
     const id = crypto.randomUUID()
     const tab: Tab = { id, ...params }
-    if (opts.replace) {
+    if (opts.replace && !sessions.get(opts.replace)?.artifactSaves.size) {
       void drop(opts.replace)?.stop().catch((e: unknown) => logError(`Couldn't stop a replaced view's session: ${errorText(e)}`))
       tabs.value = tabs.value.map(t => (t.id === opts.replace ? tab : t))
       order.value = order.value.map(x => (x === opts.replace ? id : x))
@@ -390,8 +390,13 @@ export function useTabs(): Tabs {
       if (i < 0) return
       const tab = tabs.value[i]!
       const s = sessions.get(id)
+      if (s?.artifactSaves.size) {
+        await Promise.all(Array.from(s.artifactSaves.values(), flush => flush()))
+        if (s.artifactSaves.size) return
+      }
       // Its terminals end with it, after asking if a command still runs (plans/W41 §3.1).
       if (s && !(await useTerminals().closeAll(s))) return
+      if (s?.artifactSaves.size || !tabs.value.includes(tab)) return
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.

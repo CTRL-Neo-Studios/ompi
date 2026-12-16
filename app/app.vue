@@ -326,6 +326,7 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
               <ContextPanel
                 v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
                 v-show="t.id === tabs.activeId.value"
+                :tab="t"
                 :session="tabs.sessionOf(t.id)!"
                 :floating="floating && t.id === tabs.activeId.value"
                 @reveal="revealEntry"

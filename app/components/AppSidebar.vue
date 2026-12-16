@@ -187,7 +187,10 @@ async function doDelete() {
   try {
     for (const s of files) {
       const viewId = openFiles.value.get(s.file)
-      if (viewId) await tabs.close(viewId)
+      if (viewId) {
+        await tabs.close(viewId)
+        if (tabs.tabs.value.some(t => t.id === viewId)) return
+      }
       await ws.deleteSession(s.file)
     }
   }

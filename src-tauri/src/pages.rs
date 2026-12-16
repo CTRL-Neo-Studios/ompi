@@ -226,8 +226,15 @@ const pathOf = el => {
   return parts.join(' > ')
 }
 const endPick = () => { picking = false; light(null); document.documentElement.style.cursor = '' }
+const position = () => post({ kind: 'scroll', x: scrollX, y: scrollY })
 add.call(window, 'message', e => {
-  if (e.source !== parent || !e.data || e.data.ompi !== 'artifact' || e.data.kind !== 'pick') return
+  if (e.source !== parent || !e.data || e.data.ompi !== 'artifact') return
+  if (e.data.kind === 'scroll') {
+    if (Number.isFinite(e.data.x) && Number.isFinite(e.data.y)) scrollTo({ left: e.data.x, top: e.data.y, behavior: 'instant' })
+    add.call(window, 'scroll', position, { passive: true })
+    return
+  }
+  if (e.data.kind !== 'pick') return
   if (e.data.on) { picking = true; document.documentElement.style.cursor = 'crosshair' } else endPick()
 })
 for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'mouseover', 'keydown']) add.call(window, t, e => {

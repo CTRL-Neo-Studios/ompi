@@ -16,7 +16,7 @@ import type { DiffWhere, SideView } from '~/composables/useUi'
 import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import type { ShortcutId } from '~/utils/shortcuts'
-import { openArtifact, shownAfterClose, stepTab } from '~/utils/side-tabs'
+import { openArtifact, parkedArtifacts, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
 import { revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
@@ -25,7 +25,7 @@ import type { IssueState, PullState } from '~/utils/omp/repo'
 import { baseName } from '~/utils/paths'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 
-const props = defineProps<{ session: Session, floating: boolean }>()
+const props = defineProps<{ session: Session, floating: boolean, tab: object }>()
 const emit = defineEmits<{ reveal: [entryId: string], view: [view: SideView] }>()
 const ui = useUi()
 const overlay = useOverlay()
@@ -45,11 +45,18 @@ const VIEWS: { value: View, label: string, icon: string, key?: ShortcutId }[] = 
 ]
 const view = ref<View>('overview')
 /** The artifacts open in tabs, in the order opened. */
-const staged = ref<OpenArtifact[]>([])
+const parked = parkedArtifacts.get(props.tab)
+const staged = ref<OpenArtifact[]>(parked?.files ?? [])
+parkedArtifacts.delete(props.tab)
 /** The tab shown: an artifact's name or a browser tab's key; none, the view's. */
-const shown = ref<string>()
-/** Counts each showing, so the cap closes the tab shown longest ago. */
-let showings = 0
+const shown = ref(parked?.shown)
+const sourceRequest = ref<{ name: string, seq: number }>()
+let showings = Math.max(0, ...staged.value.map(t => t.shownAt))
+onBeforeUnmount(() => {
+  const files = staged.value.filter(t => !gitTab(t.name))
+  if (files.length) parkedArtifacts.set(props.tab, { files, shown: files.find(t => t.name === shown.value)?.name })
+})
+const toast = useToast()
 /** A browser tab's key: a `/` can't be in an artifact's name, so the two never meet. */
 const BROWSER = '/browser/'
 const browserKey = (name: string) => BROWSER + name
@@ -179,7 +186,15 @@ function show(key: string, quiet = false): void {
   }
   const file = props.session.sessionFile.value
   if (!gitTab(key) && !file) return
-  staged.value = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined)
+  const next = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined, props.session.artifactSaves)
+  if (next === staged.value) {
+    if (!quiet) toast.add({ title: 'Save an open file before opening another.', color: 'warning' })
+    return
+  }
+  for (const tab of staged.value) {
+    if (!next.some(t => t.name === tab.name)) needs.delete(tab.name)
+  }
+  staged.value = next
   if (!quiet) shown.value = key
 }
 /** Artifacts whose stage has something waiting on the user (a page's errors, omp's comments):
@@ -187,6 +202,11 @@ function show(key: string, quiet = false): void {
 const needs = reactive(new Set<string>())
 /** Close an artifact's or a Git tab. omp's browser tabs are omp's to close (W20.D6). */
 async function close(name: string): Promise<void> {
+  const flush = props.session.artifactSaves.get(name)
+  if (flush) {
+    await flush()
+    if (props.session.artifactSaves.has(name)) return
+  }
   if (name === `${PULL}new` && newDirty.value && !(await overlay.create(ConfirmModal, { destroyOnClose: true }).open({ title: 'Throw the new pull request away?', description: 'What you wrote for it goes.', action: 'Throw away' }).result)) return
   if (name.startsWith(VIEW_TAB)) {
     if (shown.value === name) shown.value = undefined
@@ -261,6 +281,10 @@ watch(() => ui.viewRequest.value?.seq, () => {
   const r = ui.viewRequest.value
   if (!r || r.seq <= viewHandled.seq || !active.value) return
   viewHandled.seq = r.seq
+  if (r.source && r.arg) {
+    sourceRequest.value = { name: r.arg, seq: r.seq }
+    void nextTick(() => (sourceRequest.value = undefined))
+  }
   open(r.view, r.arg, r.seq, r.lines, r.quiet)
 }, { immediate: true, flush: 'sync' })
 
@@ -298,6 +322,14 @@ const pluginItems = computed((): DropdownMenuItem[] => pluginViews.views.value.m
     ui.sidePanelOpen.value = true
   },
 })))
+const fileItems = computed<DropdownMenuItem[][]>(() => [
+  staged.value.filter(t => !gitTab(t.name)).map(t => ({
+    label: t.name,
+    icon: t.name === shown.value ? 'i-lucide-check' : KIND_ICON[kindOf(t.name)],
+    onSelect: () => show(t.name),
+  })),
+  [{ label: 'All artifacts', icon: 'i-lucide-shapes', onSelect: () => open('artifacts') }],
+])
 function fold(): void {
   root.value?.querySelector<HTMLElement>('.icon.on')?.focus({ preventScroll: true })
   ui.sidePanelOpen.value = false
@@ -347,7 +379,26 @@ defineShortcuts(chordMap('Sidebar', {
           class="size-4 shrink-0"
           :class="heading.class"
         />
+        <UDropdownMenu
+          v-if="shown && !shown.startsWith('/')"
+          :items="fileItems"
+          :content="{ align: 'start' }"
+        >
+          <button
+            type="button"
+            class="mx-2 flex min-w-0 flex-1 items-center gap-1 text-sm font-semibold text-highlighted hover:text-primary"
+            :title="shown"
+            :aria-label="`Switch artifact, ${shown}`"
+          >
+            <span class="truncate">{{ shown }}</span>
+            <UIcon
+              name="i-lucide-chevron-down"
+              class="size-3.5 shrink-0 text-muted"
+            />
+          </button>
+        </UDropdownMenu>
         <h2
+          v-else
           class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted"
           :title="heading.title"
         >
@@ -405,7 +456,9 @@ defineShortcuts(chordMap('Sidebar', {
           :session="session"
           :name="a.name"
           :path="a.path"
-          :active="shown === a.name"
+          :place="a.place!"
+          :source-request="sourceRequest?.name === a.name ? sourceRequest.seq : undefined"
+          :active="!folded && shown === a.name"
           @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
         />
         <!-- A Git tab scrolls itself, what it is and its actions kept at the top (W47 §3.2, W49). -->
@@ -517,6 +570,7 @@ defineShortcuts(chordMap('Sidebar', {
         >
           <ArtifactsPanel
             :session="session"
+            :active="!folded && !shown && view === 'artifacts'"
             @open="open('artifact', $event.name)"
           />
         </div>

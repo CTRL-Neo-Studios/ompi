@@ -179,7 +179,7 @@ export const host = {
   /** The start of an artifact, for its tile in the Artifacts view (plans/W19 §3.4). */
   artifactPreview: (file: string, name: string) => invoke<ArtifactContent>('artifact_preview', { file, name }),
   /** Every artifact with its versions, most recently changed first. */
-  artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
+  artifactHistory: (file: string, name?: string) => invoke<ArtifactHistory[]>('artifact_history', { file, name }),
   /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
   /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path); or that

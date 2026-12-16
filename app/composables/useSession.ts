@@ -755,6 +755,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Artifacts the user edited since the last prompt; the bridge tells omp at the next turn
    *  (plans/W14-artifacts.md §3.1). Kept here, so an edit made while no process runs counts. */
   const edited = new Set<string>()
+  const artifactSaves = new Map<string, () => Promise<void>>()
 
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
@@ -765,6 +766,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const steer = streaming.value
     if (!steer) dispatch({ type: 'prompted', text: message, images })
     if (!message.startsWith('/')) promptedHere = true
+    if (artifactSaves.size) await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
     // A failed note mustn't stop the message; the edits stay for the next one.
     if (edited.size && caps.value.modes) {
       const names = [...edited]
@@ -1304,6 +1306,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await api.setScope(runKey, next, planning.value)
     },
     setPlanning: afterStart(setPlanning),
+    /** Pending editors flush before their tab closes. A failed save keeps the tab open. */
+    artifactSaves,
     /** The user edited artifact `name` in ompi; omp is told before the next message. */
     noteEdited(name: string): void {
       edited.add(name)

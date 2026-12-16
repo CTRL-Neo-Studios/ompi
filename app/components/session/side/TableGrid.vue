@@ -9,9 +9,12 @@ import type { ContextMenuItem } from '@nuxt/ui'
 import { tableChart } from '~/utils/markdown-visuals'
 import { columnKind, dateOf, rangeText, readTable, valueOf, writeTable } from '~/utils/omp/table'
 import type { TableFile } from '~/utils/omp/table'
+import type { ArtifactPlace } from '~/utils/side-tabs'
 
-const props = defineProps<{ value: string, name: string, readonly: boolean }>()
-const emit = defineEmits<{ change: [text: string] }>()
+const props = defineProps<{ value: string, name: string, readonly: boolean, place: ArtifactPlace }>()
+const place = toRaw(props.place)
+const saved = place.grid
+const emit = defineEmits<{ change: [text: string], editing: [on: boolean] }>()
 
 const delimiter = () => (/\.tsv$/i.test(props.name) ? '\t' : ',') as ',' | '\t'
 const file = shallowRef<TableFile>(readTable(props.value, delimiter()))
@@ -118,7 +121,7 @@ function setCells(cells: { i: number, c: number, v: string }[]): void {
 }
 
 // ── The view: header, columns, sorting, filters ─────────────────────────────────────────────
-const header = ref(true)
+const header = ref(saved?.header ?? true)
 const first = computed(() => (header.value && file.value.rows.length ? 1 : 0))
 const width = computed(() => file.value.rows.reduce((n, r) => Math.max(n, r.length), 0))
 const cols = computed(() => Array.from({ length: width.value }, (_, c) => c))
@@ -128,9 +131,9 @@ const kinds = computed(() => {
   const body = file.value.rows.slice(first.value)
   return cols.value.map(c => columnKind(body, c))
 })
-const sort = ref<{ col: number, dir: 1 | -1 }>()
-const filters = ref<Record<number, string>>({})
-const showFilters = ref(false)
+const sort = ref(saved?.sort && saved.sort.col < width.value ? saved.sort : undefined)
+const filters = ref<Record<number, string>>(saved?.filters ?? {})
+const showFilters = ref(Object.values(filters.value).some(Boolean))
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** The file rows the grid shows, in the order it shows them. */
@@ -189,7 +192,7 @@ const template = computed(() => `${GUTTER}px ${cols.value.map(c => `${widths.val
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const head = useTemplateRef<HTMLElement>('head')
 const foot = useTemplateRef<HTMLElement>('foot')
-const { y: scrollTop } = useScroll(scroller)
+const { x: scrollLeft, y: scrollTop } = useScroll(scroller)
 const { height: viewHeight } = useElementSize(scroller)
 const span = computed(() => {
   const start = Math.max(0, Math.floor(scrollTop.value / ROW) - 4)
@@ -209,8 +212,15 @@ function resize(e: PointerEvent, c: number): void {
 
 // ── Selection ──────────────────────────────────────────────────────────────────────────────
 interface Cell { r: number, c: number }
-const anchor = ref<Cell>({ r: 0, c: 0 })
-const focus = ref<Cell>({ r: 0, c: 0 })
+const anchor = ref<Cell>(saved?.anchor ?? { r: 0, c: 0 })
+const focus = ref<Cell>(saved?.focus ?? { r: 0, c: 0 })
+onMounted(() => {
+  if (saved) scroller.value?.scrollTo(saved.x, saved.y)
+})
+onBeforeUnmount(() => {
+  // A parked tab is already display:none. Its DOM reports zero, unlike the last scroll event.
+  place.grid = { x: scrollLeft.value, y: scrollTop.value, anchor: anchor.value, focus: focus.value, header: header.value, filters: filters.value, sort: sort.value }
+})
 const sel = computed(() => ({
   top: Math.min(anchor.value.r, focus.value.r),
   bottom: Math.max(anchor.value.r, focus.value.r),
@@ -247,7 +257,7 @@ watch([() => order.value.length, width], () => {
   const clamp = (p: Cell) => ({ r: Math.max(0, Math.min(p.r, order.value.length - 1)), c: Math.max(0, Math.min(p.c, width.value - 1)) })
   anchor.value = clamp(anchor.value)
   focus.value = clamp(focus.value)
-})
+}, { immediate: true })
 
 let dragging = false
 function down(e: PointerEvent, r: number, c: number): void {
@@ -278,6 +288,8 @@ function pickColumn(e: PointerEvent, c: number): void {
 // ── Editing a cell ─────────────────────────────────────────────────────────────────────────
 /** The cell being edited; row -1 is the header. */
 const editing = ref<Cell & { text: string }>()
+watch(editing, cell => emit('editing', !!cell), { flush: 'sync' })
+defineExpose({ commit: () => endEdit(true) })
 const box = useTemplateRef<HTMLTextAreaElement>('box')
 function startEdit(text?: string, at: Cell = focus.value): void {
   if (props.readonly || !width.value) return
@@ -297,7 +309,7 @@ function endEdit(save: boolean, move?: [number, number]): void {
   const i = e.r < 0 ? 0 : order.value[e.r]
   if (save && i !== undefined) setCells([{ i, c: e.c, v: e.text }])
   if (move && e.r >= 0) select(e.r + move[0], e.c + move[1])
-  sink.value?.focus()
+  if (move || !save) sink.value?.focus()
 }
 function editKey(e: KeyboardEvent): void {
   // Enter ends the edit and goes down, Tab across; Alt+Enter is a line break in the cell.

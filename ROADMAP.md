@@ -49,12 +49,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W64 | Design Language-Aesthetic V2: Minimal, Clean (formerly Default), Digitization (new default) and Technical. Built the material playground, model picker, composer field, live work, navigation and empty-state illustrations. | [plans/W64-design-language-aesthetic-v2.md](plans/W64-design-language-aesthetic-v2.md) |
 | W65.1 | Stability and performance: reduced idle and streaming work, fixed empty Artifacts, browser overlays and session loss on hot reload, and measured native memory recovery. | [W65](plans/W65-stability-settings-workspace.md#long-running-recovery) |
 | W65.2 | Settings groups and search, layout previews, day and night palettes, and project folder review with open-session safeguards. | [W65](plans/W65-stability-settings-workspace.md#w652--settings-and-project-management) |
+| W65.3 | Artifacts: open source from a reply, switch files by name, return to your place and review conflicting versions without losing edits. | [W65](plans/W65-stability-settings-workspace.md#w653--artifacts-and-workspace) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W65.3 | Artifacts and workspace: tabs, previews and editing alongside conversations. | [W65](plans/W65-stability-settings-workspace.md#w653--artifacts-and-workspace) |
+| — | Nothing queued | — |
 
 ## Later
 

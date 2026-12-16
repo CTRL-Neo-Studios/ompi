@@ -2,7 +2,7 @@
 // colours, which follow the theme through its CSS variables. Imported only where an editor opens,
 // so CodeMirror's code loads with the first one; each language loads with its first file.
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, Transaction } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
@@ -66,13 +66,77 @@ const colours = HighlightStyle.define([
   { tag: t.monospace, color: 'var(--ui-text-toned)' },
 ])
 
+/** Shared by the two presentations of one version. Never keep a view or its DOM alive. */
+export interface EditorPosition {
+  selection?: { anchor: number, head: number }
+  scroll?: { from: number, offset: number }
+  left?: number
+}
+
+export function trackEditorPosition(view: EditorView, position?: EditorPosition, scroller = view.scrollDOM) {
+  if (!position) return
+  const clamp = (pos: number) => Math.max(0, Math.min(pos, view.state.doc.length))
+  if (position.selection) {
+    const { anchor, head } = position.selection
+    view.dispatch({
+      selection: { anchor: clamp(anchor), head: clamp(head) },
+      annotations: Transaction.addToHistory.of(false),
+    })
+  }
+
+  // Keep the text at the top, not a pixel count: the same paragraph wraps differently
+  // in the sidebar, full view and source. A hidden tab has no usable coordinates.
+  let width = 0
+  let frame = 0
+  const remember = () => {
+    if (frame || !scroller.clientHeight || width !== scroller.clientWidth) return
+    if (scroller === view.scrollDOM && !view.lineWrapping) position.left = scroller.scrollLeft
+    if (!scroller.scrollTop) {
+      position.scroll = undefined
+      return
+    }
+    const { left, top } = scroller.getBoundingClientRect()
+    const from = view.posAtCoords({ x: left, y: top + 1 }, false)
+    const y = view.coordsAtPos(from)?.top ?? view.documentTop + view.lineBlockAt(from).top
+    position.scroll = { from, offset: y - top }
+  }
+  const restore = () => {
+    const next = scroller.clientHeight ? scroller.clientWidth : 0
+    if (width === next) return
+    width = next
+    if (!width || (!position.scroll && !position.left)) return
+    if (position.scroll) {
+      const { from, offset } = position.scroll
+      view.dispatch({ effects: EditorView.scrollIntoView(clamp(from), { y: 'start', yMargin: offset }) })
+    }
+    // CodeMirror measures the target first and may scroll horizontally to reach it.
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      if (scroller === view.scrollDOM) scroller.scrollLeft = position.left ?? 0
+    })
+  }
+  const resize = new ResizeObserver(restore)
+  resize.observe(scroller)
+  scroller.addEventListener('scroll', remember)
+  restore()
+  return () => {
+    resize.disconnect()
+    scroller.removeEventListener('scroll', remember)
+    remember()
+    cancelAnimationFrame(frame)
+    const { anchor, head } = view.state.selection.main
+    position.selection = { anchor, head }
+  }
+}
+
 export interface SourceEditor {
-  /** Show `text`, unless the editor already does; its undo history starts again. */
+  view: EditorView
+  /** Load new text with a fresh undo history. */
   setDoc(text: string): void
   setReadOnly(on: boolean): void
   /** Wrap long lines, or scroll sideways. */
   setWrap(on: boolean): void
-  destroy(): void
 }
 
 /** An editor in `parent` for a file called `name`; `onChange` gets the user's text after each change. */
@@ -100,8 +164,9 @@ export async function createEditor(parent: HTMLElement, opts: { doc: string, nam
   let ro = opts.readOnly
   const view = new EditorView({ parent, state: state(opts.doc, ro) })
   return {
+    view,
     setDoc(text) {
-      if (view.state.doc.toString() !== text) view.setState(state(text, ro))
+      view.setState(state(text, ro))
     },
     setReadOnly(on) {
       ro = on
@@ -111,6 +176,5 @@ export async function createEditor(parent: HTMLElement, opts: { doc: string, nam
       wrap = on
       view.dispatch({ effects: wrapping.reconfigure(on ? EditorView.lineWrapping : []) })
     },
-    destroy: () => view.destroy(),
   }
 }

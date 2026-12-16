@@ -19,46 +19,59 @@ function menu(): MenuItems {
   const file = session?.sessionFile.value
   const path = file && artifactPath(file, props.name)
   return [
-    [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', props.name) }],
+    artifactOpenItems(props.name),
     ...(path ? [[revealItem(path), copyItem('Copy path', path)]] : []),
   ]
 }
 </script>
 
 <template>
-  <button
+  <div
     v-menu="menu"
-    type="button"
     class="art-card"
-    :title="`Open ${titleOf(name)}`"
-    @click="openView('artifact', name)"
   >
-    <UIcon
-      :name="KIND_ICON[kindOf(name)]"
-      class="size-5 shrink-0 text-muted"
-    />
-    <span class="flex min-w-0 flex-col">
-      <span class="truncate font-medium text-highlighted">{{ titleOf(name) }}</span>
-      <span class="flex items-center gap-1.5 text-xs text-muted">
-        <i
-          v-if="running"
-          class="spin work-flow"
-          aria-hidden="true"
-        />
-        <span class="truncate">{{ note }}</span>
+    <button
+      type="button"
+      class="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pr-2 pl-3 text-left"
+      :title="`Open ${name}`"
+      @click="openView('artifact', name)"
+    >
+      <UIcon
+        :name="KIND_ICON[kindOf(name)]"
+        class="size-5 shrink-0 text-muted"
+      />
+      <span class="flex min-w-0 flex-col">
+        <span class="truncate font-medium text-highlighted">{{ titleOf(name) }}</span>
+        <span class="flex items-center gap-1.5 text-xs text-muted">
+          <i
+            v-if="running"
+            class="spin work-flow"
+            aria-hidden="true"
+          />
+          <span class="truncate">{{ note }}</span>
+        </span>
       </span>
-    </span>
-  </button>
+    </button>
+    <UButton
+      v-if="!running && hasSourceView(name)"
+      icon="i-lucide-code"
+      size="xs"
+      variant="ghost"
+      color="neutral"
+      class="mr-1.5"
+      title="Open source"
+      :aria-label="`Open source of ${name}`"
+      @click="openView('artifact', name, 'source')"
+    />
+  </div>
 </template>
 
 <style scoped>
 .art-card {
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
   max-width: 320px;
-  padding: 8px 14px 8px 12px;
   border: 1px solid var(--ui-border);
   border-radius: 10px;
   background: var(--ui-bg-elevated);
@@ -67,5 +80,5 @@ function menu(): MenuItems {
   transition: border-color .15s ease-out;
 }
 .art-card:hover { border-color: var(--ui-border-accented); }
-.art-card:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
+.art-card button:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
 </style>

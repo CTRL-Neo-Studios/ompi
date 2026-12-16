@@ -114,6 +114,8 @@ Checked in the browser harness at 360 and 1280 px, including reduced motion, key
 
 ## W65.3 · Artifacts and workspace
 
-- Improve the path from a file in a reply to its preview, tab and editor. Preserve selection, scroll position and edits when moving between the conversation, sidebar and full view.
-- Make it clear which version is open, whether edits are saved and when omp has changed the same file. Never replace unsaved work silently.
-- Check large catalogs, multiple open files, slow previews and returning to a session. Keep previews cheap when closed and keep the conversation usable while editing.
+Files stay beside the conversation. Open the card in a reply to see the file, or use its code button to go straight to Source. The filename above the editor switches between open files and leads back to All artifacts. Filter the catalog by title, filename or kind. Only nearby tiles load thumbnails, and HTML pages run only while shown.
+
+Switching between Preview and Source keeps your text and place. Folding the sidebar, going full width or visiting another session doesn’t close the file. The status line distinguishes pending edits, saving, saved and earlier read-only versions. Latest returns to the current file; Restore makes an earlier version current again.
+
+If the file changes under an edit, ompi keeps both versions and leaves yours on screen. Failed saves keep the tab open with Retry. These cases mark the file’s tab so you can return to it.

@@ -89,6 +89,8 @@ describe('showing artifacts', () => {
   })
 
   test('page messages: only the script in front\'s shapes, links only to the web', () => {
+    expect(pageMessage({ ompi: 'artifact', kind: 'scroll', x: 22, y: 315.5 })).toEqual({ kind: 'scroll', x: 22, y: 315.5 })
+    for (const y of [null, '3', Infinity, NaN]) expect(pageMessage({ ompi: 'artifact', kind: 'scroll', x: 0, y })).toBeUndefined()
     expect(pageMessage({ ompi: 'artifact', kind: 'error', text: 'x is not defined (line 3)' })).toEqual({ kind: 'error', text: 'x is not defined (line 3)' })
     expect(pageMessage({ ompi: 'artifact', kind: 'blocked', url: 'https://cdn.jsdelivr.net/npm/x', directive: 'script-src-elem' })).toEqual({ kind: 'blocked', url: 'https://cdn.jsdelivr.net/npm/x', directive: 'script-src-elem' })
     expect(pageMessage({ ompi: 'artifact', kind: 'link', url: 'https://example.com/' })).toEqual({ kind: 'link', url: 'https://example.com/' })
