@@ -153,6 +153,9 @@ pub struct Place {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    pub radius: f64,
+    /// Visible edges (left, top, right, bottom) in window coordinates, independent of page scale.
+    pub clip: Option<[f64; 4]>,
 }
 
 /// Show omp's page `block` at `place` (the picture-in-picture, the sidebar), or, with none, keep

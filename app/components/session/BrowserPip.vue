@@ -17,16 +17,17 @@ const report = useReport()
 const turn = ref(0)
 /** Hide keeps it away for the rest of the turn. */
 const hidden = ref(false)
+/** A page picked for this turn; otherwise follow the one omp acted in last. */
+const picked = ref<number>()
 watch(() => props.session.streaming.value, (on, was) => {
   if (!on) return
   // Mounted mid-turn (a reload, a tab shown again): any page omp acted in counts.
   turn.value = was === undefined ? 0 : Date.now()
   hidden.value = false
+  picked.value = undefined
 }, { immediate: true })
 
 const pages = computed(() => live.of(props.session.handle.value))
-/** A page picked from the menu; else the one omp acted in last. */
-const picked = ref<number>()
 const page = computed(() => pages.value.find(p => p.block === picked.value) ?? pages.value[0])
 const shown = computed(() => {
   if (!props.active || !props.session.streaming.value || hidden.value || !settings.value.browser.live) return false
@@ -90,7 +91,6 @@ function measure(): void {
 useResizeObserver(panelEl, measure)
 useResizeObserver(() => islandEl()?.parentElement ?? undefined, measure)
 useEventListener(window, 'resize', measure)
-watch(shown, on => on && measure(), { flush: 'post' })
 
 const size = computed(() => {
   const a = area.value
@@ -100,6 +100,10 @@ const size = computed(() => {
   }
 })
 const drag = ref<{ x: number, y: number }>()
+watch(shown, (on) => {
+  if (on) measure()
+  else drag.value = undefined
+}, { flush: 'post' })
 const at = computed(() => {
   if (drag.value) return drag.value
   const a = area.value

@@ -70,7 +70,17 @@ Idle growth was 80 MB lower in this comparison. The sixth reply still reached 1,
 
 The soak now reports how many sampled reply elements and unrelated control objects are still uncollected after each rest. Both reached six out of six. This is consistent with delayed collection, not proof of an application leak. Collection varies between launches: in two accelerated runs of the same earlier build, two of ten reply elements survived in one and all ten in the other. Compare runs with similar collection behavior. No forced collection in the app.
 
-Still open: establish where native memory levels off in longer sessions. Check the live browser overlay across tab switches and investigate the “No session for tab” seen during development hot reload, not on a fresh load.
+Still open: establish where native memory levels off in longer sessions.
+
+### Live browser across tabs
+
+The live page follows its session. Switching away hides it without closing it. Returning restores the sidebar or floating preview, unless you hid the preview for this turn. Folding the sidebar hands the page back to the preview. A late menu snapshot cannot hide a page that has moved elsewhere.
+
+Checked in the macOS app with two live pages: both session directions, a tab without a session, sidebar expansion and folding, eight rapid switches, Hide, and turn completion. Also checked the title when WebKit supplied it after navigation.
+
+The preview stays inside the sidebar as it opens, without shrinking the page. Checked mid-animation on macOS when expanding the floating preview, returning to its tab, and reopening after folding.
+
+Next: investigate the “No session for tab” seen during development hot reload, not on a fresh load.
 
 ## W65.2 · Settings and project management
 

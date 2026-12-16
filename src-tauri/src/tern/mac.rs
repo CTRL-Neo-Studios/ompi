@@ -16,7 +16,8 @@ use objc2_app_kit::{
     NSWindow, NSWindowOrderingMode,
 };
 use objc2_foundation::{
-    NSArray, NSData, NSDictionary, NSError, NSNumber, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSURLAuthenticationChallenge,
+    NSArray, NSData, NSDictionary, NSError, NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration,
+    NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSURLAuthenticationChallenge,
     NSURLCredential, NSURLRequest, NSURLResponse, NSURLSessionAuthChallengeDisposition, NSURL,
 };
 use objc2_web_kit::{
@@ -62,7 +63,7 @@ fn own_script(mtm: MainThreadMarker, ucc: &WKUserContentController) {
 
 /// What a page's view holds for omp on the main thread.
 struct Slot {
-    /// Places the web view and scales it: its bounds are the viewport, its frame the place.
+    /// Its frame is the visible portion of the page; its bounds are that slice in viewport units.
     container: Retained<NSView>,
     web: Retained<WKWebView>,
     delegate: Retained<Delegate>,
@@ -273,8 +274,7 @@ impl MacHost {
             "close" => self.close(block).await,
             "release" => Err(Fail::new("invalid", "ompi's pages are omp's own: close them")),
             "events" => {
-                let logs = self.logs.clone();
-                on_main(&self.app, move |_| refresh(block, &logs)).await?;
+                on_main(&self.app, move |_| refresh(block)).await?;
                 let wait = req["wait"].as_bool().unwrap_or(false).then_some(EVENTS_WAIT);
                 self.logs.since(block, req["after"].as_u64().unwrap_or(0), wait).await
             }
@@ -336,10 +336,7 @@ impl MacHost {
                 }
                 Ok(json!({}))
             }
-            _ => {
-                let logs = self.logs.clone();
-                on_main(&self.app, move |mtm| sync_op(mtm, block, &op, &req, &logs)).await?
-            }
+            _ => on_main(&self.app, move |mtm| sync_op(mtm, block, &op, &req)).await?,
         }
     }
 
@@ -394,7 +391,7 @@ impl MacHost {
         on_main(&self.app, move |_| put(&app, block, place)).await.and_then(|r| r).map_err(|f| f.message)
     }
 
-    /// A picture of `block` as a JPEG data URL: what stands in for it under a menu.
+    /// A still of `block` for a menu or the sidebar reveal.
     pub async fn picture(&self, block: u64) -> Result<String, String> {
         let req = json!({ "format": "jpeg", "quality": 70 });
         let rx = on_main(&self.app, move |mtm| capture(mtm, block, &req)).await.and_then(|r| r).map_err(|f| f.message)?;
@@ -461,6 +458,14 @@ define_class!(
     struct Delegate;
 
     unsafe impl NSObjectProtocol for Delegate {}
+
+    impl Delegate {
+        // A title can arrive after didFinishNavigation, including while the page is offscreen.
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn page_changed(&self, _key: &NSString, _object: &AnyObject, _change: &NSDictionary, _context: *mut std::ffi::c_void) {
+            refresh(self.ivars().block);
+        }
+    }
 
     unsafe impl WKNavigationDelegate for Delegate {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
@@ -532,16 +537,14 @@ define_class!(
                 Ok(())
             });
             self.ivars().logs.push(block, "committed", json!({ "url": url_of(web) }));
-            refresh(block, &self.ivars().logs);
+            refresh(block);
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, web: &WKWebView, _n: Option<&WKNavigation>) {
             let block = self.ivars().block;
             self.ivars().logs.push(block, "loaded", json!({ "url": url_of(web) }));
-            refresh(block, &self.ivars().logs);
-            let (url, title) = (url_of(web), unsafe { web.title() }.map(|t| t.to_string()).unwrap_or_default());
-            let _ = self.ivars().app.emit("tern:page", json!({ "block": block, "url": url, "title": title }));
+            refresh(block);
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -732,23 +735,26 @@ fn host_allowed(allow: &[String], url: &str) -> bool {
 }
 
 /// Address and title changes as events (a same-page navigation reports neither elsewhere).
-fn refresh(block: u64, logs: &Logs) {
+fn refresh(block: u64) {
     let Ok(web) = web_of(block) else { return };
     let url = url_of(&web);
     let title = unsafe { web.title() }.map(|t| t.to_string()).unwrap_or_default();
-    let (url_moved, title_moved) = with_slot(block, |s| {
-        let moved = (s.url != url, s.title != title);
-        s.url = url.clone();
-        s.title = title.clone();
-        Ok(moved)
-    })
-    .unwrap_or((false, false));
-    if url_moved {
-        logs.push(block, "url", json!({ "url": url }));
-    }
-    if title_moved {
-        logs.push(block, "title", json!({ "title": title }));
-    }
+    let Ok(Some(app)) = with_slot(block, |s| {
+        if s.url == url && s.title == title {
+            return Ok(None);
+        }
+        let ivars = s.delegate.ivars();
+        if s.url != url {
+            s.url.clone_from(&url);
+            ivars.logs.push(block, "url", json!({ "url": url }));
+        }
+        if s.title != title {
+            s.title.clone_from(&title);
+            ivars.logs.push(block, "title", json!({ "title": title }));
+        }
+        Ok(Some(ivars.app.clone()))
+    }) else { return };
+    let _ = app.emit("tern:page", json!({ "block": block, "url": url, "title": title }));
 }
 
 fn world(mtm: MainThreadMarker, name: &str) -> Retained<WKContentWorld> {
@@ -782,9 +788,11 @@ fn make_view(mtm: MainThreadMarker, app: &AppHandle, block: u64, url: &str, view
         web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         web.setInspectable(cfg!(debug_assertions));
+        web.addObserver_forKeyPath_options_context(&delegate, &ns("title"), NSKeyValueObservingOptions::empty(), std::ptr::null_mut());
     }
     engine::watch_loads(&web, &delegate);
     let container = NSView::initWithFrame(NSView::alloc(mtm), frame);
+    container.setClipsToBounds(true);
     container.addSubview(&web);
     content.addSubview_positioned_relativeTo(&container, NSWindowOrderingMode::Above, None);
     VIEWS.with(|v| {
@@ -800,6 +808,7 @@ fn make_view(mtm: MainThreadMarker, app: &AppHandle, block: u64, url: &str, view
 fn drop_view(block: u64) {
     let Some(slot) = VIEWS.with(|v| v.borrow_mut().remove(&block)) else { return };
     unsafe {
+        slot.web.removeObserver_forKeyPath(&slot.delegate, &ns("title"));
         slot.web.stopLoading();
         slot.web.configuration().userContentController().removeAllScriptMessageHandlers();
         slot.web.setNavigationDelegate(None);
@@ -820,33 +829,60 @@ fn load(web: &WKWebView, url: &str) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Fit to the whole box first. Cropping the frame and bounds together leaves page coordinates intact.
+fn page_slice(p: Place, (vw, vh): (f64, f64)) -> Option<(NSRect, NSRect, f64)> {
+    let k = (p.w / vw).min(p.h / vh);
+    let (w, h) = (vw * k, vh * k);
+    let (x, y) = (p.x + (p.w - w) / 2.0, p.y + (p.h - h) / 2.0);
+    let [l, t, r, b] = p.clip.unwrap_or([x, y, x + w, y + h]);
+    let (left, top, right, bottom) = (l.max(x), t.max(y), r.min(x + w), b.min(y + h));
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let frame = NSRect::new(NSPoint::new(left, top), NSSize::new(right - left, bottom - top));
+    // The container, unlike CSS, has a bottom-left origin.
+    let bounds = NSRect::new(NSPoint::new((left - x) / k, (y + h - bottom) / k), NSSize::new(frame.size.width / k, frame.size.height / k));
+    Some((frame, bounds, p.radius / k))
+}
+
 /// Place `block`'s container: at `place` (CSS px of the main page, top-left origin), scaled from
 /// the viewport; or out of the window's sight, still drawn, so omp's pictures keep coming.
 fn put(app: &AppHandle, block: u64, place: Option<Place>) -> Result<(), Fail> {
     let window = main_window(app)?;
     let content = window.contentView().ok_or_else(|| Fail::new("no_window", "ompi's window has no content view"))?;
     let height = content.frame().size.height;
-    with_slot(block, |s| {
+    let revealed = with_slot(block, |s| {
+        let revealed = place.is_some() && s.place.is_none();
         let (vw, vh) = s.viewport;
-        // The page keeps its viewport's shape: fitted into the place and centred, not stretched.
-        let p = place.unwrap_or(Place { x: -vw - 200.0, y: 0.0, w: vw, h: vh });
-        let k = (p.w / vw).min(p.h / vh);
-        let (w, h) = (vw * k, vh * k);
-        let (x, top) = (p.x + (p.w - w) / 2.0, p.y + (p.h - h) / 2.0);
-        let y = if content.isFlipped() { top } else { height - top - h };
-        s.container.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)));
-        s.container.setBoundsSize(NSSize::new(vw, vh));
-        s.web.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(vw, vh)));
+        let viewport = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(vw, vh));
+        let (mut frame, bounds, radius) = place.and_then(|p| page_slice(p, s.viewport))
+            .unwrap_or((NSRect::new(NSPoint::new(-vw - 200.0, 0.0), viewport.size), viewport, 0.0));
+        if !content.isFlipped() {
+            frame.origin.y = height - frame.origin.y - frame.size.height;
+        }
+        s.container.setFrame(frame);
+        s.container.setBounds(bounds);
+        s.web.setFrame(viewport);
+        // Round the page, not the moving cut through its middle.
+        if let Some(layer) = s.web.layer() {
+            layer.setCornerRadius(radius);
+            layer.setMasksToBounds(radius > 0.0);
+        }
         s.place = place;
-        Ok(())
-    })
+        Ok(revealed)
+    })?;
+    // A background page can change its title or address without finishing a navigation.
+    if revealed {
+        refresh(block);
+    }
+    Ok(())
 }
 
 /// The ops that answer at once.
-fn sync_op(mtm: MainThreadMarker, block: u64, op: &str, req: &Value, logs: &Logs) -> Answer {
+fn sync_op(mtm: MainThreadMarker, block: u64, op: &str, req: &Value) -> Answer {
     match op {
         "state" => {
-            refresh(block, logs);
+            refresh(block);
             let web = web_of(block)?;
             with_slot(block, |s| {
                 Ok(json!({
@@ -1299,6 +1335,22 @@ fn give_back(app: &AppHandle, block: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_and_scrolling_crop_the_page_without_rescaling_it() {
+        let mut p = Place { x: 100.0, y: 50.0, w: 400.0, h: 300.0, radius: 7.0, clip: Some([220.0, 120.0, 500.0, 290.0]) };
+        let viewport = (800.0, 400.0);
+        let (frame, bounds, radius) = page_slice(p, viewport).unwrap();
+        assert_eq!(frame, NSRect::new(NSPoint::new(220.0, 120.0), NSSize::new(280.0, 170.0)));
+        assert_eq!(bounds, NSRect::new(NSPoint::new(240.0, 20.0), NSSize::new(560.0, 340.0)));
+        assert_eq!(radius, 14.0);
+        p.clip = Some([100.0, 50.0, 500.0, 90.0]);
+        assert!(page_slice(p, viewport).is_none()); // only the letterbox is visible
+        p.clip = None;
+        let (frame, bounds, _) = page_slice(p, viewport).unwrap();
+        assert_eq!(frame, NSRect::new(NSPoint::new(100.0, 100.0), NSSize::new(400.0, 200.0)));
+        assert_eq!(bounds, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 400.0)));
+    }
 
     #[test]
     fn an_allowlist_takes_a_host_and_what_is_under_it() {

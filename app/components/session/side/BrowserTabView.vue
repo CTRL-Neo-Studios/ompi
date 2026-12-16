@@ -13,43 +13,46 @@ const emit = defineEmits<{ reveal: [entryId: string] }>()
 const report = useReport()
 const open = (url: string) => openUrl(url).catch(report('open the page'))
 const live = useLivePages()
-/** The page's block in ompi's window, while it is there. */
-const block = computed(() => {
-  const b = /^\d+$/.test(props.tab.targetId) ? Number(props.tab.targetId) : Number.NaN
-  return live.pages.get(b)?.handle === props.handle ? b : undefined
+/** A cached tab can outlive the process that owned its page. */
+const page = computed(() => {
+  if (props.handle === undefined || !/^\d+$/.test(props.tab.targetId)) return
+  const p = live.pages.get(Number(props.tab.targetId))
+  return p?.handle === props.handle ? p : undefined
 })
+const url = computed(() => page.value?.url || props.tab.url)
+const external = computed(() => /^https?:\/\//i.test(url.value))
 </script>
 
 <template>
   <div class="side-pane">
     <div
-      v-menu="() => tab.url ? [[{ label: 'Open in your browser', icon: 'i-lucide-external-link', onSelect: () => open(tab.url) }], [copyItem('Copy address', tab.url)]] : []"
+      v-menu="() => url ? [...(external ? [[{ label: 'Open in your browser', icon: 'i-lucide-external-link', onSelect: () => open(url) }]] : []), [copyItem('Copy address', url)]] : []"
       class="flex items-start gap-2"
     >
       <div class="min-w-0 flex-1">
         <h2 class="truncate text-sm font-medium text-highlighted">
-          {{ tab.title || tab.name }}
+          {{ page?.title || tab.title || tab.name }}
         </h2>
         <p
           class="truncate text-xs text-dimmed"
-          :title="tab.url"
+          :title="url"
         >
-          {{ tab.url || 'No page yet' }}
+          {{ url || 'No page yet' }}
         </p>
       </div>
       <UButton
-        v-if="tab.url"
+        v-if="external"
         icon="i-lucide-external-link"
         size="xs"
         variant="ghost"
         aria-label="Open in your browser"
         title="Open in your browser"
-        @click="open(tab.url)"
+        @click="open(url)"
       />
     </div>
     <LivePage
-      v-if="block !== undefined"
-      :block="block"
+      v-if="page"
+      :block="page.block"
       :on="!!active"
       by="side"
       class="shot aspect-[16/10]"

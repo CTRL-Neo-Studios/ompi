@@ -184,7 +184,7 @@ W34.0 run on 11 December 2026, on macOS, with omp 19.5.1 and Claude Haiku 5.5, i
 
 ### 6.3 Not yet seen
 
-Dragging and resizing the PiP (the probe had no way to drag); Hide; the palette's entry; the
-setting turned off; dialogs; a page waiting on the user; two sessions with pages at once;
+Dragging and resizing the PiP (the probe had no way to drag); the palette's entry; the
+setting turned off; dialogs; a page waiting on the user;
 Windows (W34.4). A full-page screenshot answers `unsupported`; sign-ins last as long as the page,
 not the session (a store per page, W34.D6 asks per session).

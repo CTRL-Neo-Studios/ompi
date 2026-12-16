@@ -145,6 +145,7 @@ const entries = computed((): Entry[] => [
 const hasTabs = computed(() => entries.value.length > 0)
 const active = computed(() => tabs.activeSession.value === props.session)
 const folded = computed(() => !active.value || !ui.sidePanelOpen.value)
+const visibility = useDocumentVisibility()
 const pinLabel = computed(() => ui.pinDetails.value ? 'Start new conversations with details folded' : 'Keep details open in new conversations')
 const pick = ref<{ entryId: string, seq: number }>()
 /** The file `Show in Git` asked for, by its absolute path, and lines to pick out in its diff. */
@@ -468,7 +469,7 @@ defineShortcuts(chordMap('Sidebar', {
           :tab="t"
           :shot="session.browser.value.shots[t.name]"
           :handle="session.handle.value"
-          :active="shown === browserKey(t.name)"
+          :active="lit(browserKey(t.name)) && visibility === 'visible'"
           @reveal="emit('reveal', $event)"
         />
       </div>
