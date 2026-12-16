@@ -15,7 +15,7 @@ import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
 import { recallStep } from '~/utils/omp/composer-side'
 import { needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from '~/utils/omp/slash'
-import { fitBefore, mentionTail, mentionText, rankFiles } from '~/utils/omp/mentions'
+import { mentionText, placeMention, rankFiles } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
 import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
 import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
@@ -65,6 +65,11 @@ const menu = useTemplateRef<HTMLElement>('menu')
 // files (omp's own search) and the other kinds that match well, `@m:` `@git:` and the like one
 // kind, `^` models, `#` pull requests and issues.
 const caret = ref('')
+let beforeQuote = false
+function updateCaret(before: string, quote: boolean): void {
+  caret.value = before
+  beforeQuote = quote
+}
 /** Escape dismisses this occurrence, not future searches for the same text. */
 const atDismissed = ref(false)
 watch(caret, () => (atDismissed.value = false))
@@ -77,7 +82,7 @@ const at = computed(() => (props.session.caps.value.files && token.value?.trigge
 function readCaret(): void {
   if (markdown.value) return
   const box = prompt.value?.textareaRef
-  caret.value = box ? box.value.slice(0, box.selectionStart).split('\n').at(-1)! : ''
+  updateCaret(box ? box.value.slice(0, box.selectionStart).split('\n').at(-1)! : '', !!box && box.selectionStart === box.selectionEnd && box.value[box.selectionStart] === '"')
 }
 watch(text, () => void nextTick(readCaret))
 const found = ref<FileHit[]>([])
@@ -128,12 +133,12 @@ function replaceToken(insert: string, quoted: boolean): void {
   if (!box) return
   const caretAt = box.selectionStart
   const start = caretAt - t.length
-  const rest = text.value.slice(caretAt + mentionTail(text.value.slice(caretAt), quoted))
-  const put = fitBefore(insert, rest)
-  text.value = text.value.slice(0, start) + put + rest
+  const after = text.value.slice(caretAt)
+  const { tail, put, caret } = placeMention(insert, after, quoted)
+  text.value = text.value.slice(0, start) + put + after.slice(tail)
   void nextTick(() => {
     box.focus()
-    box.setSelectionRange(start + put.length, start + put.length)
+    box.setSelectionRange(start + caret, start + caret)
     readCaret()
   })
 }
@@ -412,6 +417,12 @@ function onKeydown(e: KeyboardEvent) {
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
     e.preventDefault()
     void openHistory()
+    return
+  }
+  // Space accepts the folder itself, outside the closing quote.
+  if (e.key === ' ' && beforeQuote && at.value?.quoted && at.value.query.endsWith('/')) {
+    e.preventDefault()
+    replaceToken(`@"${at.value.query}" `, true)
     return
   }
   const hits = picks.value
@@ -1040,7 +1051,7 @@ const placeholder = computed(() =>
           :attached="attached"
           :on-key="onKeydown"
           :on-paste="onPaste"
-          @caret="caret = $event"
+          @caret="updateCaret"
           @preview="showPreview"
         />
       </template>
