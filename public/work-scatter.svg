@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 8" shape-rendering="crispEdges" stroke="black">
+  <!-- Each frame loses one fixed set of cells. The survivors drift apart. -->
+  <g id="last">
+    <path d="M3 .5h1m10 0h1M6 1.5h1M1 2.5h1m18 0h1M10 3.5h1M4 4.5h1m21 0h1M16 5.5h1M0 6.5h1m7 0h1M5 7.5h1m6 0h1"/>
+  </g>
+  <g id="few">
+    <use href="#last"/>
+    <path d="M0 .5h1m8 0h1M2 1.5h1m10 0h1M4 2.5h2m5 0h1M0 3.5h1m5 0h1m10 0h1M2 4.5h1m10 0h1M4 5.5h1m5 0h1M3 6.5h1m16 0h1M1 7.5h1m6 0h1"/>
+  </g>
+  <g id="some">
+    <use href="#few"/>
+    <path d="M1 .5h2m3 0h1m12 0h1M0 1.5h2m6 0h2m6 0h1M2 2.5h2m3 0h1m6 0h1M2 3.5h3m8 0h1M0 4.5h2m5 0h2m8 0h1M1 5.5h3m2 0h1m16 0h1M1 6.5h1m2 0h2m5 0h1M0 7.5h1m2 0h1m12 0h1"/>
+  </g>
+  <g id="most">
+    <use href="#some"/>
+    <path d="M4 .5h2m2 0h1m3 0h1M3 1.5h3m5 0h1M0 2.5h1m5 0h1m2 0h1M1 3.5h1m3 0h1m1 0h2M3 4.5h1m1 0h2m3 0h2M0 5.5h1m4 0h1m2 0h1m4 0h1M2 6.5h1m3 0h1m2 0h1m5 0h1M2 7.5h1m1 0h1m1 0h1m3 0h1"/>
+  </g>
+  <path d="M7 .5h1m2 0h1m4 0h2M7 1.5h1m2 0h1m2 0h1m5 0h1M8 2.5h1m1 0h1m5 0h1M9 3.5h1m1 0h1m3 0h1M9 4.5h1m3 0h2M7 5.5h1m1 0h1m1 0h1M7 6.5h1m2 0h1m2 0h1M7 7.5h1m1 0h1m3 0h1"/>
+  <use href="#most" x="33"/>
+  <use href="#some" x="66"/>
+  <use href="#few" x="99"/>
+  <use href="#last" x="132"/>
+</svg>

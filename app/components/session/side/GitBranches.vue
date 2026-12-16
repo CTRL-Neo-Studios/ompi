@@ -185,7 +185,7 @@ async function newWorktree(from?: Branch): Promise<void> {
     title: `${n} is checked out in a new worktree`,
     description: cwd,
     actions: [{ label: 'Open a session there', onClick: () => {
-      const w = ws.byPath(cwd) ?? ws.byPath(repo.session.target.cwd)
+      const w = ws.byId(repo.session.target.workspaceId)
       if (w) tabs.openSession({ cwd, workspaceId: w.id, model: w.prefs.model })
     } }],
   })

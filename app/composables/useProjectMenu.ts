@@ -5,14 +5,44 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import ProjectFoldersModal from '~/components/ProjectFoldersModal.vue'
+import { LazyProjectOverviewModal } from '#components'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { errorText } from '~/utils/background'
 
-/** Open a project's Folders… dialog (plans/W56-projects.md §3.2). */
-export function useProjectFolders(): (w: Workspace) => Promise<unknown> {
+export function useProjectOverview() {
   const overlay = useOverlay()
-  return w => overlay.create(ProjectFoldersModal, { destroyOnClose: true }).open({ project: w }).result
+  return (id: string) => overlay.create(LazyProjectOverviewModal, { destroyOnClose: true }).open({ id })
+}
+
+export function useProjectFolders() {
+  const overlay = useOverlay()
+  return (project?: Workspace, initialFolders?: string[]) => overlay.create(ProjectFoldersModal, { destroyOnClose: true }).open({ project, initialFolders }).result
+}
+
+/** Creation starts a session except in Settings, where it only adds the project. */
+export function useNewProject() {
+  const edit = useProjectFolders()
+  return async (paths?: string[]) => {
+    const w = await edit(undefined, paths)
+    if (w) await newSessionIn(w)
+  }
+}
+
+/** Session search and links include history from outside ompi. Don't run it under an
+ *  unrelated project or silently grant it a new working folder. */
+export function useOpenHistory() {
+  const edit = useProjectFolders()
+  const ws = useWorkspaces()
+  const tabs = useTabs()
+  return async ({ cwd, file }: { cwd: string, file: string }) => {
+    let w = ws.byPath(cwd, file)
+    if (!w) {
+      if (!await edit(undefined, [ws.homeOf(cwd)])) return
+      w = ws.byPath(cwd, file)
+    }
+    if (w) return tabs.openSession({ cwd, file, workspaceId: w.id })
+  }
 }
 
 export function useProjectMenu(): (w: Workspace) => DropdownMenuItem[] {
@@ -22,6 +52,19 @@ export function useProjectMenu(): (w: Workspace) => DropdownMenuItem[] {
   const toast = useToast()
   const overlay = useOverlay()
   const fail = (title: string) => (e: unknown) => toast.add({ title, description: errorText(e), color: 'error', icon: 'i-lucide-circle-alert' })
+
+  const inProject = (w: Workspace) => tabs.tabs.value.filter(t => t.kind === 'session' && (tabs.sessionOf(t.id)?.target ?? t.target).workspaceId === w.id)
+
+  async function removeProject(w: Workspace) {
+    const ok = await overlay.create(ConfirmModal, { destroyOnClose: true }).open({
+      title: `Remove ${w.name}?`,
+      description: 'This removes the project and its settings from ompi. Its folders and conversations stay on disk.',
+      action: 'Remove project',
+    }).result
+    if (!ok) return
+    if (inProject(w).length) throw new Error('Close this project’s tabs first so no work is interrupted.')
+    await ws.removeProject(w.id)
+  }
 
   async function deleteAll(w: Workspace): Promise<void> {
     const n = w.sessions.length
@@ -38,9 +81,12 @@ export function useProjectMenu(): (w: Workspace) => DropdownMenuItem[] {
           action: n === 1 ? 'Delete it' : `Delete ${n} sessions`,
         })
     if (!ok) return
-    for (const t of tabs.tabs.value) if (t.kind === 'session' && ws.byPath(tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd)?.id === w.id) await tabs.close(t.id)
-    await ws.deleteSessions(w.path)
-    if (!none) await ws.hideFolder(w.path)
+    for (const t of inProject(w)) {
+      await tabs.close(t.id)
+      if (tabs.tabs.value.includes(t)) return
+    }
+    await ws.deleteSessions(w.id)
+    if (!none) await ws.hideProject(w.id, true)
     toast.add({ title: none ? `Deleted ${n === 1 ? '1 conversation' : `${n} conversations`} without a project` : `Deleted ${n === 1 ? '1 session' : `${n} sessions`} in ${w.name}`, icon: 'i-lucide-trash', color: 'neutral' })
   }
 
@@ -48,8 +94,9 @@ export function useProjectMenu(): (w: Workspace) => DropdownMenuItem[] {
   return w => (w.id === NO_PROJECT
     ? remove(w, 'Delete all…')
     : [
-        { label: 'Folders…', icon: 'i-lucide-folders', onSelect: () => void folders(w) },
-        { label: 'Hide from sidebar', icon: 'i-lucide-eye-off', onSelect: () => ws.hideFolder(w.path).catch(fail('Couldn\'t hide the project')) },
+        { label: 'Project settings…', icon: 'i-lucide-settings-2', onSelect: () => void folders(w) },
+        { label: 'Hide from sidebar', icon: 'i-lucide-eye-off', onSelect: () => ws.hideProject(w.id, true).catch(fail('Couldn\'t hide the project')) },
+        { label: 'Remove project…', icon: 'i-lucide-folder-minus', onSelect: () => removeProject(w).catch(fail('Couldn\'t remove the project')) },
         ...remove(w, 'Delete its sessions…'),
       ])
 }

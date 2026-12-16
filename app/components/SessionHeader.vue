@@ -24,7 +24,8 @@ const session = computed(() => tabs.activeSession.value)
 // Tool calls hidden in this session, over Settings (plans/W44 §3.11).
 const { settings } = useSettings()
 const toolsHidden = computed(() => session.value?.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
-const project = computed(() => (session.value ? ws.byPath(session.value.target.cwd) : undefined))
+const project = computed(() => (session.value ? ws.byId(session.value.target.workspaceId) : undefined))
+const create = useNewProject()
 const title = computed(() => (view.value ? useTabTitle(view.value.id) : ''))
 const file = computed(() => session.value?.sessionFile.value ?? (view.value?.kind === 'session' ? view.value.target.file : undefined))
 const meta = computed(() => (file.value ? ws.sessionByFile(file.value) : undefined))
@@ -39,7 +40,7 @@ const projectGroups = computed(() => [
     items: ws.workspaces.value.map(w => ({
       label: w.name,
       suffix: tilde(w.path, ws.home.value),
-      icon: 'i-lucide-folder',
+      icon: 'i-lucide-layers',
       active: w.id === project.value?.id,
       // Switching goes to the project's latest session, or starts one if it has none.
       onSelect: () => {
@@ -53,11 +54,18 @@ const projectGroups = computed(() => [
     id: 'add',
     ignoreFilter: true,
     items: [{
-      label: 'Open a folder…',
+      label: 'New project…',
       icon: 'i-lucide-folder-plus',
       onSelect: () => {
         projectsOpen.value = false
-        background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)
+        background(() => create(), report)
+      },
+    }, {
+      label: 'No project',
+      icon: 'i-lucide-message-square-dashed',
+      onSelect: () => {
+        projectsOpen.value = false
+        background(newConversation, report)
       },
     }],
   },
@@ -101,7 +109,7 @@ function projectMenu(): MenuItems {
   const path = w?.path ?? session.value?.target.cwd
   if (!path) return []
   return [
-    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }, { label: 'Folders…', icon: 'i-lucide-folders', onSelect: () => folders(w) }] : []),
+    ...(w ? [{ label: 'Open in new session', icon: 'i-lucide-plus', onSelect: () => newSessionIn(w) }, { label: 'Project settings…', icon: 'i-lucide-folders', onSelect: () => folders(w) }] : []),
     revealItem(path),
     copyItem('Copy path', path),
   ]
@@ -174,6 +182,21 @@ const readout = computed(() => {
     </UTooltip>
 
     <template v-if="session">
+      <UTooltip
+        v-if="ui.backToSearch.value"
+        text="Back to search results"
+      >
+        <UButton
+          icon="i-lucide-arrow-left"
+          aria-label="Back to search results"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          @click="ui.backToSearch.value()"
+        >
+          <span class="hidden md:inline">Results</span>
+        </UButton>
+      </UTooltip>
       <UPopover
         v-if="noProject"
         v-model:open="noteOpen"
@@ -196,7 +219,7 @@ const readout = computed(() => {
         </template>
       </UPopover>
       <UPopover
-        v-else
+        v-else-if="!session.atStart.value"
         v-model:open="projectsOpen"
         :content="{ align: 'start', sideOffset: 6 }"
       >
@@ -219,6 +242,7 @@ const readout = computed(() => {
         </template>
       </UPopover>
       <span
+        v-if="noProject || !session.atStart.value"
         class="text-muted"
         aria-hidden="true"
       >/</span>
@@ -302,24 +326,14 @@ const readout = computed(() => {
       class="ms-auto"
       data-tauri-drag-region
     />
-    <span
-      v-if="session?.compacting.value"
-      class="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[13px] whitespace-nowrap text-info"
-      role="status"
-    >
-      <UIcon
-        name="i-lucide-shrink"
-        class="size-3.5"
-      />Compacting…
-    </span>
     <HeaderBranch
-      v-if="session"
+      v-if="session && !session.atStart.value"
       :key="view?.id"
       :session="session"
     />
     <UTooltip
       v-if="session"
-      :text="toolsHidden ? 'Tool calls hidden in this session: only what omp writes shows. Click to show them.' : 'Hide tool calls in this session: only what omp writes'"
+      :text="toolsHidden ? 'Show routine tool calls in this conversation' : 'Hide routine tool calls in this conversation'"
     >
       <UButton
         :icon="toolsHidden ? 'i-lucide-wrench' : 'i-lucide-text'"
@@ -356,6 +370,7 @@ const readout = computed(() => {
         size="sm"
         class="text-muted"
         aria-label="Toggle the details sidebar"
+        :aria-expanded="props.showRight"
         @click="ui.sidePanelOpen.value = !ui.sidePanelOpen.value"
       />
     </UTooltip>

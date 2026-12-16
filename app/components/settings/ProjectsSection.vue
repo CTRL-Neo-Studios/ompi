@@ -1,47 +1,65 @@
 <script setup lang="ts">
-// Settings › Projects (UI-POLISH D3): every project as one compact row (name, folder, access,
-// model, rules), searchable and sortable, so forty read as easily as four. A row opens its
-// settings in place. Not virtualized: a few hundred rows render fine.
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { background, errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { Scope } from '~/utils/omp/types'
-import { baseName, tilde } from '~/utils/paths'
+import { tilde } from '~/utils/paths'
+import { fileManager } from '~/utils/platform'
+import { projectPaths } from '~/utils/projects'
 
 const ws = useWorkspaces()
 const toast = useToast()
 const report = useReport()()
 const folders = useProjectFolders()
-/** A project's other folders, by name, for its row (plans/W56-projects.md §3.2). */
-const othersOf = (w: Workspace) => w.prefs.extraDirs.map(p => baseName(p)).join(', ')
+const short = (p: string) => tilde(p, ws.home.value)
 
 const query = ref('')
 const sort = ref<'recent' | 'name'>('recent')
 const openId = ref<string>()
 
+const projects = computed(() => {
+  const list = [...ws.workspaces.value, ...ws.hiddenWorkspaces.value]
+  if (sort.value === 'name') return list.sort((a, b) => a.name.localeCompare(b.name))
+  if (ws.hiddenWorkspaces.value.length) list.sort((a, b) => (b.sessions[0]?.lastActivityMs ?? 0) - (a.sessions[0]?.lastActivityMs ?? 0))
+  return list
+})
 const shown = computed(() => {
   const q = query.value.trim().toLowerCase()
-  const list = ws.workspaces.value.filter(w => !q || w.name.toLowerCase().includes(q) || w.path.toLowerCase().includes(q))
-  // `workspaces` is already ordered by recent activity.
-  return sort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list
+  if (!q) return projects.value
+  const matches = (s: string) => s.toLowerCase().includes(q)
+  return projects.value.filter(w => matches(w.name) || projectPaths(w).some(path =>
+    matches(path) || matches(short(path)) || w.prefs.tags?.[path]?.some(matches)))
 })
+
+async function edit(w?: Workspace) {
+  const saved = await folders(w)
+  if (!saved) return
+  if (!shown.value.some(p => p.id === saved.id)) query.value = ''
+  openId.value = saved.id
+  await nextTick()
+  document.getElementById(`setting-project-${saved.id}`)?.focus()
+}
+
+const visibilityLabel = (w: Workspace) => w.hidden ? 'Show in sidebar' : 'Hide from the sidebar'
+const visibilityIcon = (w: Workspace) => w.hidden ? 'i-lucide-eye' : 'i-lucide-eye-off'
 
 const scopeOf = (s: Scope) => SCOPES.find(x => x.value === s)
 const rulesOf = (w: Workspace) => Object.entries(w.prefs.rules ?? {})
-const short = (p: string) => tilde(p, ws.home.value)
 
 async function setScope(w: Workspace, scope: Scope) {
-  await ws.setPrefs(w.path, { scope })
+  await ws.setPrefs(w.id, { scope })
 }
 
 async function setModel(w: Workspace, model: string | undefined) {
-  await ws.setPrefs(w.path, { model })
+  await ws.setPrefs(w.id, { model })
 }
 
 async function removeRule(w: Workspace, tool: string) {
   const { [tool]: _, ...rules } = w.prefs.rules ?? {}
-  await ws.setPrefs(w.path, { rules })
+  await ws.setPrefs(w.id, { rules })
   try {
     await host.setWorkspaceRules(w.id, rules)
   }
@@ -54,24 +72,26 @@ async function removeRule(w: Workspace, tool: string) {
 <template>
   <SettingsSection
     title="Projects"
-    description="Defaults for new sessions in each project. Always-allow rules apply to every session in it."
+    description="Edit names, folders and tags, or set defaults for new sessions."
   >
     <template #actions>
       <UButton
-        label="Open a folder…"
+        label="New project…"
         icon="i-lucide-folder-plus"
         size="sm"
         variant="soft"
-        @click="background(() => addWorkspaceFolder(), report)"
+        @click="background(() => edit(), report)"
       />
     </template>
 
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <UInput
         v-model="query"
+        type="search"
         icon="i-lucide-search"
-        :placeholder="`Search ${ws.workspaces.value.length} projects`"
-        class="flex-1"
+        placeholder="Name, path or tag"
+        aria-label="Search projects by name, path or tag, including hidden projects"
+        class="min-w-0 flex-1 basis-48"
       />
       <USelect
         v-model="sort"
@@ -83,9 +103,10 @@ async function removeRule(w: Workspace, tool: string) {
 
     <p
       v-if="!shown.length"
-      class="text-sm text-dimmed"
+      class="text-sm wrap-anywhere text-muted"
+      role="status"
     >
-      {{ query ? `No project matches "${query}".` : 'No projects yet. Open a folder to add one.' }}
+      {{ query ? `No project matches "${query}".` : 'No projects yet. Create one with one or more folders.' }}
     </p>
     <div
       v-else
@@ -95,21 +116,44 @@ async function removeRule(w: Workspace, tool: string) {
         v-for="w in shown"
         :id="`setting-project-${w.id}`"
         :key="w.id"
+        role="group"
+        :aria-label="w.name"
+        tabindex="-1"
+        class="rounded-md focus-visible:outline-2 focus-visible:outline-primary"
+        @focus="openId = w.id"
       >
         <button
-          v-menu="() => [[{ label: openId === w.id ? 'Close' : 'Open', onSelect: () => (openId = openId === w.id ? undefined : w.id) }, { label: 'Hide from the sidebar', icon: 'i-lucide-eye-off', onSelect: () => ws.hideFolder(w.path) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
+          v-menu="() => [[{ label: openId === w.id ? 'Close' : 'Open', onSelect: () => (openId = openId === w.id ? undefined : w.id) }, { label: visibilityLabel(w), icon: visibilityIcon(w), onSelect: () => ws.hideProject(w.id, !w.hidden) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
           type="button"
           class="proj"
           :aria-expanded="openId === w.id"
           @click="openId = openId === w.id ? undefined : w.id"
         >
           <UIcon
-            name="i-lucide-folder"
+            name="i-lucide-layers"
             class="size-4 shrink-0 text-dimmed"
           />
-          <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-medium text-highlighted">{{ w.name }}</span>
-            <span class="block truncate font-mono text-xs text-dimmed">{{ short(w.path) }}</span>
+          <span class="min-w-0">
+            <span class="flex items-center gap-2">
+              <span
+                class="min-w-0 text-sm font-medium text-highlighted"
+                :class="openId === w.id ? 'wrap-anywhere' : 'truncate'"
+              >{{ w.name }}</span>
+              <span
+                v-if="w.hidden"
+                class="shrink-0 text-xs text-muted"
+              >Hidden</span>
+            </span>
+            <span class="flex items-center gap-2 text-xs text-muted">
+              <span
+                class="truncate font-mono"
+                :title="w.path"
+              >{{ short(w.path) }}</span>
+              <span
+                v-if="w.prefs.extraDirs.length"
+                class="shrink-0"
+              >+{{ w.prefs.extraDirs.length }} more</span>
+            </span>
           </span>
           <span class="facts">
             <span
@@ -127,7 +171,7 @@ async function removeRule(w: Workspace, tool: string) {
           </span>
           <UIcon
             name="i-lucide-chevron-right"
-            class="size-4 shrink-0 text-dimmed transition-transform duration-150 ease-out"
+            class="chevron size-4 text-dimmed motion-safe:transition-transform"
             :class="{ 'rotate-90': openId === w.id }"
           />
         </button>
@@ -136,19 +180,61 @@ async function removeRule(w: Workspace, tool: string) {
           v-if="openId === w.id"
           class="editor"
         >
-          <SettingRow
-            label="Folders"
-            :description="w.prefs.extraDirs.length ? `Also ${othersOf(w)}. Every session here works in all of them.` : 'Only its own. Add others a session here should work in too, and say what each is.'"
-          >
+          <div class="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span class="text-xs text-muted">{{ w.sessions.length === 1 ? '1 saved session' : `${w.sessions.length} saved sessions` }}</span>
             <UButton
-              label="Folders…"
-              icon="i-lucide-folders"
+              label="Edit project…"
+              icon="i-lucide-pencil"
               size="sm"
               color="neutral"
               variant="outline"
-              @click="background(() => folders(w), report)"
+              @click="background(() => edit(w), report)"
             />
-          </SettingRow>
+          </div>
+          <ol
+            class="space-y-2 pb-3 text-xs"
+            aria-label="Project folders"
+          >
+            <li
+              v-for="(path, i) in projectPaths(w)"
+              :key="path"
+              v-menu="() => [revealItem(path), copyItem('Copy path', path)]"
+              class="flex items-start gap-1"
+            >
+              <div class="min-w-0 flex-1 wrap-anywhere">
+                <span class="text-muted">{{ i === 0 ? 'Main folder' : 'Additional folder' }}</span>
+                <ProjectPath :path="path" />
+                <div
+                  v-if="w.prefs.tags?.[path]?.length"
+                  class="mt-1 flex flex-wrap gap-1"
+                >
+                  <span
+                    v-for="tag in w.prefs.tags[path]"
+                    :key="tag"
+                    class="rounded bg-elevated px-1.5 py-0.5"
+                  >{{ tag }}</span>
+                </div>
+              </div>
+              <UButton
+                icon="i-lucide-folder-search"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                :title="`Show in ${fileManager}`"
+                :aria-label="`Show ${path} in ${fileManager}`"
+                @click="background(() => revealItemInDir(path), report)"
+              />
+              <UButton
+                icon="i-lucide-copy"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                title="Copy path"
+                :aria-label="`Copy path: ${path}`"
+                @click="background(() => writeText(path), report)"
+              />
+            </li>
+          </ol>
           <SettingRow
             label="Access for new sessions"
             description="What a new session here may do without asking."
@@ -157,6 +243,7 @@ async function removeRule(w: Workspace, tool: string) {
               :model-value="w.prefs.scope"
               :items="SCOPES.map(s => ({ label: s.label, value: s.value, description: s.description, icon: s.icon }))"
               class="w-48"
+              aria-label="Access for new sessions"
               @update:model-value="v => background(() => setScope(w, v as Scope), report)"
             />
           </SettingRow>
@@ -166,12 +253,13 @@ async function removeRule(w: Workspace, tool: string) {
           >
             <ModelSelect
               :model-value="w.prefs.model"
+              aria-label="Model for new sessions"
               @update:model-value="v => background(() => setModel(w, v), report)"
             />
           </SettingRow>
           <SettingRow
             label="Always-allow rules"
-            :description="rulesOf(w).length ? 'Added from approvals with “Always allow here”.' : 'None yet. Choose “Always allow here” on an approval to add one.'"
+            :description="rulesOf(w).length ? 'Apply to every session in this project, including open sessions.' : 'None yet. Choose “Always allow here” on an approval to add one.'"
             :stacked="rulesOf(w).length > 0"
           >
             <div
@@ -201,38 +289,13 @@ async function removeRule(w: Workspace, tool: string) {
           </SettingRow>
           <div class="flex justify-end pb-3">
             <UButton
-              label="Hide from the sidebar"
-              icon="i-lucide-eye-off"
+              :label="visibilityLabel(w)"
+              :icon="visibilityIcon(w)"
               size="sm"
               variant="ghost"
-              @click="background(() => ws.hideFolder(w.path), report)"
+              @click="background(() => ws.hideProject(w.id, !w.hidden), report)"
             />
           </div>
-        </div>
-      </div>
-    </div>
-    <div v-if="ws.hiddenWorkspaces.value.length">
-      <h3 class="mb-2 text-sm font-medium text-muted">
-        Hidden from the sidebar
-      </h3>
-      <div class="set-card list">
-        <div
-          v-for="w in ws.hiddenWorkspaces.value"
-          :key="w.id"
-          v-menu="() => [[{ label: 'Show in sidebar', onSelect: () => ws.showFolder(w.path) }], [revealItem(w.path), copyItem('Copy path', w.path)]]"
-          class="flex items-center gap-3 py-2"
-        >
-          <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-medium text-highlighted">{{ w.name }}</span>
-            <span class="block truncate font-mono text-xs text-dimmed">{{ w.path }} · {{ w.sessions.length === 1 ? '1 session' : `${w.sessions.length} sessions` }}</span>
-          </span>
-          <UButton
-            label="Show in sidebar"
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            @click="background(() => ws.showFolder(w.path), report)"
-          />
         </div>
       </div>
     </div>
@@ -241,7 +304,8 @@ async function removeRule(w: Workspace, tool: string) {
 
 <style scoped>
 .proj {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 16px;
   align-items: center;
   gap: 12px;
   width: calc(100% + 16px);
@@ -249,11 +313,19 @@ async function removeRule(w: Workspace, tool: string) {
   padding: 8px;
   text-align: left;
   border-radius: 8px;
-  transition: background-color .15s ease-out;
 }
 .proj:hover { background: var(--ui-bg-elevated); }
 .proj:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
-.facts { display: flex; flex: none; align-items: center; gap: 12px; font-size: 12px; color: var(--ui-text-muted); }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--ui-text-muted); }
 .editor { margin: 0 0 4px 28px; }
-.rule { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 8px; font-size: 12px; border-radius: 6px; background: var(--ui-bg-elevated); }
+.editor > * + * { border-top: 1px solid var(--ui-border-muted); }
+.editor > ol { padding-top: 12px; }
+.editor > :last-child { padding-top: 8px; }
+.rule { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 8px; font-size: 12px; border-radius: 6px; background: var(--ui-bg-elevated); overflow-wrap: anywhere; }
+@container preferences (width < 580px) {
+  .proj { grid-template-columns: 16px minmax(0, 1fr) 16px; gap: 4px 8px; }
+  .facts { grid-column: 2; }
+  .chevron { grid-area: 1 / 3; }
+  .editor { margin-left: 0; }
+}
 </style>

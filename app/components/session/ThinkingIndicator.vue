@@ -5,18 +5,21 @@
 // stepped by `mg-step` in main.css) that runs only while `active`; the scramble runs only when the
 // text changes, for SCRAMBLE frames. Settled, the line is plain and there is no matrix (a still
 // one read as a stalled spinner). Minimal shows the line alone. `bare` is the matrix alone,
-// where a row's own words follow it (a thought streaming, `ThoughtFold`).
+// where a row's own words follow it (a thought streaming, `ThoughtFold`). Digitization keeps
+// the words still; only the mark moves.
 const props = defineProps<{ text: string, active?: boolean, bare?: boolean }>()
 
 const SCRAMBLE = 15
 const CHARS = 'abcdefghijklmnopqrstuvwxyz'
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const { settings } = useSettings()
+const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+const animateText = computed(() => !reduced.value && settings.value.appearance.layout !== 'digitization' && !props.bare && props.active)
 const shown = ref(props.text)
 let raf = 0
-watch(() => props.text, (to) => {
+watch([() => props.text, animateText], ([to, animate]) => {
   cancelAnimationFrame(raf)
   const from = shown.value
-  if (reduce || !from) {
+  if (!animate || !from) {
     shown.value = to
     return
   }
@@ -47,7 +50,7 @@ onBeforeUnmount(() => cancelAnimationFrame(raf))
     <span class="sr-only">{{ text }}</span>
     <template v-if="!bare">
       <UChatShimmer
-        v-if="active"
+        v-if="animateText"
         :text="shown"
         class="line"
         aria-hidden="true"

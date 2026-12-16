@@ -6,7 +6,7 @@
 // the box shows the page's last picture instead (W34.D5).
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { onScopeDispose, reactive, ref, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
 export interface LivePage {
@@ -76,63 +76,110 @@ function covered(box: DOMRect): boolean {
   return false
 }
 
-const place = (block: number, rect: DOMRect | null) =>
-  invoke('tern_place', { block, place: rect && { x: rect.left, y: rect.top, w: rect.width, h: rect.height } }).catch(() => undefined)
+interface Placement {
+  x: number
+  y: number
+  w: number
+  h: number
+  radius: number
+  clip?: [left: number, top: number, right: number, bottom: number]
+}
+
+// Native placements are async. Finish the one in flight, then send only the latest box or hide.
+const placing = new Map<number, Placement | null>()
+async function place(block: number, rect: Placement | null) {
+  const busy = placing.has(block)
+  placing.set(block, rect)
+  if (busy) return
+  for (;;) {
+    await invoke('tern_place', { block, place: rect }).catch(() => undefined)
+    const next = placing.get(block) ?? null
+    if (next === rect) break
+    rect = next
+  }
+  placing.delete(block)
+}
 
 /** Show `block()` over `el` while `on()`: the page follows the box as it moves and resizes. The
- *  picture is what the box shows while something covers it. */
+ *  picture stands in while the sidebar opens or a menu covers the page. */
 export function useLivePlace(block: () => number | undefined, el: Ref<HTMLElement | undefined>, on: () => boolean, by: Holder) {
   const picture = ref<string>()
-  const key = Symbol(by)
-  let frame = 0
-  let last = ''
-  let hid = false
+  watch([block, on, el], ([b, shown, node], _, cleanup) => {
+    if (b === undefined || !shown || !node) return
+    if (by === 'pip' && held.get(b)?.by === 'side') return
 
-  function release(b: number): void {
-    cancelAnimationFrame(frame)
-    if (held.get(b)?.key !== key) return
-    held.delete(b)
-    void place(b, null)
-  }
-
-  // shortcut: a frame-by-frame read of the box while shown; it moves with drags, scrolls and
-  // panel resizes alike. An observer per cause would read less, if this ever shows in a profile.
-  function follow(b: number): void {
-    if (held.get(b)?.key !== key) return
-    frame = requestAnimationFrame(() => follow(b))
-    const box = el.value?.getBoundingClientRect()
-    if (!box) return
-    const out = !box.width || !box.height
-    const over = !out && covered(box)
-    if (over && !hid) {
-      hid = true
-      // The picture first, then the page out of sight, so the box is never empty.
-      void invoke<string>('tern_picture', { block: b }).then(p => (picture.value = p), () => undefined).then(() => hid && place(b, null))
-      return
-    }
-    if (over) return
-    const now = out ? 'out' : `${box.left},${box.top},${box.width},${box.height}`
-    if (now === last && !hid) return
-    hid = false
-    last = now
-    void place(b, out ? null : box)
-  }
-
-  watch([block, on, el], ([b, shown, node], [was]) => {
-    if (was !== undefined && was !== b) release(was)
-    if (b === undefined || !shown || !node) {
-      if (b !== undefined) release(b)
-      return
-    }
-    cancelAnimationFrame(frame)
+    const key = Symbol(by)
     held.set(b, { by, key })
-    last = ''
-    hid = false
-    follow(b)
+    const owns = () => held.get(b)?.key === key
+    const sidebar = by === 'side' ? node.closest('.side.right') : null
+    const scroll = sidebar && node.closest('.body')
+    const style = sidebar && getComputedStyle(node)
+    const border = style ? parseFloat(style.borderLeftWidth) : 0
+    const radius = style ? Math.max(0, parseFloat(style.borderTopLeftRadius) - border) : 0
+    let frame = 0
+    let last: Placement | null | undefined
+    let capture: Promise<string> | undefined
+    let opening = false
+
+    const hide = () => {
+      if (last !== null) void place(b, null)
+      last = null
+    }
+
+    cleanup(() => {
+      cancelAnimationFrame(frame)
+      picture.value = undefined
+      if (!owns()) return
+      held.delete(b)
+      hide()
+    })
+
+    // Follow movement during drags and layout transitions, only while this box owns the page.
+    const follow = () => {
+      if (!owns()) return
+      frame = requestAnimationFrame(follow)
+      const box = node.getBoundingClientRect()
+      const x = box.left + border
+      const y = box.top + border
+      const w = box.width - 2 * border
+      const h = box.height - 2 * border
+      const body = scroll?.getBoundingClientRect()
+      const left = Math.max(x, body?.left ?? x)
+      const top = Math.max(y, body?.top ?? y)
+      const right = Math.min(x + w, body?.right ?? x + w)
+      const bottom = Math.min(y + h, body?.bottom ?? y + h)
+      if (right <= left || bottom <= top || node.closest('[inert]')) {
+        capture = undefined
+        picture.value = undefined
+        hide()
+        return
+      }
+      // AppKit can present a frame before the grid does. Let CSS reveal one still with the
+      // panel, then give the first fully open frame a chance to paint before going live.
+      const clipped = !!sidebar && !sidebar.classList.contains('floating') && sidebar.getBoundingClientRect().left > x
+      const revealing = clipped || opening
+      opening = clipped
+      if (revealing) hide()
+      if (revealing || covered(box)) {
+        if (capture) return
+        // A menu can close or the page can change hands while WebKit takes its picture.
+        const request = invoke<string>('tern_picture', { block: b })
+        capture = request
+        void request.catch(() => undefined).then((image) => {
+          if (!owns() || capture !== request) return
+          picture.value = image
+          hide()
+        })
+        return
+      }
+      if (!capture && last && last.x === x && last.y === y && last.w === w && last.h === h
+        && (!last.clip || (last.clip[0] === left && last.clip[1] === top && last.clip[2] === right && last.clip[3] === bottom))) return
+      capture = undefined
+      picture.value = undefined
+      last = { x, y, w, h, radius, clip: sidebar ? [left, top, right, bottom] : undefined }
+      void place(b, last)
+    }
+    follow()
   }, { immediate: true, flush: 'post' })
-  onScopeDispose(() => {
-    const b = block()
-    if (b !== undefined) release(b)
-  })
   return { picture }
 }

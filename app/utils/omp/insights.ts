@@ -4,6 +4,7 @@ import { editTargets } from './artifacts'
 import type { Entry, ImageBlock } from './schema'
 import { parseDiff } from './tools'
 import { textOf } from './transcript'
+import type { Item, ItemGroup } from './transcript'
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -24,9 +25,11 @@ export interface ChangedFile {
   changes: number
   /** The assistant message that made the latest change, to reveal it in the transcript. */
   entryId: string
+  /** Only the turn review keeps the individual patches, in execution order. */
+  edits?: Change[]
 }
 
-interface Change { path: string, kind: ChangeKind, from?: string, adds: number, dels: number }
+interface Change { path: string, kind: ChangeKind, from?: string, adds: number, dels: number, diff?: string, content?: string }
 
 function countDiff(diff: string | undefined): { adds: number, dels: number } {
   let adds = 0
@@ -47,7 +50,8 @@ function editChange(d: Rec): Change | undefined {
   const op = str(d.op)
   const from = str(d.sourcePath)
   const kind: ChangeKind = op === 'delete' ? 'deleted' : op === 'create' ? 'created' : from && from !== path ? 'moved' : 'modified'
-  return { path, kind, ...(kind === 'moved' ? { from } : {}), ...countDiff(str(d.diff)) }
+  const diff = str(d.diff)
+  return { path, kind, ...(kind === 'moved' ? { from } : {}), diff, ...countDiff(diff) }
 }
 
 /** Changes one tool result made. `args` are its call's arguments. */
@@ -70,9 +74,62 @@ export function changesOf(toolName: string, details: Rec | undefined, args: Rec 
     const raw = str(args?.path) ?? ''
     if (!path || details.touchesNoFiles || details.xdev || raw.includes('://')) return []
     const content = str(args?.content) ?? ''
-    return [{ path, kind: 'created', adds: content ? content.split('\n').length : 0, dels: 0 }]
+    return [{ path, kind: 'created', content, adds: content ? content.replace(/\n$/, '').split('\n').length : 0, dels: 0 }]
   }
   return []
+}
+
+function record(files: Map<string, ChangedFile>, c: Change, entryId: string, review: boolean) {
+  const prev = files.get(c.path) ?? (c.from ? files.get(c.from) : undefined)
+  // Reinserting puts the latest edit last. Creating then deleting leaves nothing to review.
+  if (prev) files.delete(prev.path)
+  if (prev?.kind === 'created' && c.kind === 'deleted') return
+  const kind = !prev || c.kind === 'deleted'
+    ? c.kind
+    : prev.kind === 'created' || prev.kind === 'moved' ? prev.kind : 'modified'
+  const file: ChangedFile = {
+    path: c.path, kind,
+    ...(kind === 'moved' ? { from: prev?.from ?? c.from } : {}),
+    adds: (prev?.adds ?? 0) + c.adds,
+    dels: (prev?.dels ?? 0) + c.dels,
+    changes: (prev?.changes ?? 0) + 1,
+    entryId,
+  }
+  if (review) {
+    file.edits = prev?.edits ?? []
+    file.edits.push(c)
+  }
+  files.set(c.path, file)
+}
+
+/** Only the last reply block gets a review. An event can split a turn into several blocks. */
+export function reviewSteps(items: readonly Item[], group: ItemGroup): Item[] | undefined {
+  if (group.steps[0]?.kind !== 'assistant') return
+  const end = group.start + group.steps.length
+  let next = end
+  while (items[next]?.kind === 'event') next++
+  if (items[next]?.kind === 'assistant') return
+  if (items[group.start - 1]?.kind !== 'event') return group.steps
+  let start = group.start
+  while (start && items[start - 1]?.kind !== 'user') start--
+  return items.slice(start, end)
+}
+
+/** Read the recorded results, never the current working tree. */
+export function reviewFiles(steps: readonly Item[]): ChangedFile[] {
+  let files: Map<string, ChangedFile> | undefined
+  for (const step of steps) {
+    if (step.kind !== 'assistant') continue
+    for (const part of step.parts) {
+      if (part.kind !== 'tool' || !part.call.result) continue
+      const { name, result, args, status } = part.call
+      for (const c of changesOf(name, result.details, args, status === 'error')) {
+        files ??= new Map()
+        record(files, c, step.entryId, true)
+      }
+    }
+  }
+  return files ? [...files.values()] : []
 }
 
 /** Files changed along `path` (the active branch), most recently changed first. A file written
@@ -80,8 +137,6 @@ export function changesOf(toolName: string, details: Rec | undefined, args: Rec 
 export function changedFiles(path: Entry[]): ChangedFile[] {
   const calls = new Map<string, { args: Rec, entryId: string }>()
   const byPath = new Map<string, ChangedFile>()
-  let order = 0
-  const seen = new Map<string, number>()
   for (const e of path) {
     if (e.type !== 'message') continue
     const m = e.message
@@ -92,33 +147,10 @@ export function changedFiles(path: Entry[]): ChangedFile[] {
     if (m.role !== 'toolResult') continue
     const callOf = calls.get(m.toolCallId)
     for (const c of changesOf(m.toolName, m.details, callOf?.args, m.isError)) {
-      const prev = byPath.get(c.path) ?? (c.from ? byPath.get(c.from) : undefined)
-      if (prev && c.from && prev.path === c.from) byPath.delete(c.from)
-      // A file this session created and then deleted is no change at all.
-      if (prev?.kind === 'created' && c.kind === 'deleted') {
-        byPath.delete(c.path)
-        continue
-      }
-      const kind: ChangeKind = !prev
-        ? c.kind
-        : c.kind === 'deleted'
-          ? 'deleted'
-          : prev.kind === 'created' || prev.kind === 'moved'
-            ? prev.kind
-            : 'modified'
-      byPath.set(c.path, {
-        path: c.path,
-        kind,
-        ...((prev?.from ?? c.from) && kind === 'moved' ? { from: prev?.from ?? c.from } : {}),
-        adds: (prev?.adds ?? 0) + c.adds,
-        dels: (prev?.dels ?? 0) + c.dels,
-        changes: (prev?.changes ?? 0) + 1,
-        entryId: callOf?.entryId ?? e.id,
-      })
-      seen.set(c.path, order++)
+      record(byPath, c, callOf?.entryId ?? e.id, false)
     }
   }
-  return [...byPath.values()].sort((a, b) => (seen.get(b.path) ?? 0) - (seen.get(a.path) ?? 0))
+  return [...byPath.values()].reverse()
 }
 
 // ── Browser ──────────────────────────────────────────────────────────────────────────────

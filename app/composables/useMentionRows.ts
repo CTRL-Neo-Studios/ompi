@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { Session } from '~/composables/useSession'
 import type { MentionKind, MentionRow } from '~/utils/omp/mention-kinds'
 import { MENTION_SCOPES } from '~/utils/omp/mention-kinds'
-import { sameFolder } from '~/utils/paths'
+import { NO_PROJECT } from '~/composables/useWorkspaces'
 
 const icon = (k: MentionKind) => MENTION_SCOPES.find(s => s.value === k)!.icon
 // shortcut: omp's mentionable preludes, as its 19.5 list names them (`eval/mentionable-preludes.ts`
@@ -37,10 +37,9 @@ export function useMentionRows(session: Session, open: Ref<boolean>) {
     const n = ++round
     rows.value = []
     // This project's other conversations, newest first.
-    const here = sameFolder(session.target.cwd)
-    add(n, ws.sessions.value
-      .filter(m => sameFolder(m.cwd) === here && m.file !== session.sessionFile.value)
-      .sort((a, b) => b.lastActivityMs - a.lastActivityMs)
+    const w = ws.byId(session.target.workspaceId)
+    if (w && w.id !== NO_PROJECT) add(n, w.sessions
+      .filter(m => m.file !== session.sessionFile.value)
       .slice(0, 40)
       .map(m => ({ kind: 'chats', label: m.title || m.lastPrompt || 'Untitled', insert: `session://${m.id}`, icon: icon('chats') })))
     add(n, PRELUDES)

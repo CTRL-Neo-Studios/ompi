@@ -91,6 +91,22 @@ export function conversationOf(list: readonly SessionMeta[], file: string): Sess
   return conversations(list).find(n => [n.meta, ...n.copies, ...n.versions].some(s => sameFolder(s.file) === key))
 }
 
+/** Keep the current conversation and outstanding requests in reach without mounting every
+ *  intervening row. A copy or an earlier version still belongs to its parent's row. */
+export function sidebarPage(threads: SessionNode[], limit: number, keep?: ReadonlySet<string>): SessionNode[] {
+  if (threads.length <= limit) return threads
+  const page = threads.slice(0, limit)
+  if (!keep?.size) return page
+  const kept = (m: SessionMeta) => keep.has(m.file)
+  const includesKept = (n: SessionNode) => kept(n.meta) || n.copies.some(kept) || n.versions.some(kept)
+  if (keep.size === 1 && page.some(includesKept)) return page
+  for (let i = limit; i < threads.length; i++) {
+    const n = threads[i]!
+    if (includesKept(n)) page.push(n)
+  }
+  return page
+}
+
 /** Most recent activity first; between equal histories, the newest file, which is where omp
  *  itself resumes a copied session. */
 const newestFirst = (a: SessionMeta, b: SessionMeta) =>
@@ -143,25 +159,14 @@ export interface ProjectFacts {
   days: number[]
 }
 
-/** What a project's card shows, for every project at once: one pass over the session list, by
- *  `projectOf` (a worktree's sessions count with its checkout's). Forks made on purpose count as conversations
- *  of their own; the files a conversation went back from or was copied into don't. */
-export function projectFacts(list: readonly SessionMeta[], now = Date.now(), projectOf = (cwd: string) => cwd): Map<string, ProjectFacts> {
-  const byCwd = new Map<string, SessionMeta[]>()
-  for (const s of list) {
-    const l = byCwd.get(projectOf(s.cwd))
-    if (l) l.push(s)
-    else byCwd.set(projectOf(s.cwd), [s])
+/** A card counts only this project's sessions, already ordered by activity. */
+export function projectFacts(list: readonly SessionMeta[], now = Date.now()): ProjectFacts | undefined {
+  if (!list.length) return
+  return {
+    sessions: list.filter(s => !folds(s)).length,
+    lastActivityMs: list[0]!.lastActivityMs,
+    days: activityByDay(list, now),
   }
-  const out = new Map<string, ProjectFacts>()
-  for (const [cwd, l] of byCwd) {
-    out.set(cwd, {
-      sessions: l.filter(s => !folds(s)).length,
-      lastActivityMs: Math.max(...l.map(s => s.lastActivityMs)),
-      days: activityByDay(l, now),
-    })
-  }
-  return out
 }
 
 /** A size as dialogs say it: a session file to delete, omp's store (plans/W50-sessions.md §3.6). */

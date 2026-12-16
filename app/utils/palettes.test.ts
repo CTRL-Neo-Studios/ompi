@@ -48,14 +48,14 @@ describe('old appearance', () => {
     for (const preset of ['minimal', 'default', 'technical'] as const) {
       for (const [theme, mode] of [['system', 'system'], ['light', 'day'], ['dark', 'night']] as const) {
         expect(parseSettings({ appearance: { preset, theme, accent: 'violet' } }).appearance).toEqual({
-          layout: preset, mode, day: preset === 'technical' ? 'technical-light' : 'light', night: night[preset], accent: 'violet',
+          layout: preset === 'default' ? 'clean' : preset, mode, day: preset === 'technical' ? 'technical-light' : 'light', night: night[preset], accent: 'violet',
         })
       }
     }
   })
 
   test('a preset a later version removed keeps the rest', () => {
-    expect(parseSettings({ appearance: { preset: 'retro', theme: 'dark', accent: 'mono' } }).appearance).toEqual({ layout: 'default', mode: 'night', day: 'light', night: 'deeper-dark', accent: 'mono' })
+    expect(parseSettings({ appearance: { preset: 'retro', theme: 'dark', accent: 'mono' } }).appearance).toEqual({ layout: 'digitization', mode: 'night', day: 'light', night: 'deeper-dark', accent: 'mono' })
   })
 })
 

@@ -57,7 +57,7 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
   <!-- eslint-enable vue/no-v-html -->
   <button
     v-else-if="artifact !== undefined && known(artifact)"
-    v-menu="() => [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', artifact) }]"
+    v-menu="() => artifactOpenItems(artifact!)"
     type="button"
     class="art-link"
     :title="`Open ${artifact}`"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Tab } from '~/composables/useTabs'
+import type { Session } from '~/composables/useSession'
 import type { RewindPlan } from '~/utils/omp/transcript'
 import { rewindPlan } from '~/utils/omp/transcript'
 import { clockText, doingOf } from '~/utils/omp/agents'
@@ -15,18 +16,15 @@ import { background, errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import { baseName } from '~/utils/paths'
 
-const props = defineProps<{ tab: Tab }>()
+const props = defineProps<{ tab: Tab, session: Session }>()
 const tabs = useTabs()
 const terminals = useTerminals()
 const ws = useWorkspaces()
 const ui = useUi()
 const toast = useToast()
 
-// Resolved once: closing a tab drops its session before this pane unmounts, so it must never
-// re-look it up. Mounted only once its session exists (`TAB_KINDS.session` in useTabs).
-const resolved = tabs.sessionOf(props.tab.id)
-if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
-const session = computed(() => resolved)
+const resolved = props.session
+const session = toRef(props, 'session')
 provideSession(resolved)
 const resumePicker = ref(false)
 /** omp exits at start when no provider gives it a model (`sdk.ts`): "No default model selected",
@@ -50,7 +48,7 @@ const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.
 const move = useMoveSession()
 async function onTuiCommand(name: string, args: string) {
   const s = session.value
-  const w = ws.byPath(s.target.cwd)
+  const w = ws.byId(s.target.workspaceId)
   switch (name) {
     case 'plan':
       if (!s.caps.value.plan) return toast.add({ title: 'Plan mode isn\'t available with this omp version', color: 'warning' })
@@ -166,25 +164,39 @@ watch(() => [(usedPercent.value ?? 0) >= 50, usage.value?.contextWindow, session
   compactAt.value = b && keep && keep < b.contextWindow ? Math.round(((b.contextWindow - keep) / b.contextWindow) * 100) : undefined
 }, { immediate: true })
 
+// Cached tabs keep running jobs, but only a visible countdown needs a clock.
+const visibility = useDocumentVisibility()
+const visible = computed(() => tabs.activeId.value === props.tab.id && visibility.value === 'visible')
+const liveNow = ref(Date.now())
+watch(() => {
+  if (!visible.value || resolved.openAgent.value) return 0
+  if (resolved.jobs.value.running.length) return 1000
+  return resolved.loop.value?.spec.stop.kind === 'time' ? 15_000 : 0
+}, (interval, _, cleanup) => {
+  if (!interval) return
+  const tick = () => (liveNow.value = Date.now())
+  tick()
+  const timer = setInterval(tick, interval)
+  cleanup(() => clearInterval(timer))
+}, { immediate: true })
+
 // Background jobs while any runs: how many, how many ended, and the one in front with how long
 // it has run. A command's label is the command itself, so its last printed line says more; a job
 // the model named keeps its name in front of that line.
-const jobNow = ref(Date.now())
-const jobClock = useIntervalFn(() => (jobNow.value = Date.now()), 1000, { immediate: false })
-watch(() => session.value.jobs.value.running.length, n => (n ? jobClock.resume() : jobClock.pause()), { immediate: true })
 const work = computed(() => {
   const { running, recent } = session.value.jobs.value
   const lead = running[0]
   if (!lead) return undefined
   const line = session.value.jobLines.value[lead.id] || lead.caption
   const doing = lead.intent ? [lead.intent, line].filter(Boolean).join(' · ') : line || jobTitle(lead)
-  return { running: running.length, done: recent.length, doing, title: lead.label, time: clockText(jobMs(lead, jobNow.value) ?? 0) }
+  return { running: running.length, done: recent.length, doing, title: lead.label, time: clockText(jobMs(lead, liveNow.value) ?? 0) }
 })
 /** The turn whose changes went stale: the user sent a message, and the branch's entries still end
  *  with the turn before until they catch up. */
 const staleTurn = ref<string>()
 watch(() => session.value.pendingPrompt.value, p => p && (staleTurn.value = session.value.turnChanges.value.from))
 const turnChanged = computed(() => {
+  if (!session.value.streaming.value) return []
   const t = session.value.turnChanges.value
   return t.from !== undefined && t.from === staleTurn.value ? [] : t.files
 })
@@ -196,12 +208,10 @@ const scheduledNext = computed(() => {
   const today = next.toDateString() === new Date().toDateString()
   return { count: list.length, next: next.toLocaleString([], { weekday: today ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }
 })
-/** A loop by time counts down on its line (plans/W43 §3.3). */
-const loopNow = useNow({ interval: 15_000 })
-/** The live line above the composer (plans/W12-focus.md §3.1): what is in progress, each part
- *  opening its detail. An open agent's own view takes the place instead. */
+const compacting = resolved.compacting
+/** An open agent replaces the live line except for compaction, which must still be stoppable. */
 const live = computed(() => (session.value.openAgent.value
-  ? []
+  ? liveParts({ compacting: compacting.value, changed: 0 })
   : liveParts({
       // omp sending input to the desktop now, and the app it acts in (plans/W36 §3.3).
       computer: computerAtWork(session.value.live.value.tools.values(), windowApps(toolTexts(session.value.live.value.tools.values()))),
@@ -213,8 +223,9 @@ const live = computed(() => (session.value.openAgent.value
       terminal: terminals.live(session.value),
       scheduled: scheduledNext.value,
       goal: session.value.goal.value && goalLine(session.value.goal.value),
-      loop: session.value.loop.value && loopLine(session.value.loop.value, loopNow.value.getTime()),
+      loop: session.value.loop.value && loopLine(session.value.loop.value, liveNow.value),
       changed: turnChanged.value.length,
+      compacting: compacting.value,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
     })))
 const strip = computed(() => live.value.length > 0)
@@ -222,9 +233,9 @@ const strip = computed(() => live.value.length > 0)
  *  the files changed. */
 const lead = computed(() => {
   switch (live.value[0]?.kind) {
-    case 'agents': return crew.value && { text: `${crew.value.lead.id}: ${crew.value.doing}` }
+    case 'agents': return crew.value && { text: `${crew.value.lead.id}: ${crew.value.doing}`, parallel: crew.value.running > 1 }
     case 'todo': return { text: todoSummary(session.value.todos.value).current }
-    case 'jobs': return work.value && { text: work.value.doing, title: work.value.title, time: work.value.time }
+    case 'jobs': return work.value && { text: work.value.doing, title: work.value.title, time: work.value.time, parallel: work.value.running > 1 }
     case 'changes': return { text: turnChanged.value.map(f => baseName(f.path)).join(', ') }
     default: return undefined
   }
@@ -267,6 +278,18 @@ const empty = computed(() => !session.value.items.value.length && !session.value
 
 /** This tab is the one shown: the transcript stays mounted while hidden and notes its place. */
 const active = computed(() => tabs.activeId.value === props.tab.id)
+const atStart = resolved.atStart
+// Measure only on the first send. The same editor, canvas and request slot stay mounted.
+watch(atStart, async (start) => {
+  const el = island.value
+  if (start || !active.value || !el || !matchMedia('(min-height: 600px) and (prefers-reduced-motion: no-preference)').matches) return
+  const before = el.getBoundingClientRect().bottom
+  await nextTick()
+  const dy = before - el.getBoundingClientRect().bottom
+  if (dy >= 0 || !el.isConnected) return
+  const slide = el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+  slide.onfinish = () => useField().pulse()
+})
 
 // Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
 // and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
@@ -327,7 +350,7 @@ watch(
   <UDashboardPanel
     :id="`chat-${tab.id}`"
     class="relative min-h-0"
-    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
+    :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden [overflow-anchor:none] scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
   >
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
@@ -359,12 +382,20 @@ watch(
             </template>
           </template>
         </UAlert>
-        <ModelPicker
+        <UModal
           v-if="resumePicker"
           v-model:open="resumePicker"
-          :session="session"
-          :on-pick="model => session.resumeWith(model)"
-        />
+          title="Choose a model"
+          :ui="{ content: 'max-w-[510px]' }"
+        >
+          <template #content>
+            <ModelPicker
+              :session="session"
+              :on-pick="model => session.resumeWith(model)"
+              @close="resumePicker = false"
+            />
+          </template>
+        </UModal>
 
         <!-- Only the newest part of a very large session is loaded (useSession `walkBack`). -->
         <p
@@ -384,7 +415,7 @@ watch(
         </p>
         <!-- A resumed session shows its newest entries from the file while omp starts. -->
         <SessionLoading
-          v-if="session.phase.value === 'starting' && empty"
+          v-if="!atStart && session.phase.value === 'starting' && empty"
           class="view-in"
           :stage="session.startStage.value"
           :resumed="!!session.sessionFile.value"
@@ -396,13 +427,8 @@ watch(
           :session="session"
           class="view-in"
         />
-        <NewSessionStart
-          v-else-if="empty"
-          :session="session"
-        />
-
         <Transcript
-          v-else
+          v-else-if="!atStart"
           ref="transcript"
           :session="session"
           :live="hasLive"
@@ -441,14 +467,6 @@ watch(
           :description="session.retry.value"
         />
         <UAlert
-          v-if="session.compacting.value"
-          color="info"
-          variant="subtle"
-          icon="i-lucide-shrink"
-          description="Compacting context…"
-          :actions="[{ label: 'Stop', color: 'neutral', variant: 'outline', onClick: () => background(() => session.abort(), m => toast.add({ title: 'Couldn\'t stop compacting', description: m, color: 'error' })) }]"
-        />
-        <UAlert
           v-if="session.loadingPlugin.value"
           color="info"
           variant="subtle"
@@ -478,14 +496,28 @@ watch(
         </div>
 
         <!-- The island: the request slot fused to the top of the composer. -->
-        <div class="sticky bottom-0 z-10 pb-4">
+        <div
+          class="z-10 pb-4"
+          :class="atStart ? 'draft-page' : 'sticky bottom-0'"
+        >
+          <span
+            v-if="atStart && !session.drafting.value && !session.submitting.value && !blocked && !strip"
+            class="etching horizon"
+            aria-hidden="true"
+          />
+          <NewSessionContext
+            v-if="atStart"
+            :session="session"
+          />
           <!-- The transcript fades into a blur that grows toward the composer. -->
           <ProgressiveBlur
+            v-else
             edge="bottom"
             :layers="6"
             :step="2"
-            :tint="strip ? 0.55 : 0.3"
+            :tint="0.3"
             class="-z-10"
+            :class="{ 'live-backdrop': strip }"
             :style="{ top: '-36px' }"
           />
           <!-- The live line: what is in progress, each part opening its detail. -->
@@ -505,7 +537,7 @@ watch(
               <button
                 type="button"
                 class="part"
-                :class="{ lead: !i }"
+                :class="{ lead: !i, parallel: !i && lead?.parallel }"
                 :title="!i && lead?.title ? lead.title : PART[p.kind].title"
                 @click="openPart(p.kind)"
               >
@@ -516,10 +548,11 @@ watch(
                   />
                   <UIcon
                     v-else
-                    :name="PART[p.kind].icon"
+                    :name="p.kind === 'context' && compacting ? 'i-lucide-shrink' : PART[p.kind].icon"
                     class="size-4 shrink-0"
+                    :class="{ compress: p.kind === 'context' && compacting }"
                   />
-                  <b>{{ p.text }}</b>
+                  <b :role="p.kind === 'context' && compacting ? 'status' : undefined">{{ p.text }}</b>
                   <span
                     v-if="lead?.text"
                     class="detail"
@@ -529,6 +562,16 @@ watch(
                   {{ p.text }}
                 </template>
               </button>
+              <UButton
+                v-if="p.kind === 'context' && compacting"
+                label="Stop"
+                aria-label="Stop compacting"
+                size="xs"
+                color="neutral"
+                variant="outline"
+                class="shrink-0"
+                @click="background(() => session.abort(), m => toast.add({ title: 'Couldn’t stop compacting', description: m, color: 'error' }))"
+              />
               <!-- Stop: omp's interrupt releases held keys and buttons and the controls (W36.D4). -->
               <UButton
                 v-if="p.kind === 'computer'"
@@ -560,7 +603,10 @@ watch(
               />
             </Transition>
             <!-- omp's page, live, over the conversation while a turn works in it (W34). -->
-            <BrowserPip :session="session" />
+            <BrowserPip
+              :session="session"
+              :active="visible"
+            />
             <RequestSlot
               ref="slot"
               :session="session"
@@ -575,6 +621,10 @@ watch(
               @tui-command="onTuiCommand"
             />
           </div>
+          <NewSessionStart
+            v-if="atStart"
+            :session="session"
+          />
         </div>
       </UContainer>
     </template>
@@ -582,12 +632,43 @@ watch(
 </template>
 
 <style scoped>
+.draft-page { position: relative; display: flex; flex-direction: column; margin-top: auto; padding-top: calc(var(--ui-header-height) + 1rem); }
+/* Keep the first keystroke anchored. Alerts and widgets above the draft take priority. */
+.draft-page .horizon { position: absolute; bottom: calc(100% - var(--ui-header-height) + 1.5rem); align-self: center; }
+.draft-page:not(:only-child) .horizon { visibility: hidden; }
+@media (max-height: 600px) {
+  .draft-page .horizon { visibility: hidden; }
+}
+.start-extra { order: -1; margin-bottom: 1.5rem; }
+.draft-page:has(.tall) .start-extra { display: none; }
+@media (max-height: 540px) {
+  .draft-page { padding-top: var(--ui-header-height); }
+  .start-extra { display: none; }
+}
+@media (min-height: 600px) and (prefers-reduced-motion: no-preference) {
+  .draft-page { margin-block: auto; padding-block: var(--ui-header-height); }
+  /* Menus open above the editor. Reserve half its height plus the top row and header. */
+  .draft-page :deep(.composer > .bottom-full) { max-height: clamp(6rem, 50dvh - 50% - 5rem, 20rem); overflow-y: auto; }
+  /* Outside the centering calculation: late history and the first keystroke never move the editor. */
+  .start-extra { position: absolute; inset: calc(100% - 1rem) 0 auto; margin: 0; }
+}
+/* The live line begins 36px into the blur, regardless of the editor's height. */
+.live-backdrop { background: linear-gradient(transparent, var(--blur-tint) 36px); }
 .to-end { translate: -50% 0; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
-.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 8px 7px; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
+.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
 .crew .part { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; text-align: left; white-space: nowrap; transition: color .15s ease-out; }
-.crew .part.lead { flex: 0 1 auto; overflow: hidden; }
+.crew .part.lead { flex: 0 1 auto; min-width: auto; }
+:root[data-preset="digitization"] .crew .compress {
+  background: var(--ui-primary);
+  mask: repeating-linear-gradient(transparent 0 2px, #000 2px 4px) center / 12px 12px no-repeat;
+  @media (prefers-reduced-motion: no-preference) { animation: compress 1.2s steps(5) infinite; }
+}
+@keyframes compress {
+  0%, 100% { transform: scaleY(1); }
+  65%, 80% { transform: scaleY(.45); }
+}
 .crew .part:not(.lead):hover { color: var(--ui-text-highlighted); }
 .crew b { flex: none; font-weight: 500; color: var(--ui-text-highlighted); }
 .crew .detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

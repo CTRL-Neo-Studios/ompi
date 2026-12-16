@@ -179,7 +179,7 @@ export const host = {
   /** The start of an artifact, for its tile in the Artifacts view (plans/W19 §3.4). */
   artifactPreview: (file: string, name: string) => invoke<ArtifactContent>('artifact_preview', { file, name }),
   /** Every artifact with its versions, most recently changed first. */
-  artifactHistory: (file: string) => invoke<ArtifactHistory[]>('artifact_history', { file }),
+  artifactHistory: (file: string, name?: string) => invoke<ArtifactHistory[]>('artifact_history', { file, name }),
   /** Version `index` (0-based, as `artifactHistory` lists them) of artifact `name`. */
   artifactVersion: (file: string, name: string, index: number) => invoke<ArtifactContent>('artifact_version', { file, name, index }),
   /** Write version `index` of artifact `name`, in full, to `dest` (an absolute path); or that
@@ -215,8 +215,8 @@ export const host = {
   deleteSession: (file: string) => invoke('session_delete', { file }),
   /** Pin or unpin a session by id, in omp's own pins (plans/W50-sessions.md §3.3). */
   pinSession: (id: string, pinned: boolean) => invoke('session_pin', { id, pinned }),
-  /** Sessions where what was said holds every word of `query`, newest first, one hit each (W50 §3.1). */
-  searchSessions: (query: string, limit = 20) => invoke<SearchHit[]>('session_search', { query, limit }),
+  /** All matching messages in the best 20 files, scoped before ranking. */
+  searchSessions: (query: string, files?: string[]) => invoke<SearchHit[]>('session_search', { query, limit: 20, files: files ?? null }),
   /** A session as plain Markdown: what the user and omp said (W50 §3.2, Copy as text). */
   sessionText: (file: string) => invoke<string>('session_text', { file }),
   storageReport: () => invoke<StorageReport>('storage_report'),

@@ -2,6 +2,7 @@
 import { useLocalStorage } from '@vueuse/core'
 import { ref } from 'vue'
 import type { Ref } from 'vue'
+import { kindOf } from '~/utils/omp/artifacts'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md); `pull` a pull
@@ -9,22 +10,28 @@ import type { Ref } from 'vue'
  *  `issue` a commit's, a file's change's and an issue's (plans/W49-more-in-tabs.md). */
 export type SideView = 'overview' | 'agents' | 'artifacts' | 'outline' | 'browser' | 'loaded' | 'memory' | 'git' | 'terminal' | 'artifact' | 'plugin-view' | 'pull' | 'commit' | 'diff' | 'issue' | 'compare'
 /** Settings' sections (`SettingsTab`). */
-export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'storage' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'notifications' | 'modes' | 'projects' | 'accounts' | 'models' | 'computer' | 'memory' | 'storage' | 'mcp' | 'plugins' | 'omp' | 'shortcuts' | 'about' | 'materials'
 
 export interface UiState {
   paletteOpen: Ref<boolean>
+  paletteTerm: Ref<string>
+  backToSearch: Ref<(() => void) | undefined>
+  searchTarget: Ref<{ entryId: string, query: string } | undefined>
+  destinationOpen: Ref<boolean>
+  /** From the sidebar, open Home directly at its full project list. */
+  browseProjects: Ref<boolean>
   /** The Usage dialog (UI-OVERHAUL §7), from the sidebar's foot or the header's readout. */
   usageOpen: Ref<boolean>
-  /** The right sidebar (⌘\), as the user last set it; closed until they open it. Only session
-   *  views have one, and narrow windows hide it regardless. */
+  /** Inspecting a result changes only the current conversation, not the startup preference. */
   sidePanelOpen: Ref<boolean>
+  pinDetails: Ref<boolean>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
    *  the entry whose turn the outline picks out, or the artifact to open; `lines`, the lines of
    *  the file Git shows to pick out (a review's finding); `quiet`, open an artifact's tab without
    *  showing it. */
-  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], quiet?: boolean, seq: number } | undefined>
+  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], source?: boolean, quiet?: boolean, seq: number } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
@@ -50,8 +57,14 @@ let ui: UiState | undefined
 export function useUi(): UiState {
   ui ??= {
     paletteOpen: ref(false),
+    paletteTerm: ref(''),
+    backToSearch: ref(),
+    searchTarget: ref(),
+    destinationOpen: ref(false),
+    browseProjects: ref(false),
     usageOpen: ref(false),
-    sidePanelOpen: useLocalStorage('ompi:right-sidebar', false),
+    sidePanelOpen: ref(false),
+    pinDetails: useLocalStorage('ompi:right-sidebar', false),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
     viewRequest: ref(),
     modelPickerRequest: ref(0),
@@ -71,10 +84,21 @@ export const viewHandled = { seq: 0 }
 /** Open the right sidebar on a view: `outline` with an entry picks out that turn, `artifact` takes
  *  an artifact's name in `local/artifacts/` and opens its tab. `quiet` opens that tab behind the
  *  one shown, and leaves the sidebar as it is. */
-export function openView(view: SideView, arg?: string, lines?: [number, number], quiet = false): void {
+export function openView(view: SideView, arg?: string, target?: [number, number] | 'source', quiet = false): void {
   const u = useUi()
   if (!quiet) u.sidePanelOpen.value = true
-  u.viewRequest.value = { view, arg, lines, quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
+  u.viewRequest.value = { view, arg, lines: Array.isArray(target) ? target : undefined, source: target === 'source', quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
+}
+
+export function hasSourceView(name: string): boolean {
+  const kind = kindOf(name)
+  return kind !== 'code' && (kind !== 'image' || /\.svg$/i.test(name))
+}
+
+export function artifactOpenItems(name: string) {
+  const items = [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', name) }]
+  if (hasSourceView(name)) items.push({ label: 'Open source', icon: 'i-lucide-code', onSelect: () => openView('artifact', name, 'source') })
+  return items
 }
 
 /** What the Git view can be asked for (plans/W33-git-window.md §3.5): a part, the branches, an

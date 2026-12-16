@@ -3,12 +3,11 @@
 // projects (as many as Settings › Appearance › Sidebar says, plus any with a session open; Home
 // has the rest), each a folder of its conversations, one row each however many files hold it,
 // none indented (plans/W29 §3.1), Usage at the foot. New session, Search, Home and Settings are
-// in the top row (plans/W60 §3.4). A session shows a spinner while it runs, a dot while it waits
-// for the user, and "Finished" while a turn it ended unseen, with the user in another session,
-// waits to be read (W48).
+// in the top row (plans/W60 §3.4). Session marks match the open tabs.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { NO_PROJECT } from '~/composables/useWorkspaces'
+import { projectPaths } from '~/utils/projects'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import type { SessionMeta } from '~/utils/omp/types'
@@ -17,10 +16,12 @@ import DeleteVersionsModal from '~/components/DeleteVersionsModal.vue'
 import LabelModal from '~/components/LabelModal.vue'
 import { Bare } from '~/utils/bare'
 import { background, errorText } from '~/utils/background'
-import { conversations, shortAgo, sizeText } from '~/utils/sessions'
+import { conversations, shortAgo, sidebarPage, sizeText } from '~/utils/sessions'
 import type { SessionNode } from '~/utils/sessions'
 import { vMenu } from '~/utils/menus'
 import { unread } from '~/composables/useNotifier'
+import { sessionSignal } from '~/utils/notify'
+import type { SessionSignal } from '~/utils/notify'
 
 const tabs = useTabs()
 const ws = useWorkspaces()
@@ -29,6 +30,7 @@ const { settings } = useSettings()
 const drop = useDropRouter()
 const toast = useToast()
 const report = useReport()()
+const create = useNewProject()
 
 const SHOWN_PER_WORKSPACE = 8
 /** Rows each "Show more" adds: a project with thousands of sessions mounted at once froze the
@@ -66,33 +68,59 @@ interface Row {
   /** How many other files hold this conversation; 0 on copy rows. */
   copies: number
   active: boolean
-  running: boolean
-  waiting: boolean
-  /** Its turn finished while the user was in another session, and it hasn't been opened since (W48). */
-  unread: boolean
+  signal?: SessionSignal
+  destination: SessionMeta
   /** Agents working in it (the task tool's); they can outlast the turn that started them. */
   agents: number
 }
 
 /** The projects listed: the most recent ones, then any older one with a session open in a view,
- *  so the session in front never loses its row. Conversations without a project last, while any. */
+ *  so the session in front never loses its row. No project is always available for one-offs. */
 const listed = computed(() => {
   const all = ws.workspaces.value
   const n = settings.value.sidebar.projects
-  const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [ws.homeOf(tabs.sessionOf(t.id)?.target.cwd ?? t.target.cwd)] : [])))
-  const none = ws.noProject.value
-  return [...all.filter((w, i) => i < n || open.has(w.path)), ...(none?.sessions.length ? [none] : [])]
+  const open = new Set(tabs.tabs.value.flatMap(t => (t.kind === 'session' ? [t.target.workspaceId] : [])))
+  return all.filter((w, i) => i < n || open.has(w.id))
+})
+
+// Group history only when the index changes, not on every tab switch, fold or status update.
+const groups = computed(() => [...listed.value, ...(ws.noProject.value ? [ws.noProject.value] : [])]
+  .map(w => ({ w, roots: conversations(w.sessions) })))
+const currentProject = computed(() => tabs.activeSession.value?.target.workspaceId)
+const keep = computed(() => {
+  const byProject = new Map<string, Set<string>>()
+  for (const [file, id] of openFiles.value) {
+    const s = tabs.sessionOf(id)
+    if (!s || (id !== tabs.activeId.value && !s.dialogs.value.length && !s.pendingPlan.value && !tabs.liveStatus(file)?.needsInput)) continue
+    const project = s.target.workspaceId
+    let files = byProject.get(project)
+    if (!files) byProject.set(project, files = new Set())
+    files.add(file)
+  }
+  return byProject
 })
 const projects = computed(() =>
-  listed.value.map((w) => {
-    const roots = conversations(w.sessions)
+  groups.value.map(({ w, roots }) => {
     const limit = limits.value[w.id] ?? SHOWN_PER_WORKSPACE
-    const shown = roots.slice(0, limit)
+    const shown = sidebarPage(roots, limit, keep.value.get(w.id))
     const state = (files: SessionMeta[]) => {
-      const viewIds = files.map(f => openFiles.value.get(f.file)).filter(v => v !== undefined)
-      const st = files.map(f => tabs.liveStatus(f.file)).find(Boolean) ?? viewIds.map(v => tabs.statusOf(v)).find(Boolean)
-      const agents = Math.max(0, ...viewIds.map(v => tabs.statusOf(v).agents))
-      return { active: viewIds.includes(tabs.activeId.value ?? ''), running: !!st?.streaming || agents > 0, waiting: !!st?.needsInput, unread: files.some(f => unread.has(f.file)), agents }
+      let active = false
+      let agents = 0
+      let signal: SessionSignal | undefined
+      let destination = files[0]!
+      for (const meta of files) {
+        const id = openFiles.value.get(meta.file)
+        const view = id ? tabs.statusOf(id) : undefined
+        if (id && id === tabs.activeId.value) active = true
+        agents = Math.max(agents, view?.agents ?? 0)
+        const next = sessionSignal(view, tabs.liveStatus(meta.file), unread.has(meta.file))
+        // A collapsed copy may be the one asking or holding the unread reply.
+        if (next && (!signal || (next === 'Needs you' && signal !== next) || (next === 'Working' && signal === 'Unread reply'))) {
+          signal = next
+          destination = meta
+        }
+      }
+      return { active, agents, signal, destination }
     }
     // A row stands for every file of its conversation: it is current while any of them is open.
     const rows = (n: SessionNode): Row[] => {
@@ -102,7 +130,19 @@ const projects = computed(() =>
         ...(listCopies ? n.copies.map(c => ({ meta: c, label: c.title, copies: 0, ...state([c]) })) : []),
       ]
     }
-    return { w, rows: shown.flatMap(rows), more: roots.length - limit, limit, fewer: limit > SHOWN_PER_WORKSPACE && roots.length > SHOWN_PER_WORKSPACE }
+    const visible = shown.flatMap(rows)
+    const current = currentProject.value === w.id
+    let foldedSignal: SessionSignal | undefined
+    if (folded.value[w.id]) {
+      if (visible.some(r => r.signal === 'Needs you')) foldedSignal = 'Needs you'
+      else if (visible.some(r => r.signal === 'Working')) foldedSignal = 'Working'
+      else if (visible.some(r => r.signal === 'Unread reply')) foldedSignal = 'Unread reply'
+    }
+    return {
+      w, current, rows: visible, foldedSignal,
+      selectHeader: current && (folded.value[w.id] || !visible.some(r => r.active)),
+      more: roots.length - shown.length, limit, fewer: limit > SHOWN_PER_WORKSPACE && roots.length > SHOWN_PER_WORKSPACE,
+    }
   }),
 )
 
@@ -147,7 +187,10 @@ async function doDelete() {
   try {
     for (const s of files) {
       const viewId = openFiles.value.get(s.file)
-      if (viewId) await tabs.close(viewId)
+      if (viewId) {
+        await tabs.close(viewId)
+        if (tabs.tabs.value.some(t => t.id === viewId)) return
+      }
       await ws.deleteSession(s.file)
     }
   }
@@ -224,11 +267,13 @@ async function arm(file: string, e?: FocusEvent) {
 }
 
 const projectMenu = useProjectMenu()
+const overview = useProjectOverview()
 function workspaceActions(w: Workspace): DropdownMenuItem[][] {
   if (w.id === NO_PROJECT) return [[{ label: 'New conversation', icon: 'i-lucide-plus', kbds: kbds('newConversation'), onSelect: () => background(newConversation, report) }], projectMenu(w)]
   return [
     [
       { label: 'New session', icon: 'i-lucide-plus', onSelect: () => background(() => newSessionIn(w), report) },
+      { label: 'Project overview', icon: 'i-lucide-layout-dashboard', onSelect: () => { overview(w.id) } },
       { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(w.path), report) },
     ],
     projectMenu(w),
@@ -236,15 +281,16 @@ function workspaceActions(w: Workspace): DropdownMenuItem[][] {
 }
 
 const root = useTemplateRef<HTMLElement>('root')
+// Follow navigation, not incoming messages or a user's manual scroll.
+watch([tabs.activeId, currentProject, ui.sidebarCollapsed], () => {
+  root.value?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+}, { flush: 'post' })
 let unregister: (() => void) | undefined
 onMounted(() => {
   unregister = drop.register({
     el: () => root.value,
     priority: 1,
-    async onDrop(paths) {
-      for (const p of paths) await ws.addFolder(p)
-      toast.add({ title: paths.length === 1 ? 'Project added' : `${paths.length} projects added`, icon: 'i-lucide-folder-plus' })
-    },
+    onDrop: paths => create(paths),
   })
 })
 onBeforeUnmount(() => unregister?.())
@@ -295,16 +341,14 @@ onBeforeUnmount(() => unregister?.())
             class="h-5 w-full"
           />
         </div>
-        <p
-          v-else-if="!projects.length"
-          class="px-2 text-muted"
-        >
-          No projects yet. Open a folder, or drop one here.
-        </p>
 
         <section
           v-for="p in projects"
           :key="p.w.id"
+          :data-project="p.w.id === NO_PROJECT ? undefined : p.w.id"
+          class="project-group"
+          :class="{ current: p.current, standalone: p.w.id === NO_PROJECT }"
+          :aria-label="p.w.name"
         >
           <div
             v-menu="() => workspaceActions(p.w)"
@@ -312,18 +356,41 @@ onBeforeUnmount(() => unregister?.())
           >
             <button
               type="button"
-              class="item text-default"
-              :title="p.w.id === NO_PROJECT ? 'Conversations without a project, each in an empty folder of its own' : p.w.path"
-              :aria-expanded="!folded[p.w.id]"
-              @click="folded[p.w.id] = !folded[p.w.id]"
+              class="item project"
+              :class="{ on: p.selectHeader }"
+              :aria-current="p.selectHeader ? 'page' : undefined"
+              :title="p.w.id === NO_PROJECT ? 'One-off conversations, each in an empty folder of its own' : projectPaths(p.w).join('\n')"
+              :aria-expanded="p.rows.length ? !folded[p.w.id] : undefined"
+              @click="p.rows.length ? folded[p.w.id] = !folded[p.w.id] : background(() => newSessionIn(p.w), report)"
+              @keydown.left.prevent="p.rows.length && (folded[p.w.id] = true)"
+              @keydown.right.prevent="p.rows.length && (folded[p.w.id] = false)"
             >
-              <!-- The folder opens and closes with the project, so nothing on the right competes
-                   with the shortcuts, counts and times the other rows end in. -->
+              <ProjectMark
+                :project="p.w"
+                class="size-5! rounded-md! text-xs!"
+              />
+              <span class="truncate">{{ p.w.name }}</span>
               <UIcon
-                :name="p.w.id === NO_PROJECT ? 'i-lucide-message-square-dashed' : folded[p.w.id] ? 'i-lucide-folder' : 'i-lucide-folder-open'"
+                v-if="p.rows.length"
+                name="i-lucide-chevron-down"
+                class="chevron size-3.5 shrink-0"
+              />
+              <SessionMark
+                v-if="p.foldedSignal"
+                :signal="p.foldedSignal"
+                class="ms-auto"
+              />
+            </button>
+            <button
+              type="button"
+              class="more start"
+              :aria-label="p.w.id === NO_PROJECT ? 'New conversation without a project' : `New session in ${p.w.name}`"
+              @click="background(() => newSessionIn(p.w), report)"
+            >
+              <UIcon
+                name="i-lucide-plus"
                 class="size-4"
               />
-              <span class="label">{{ p.w.name }}</span>
             </button>
             <UDropdownMenu
               :items="workspaceActions(p.w)"
@@ -342,7 +409,10 @@ onBeforeUnmount(() => unregister?.())
             </UDropdownMenu>
           </div>
 
-          <div v-if="!folded[p.w.id]">
+          <div
+            v-if="p.rows.length && !folded[p.w.id]"
+            class="threads"
+          >
             <div
               v-for="r in p.rows"
               :key="r.meta.file"
@@ -353,27 +423,29 @@ onBeforeUnmount(() => unregister?.())
             >
               <button
                 type="button"
-                class="item"
-                :class="{ 'on': r.active, 'text-dimmed': !r.label || !r.node }"
-                style="padding-left: 31px"
+                class="item thread"
+                :class="{ on: r.active, marked: r.signal || r.meta.ended === 'error' }"
+                :title="r.label || r.meta.lastPrompt || 'Untitled'"
                 :aria-current="r.active ? 'page' : undefined"
-                @click="open(r.meta, p.w)"
+                @click="open(r.destination, p.w)"
               >
-                <UIcon
-                  v-if="!r.node || r.node.forkedFrom"
-                  :name="r.node ? 'i-lucide-git-fork' : 'i-lucide-copy'"
-                  class="-ms-5 size-3.5 text-dimmed"
-                />
-                <UIcon
-                  v-if="r.node?.pinned"
-                  name="i-lucide-pin"
-                  class="size-3 shrink-0 text-dimmed"
-                  title="Pinned"
-                />
-                <span
-                  class="label"
-                  :class="{ 'font-medium text-highlighted': r.waiting || r.unread }"
-                >{{ r.label ?? 'Untitled' }}</span>
+                <span class="label flex items-center gap-1.5">
+                  <span
+                    class="truncate"
+                    :class="{ 'font-medium text-highlighted': r.signal === 'Needs you' || r.signal === 'Unread reply' }"
+                  >{{ r.label || r.meta.lastPrompt || 'Untitled' }}</span>
+                  <UIcon
+                    v-if="r.node?.pinned"
+                    name="i-lucide-pin"
+                    class="size-3 shrink-0 text-dimmed"
+                    title="Pinned"
+                  />
+                  <UIcon
+                    v-if="!r.node || r.node.forkedFrom"
+                    :name="r.node ? 'i-lucide-git-fork' : 'i-lucide-copy'"
+                    class="size-3.5 shrink-0 text-dimmed"
+                  />
+                </span>
                 <UIcon
                   v-if="r.meta.cwd !== p.w.path && ws.worktreeOf(r.meta.cwd)"
                   name="i-lucide-git-branch"
@@ -383,7 +455,7 @@ onBeforeUnmount(() => unregister?.())
                 <component
                   :is="armed.has(r.meta.file) ? UTooltip : Bare"
                   v-if="r.copies"
-                  :text="`omp kept ${r.copies === 1 ? 'a copy' : `${r.copies} copies`} of this conversation, written when it was open in two places. This row opens the newest.`"
+                  :text="`omp kept ${r.copies === 1 ? 'a copy' : `${r.copies} copies`} of this conversation, written when it was open in two places. ${r.destination.file === r.meta.file ? 'This row opens the newest.' : 'This row opens the marked session.'}`"
                 >
                   <span class="copies num">+{{ r.copies }}</span>
                 </component>
@@ -392,30 +464,18 @@ onBeforeUnmount(() => unregister?.())
                   class="copies num"
                   :title="r.agents === 1 ? '1 agent working' : `${r.agents} agents working`"
                 >{{ r.agents }}</span>
-                <i
-                  v-if="r.running"
-                  class="spin"
-                  title="Running"
+                <SessionMark
+                  v-if="r.signal"
+                  :signal="r.signal"
                 />
-                <i
-                  v-else-if="r.waiting"
-                  class="size-1.5 shrink-0 rounded-full bg-warning"
-                  title="Waiting for you"
-                />
-                <span
-                  v-else-if="r.unread"
-                  class="done group-hover:invisible group-has-data-[state=open]:invisible"
-                  title="Finished while you were elsewhere"
-                >Finished</span>
                 <small
                   v-else-if="r.meta.ended"
-                  class="group-hover:invisible group-has-data-[state=open]:invisible"
                   :class="r.meta.ended === 'error' ? 'text-error!' : ''"
                   :title="`${ENDED[r.meta.ended].why}, ${shortAgo(r.meta.lastActivityMs, now.getTime())} ago`"
                 >{{ ENDED[r.meta.ended].word }}</small>
                 <small
                   v-else
-                  class="num group-hover:invisible group-has-data-[state=open]:invisible"
+                  class="num"
                 >{{ shortAgo(r.meta.lastActivityMs, now.getTime()) }}</small>
               </button>
               <component
@@ -439,29 +499,30 @@ onBeforeUnmount(() => unregister?.())
             <button
               v-if="p.more > 0"
               type="button"
-              class="item text-dimmed"
-              style="padding-left: 31px"
+              class="item page"
               @click="limits[p.w.id] = p.limit + MORE_STEP"
             >
-              <span class="label">Show {{ Math.min(p.more, MORE_STEP) }} more</span>
+              <span class="label">Show more</span>
+              <small class="num">{{ p.more }} left</small>
             </button>
             <button
               v-if="p.fewer"
               type="button"
-              class="item text-dimmed"
-              style="padding-left: 31px"
+              class="item page"
               @click="delete limits[p.w.id]"
             >
               <span class="label">Show fewer</span>
             </button>
           </div>
         </section>
+      </div>
 
+      <div class="foot">
         <button
           v-if="ws.workspaces.value.length > listed.length"
           type="button"
-          class="item mt-1 text-dimmed"
-          @click="tabs.open({ kind: 'empty' })"
+          class="item"
+          @click="ui.browseProjects.value = true; tabs.open({ kind: 'empty' })"
         >
           <UIcon
             name="i-lucide-layout-grid"
@@ -472,18 +533,15 @@ onBeforeUnmount(() => unregister?.())
         </button>
         <button
           type="button"
-          class="item text-dimmed"
-          @click="background(() => addWorkspaceFolder().then(w => w && newSessionIn(w)), report)"
+          class="item"
+          @click="background(() => create(), report)"
         >
           <UIcon
             name="i-lucide-folder-plus"
             class="size-4"
           />
-          <span class="label">Open a folder…</span>
+          <span class="label">New project…</span>
         </button>
-      </div>
-
-      <div class="shrink-0 pt-1 pb-1">
         <button
           type="button"
           class="item"
@@ -536,15 +594,44 @@ onBeforeUnmount(() => unregister?.())
 }
 .item:hover { background: var(--ui-bg-elevated); }
 .item:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
-.item.on { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
+.project-group { --selection: var(--ui-primary); }
+.project-group + .project-group { margin-top: 12px; }
+.standalone { --selection: var(--ui-text-muted); }
+.project-group + .standalone { margin-top: 20px; }
+.project { min-height: 34px; font-weight: 550; color: var(--ui-text); }
+.current .project { color: var(--ui-text-highlighted); font-weight: 600; }
+.chevron { color: var(--ui-text-dimmed); opacity: .6; }
+.project[aria-expanded="false"] .chevron { transform: rotate(-90deg); opacity: 1; }
+.project:hover .chevron, .project:focus-visible .chevron { opacity: 1; }
+.threads { position: relative; margin-left: 18px; padding-left: 8px; }
+.threads::before { content: ''; position: absolute; inset: 1px auto 3px 0; width: 1px; background: var(--ui-border-muted); }
+.current .threads::before { background: color-mix(in srgb, var(--selection) 25%, transparent); }
+.thread, .page { gap: 6px; min-height: 30px; padding-inline: 10px 8px; font-size: 13px; }
+.thread.on::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--selection);
+}
+.item.on { background: color-mix(in srgb, var(--selection) 10%, transparent); color: var(--ui-text-highlighted); font-weight: 500; }
+.page { color: var(--ui-text-muted); font-size: 12px; }
+.foot { flex: none; border-top: 1px solid var(--ui-border-muted); padding-block: 6px 2px; }
+.foot .item { min-height: 32px; padding-inline: 10px; gap: 10px; font-size: 13px; }
 .item > .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item > small { font-size: 12px; color: var(--ui-text-dimmed); }
 .copies { flex: none; font-size: 11px; color: var(--ui-text-dimmed); }
-/* Like an unread mark: the accent's tint, small, in the place of the time. */
-.done { flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--ui-primary); background: color-mix(in srgb, var(--ui-primary) 14%, transparent); }
-/* Rows with a hover menu: the "…" replaces the time on the right. */
+/* One trailing column. Only live marks and failures stay beside the menu while it's visible. */
 .row { position: relative; }
-.row > .item { padding-right: 30px; }
+@media (hover: hover) {
+  .row:is(:hover, :focus-within, :has(.more[data-state="open"])) {
+    > .thread:not(.marked) > small { opacity: 0; }
+    > .thread.marked { padding-right: 30px; }
+  }
+}
+.row > .project { padding-right: 52px; }
 .more {
   position: absolute;
   top: 50%;
@@ -559,6 +646,14 @@ onBeforeUnmount(() => unregister?.())
   opacity: 0;
   transition: opacity .15s ease-out;
 }
-.row:hover > .more, .more:focus-visible, .more[data-state="open"] { opacity: 1; }
+.project ~ .more:not(.start) { right: 28px; }
+.more.start { opacity: .72; }
+.row:hover > .more, .row:focus-within > .more, .more[data-state="open"] { opacity: 1; }
+.more:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+@media (hover: none) {
+  .more { opacity: 1; }
+  .row > .thread { padding-right: 30px; }
+}
+@media (prefers-reduced-motion: reduce) { .item, .more { transition: none; } }
 .more:hover, .more[data-state="open"] { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
 </style>

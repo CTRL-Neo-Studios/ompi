@@ -114,7 +114,7 @@ describe('session reducer', () => {
   test('`/compact` is answered at once and shows Compacting… until it ends, however it ends', () => {
     const going = run(frames([{ type: 'manual_compaction_start' }]))
     expect(going.state.compacting).toBe(true)
-    expect(going.state.notices.at(-1)?.text).toBe('Compacting the conversation…')
+    expect(going.state.notices).toEqual([])
     const done = run(frames([{ type: 'manual_compaction_end', result: { summary: 'x' }, aborted: false }]), going.state)
     expect(done.state.compacting).toBe(false)
     expect(done.effects).toContainEqual({ type: 'reload' })

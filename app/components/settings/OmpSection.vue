@@ -450,4 +450,9 @@ const sections = computed<{ group?: string, count?: number, rows: Row[] }[]>(() 
 .row.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
 .ctl { display: flex; flex: none; align-items: center; gap: 6px; }
 .stacked .ctl { align-items: flex-start; }
+@container preferences (width < 520px) {
+  .rows.nested { margin-left: 0; }
+  .row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .ctl { flex-wrap: wrap; }
+}
 </style>

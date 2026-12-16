@@ -1,17 +1,16 @@
 // One action list feeds the ⌘K palette, keyboard shortcuts and menus.
 import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
-import type { ComputedRef } from 'vue'
+import type { Ref } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { openGit, openView, revealEntry, useUi } from './useUi'
-import { SCOPES, addWorkspaceFolder, useWorkspaces, workspaceId } from './useWorkspaces'
+import { SCOPES, useWorkspaces } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
 import { useSessionTools } from './useSessionTools'
 import { background } from '~/utils/background'
 import { firstLine } from '~/utils/omp/outline'
 import type { Item } from '~/utils/omp/transcript'
-import { baseName } from '~/utils/paths'
-import { conversationOf, conversations } from '~/utils/sessions'
+import { conversationOf } from '~/utils/sessions'
 import { kbds } from '~/utils/shortcuts'
 
 /** Every action's onSelect, with failures reported instead of dropped. */
@@ -31,9 +30,12 @@ function guarded(items: CommandPaletteItem[], report: (message: string) => void)
 const promptItems = (items: readonly Item[]): CommandPaletteItem[] =>
   items.flatMap(i => (i.kind === 'user' ? [{ label: firstLine(i.text) || '(attachments)', icon: 'i-lucide-message-square', onSelect: () => revealEntry(i.entryId) }] : [])).reverse()
 
-export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]>, messages: ComputedRef<CommandPaletteGroup<CommandPaletteItem>[]> } {
+export function useActions(scope: Ref<string>) {
   const tabs = useTabs()
   const ws = useWorkspaces()
+  const newSessionHere = useNewSessionHere()
+  const create = useNewProject()
+  const appearance = useSettings()
   const u = useUi()
   const report = useReport()()
   const move = useMoveSession()
@@ -46,20 +48,24 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
   }
 
   const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
-    const s = tabs.activeSession.value
+    const active = tabs.activeSession.value
+    const s = !scope.value || active?.target.workspaceId === scope.value ? active : undefined
+    const projects = ws.workspaces.value.filter(w => !scope.value || w.id === scope.value)
     const out: CommandPaletteGroup<CommandPaletteItem>[] = [
       {
         id: 'views',
-        label: 'Recent',
+        label: 'Views',
         items: [
           { label: 'Close this view', icon: 'i-lucide-x', kbds: kbds('closeView'), onSelect: () => tabs.activeId.value && tabs.close(tabs.activeId.value) },
           { label: 'Reopen closed view', icon: 'i-lucide-rotate-ccw', kbds: kbds('reopenView'), onSelect: () => tabs.reopenClosed() },
-          ...tabs.recent.value.slice(1).map((t, i) => ({
-            label: `Go to: ${useTabTitle(t.id)}`,
-            icon: 'i-lucide-arrow-right',
-            ...(i < 9 ? { kbds: ['meta', String(i + 1)] } : {}),
-            onSelect: () => tabs.activate(t.id),
-          })),
+          ...tabs.recent.value.slice(1).flatMap((t, i) => scope.value && t.kind === 'session' && t.target.workspaceId !== scope.value
+            ? []
+            : [{
+                label: `Go to: ${useTabTitle(t.id)}`,
+                icon: 'i-lucide-arrow-right',
+                ...(i < 9 ? { kbds: ['meta', String(i + 1)] } : {}),
+                onSelect: () => tabs.activate(t.id),
+              }]),
         ],
       },
       {
@@ -70,10 +76,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             label: 'New session',
             icon: 'i-lucide-plus',
             kbds: kbds('newSession'),
-            onSelect: () => {
-              const w = ws.byPath(s?.target.cwd ?? '') ?? ws.workspaces.value[0]
-              return w ? newSessionIn(w) : tabs.open({ kind: 'empty' })
-            },
+            onSelect: newSessionHere,
           },
           {
             label: 'New conversation without a project',
@@ -93,25 +96,14 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
             kbds: kbds('home'),
             onSelect: () => tabs.open({ kind: 'empty' }),
           },
-          {
-            label: 'New session in…',
-            icon: 'i-lucide-folder-plus',
-            children: ws.workspaces.value.map(w => ({ label: w.name, suffix: w.path, icon: 'i-lucide-folder', onSelect: () => newSessionIn(w) })),
-          },
-          {
-            label: 'Open session…',
-            icon: 'i-lucide-history',
-            children: conversations(ws.sessions.value).slice(0, 300).map(({ meta: m, label }) => ({
-              label: label ?? 'Untitled session',
-              suffix: baseName(m.cwd),
-              icon: 'i-lucide-message-square',
-              onSelect: () => {
-                const w = ws.byPath(m.cwd)
-                tabs.openSession({ cwd: m.cwd, workspaceId: w?.id ?? workspaceId(m.cwd), file: m.file })
-              },
-            })),
-          },
-          { label: 'Open a folder…', icon: 'i-lucide-folder-open', onSelect: () => addWorkspaceFolder() },
+          ...(projects.length
+            ? [{
+                label: 'New session in…',
+                icon: 'i-lucide-folder-plus',
+                children: projects.map(w => ({ label: w.name, suffix: w.path, icon: 'i-lucide-folder', onSelect: () => newSessionIn(w) })),
+              }]
+            : []),
+          { label: 'New project…', icon: 'i-lucide-folder-plus', onSelect: () => create() },
         ],
       },
     ]
@@ -158,7 +150,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
           { label: 'Forget remembered approvals', icon: 'i-lucide-eraser', onSelect: () => s.prompt('/forget-approvals') },
           { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(s) },
-          { label: 'Move to another folder…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
+          { label: 'Move to another project…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
           // Pin, export, share, copy (plans/W50-sessions.md §3.2), once omp has written the file.
           ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
           { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },
@@ -183,7 +175,7 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
       // Commands, skills and the rest show once there is a query: each row costs ~1.5 ms to mount,
       // and listing them all on open more than doubled the palette's open time (PERFORMANCE.md).
       // The composer's `/` menu lists them without a query.
-      for (const [src, items] of bySource) out.push({ id: `cmd-${src}`, label: SOURCE_LABEL[src] ?? src, items, postFilter: (term, found) => (term ? found : []) })
+      for (const [src, items] of bySource) out.push({ id: `cmd-${src}`, label: SOURCE_LABEL[src] ?? src, items })
     }
     out.push({
       id: 'app',
@@ -195,6 +187,15 @@ export function useActions(): { groups: ComputedRef<CommandPaletteGroup<CommandP
         ...(tabs.active.value?.kind === 'session' ? [{ label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: kbds('details'), onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) }] : []),
         { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],
+    })
+    out.push({
+      id: 'theme',
+      label: 'Theme',
+      items: (['system', 'day', 'night'] as const).map(mode => ({
+        label: mode === 'system' ? 'System theme' : mode === 'day' ? 'Light theme' : 'Dark theme',
+        icon: mode === 'system' ? 'i-lucide-monitor' : mode === 'day' ? 'i-lucide-sun' : 'i-lucide-moon',
+        onSelect: () => appearance.update('appearance', { mode }),
+      })),
     })
     return out.map(g => ({ ...g, items: guarded(g.items ?? [], report) }))
   })

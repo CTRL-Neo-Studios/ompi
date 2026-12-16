@@ -81,10 +81,10 @@ const rememberItems = computed(() => {
 /** "Always allow <tool> here": a workspace rule, then this call approved once. */
 async function alwaysAllow(d: ApprovalDialog) {
   const tool = d.approval?.toolName ?? /^Allow tool: (\S+)/.exec(d.title)?.[1]
-  const w = ws.byPath(props.session.target.cwd)
+  const w = ws.byId(props.session.target.workspaceId)
   if (tool && w) {
     const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
-    await ws.setPrefs(w.path, { rules })
+    await ws.setPrefs(w.id, { rules })
     await host.setWorkspaceRules(w.id, rules)
   }
   await props.session.answer(d, approveOnce(d))

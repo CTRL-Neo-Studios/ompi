@@ -371,7 +371,7 @@ const isHere = (path: string) => sameFolder(path) === sameFolder(here.value)
 const short = (path: string) => tilde(path, ws.home.value)
 const sessionsIn = (path: string) => ws.sessions.value.filter(s => sameFolder(s.cwd) === sameFolder(path)).length
 function openThere(w: Worktree): void {
-  const p = ws.byPath(w.path) ?? ws.byPath(here.value)
+  const p = ws.byId(props.session.target.workspaceId)
   if (p) tabs.openSession({ cwd: w.path, workspaceId: p.id, model: p.prefs.model })
 }
 async function removeWorktree(w: Worktree): Promise<void> {
@@ -499,9 +499,14 @@ const worktreeMenu = (w: Worktree): MenuItems => [
 
             <p
               v-if="!sections.length"
-              class="side-note"
+              class="side-note flex items-center gap-3"
             >
-              Nothing to commit: the working tree matches the last commit.
+              <span
+                v-if="!operation && !stashes.length && !session.changes.value.length"
+                class="etching sheets"
+                aria-hidden="true"
+              />
+              No changes to commit.
             </p>
 
             <section

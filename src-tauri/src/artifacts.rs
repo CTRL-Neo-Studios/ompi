@@ -398,11 +398,11 @@ fn modified_ms(meta: &std::fs::Metadata) -> u64 {
 /// the newest version: when it differs from the last write, edit or user's version, it is one
 /// more (`disk`).
 // ponytail: re-reads every transcript per call; cache by transcript size if long sessions make it slow.
-pub fn history(agent_dir: &str, file: &str) -> Result<Vec<History>, String> {
+pub fn history(agent_dir: &str, file: &str, only: Option<&str>) -> Result<Vec<History>, String> {
     let session = owned_session_file(agent_dir, file)?;
     let folder = session.with_extension("");
     let mut by: BTreeMap<String, (Vec<Version>, String)> = BTreeMap::new();
-    for h in hits(&session, &folder, None) {
+    for h in hits(&session, &folder, only) {
         let e = by.entry(h.name).or_default();
         e.0.push(Version { at: h.at, agent: h.agent, tool: h.tool, size: h.text.len() as u64 });
         e.1 = h.text;
@@ -411,6 +411,9 @@ pub fn history(agent_dir: &str, file: &str) -> Result<Vec<History>, String> {
     let Ok(rd) = std::fs::read_dir(folder.join(ARTIFACTS)) else { return Ok(out) };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
+        if only.is_some_and(|o| o != name) {
+            continue;
+        }
         let Ok(meta) = entry.metadata() else { continue };
         if !meta.is_file() || artifact_name(&name).is_none() {
             continue;
@@ -613,7 +616,11 @@ mod tests {
         let agent = base.to_string_lossy().into_owned();
         let file = project.join("s1.jsonl").to_string_lossy().into_owned();
 
-        let h = history(&agent, &file).unwrap();
+        let h = history(&agent, &file, None).unwrap();
+        let single = history(&agent, &file, Some("notes.md")).unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].name, "notes.md");
+        assert_eq!(single[0].versions.iter().map(|v| v.tool).collect::<Vec<_>>(), ["write", "edit", "disk"]);
         let summary: Vec<(&str, Vec<(&str, &str)>)> = h.iter().map(|a| (a.name.as_str(), a.versions.iter().map(|v| (v.tool, v.agent.as_str())).collect())).collect();
         let page = h.iter().find(|a| a.name == "page.html").unwrap();
         assert_eq!(page.versions.iter().map(|v| v.at).collect::<Vec<_>>(), [100, 200, 220]);
@@ -661,7 +668,7 @@ mod tests {
         std::os::unix::fs::symlink(base.join("outside.md"), art.join("link.md")).unwrap();
         let agent = base.to_string_lossy().into_owned();
         let file = project.join("s1.jsonl").to_string_lossy().into_owned();
-        let tools = |name: &str| history(&agent, &file).unwrap().into_iter().find(|a| a.name == name).unwrap().versions.into_iter().map(|v| v.tool).collect::<Vec<_>>();
+        let tools = |name: &str| history(&agent, &file, Some(name)).unwrap().remove(0).versions.into_iter().map(|v| v.tool).collect::<Vec<_>>();
 
         // Only an existing artifact, directly in the folder, can be written.
         for bad in ["../s1.jsonl", "sub/x.md", ".hidden", "missing.md", ""] {

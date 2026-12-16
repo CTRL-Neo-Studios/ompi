@@ -15,7 +15,7 @@ const props = defineProps<{ session: Session }>()
 const toast = useToast()
 const overlay = useOverlay()
 const ws = useWorkspaces()
-const tabs = useTabs()
+const openHistory = useOpenHistory()
 
 /** Rows drawn per group; the rest are counted. */
 // ponytail: a cap, not virtual scrolling; omp keeps at most 1,000 unsummarised per project (§6).
@@ -78,8 +78,7 @@ const SOURCES: Record<string, string> = {
 const when = (ts: string | null | undefined) => (ts ? new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '')
 const sessionTitle = (m: SessionMeta | undefined) => m?.title ?? m?.lastPrompt ?? undefined
 function openSession(m: SessionMeta): void {
-  const w = ws.byPath(m.cwd)
-  if (w) tabs.openSession({ cwd: m.cwd, workspaceId: w.id, file: m.file })
+  void openHistory(m)
 }
 
 // Search: omp's own recall, so hits are ranked as the model would get them.

@@ -16,8 +16,10 @@
 import type { Session } from '~/composables/useSession'
 import type { ItemGroup } from '~/utils/omp/transcript'
 import { groupItems, rewindable } from '~/utils/omp/transcript'
+import { reviewSteps } from '~/utils/omp/insights'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { findMatches, firstFrom, occurrences, promptNear, stepMatch } from '~/utils/find'
+import { matchPattern, searchTerms } from '~/utils/search'
 
 const props = defineProps<{
   session: Session
@@ -144,11 +146,9 @@ useEventListener(scroller, 'scroll', () => {
 // scrolled (QOL1-PATCH1 §3.8). Otherwise keep the block being read where it is: WebKit has no
 // CSS scroll anchoring. The anchor is the first step in view, noted at every scroll the user makes.
 let anchor: { el: Element, top: number } | undefined
-/** The first block whose bottom is below `viewTop` (default: the view's top). */
-function blockInView(el: HTMLElement, viewTop = el.getBoundingClientRect().top): HTMLElement | undefined {
-  const blocks = root.value?.querySelectorAll<HTMLElement>(':scope > article')
-  if (!blocks?.length) return undefined
-  // Blocks are in order: a binary search.
+/** The first block reaching the reading line. Both articles and prose blocks are in order. */
+function firstBelow<T extends Element>(blocks: ArrayLike<T>, viewTop: number): T | undefined {
+  if (!blocks.length) return
   let lo = 0
   let hi = blocks.length - 1
   while (lo < hi) {
@@ -158,14 +158,25 @@ function blockInView(el: HTMLElement, viewTop = el.getBoundingClientRect().top):
   }
   return blocks[lo]
 }
-/** The first block in view and, inside it, the first step in view: a reply can be taller than the
- *  view, and something growing inside it above the step being read must still be compensated. */
-function firstInView(el: HTMLElement): { block: HTMLElement, target: HTMLElement } | undefined {
-  const block = blockInView(el)
-  if (!block) return undefined
-  const viewTop = el.getBoundingClientRect().top
-  const step = [...block.querySelectorAll<HTMLElement>('.msg')].find(s => s.getBoundingClientRect().bottom > viewTop)
-  return { block, target: step ?? block }
+function blockInView(viewTop: number) {
+  return root.value && firstBelow(root.value.querySelectorAll<HTMLElement>(':scope > article'), viewTop)
+}
+/** A long answer rewraps when a sidebar opens. Hold the paragraph being read, not the start of the answer. */
+function readingTarget(el: HTMLElement) {
+  const top = readingLine(el)
+  const block = blockInView(top)
+  if (!block) return
+  for (const step of block.querySelectorAll<HTMLElement>('.msg')) {
+    const rect = step.getBoundingClientRect()
+    if (rect.bottom <= top) continue
+    if (rect.top >= top) return step
+    for (const answer of step.querySelectorAll<HTMLElement>(':scope > .answer')) {
+      const bounds = answer.getBoundingClientRect()
+      if (bounds.top <= top && bounds.bottom > top) return firstBelow(answer.children, top) ?? step
+    }
+    return step
+  }
+  return block
 }
 // Where the view is, for the outline's mark (plans/W29 §3.3): the entry of the block at the
 // reading line, just under the header (the scroller's scroll padding), where a jump to an entry
@@ -182,11 +193,11 @@ function noteInView() {
   requestAnimationFrame(() => {
     noting = false
     const el = scroller.value
-    noteGroup(el && props.active ? blockInView(el, readingLine(el))?.dataset.group : undefined)
+    noteGroup(el && props.active ? blockInView(readingLine(el))?.dataset.group : undefined)
   })
 }
 function noteAnchor(el: HTMLElement) {
-  const t = firstInView(el)?.target
+  const t = readingTarget(el)
   anchor = t && { el: t, top: t.getBoundingClientRect().top }
 }
 function keepAnchor() {
@@ -224,6 +235,9 @@ watch(blocks, track, { flush: 'post' })
 onMounted(() => {
   scroller.value = root.value?.closest<HTMLElement>('.overflow-y-auto') ?? null
   gap = root.value ? Number.parseFloat(getComputedStyle(root.value).rowGap) || 0 : 0
+  // The sticky composer can grow after the last article has settled.
+  if (root.value?.parentElement) sizes.observe(root.value.parentElement)
+  if (scroller.value) sizes.observe(scroller.value)
   track()
   // At the end, before the first paint unless the pane isn't laid out yet.
   if (scroller.value?.clientHeight) toEnd()
@@ -403,7 +417,7 @@ let place: { end: true } | { el: Element, offset: number } | undefined
 watch(() => props.active, (on) => {
   const el = scroller.value
   if (on || !el) return
-  const t = stuck ? undefined : firstInView(el)?.target
+  const t = stuck ? undefined : readingTarget(el)
   place = t ? { el: t, offset: t.getBoundingClientRect().top - el.getBoundingClientRect().top } : { end: true }
 })
 watch(() => props.active, (on) => {
@@ -420,6 +434,39 @@ watch(() => props.active, (on) => {
   noteAnchor(el)
 }, { flush: 'post' })
 
+// A deep result may arrive before the tab mounts or before its older pages have loaded.
+watchPostEffect(() => {
+  const hit = ui.searchTarget.value
+  if (!hit || !props.active || !scroller.value || groupOf(hit.entryId) < 0) return
+  ui.searchTarget.value = undefined
+  void jumpTo(hit, hit.query)
+})
+
+function flashMatch(target: HTMLElement, query: string) {
+  const pattern = matchPattern(searchTerms(query))
+  if (!pattern) return
+  const walk = document.createTreeWalker(target, NodeFilter.SHOW_TEXT)
+  for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+    const match = pattern.exec(node.data)
+    if (!match) continue
+    const range = new Range()
+    range.setStart(node, match.index)
+    range.setEnd(node, match.index + match[0].length)
+    const rect = range.getBoundingClientRect()
+    if (!rect.height) continue
+    const mark = new Highlight(range)
+    CSS.highlights.set('search-result', mark)
+    const el = scroller.value!
+    el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
+    setTimeout(() => {
+      if (CSS.highlights.get('search-result') === mark) CSS.highlights.delete('search-result')
+    }, 1800)
+    return
+  }
+  // Rendered Markdown may not contain the literal source.
+  target.animate({ backgroundColor: 'var(--ui-bg-accented)' }, 1200)
+}
+
 // Show in transcript (the sidebar's changed files, the browser's screenshot, the outline): mount
 // the block, then scroll it to the reading line, under the header, where the outline's mark reads
 // (§3.3); a step folded into a run of work (W18) has its block gone to. Blocks it passes may change
@@ -427,9 +474,10 @@ watch(() => props.active, (on) => {
 // the scroll has settled and goes again until the block is there, or the view can't go further;
 // the band is tended once it has landed. The outline's Rewind to here asks for the rewind's
 // preview as it goes.
-watch(() => ui.revealRequest.value, async (r) => {
+watch(ui.revealRequest, r => r && jumpTo(r))
+async function jumpTo(r: { entryId: string, action?: string }, search?: string) {
   const el = scroller.value
-  if (!r || !props.active || !el) return
+  if (!props.active || !el) return
   const i = groupOf(r.entryId)
   if (i < 0) return
   if (r.action === 'rewind') emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
@@ -439,16 +487,19 @@ watch(() => ui.revealRequest.value, async (r) => {
   if (!target) return
   jumping = true
   for (let tries = 0; tries < 4; tries++) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    target.scrollIntoView({ behavior: search ? 'instant' : 'smooth', block: 'start' })
     await new Promise(resolve => setTimeout(resolve, 600))
     const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
     if (atEnd || Math.abs(target.getBoundingClientRect().top - readingLine(el)) <= 24) break
   }
   jumping = false
+  if (!props.active || !target.isConnected) return
+  if (search) flashMatch(target, search)
   // The turn gone to is the one marked, also when the view ends before it reaches the line.
-  noteGroup(groups.value[i]!.id)
+  const group = groups.value[groupOf(r.entryId)]
+  if (group) noteGroup(group.id)
   schedule()
-})
+}
 
 /** The block of an entry, by index. */
 function groupOf(entryId: string): number {
@@ -618,20 +669,20 @@ function toPrompt(dir: 1 | -1) {
       :data-role="b.role"
       :data-group="'steps' in b ? b.id : undefined"
       class="relative w-full px-[13px]"
-      :class="{ 'mt-2': b.role === 'user' }"
+      :class="{ 'mt-4': b.role === 'user' }"
     >
       <div
         data-slot="container"
         class="relative flex items-start pb-7"
-        :class="{ 'ms-auto max-w-[75%] justify-end': b.role === 'user' }"
+        :class="{ 'ms-auto max-w-[85%] justify-end': b.role === 'user' }"
       >
-        <!-- `w-full` on both sides, as SessionTab passed it to UChatMessages: a user turn's action
-             row spans the column's 75%, not just the bubble. -->
+        <!-- Keep room for actions even on a short prompt. -->
         <div class="relative w-full min-w-0 text-pretty wrap-break-word">
           <MessageGroup
             v-if="'steps' in b"
             :session="session"
             :group="b"
+            :review-steps="reviewSteps(session.items.value, b)"
             :live="joins && b === groups.at(-1)"
             :going="continues && b === groups.at(-1)"
             :cut-from="cutFrom"
@@ -641,11 +692,11 @@ function toPrompt(dir: 1 | -1) {
           <OmpMarkdown
             v-else-if="b.id === 'pending' && settings.composer.markdown"
             :value="bubbleMarkdown(session.pendingPrompt.value?.text ?? '')"
-            class="you ms-auto w-fit max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
+            class="you ms-auto w-fit max-w-full rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
           />
           <p
             v-else-if="b.id === 'pending'"
-            class="you ms-auto w-fit max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
+            class="you ms-auto w-fit max-w-full rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
           >
             {{ session.pendingPrompt.value?.text }}
           </p>
@@ -672,7 +723,36 @@ function toPrompt(dir: 1 | -1) {
 </template>
 
 <style>
+/* Keep prose at reading width. Tables, code, images and diffs can use the full column. */
+[role="log"] :is(.answer, .you) { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+[role="log"] .answer { width: 100%; }
+[role="log"] .answer :is(p, ul, ol, blockquote) { max-width: 74ch; margin-block: .75em; line-height: inherit; }
+[role="log"] .answer :is(ul, ol) { padding-inline-start: 1.4em; }
+[role="log"] .answer li { margin-block: .25em; line-height: inherit; }
+[role="log"] :is(.answer, .you) li::marker { color: var(--ui-text-muted); }
+[role="log"] .you :is(p, li) { line-height: inherit; }
+[role="log"] .answer pre { overflow-x: auto; white-space: pre; font-size: 13px; line-height: 1.6; }
+[role="log"] .answer li > :is(p, ul, ol) { margin-block: .25em; }
+[role="log"] :is(.answer, .you) :is(h1, h2, h3, h4) {
+  margin-block: 1.35em .4em;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -.015em;
+  border: 0;
+  padding: 0;
+}
+[role="log"] .answer h1 { font-size: 1.4em; }
+[role="log"] .answer h2 { font-size: 1.2em; }
+[role="log"] .answer h3 { font-size: 1.07em; }
+[role="log"] .answer h4, [role="log"] .you :is(h1, h2, h3, h4) { font-size: 1em; }
+[role="log"] .answer :is(h1, h2, h3, h4) + :is(p, ul, ol) { margin-top: 0; }
+[role="log"] :is(.answer, .you) > :first-child,
+[role="log"] .answer.stream-water > :first-child > :first-child { margin-top: 0; }
+[role="log"] :is(.answer, .you) > :last-child,
+[role="log"] .answer.stream-water > :last-child > :last-child { margin-bottom: 0; }
+
 /* Find's matches (FindBar), the current one stronger. */
+::highlight(search-result) { background-color: color-mix(in oklab, var(--ui-primary) 40%, transparent); }
 ::highlight(find) { background-color: color-mix(in oklab, var(--ui-warning) 30%, transparent); }
 ::highlight(find-current) { background-color: color-mix(in oklab, var(--ui-warning) 75%, transparent); }
 </style>

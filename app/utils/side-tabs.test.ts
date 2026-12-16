@@ -30,6 +30,17 @@ describe('sidebar tabs', () => {
     expect(names(list)).toEqual(['0.md', ...Array.from({ length: MAX_OPEN - 2 }, (_, i) => `${i + 2}.md`), 'new.md'])
   })
 
+  test('opening a ninth file skips unsaved edits and the foreground tab, even while saving fails', () => {
+    let list: OpenArtifact[] = []
+    for (let i = 0; i < MAX_OPEN; i++) list = openArtifact(list, a(`${i}.md`), i)
+    const pending = new Map(list.map(t => [t.name, true]))
+    expect(openArtifact(list, a('new.md'), 10, undefined, pending)).toBe(list)
+    pending.delete('0.md')
+    pending.delete('3.md')
+    const next = openArtifact(list, a('new.md'), 10, '0.md', pending)
+    expect(names(next)).toEqual([...names(list).filter(n => n !== '3.md'), 'new.md'])
+  })
+
   test('closing shows the next tab, else the previous, else the view', () => {
     const list = [a('x'), a('y'), a('z')].map((t, i) => ({ ...t, shownAt: i }))
     expect(shownAfterClose(list, 'y')).toBe('z')

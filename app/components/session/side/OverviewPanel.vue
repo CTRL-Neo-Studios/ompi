@@ -2,7 +2,7 @@
 // The Session view (UI-OVERHAUL §7, plans/W12-focus.md §3.3): what is live open, what is finished
 // or reference folded to one line, and a section with nothing to say not shown. How full the
 // context is shows as a percentage and a bar (Minimal) or a large figure over a grid of 100 dots,
-// one per percent (Default); what fills it opens on a click, and hovering a row picks out its share.
+// one per percent; what fills it opens on a click, and hovering a row picks out its share.
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import type { ContextBreakdown } from '~/utils/omp/types'
@@ -24,7 +24,7 @@ const toast = useToast()
 
 // The project's folders (plans/W56-projects.md §3.5).
 const project = computed(() => props.session.target.project?.())
-const workspace = computed(() => useWorkspaces().byPath(props.session.target.cwd))
+const workspace = computed(() => ws.byId(props.session.target.workspaceId))
 const folders = useProjectFolders()
 const terminals = useTerminals()
 const folderMenu = (path: string): MenuItems => [
@@ -63,7 +63,7 @@ const compactAt = computed(() => {
   return { tokens, percent: Math.round((tokens / capacity.value) * 100) }
 })
 const dots = computed(() => contextDots(parts.value.length ? parts.value : [{ tokens: used.value }], capacity.value))
-// Default: each filled dot takes the field's colour where it sits, the newest hottest (§5).
+// Each filled dot takes the field's colour where it sits, the newest hottest (§5).
 const field = useField()
 const filledCount = computed(() => dots.value.filter(d => d.filled).length)
 const dotColour = (i: number) => {
@@ -89,7 +89,7 @@ const ws = useWorkspaces()
 /** Shown when the session works outside its project's folder: a worktree, or after `/move`. */
 const folder = computed(() => {
   const cwd = props.session.target.cwd
-  return sameFolder(ws.byPath(cwd)?.path ?? '') === sameFolder(cwd) ? undefined : tilde(cwd, ws.home.value)
+  return sameFolder(workspace.value?.path ?? '') === sameFolder(cwd) ? undefined : tilde(cwd, ws.home.value)
 })
 watch(() => [props.session.settled.value, props.session.handle.value, props.session.target.cwd] as const, async () => {
   if (props.session.handle.value === undefined) return
@@ -153,7 +153,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 </script>
 
 <template>
-  <div class="side-pane">
+  <div class="side-pane overview">
     <SideSection
       v-if="jobs.running.length || jobs.recent.length"
       id="side-jobs"
@@ -315,18 +315,18 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
     <button
       v-if="session.agents.value.length"
       type="button"
-      class="side-sec flex items-center gap-1 text-left hover:text-highlighted"
+      class="flex min-h-[30px] items-center gap-1.5 text-left text-[13px] text-default hover:text-highlighted"
       @click="openView('agents')"
     >
-      <span>Agents</span>
-      <span class="num">· {{ agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished` }}</span>
+      <span class="mr-auto font-medium">Agents</span>
+      <span class="num text-xs text-dimmed">{{ agentsRunning ? `${agentsRunning} running` : `${session.agents.value.length} finished` }}</span>
       <UIcon
         name="i-lucide-arrow-right"
         class="size-3"
       />
     </button>
 
-    <SideSection title="Compact">
+    <SideSection title="Compact context">
       <div class="flex flex-col gap-1.5">
         <UInput
           v-model="compactNote"
@@ -347,7 +347,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 
     <!-- The project's folders and words (plans/W56-projects.md §3.5): reference, folded. -->
     <SideSection
-      v-if="project && (project.folders.length > 1 || project.folders.some(f => f.tags.length))"
+      v-if="project"
       title="Folders"
       :summary="String(project.folders.length)"
     >
@@ -377,7 +377,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
         class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
         @click="folders(workspace)"
       >
-        Folders…<UIcon
+        Project settings…<UIcon
           name="i-lucide-chevron-right"
           class="size-3.5"
         />
@@ -502,6 +502,8 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 </template>
 
 <style scoped>
+.overview { gap: 4px; }
+.overview > section:has(> .fold[aria-expanded="true"]) { margin-bottom: 10px; }
 .kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
 .kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
 .kv.part { cursor: default; border-radius: 4px; }
@@ -519,7 +521,8 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 .matrix { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin: 16px 0 14px; }
 .matrix i { aspect-ratio: 1; border-radius: 50%; background: var(--ui-bg-accented); transition: opacity .15s ease-out; }
 .matrix i.f { background: var(--ui-text-highlighted); animation: pop .2s var(--ease-out) backwards; }
-:root[data-preset="default"] .matrix i.f { transition: opacity .15s ease-out, background-color .4s linear; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .matrix i.f { transition: opacity .15s ease-out, background-color .4s linear; }
+:root[data-preset="digitization"] .matrix i:not(.f, .at) { scale: .55; }
 @keyframes pop { from { background: var(--ui-bg-accented); transform: scale(.4); } }
 .matrix[data-pick] i.f { opacity: .22; }
 .matrix[data-pick="0"] i[data-part="0"], .matrix[data-pick="1"] i[data-part="1"], .matrix[data-pick="2"] i[data-part="2"],

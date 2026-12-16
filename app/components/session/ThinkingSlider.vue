@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// How hard the model thinks, inside the model popover (UI-OVERHAUL §7, Island). Minimal shows a
-// still gradient bar; Default a row of ticks that rise in one quick sweep when the level changes.
+// Thinking effort: a gradient in Minimal, a pixel meter in Digitization, ticks elsewhere.
 // The accent marks the slider head. A native range input under it does the work.
 const props = defineProps<{ levels: string[], level?: string, disabled?: boolean }>()
 const emit = defineEmits<{ change: [level: string] }>()
@@ -30,7 +29,7 @@ function onInput(e: Event) {
 <template>
   <div
     class="think"
-    :data-off="index === 0"
+    :data-off="level === 'off'"
     :style="{ '--w': `${fraction * 100}%`, '--c1': stops[0], '--c2': stops[1], '--c3': stops[2] }"
   >
     <div class="label">
@@ -46,7 +45,7 @@ function onInput(e: Event) {
         <i
           v-for="i in TICKS"
           :key="i"
-          :class="{ on: i <= lit, head: i === lit }"
+          :class="{ on: i <= lit, head: i === Math.max(1, lit) }"
           :style="{ '--i': i }"
         />
       </div>
@@ -57,7 +56,7 @@ function onInput(e: Event) {
         step="1"
         :value="index"
         :disabled="disabled || levels.length < 2"
-        :aria-valuetext="level"
+        :aria-valuetext="level ?? 'default'"
         aria-label="Thinking level"
         @input="onInput"
       >
@@ -86,12 +85,22 @@ input:disabled { cursor: default; }
 .ticks i.on { background: var(--ui-text-highlighted); transform: none; }
 .ticks i.head { background: var(--ui-primary); }
 
-/* Minimal: the gradient bar with the label on it. Default (and Technical): ticks under a label row. */
+/* Minimal keeps the label inside the gradient. Other layouts use a separate label row. */
 :root[data-preset="minimal"] .micro, :root:not([data-preset="minimal"]) .plain { display: none; }
 :root:not([data-preset="minimal"]) .think { margin: 6px 14px 14px; }
 :root:not([data-preset="minimal"]) .label { position: static; justify-content: space-between; padding: 0 0 8px; color: var(--ui-text-muted); }
 :root:not([data-preset="minimal"]) .label > * { background: none; padding: 0; }
 :root:not([data-preset="minimal"]) .label > b { color: var(--ui-text-highlighted); font-family: var(--font-mono); }
 :root:not([data-preset="minimal"]) .track { height: 20px; background: none; border-radius: 0; }
+:root[data-preset="digitization"] .ticks { gap: 2px; }
+:root[data-preset="digitization"] .ticks i { border-radius: 0; transition-timing-function: steps(4); }
+:root[data-preset="digitization"] .ticks i.head { transform: none; }
+:root[data-preset="digitization"] .ticks i.on:not(.head) {
+  background: var(--ui-primary);
+  mask: radial-gradient(circle, #000 var(--dot, 1px), transparent 0) center / 4px 4px;
+}
+:root[data-preset="digitization"] .ticks i:nth-child(n+7) { --dot: 1.4px; }
+:root[data-preset="digitization"] .ticks i:nth-child(n+13) { --dot: 1.8px; }
+:root[data-preset="digitization"] .ticks i:nth-child(n+19) { --dot: 2.2px; }
 @media (prefers-reduced-motion: reduce) { .ticks i, .fill, .label > b { transition: none; animation: none; } }
 </style>

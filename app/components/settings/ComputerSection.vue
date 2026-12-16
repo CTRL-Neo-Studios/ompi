@@ -46,7 +46,7 @@ const open = (pane: 'screen' | 'accessibility') => host.computerOpenPane(pane).c
 <template>
   <SettingsSection
     title="Computer use"
-    description="omp can see your windows, click, type and use their menus, when computer use is on for a session: the switch by its composer. It asks before anything that changes something, unless the session has Full access."
+    description="Turn on Computer use in Composer options to let omp see your windows, click, type and use their menus for this session. It asks before anything that changes something, unless the session has Full access."
   >
     <div
       v-if="omp"

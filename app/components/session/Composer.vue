@@ -39,9 +39,9 @@ const toast = useToast()
 const { settings } = useSettings()
 const markdown = computed(() => settings.value.composer.markdown)
 const tall = ref(false)
-const text = ref('')
-const files = ref<string[]>([])
-const images = ref<ImageBlock[]>([])
+const { draft } = props.session
+const { text, files, images, pastes, pasteAsk } = draft
+const imageUrls = computed(() => images.value.map(img => `data:${img.mimeType};base64,${img.data}`))
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
@@ -49,9 +49,9 @@ const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: numb
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
-trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), () => useTabs().activeSession.value === props.session, props.session)
-// The dancing lights along its foot, drawn off the main thread (plans/W62 §3.3).
-useLightsRow(useTemplateRef<HTMLCanvasElement>('lights'), props.session, () => useTabs().activeSession.value === props.session)
+const active = () => useTabs().activeSession.value === props.session
+trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), active, props.session)
+useLightsRow(useTemplateRef<HTMLCanvasElement>('lights'), active)
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()
@@ -65,9 +65,10 @@ const menu = useTemplateRef<HTMLElement>('menu')
 // files (omp's own search) and the other kinds that match well, `@m:` `@git:` and the like one
 // kind, `^` models, `#` pull requests and issues.
 const caret = ref('')
-/** The caret text the list was dismissed at (Esc); typing on brings it back. */
-const atDismissed = ref<string>()
-const token = computed(() => (!slash.value?.length && caret.value !== atDismissed.value ? mentionToken(caret.value) : undefined))
+/** Escape dismisses this occurrence, not future searches for the same text. */
+const atDismissed = ref(false)
+watch(caret, () => (atDismissed.value = false))
+const token = computed(() => (!slash.value?.length && !atDismissed.value ? mentionToken(caret.value) : undefined))
 /** The kind the row above the list narrows it to; back to All when the mention is done. */
 const scope = ref<MentionScope>('all')
 watch(() => !!token.value, on => on || (scope.value = 'all'))
@@ -82,14 +83,19 @@ watch(text, () => void nextTick(readCaret))
 const found = ref<FileHit[]>([])
 /** Each search's number: an answer to an older one is dropped. */
 let asked = 0
-watch(() => at.value?.query, async (query) => {
+watch([() => at.value?.query, props.session.projectRevision], async ([query]) => {
   const n = ++asked
   if (query === undefined) return void (found.value = [])
   const hits = await props.session.findFiles(query).catch(() => [])
   if (n === asked) found.value = hits
 })
-/** A path relative to the session's folder, as the list and omp use; undefined outside it. */
-const inFolder = (path: string): string | undefined => inside(props.session.target.cwd, path) || undefined
+/** Match the bridge's relative paths here and absolute paths in the other folders. */
+const roots = computed(() => props.session.target.project?.()?.folders ?? [])
+function inFolder(path: string): string | undefined {
+  const here = inside(props.session.target.cwd, path)
+  if (here) return here
+  if (roots.value.some(f => inside(f.path, path))) return path
+}
 // Files with uncommitted changes get a dot; read once each time the list opens.
 const dirty = ref<ReadonlySet<string>>(new Set())
 watch(() => !!at.value, async (open) => {
@@ -143,9 +149,18 @@ const queued = computed(() => {
 
 const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"` : `@${p}`)
 
-/** Long pastes behind their tokens in the text, by number (plans/W42 §3.2). */
-const pastes = ref(new Map<number, Paste>())
-let pasteCount = 0
+const preview = shallowRef<{ title: string, kind: 'paste' | 'image', content: string }>()
+function showPreview(kind: 'paste' | 'image', id: number) {
+  const content = kind === 'image' ? imageUrls.value[id - 1] : pastes.value.get(id)?.text
+  if (content !== undefined) preview.value = { kind, content, title: `${kind === 'image' ? 'Image' : 'Pasted text'} #${id}` }
+}
+
+function attached(token: string): boolean {
+  const n = Number(token.slice(token.lastIndexOf('#') + 1, -1))
+  if (token.startsWith('[Image')) return n > 0 && n <= images.value.length
+  const paste = pastes.value.get(n)
+  return !!paste && pasteToken(paste, n) === token
+}
 
 function compose(): string {
   const paths = files.value.map(f => inside(props.session.target.cwd, f) || f)
@@ -161,7 +176,7 @@ function sent(): void {
 
 /** Put `s` at the caret, in place of a selection. */
 function insertAtCaret(s: string): void {
-  if (markdown.value) return editor.value?.insert(s)
+  if (markdown.value && editor.value) return editor.value.insert(s)
   const box = prompt.value?.textareaRef
   if (!box) return void (text.value += s)
   const a = box.selectionStart
@@ -183,10 +198,9 @@ function removeImage(i: number): void {
 }
 
 // Long pastes (§3.2): a token in the text; from omp's line count, its choice first.
-const pasteAsk = ref<string>()
 function attachPaste(content: string, how: 'block' | 'inline'): void {
   const p: Paste = { text: content, wrapped: how === 'block' }
-  const n = ++pasteCount
+  const n = ++draft.pasteCount
   pastes.value = new Map(pastes.value).set(n, p)
   insertAtCaret(`${pasteToken(p, n)} `)
 }
@@ -212,7 +226,6 @@ const sideEarlier = ref(false)
 // Goal… and Loop… from the Mode menu (plans/W43-modes.md §3.2, §3.3); a loop's round waits
 // while a draft is being written.
 const modeForm = ref<'goal' | 'loop'>()
-watch(text, t => props.session.setDrafting(!!t.trim()), { immediate: true })
 
 // Send later (§3.8).
 const atTime = ref<string>()
@@ -239,7 +252,8 @@ function sendAt(): void {
   void sendLater(at)
 }
 const laterMenu = computed(() => [
-  laterChoices(Date.now()).map(c => ({ label: c.label, icon: 'i-lucide-clock', onSelect: () => void sendLater(c.at) })),
+  // A draft can outlive the menu's initial render. Count from the click.
+  laterChoices(Date.now()).map((c, i) => ({ label: c.label, icon: 'i-lucide-clock', onSelect: () => void sendLater(laterChoices(Date.now())[i]!.at) })),
   [
     { label: 'At a time…', icon: 'i-lucide-alarm-clock', onSelect: () => (atTime.value = '') },
     { label: 'When the usage limit resets', icon: 'i-lucide-rotate-ccw', onSelect: () => void sendLater('reset') },
@@ -320,6 +334,7 @@ const agentBusy = computed(() => !!agent.value?.busy)
 const agentWakes = computed(() => !!agent.value && !agent.value.busy && !agent.value.advisor && props.session.caps.value.agents)
 
 async function send(mode: 'send' | 'followUp') {
+  stopTyping()
   const s = props.session
   const raw = text.value.trim()
   tall.value = false
@@ -375,14 +390,15 @@ async function send(mode: 'send' | 'followUp') {
   const message = compose()
   if (!message && !images.value.length) return
   const imgs = images.value
-  const kept = { files: files.value, pastes: pastes.value }
+  const kept = { text: text.value, files: files.value, pastes: pastes.value }
   sent()
+  if (s.atStart.value) focusInput()
   try {
     if (mode === 'followUp' && s.streaming.value) await s.followUp(message)
     else await s.prompt(message, imgs)
   }
   catch (e) {
-    text.value = raw
+    text.value = kept.text
     files.value = kept.files
     images.value = imgs
     pastes.value = kept.pastes
@@ -391,6 +407,7 @@ async function send(mode: 'send' | 'followUp') {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
   // Earlier prompts by search (§3.4).
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
     e.preventDefault()
@@ -401,7 +418,7 @@ function onKeydown(e: KeyboardEvent) {
   if (hits.length) {
     if (e.key === 'Escape') {
       e.preventDefault()
-      atDismissed.value = caret.value
+      atDismissed.value = true
       return
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -409,7 +426,7 @@ function onKeydown(e: KeyboardEvent) {
       selected.value = (selected.value + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length
       return
     }
-    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.isComposing)) {
+    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
       e.preventDefault()
       pick(hits[selected.value]!)
       return
@@ -460,7 +477,7 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     return
   }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+  if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     void send(e.metaKey || e.ctrlKey ? 'followUp' : 'send')
   }
@@ -606,7 +623,7 @@ const placeholder = computed(() =>
       ? 'Describe what to plan…'
       : props.session.streaming.value
         ? `Steer the current turn (${kbds('queue').map(getKbdKey).join(macOS.value ? '' : '+')} queues a follow-up)…`
-        : 'Ask omp to do something…'),
+        : props.session.atStart.value ? 'What are we working on?' : 'Ask omp to do something…'),
 )
 </script>
 
@@ -616,9 +633,14 @@ const placeholder = computed(() =>
     class="composer soft-edge"
     :class="{ fused, tall }"
   >
-    <!-- The dancing lights (plans/W61, W62): drawn in a worker (`useLightsRow`), above the glass,
-         which would blur them into a glow; in the foot's padding, under the controls. -->
+    <!-- Above the transcript blur, below the writing surface. -->
     <canvas
+      class="field-under matrix"
+      aria-hidden="true"
+    />
+    <!-- The spectrum lives on the inside edge, clear of the controls and above the glass. -->
+    <canvas
+      v-show="settings.composer.living"
       ref="lights"
       class="lights-row"
       aria-hidden="true"
@@ -643,7 +665,7 @@ const placeholder = computed(() =>
       color="neutral"
       variant="ghost"
       size="xs"
-      class="absolute top-1.5 right-1.5 z-1 text-dimmed"
+      class="absolute top-2.5 right-3 z-1 size-7 justify-center rounded-full p-0 text-muted"
       :aria-label="tall ? 'Make the prompt box short' : 'Make the prompt box tall'"
       :aria-pressed="tall"
       @click="tall = !tall; focusInput()"
@@ -663,7 +685,7 @@ const placeholder = computed(() =>
     <div
       v-if="slash?.length"
       ref="menu"
-      class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
+      class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
     >
       <button
         v-for="(c, i) in slash"
@@ -692,7 +714,7 @@ const placeholder = computed(() =>
     <div
       v-else-if="picks.length || scopes.length > 1"
       ref="menu"
-      class="absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
+      class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
       role="listbox"
       aria-label="Mentions"
     >
@@ -717,7 +739,7 @@ const placeholder = computed(() =>
         v-if="!picks.length"
         class="px-2 py-1 text-xs text-dimmed"
       >
-        Nothing here yet: type to search.
+        {{ token?.query ? 'No matches.' : 'Nothing here yet: type to search.' }}
       </p>
       <button
         v-for="(p, i) in picks"
@@ -852,7 +874,7 @@ const placeholder = computed(() =>
         size="sm"
         autofocus
         @keydown.enter.prevent="sendAt"
-        @keydown.esc.prevent="atTime = undefined"
+        @keydown.esc.prevent="atTime = undefined; focusInput()"
       />
       <UButton
         label="Schedule"
@@ -865,7 +887,7 @@ const placeholder = computed(() =>
         size="xs"
         color="neutral"
         variant="link"
-        @click="atTime = undefined"
+        @click="atTime = undefined; focusInput()"
       />
     </div>
     <ModeForm
@@ -945,48 +967,46 @@ const placeholder = computed(() =>
 
     <div
       v-if="files.length || images.length"
-      class="mb-2 flex flex-wrap gap-1"
+      class="mb-2 flex flex-wrap items-center gap-2 ps-1.5 pe-8"
     >
-      <UBadge
+      <UChatAttachment
         v-for="f in files"
         :key="f"
         v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => (files = files.filter(x => x !== f)) }], [revealItem(f), copyItem('Copy path', f)]]"
-        :label="baseName(f)"
+        :name="baseName(f)"
         :title="f"
+        description=""
         icon="i-lucide-paperclip"
-        color="neutral"
-        variant="outline"
-        class="font-mono"
-      >
-        <template #trailing>
-          <UButton
-            icon="i-lucide-x"
-            size="xs"
-            variant="link"
-            class="-me-1 p-0"
-            aria-label="Remove"
-            @click="files = files.filter(x => x !== f)"
-          />
-        </template>
-      </UBadge>
+        size="xs"
+        removable
+        class="max-w-60 min-w-0"
+        @remove="files = files.filter(x => x !== f)"
+      />
       <div
         v-for="(img, i) in images"
         :key="i"
         v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => removeImage(i) }]"
-        class="relative"
+        class="flex items-center rounded-xl border border-default bg-default pe-1.5"
       >
-        <img
-          :src="`data:${img.mimeType};base64,${img.data}`"
-          class="h-12 rounded border border-default"
-          alt="Pasted image"
-        >
-        <!-- Its number, as `[Image #N]` in the text says where it belongs (plans/W42 §3.3). -->
-        <span class="num absolute bottom-0.5 left-0.5 rounded bg-default/80 px-1 text-[10px] text-highlighted">#{{ i + 1 }}</span>
+        <UChatAttachment
+          as="button"
+          :url="imageUrls[i]"
+          :type="img.mimeType"
+          :name="`Image #${i + 1}`"
+          :aria-label="`View image #${i + 1}`"
+          aria-haspopup="dialog"
+          size="sm"
+          class="min-w-0 cursor-zoom-in border-0 hover:bg-elevated"
+          :ui="{ image: 'object-contain' }"
+          @click="showPreview('image', i + 1)"
+        />
         <UButton
           icon="i-lucide-x"
+          color="neutral"
+          variant="ghost"
           size="xs"
-          class="absolute -top-1.5 -right-1.5 rounded-full p-0.5"
-          aria-label="Remove image"
+          class="rounded-full"
+          :aria-label="`Remove Image #${i + 1}`"
           @click="removeImage(i)"
         />
       </div>
@@ -998,7 +1018,12 @@ const placeholder = computed(() =>
       :placeholder="placeholder"
       :submit-on-enter="false"
       variant="naked"
-      :ui="{ root: 'gap-1.5 rounded-none p-0 before:hidden', body: 'min-h-10 pe-6', base: 'px-0' }"
+      :ui="{
+        root: 'gap-2 rounded-none p-0 before:hidden',
+        body: 'min-h-12 ps-1.5 pe-8',
+        base: 'px-0 py-1 text-[15px] leading-6 text-highlighted placeholder:text-muted',
+        footer: '@container',
+      }"
       @keydown="onKeydown"
       @keyup="readCaret"
       @mouseup="readCaret"
@@ -1012,9 +1037,11 @@ const placeholder = computed(() =>
           ref="editor"
           v-model="text"
           :placeholder="placeholder"
+          :attached="attached"
           :on-key="onKeydown"
           :on-paste="onPaste"
           @caret="caret = $event"
+          @preview="showPreview"
         />
       </template>
       <template #footer>
@@ -1031,33 +1058,19 @@ const placeholder = computed(() =>
               {{ i ? ' · ' : '' }}<span class="kw">{{ k.word }}</span> {{ keywordNote(k) }}
             </template>
           </p>
-          <div class="flex w-full min-w-0 items-center gap-1">
+          <div class="flex w-full min-w-0 items-end gap-1">
             <SessionControls
               :session="session"
+              :later-menu="session.caps.value.schedule && text.trim() && !agent ? laterMenu : undefined"
               class="min-w-0 flex-1"
               @attach="attach"
               @form="modeForm = $event"
             />
-            <UDropdownMenu
-              v-if="session.caps.value.schedule && text.trim() && !agent"
-              :items="laterMenu"
-              :content="{ align: 'end', side: 'top' }"
-            >
-              <UButton
-                icon="i-lucide-clock"
-                color="neutral"
-                variant="ghost"
-                size="sm"
-                class="size-7 justify-center p-0"
-                aria-label="Send later"
-                title="Send later"
-              />
-            </UDropdownMenu>
             <UChatPromptSubmit
               :status="status"
               color="neutral"
-              size="sm"
-              class="ms-1 size-7 justify-center rounded-lg p-0"
+              size="md"
+              class="ms-1 size-8 shrink-0 justify-center rounded-full p-0 disabled:bg-accented disabled:text-muted disabled:opacity-100 motion-safe:transition-[background-color,color,scale] motion-safe:enabled:active:scale-95"
               :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value"
               @stop="session.abort()"
               @click.prevent="send('send')"
@@ -1066,23 +1079,48 @@ const placeholder = computed(() =>
         </div>
       </template>
     </UChatPrompt>
+    <UModal
+      v-if="preview"
+      default-open
+      :title="preview.title"
+      :ui="{ content: preview.kind === 'image' ? 'max-w-5xl' : 'max-w-3xl' }"
+      @after:leave="preview = undefined"
+    >
+      <template #body>
+        <LazyImageView
+          v-if="preview.kind === 'image'"
+          :src="preview.content"
+          :alt="preview.title"
+          class="h-[70dvh]"
+        />
+        <pre
+          v-else
+          class="text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+        >{{ preview.content }}</pre>
+      </template>
+    </UModal>
   </div>
 </template>
 
 <style scoped>
 .composer {
   position: relative;
-  padding: 12px 12px 8px;
+  padding: 12px;
   background: var(--ui-bg);
   /* The edge is drawn by `.soft-edge` (main.css). */
   border: 1px solid transparent;
   border-radius: 12px;
-  transition: border-radius .22s var(--ease-out), box-shadow .22s var(--ease-out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer { transition: border-radius .22s var(--ease-out), border-color .2s var(--ease-out); }
 }
 .composer.fused { border-radius: 0 0 12px 12px; }
+.composer :deep(:is(textarea, .ProseMirror)) { caret-color: var(--ui-primary); }
+.composer :deep(.ProseMirror [data-placeholder]::before) { color: var(--ui-text-muted); }
 /* About 60% of the panel: room to write a long message and see it whole. The textarea sizes
    itself inline as it grows, hence the !important. */
 .composer.tall :deep(:is(textarea, .composer-editor)) { height: 55vh !important; max-height: none; }
+.composer.tall :deep(.ProseMirror) { min-height: 100%; }
 .drop-target {
   position: absolute;
   inset: 0;
@@ -1103,20 +1141,23 @@ const placeholder = computed(() =>
   border-color: var(--ui-primary);
   background: color-mix(in srgb, var(--ui-bg) 78%, var(--ui-primary));
 }
-/* Default: frosted, with a hairline of light along the top (the field shows through in Phase 7). */
-:root[data-preset="default"] .composer {
-  background: color-mix(in srgb, var(--ui-bg) 58%, transparent);
-  -webkit-backdrop-filter: blur(24px) saturate(1.3);
-  backdrop-filter: blur(24px) saturate(1.3);
-  box-shadow: inset 0 1px 0 #ffffff;
+/* Keep the transcript frosted beneath the composer's glow. */
+:root:is([data-preset="clean"], [data-preset="digitization"]) .composer {
+  --shine: #ffffffea;
+  padding-bottom: 13px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--ui-bg) 78%, transparent), color-mix(in srgb, var(--ui-bg) 50%, transparent));
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: inset 0 1px var(--shine), 0 2px 4px -2px #0001, 0 8px 18px -10px #0002;
 }
-:root[data-preset="default"].dark .composer { box-shadow: inset 0 1px 0 #ffffff26; }
-:root[data-preset="default"] .composer.fused { box-shadow: none; }
-/* A canvas keeps its own width between `left` and `right`: the width is set outright. */
+:root:is([data-preset="clean"], [data-preset="digitization"]).dark .composer { --shine: #ffffff18; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .composer.fused { --shine: transparent; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .composer:focus-within { border-color: color-mix(in srgb, var(--ui-primary) 12%, transparent); }
 /* Its own layer, so its frames don't repaint the frosted composer around it. */
-.lights-row { position: absolute; bottom: 1px; left: 12px; display: none; width: calc(100% - 24px); height: 12px; pointer-events: none; transform: translateZ(0); }
-:root[data-preset="default"] .lights-row { display: block; }
-.mark { position: absolute; top: 12px; right: 38px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
+.lights-row { position: absolute; bottom: 0; left: 0; display: none; width: 100%; height: 12px; pointer-events: none; transform: translateZ(0); }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .lights-row { display: block; }
+:root[data-preset="digitization"] .lights-row { image-rendering: pixelated; }
+.mark { position: absolute; top: 15px; right: 46px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 /* omp's own tint for its keywords: a warm gradient on the word. */
 .kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }
 </style>

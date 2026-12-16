@@ -202,6 +202,16 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side.right { position: relative; }
 /* The strip keeps to the window's edge: the panel folds by its column closing over it. */
 .shell > .side.right > .ctx { position: absolute; top: 0; right: 0; bottom: 0; }
+.shell > .side.right.floating { overflow: visible; z-index: 31; }
+.shell > .side.right > .details-backdrop { position: absolute; inset-block: 0; right: 0; width: 100vw; background: rgb(0 0 0 / .12); }
+.shell > .side.right.floating > .ctx {
+  background: var(--ground);
+  border-radius: 10px 0 0 10px;
+  box-shadow: -8px 0 32px rgb(0 0 0 / .12), 0 0 0 1px var(--ui-border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell, .shell > .side { transition: none; }
+}
 /* The sidebar's inner edge: a strip beside the panel, shown on hover, that sets the view's width. */
 .shell > .side.right > .stage-grip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 10px; flex: none; cursor: col-resize; }
 .stage-grip::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 32px; translate: 0 -50%; border-radius: 1px; background: var(--ui-border-accented); opacity: 0; transition: opacity .15s ease-out; }
@@ -265,8 +275,8 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
    view's commit box, a pull request's comment; plans/W45, W47). A soft fill without an edge; what
    scrolls above fades into it (`v-fade-edges`), so no rule parts the two. */
 .dock-card { display: flex; flex: none; flex-direction: column; gap: 4px; margin: 0 8px 10px; padding: 6px 12px 8px; border-radius: 12px; background: var(--ui-bg-muted); }
-:root[data-preset="default"] .dock-card { background: color-mix(in srgb, var(--ui-bg-elevated) 70%, transparent); box-shadow: inset 0 1px 0 #ffffffa0; }
-:root[data-preset="default"].dark .dock-card { box-shadow: inset 0 1px 0 #ffffff14; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .dock-card { background: color-mix(in srgb, var(--ui-bg-elevated) 70%, transparent); box-shadow: inset 0 1px 0 #ffffffa0; }
+:root:is([data-preset="clean"], [data-preset="digitization"]).dark .dock-card { box-shadow: inset 0 1px 0 #ffffff14; }
 
 /* A Git tab in the sidebar (a pull request, a commit, a file's change, an issue; plans/W47,
    W49): what it is and its actions kept at the top, the rest scrolling under them. What it holds
@@ -286,17 +296,16 @@ body:has(.shell > .panel.bare) { background: var(--ui-bg); }
 .fade-rule.from-left { background: linear-gradient(to right, transparent, var(--ui-border-accented)); }
 .fade-rule.to-right { background: linear-gradient(to right, var(--ui-border-accented), transparent); }
 
-/* The field's canvas (UI-OVERHAUL §5): under the panel's content, shown in Default only. */
 .field-under { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
-html:is([data-preset="default"], [data-preset="technical"]) .field-under { display: block; }
-/* Technical's field covers the whole window, under the sidebars and the session alike. */
-html[data-preset="technical"] .field-under { position: fixed; }
-/* The living composer at rest (plans/W59-living-composer.md, W59.D2): the field's patch and the
-   rim breathe as an opacity animation the compositor runs, with no frame drawn. */
-@keyframes breathe { 50% { opacity: .5; } }
-html[data-preset="default"] .field-under.breathing,
-html[data-preset="default"] .island.breathing::after { animation: breathe 5s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .breathing, .breathing::after { animation: none !important; } }
+html[data-preset="technical"] .panel > .field-under { display: block; position: fixed; }
+html:is([data-preset="clean"], [data-preset="digitization"]) .field-under.matrix {
+  display: block;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: .12;
+  transform: translateZ(0);
+}
+html:is([data-preset="clean"], [data-preset="digitization"]).dark .field-under.matrix { opacity: .15; }
 html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
 
 /* Reka locks the page under a modal with `pointer-events: none` on the body. That inherited
@@ -310,7 +319,7 @@ body:has(> [data-slot="overlay"]) { pointer-events: auto !important; }
    everything inside it; the rim takes it explicitly. */
 @property --rim { syntax: '*'; inherits: false; }
 .island { position: relative; }
-html[data-preset="default"] .island::after {
+html:is([data-preset="clean"], [data-preset="digitization"]) .island::after {
   --rim: inherit;
   content: '';
   position: absolute;
@@ -370,7 +379,7 @@ html[data-preset="default"] .island::after {
 @keyframes side-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .side-pane { animation: none; } }
 
-/* Something running: a ring tinted with the accent (Minimal); Default swaps in the dot glyph below. */
+/* Something running: a ring in Minimal, the dot glyph in other layouts. */
 .spin {
   width: 12px;
   height: 12px;
@@ -380,13 +389,12 @@ html[data-preset="default"] .island::after {
   border-radius: 50%;
   animation: ompi-spin .8s linear infinite;
 }
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
 @keyframes ompi-spin { to { transform: rotate(360deg); } }
 
 /* A micrographic strip (public/micrographics, made by scripts/micrographics.ts): --n frames side
    by side, --ms each, played as a mask stepped along the strip. The mask is n boxes wide, so
    positions 0 to n/(n-1) × 100% in n steps show each frame in turn. No script runs, and every
-   glyph on the strip shares the one animation. `utils/micrographics.test.ts` checks --n against
+   glyph on the strip shares the one animation. `test/micrographics.test.ts` checks --n against
    the files. */
 @keyframes mg-step {
   to {
@@ -394,8 +402,7 @@ html[data-preset="default"] .island::after {
     mask-position: calc(100% * var(--n) / (var(--n) - 1)) 0;
   }
 }
-/* Default and Technical: the ring becomes the pack's loader (components 49–56, as in the mockup),
-   in the accent. */
+/* The pack's loader (components 49–56, as in the mockup), in the accent. */
 html:not([data-preset="minimal"]) .spin {
   --mg: url('/micrographics/strips/loader.svg');
   --n: 8;
@@ -425,13 +432,134 @@ html:not([data-preset="minimal"]) .stream-caret {
   mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
   animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite !important;
 }
-@media (prefers-reduced-motion: reduce) {
-  html:not([data-preset="minimal"]) :is(.spin, .stream-caret) { --ms: 440ms; }
+/* Live marks occupy the existing icon column. The light moves through fixed cells, not text. */
+html[data-preset="digitization"] {
+  & .work-queued {
+    background: currentColor;
+    mask: conic-gradient(#000 25%, transparent 0) -1px 1px / 4px 4px;
+  }
+  & .spin.work-flow {
+    mask: linear-gradient(135deg, transparent 25%, #000 25% 50%, transparent 50% 75%, #000 75%) 0 0 / 6px 6px;
+    animation: work-lines .72s steps(6) infinite;
+  }
+  & .stream-caret,
+  & .parallel .spin,
+  & .tool-calls:has(> .working-call ~ .working-call) > .working-call > .tool-row > .spin {
+    background-color: transparent !important;
+    background-image: linear-gradient(90deg, var(--ui-primary), color-mix(in srgb, var(--ui-primary) 30%, transparent) 50%, var(--ui-primary));
+    background-size: 18px 100%;
+    mask: conic-gradient(#000 25%, #0005 0 50%, #000 0 75%, #0005 0) 0 0 / 6px 6px;
+    animation: work-light 1.08s steps(6) infinite;
+  }
+  & .stream-caret {
+    mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 3px),
+          repeating-linear-gradient(#000 0 2px, transparent 2px 3px);
+    mask-composite: intersect;
+    animation: work-light 1.08s steps(6) infinite !important;
+  }
 }
-/* The pack's still glyphs as decoration (QOL1-PATCH1 D3: the new-session page, empty panels,
-   Usage, About), in a text grey, never the accent, which marks status. Minimal shows none of the
-   pack. */
+@keyframes work-lines { to { mask-position: 6px 0; } }
+@keyframes work-light { to { background-position: 18px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-preset] :is(.spin, .stream-caret) { animation: none !important; }
+}
 html[data-preset="minimal"] .deco { display: none; }
+
+/* Still illustrations, screened once with the playground's Atkinson pattern. */
+.etching, html[data-preset="digitization"] .artifact-glyph { display: none; }
+:where(html[data-preset="digitization"]) .etching {
+  display: block;
+  flex: none;
+  width: 64px;
+  height: 48px;
+  pointer-events: none;
+  background: var(--ui-text-muted);
+  mask-repeat: no-repeat;
+  &.horizon { width: 176px; height: 56px; mask-image: url('/illustrations/horizon.svg'); }
+  &.telescope { width: 112px; height: 64px; mask-image: url('/illustrations/telescope.svg'); }
+  &.agents { mask-image: url('/illustrations/agents.svg'); }
+  &.sheets { mask-image: url('/illustrations/sheets.svg'); }
+  &.parcel { mask-image: url('/illustrations/parcel.svg'); }
+}
+
+/* In Digitization the selection changes, not the document behind it. */
+html[data-preset="digitization"] {
+  & :is(.view-in, .side-pane) { animation: none; }
+  & :is(.side .thread, .navi, .ctx .strip .icon) { transition: none; }
+  & :is(.side .thread, .navi, .nav-surface [role="option"]:not([data-slot]), .nav-surface > [data-on]) { position: relative; }
+  & .nav-surface [data-slot="item"]::before { transition: none; }
+  & .nav-surface [role^="menuitem"] { --selection: currentColor; }
+  & :is(
+    .top-tabs .tab .fill, .side .thread.on, .navi.on, .ctx .strip .icon.on, .layouts .tile.on,
+    .model-list [data-slot="item"][data-highlighted],
+    .nav-surface [data-slot="item"][data-highlighted]:not([data-disabled]),
+    .nav-surface [role="option"][aria-selected="true"]:not([data-slot]),
+    .nav-surface > [data-on]
+  ) {
+    isolation: isolate;
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      pointer-events: none;
+      background: var(--selection, var(--ui-primary));
+      opacity: .16;
+      mask: url('/bayer-edge.svg') left center / 64px 8px repeat-y;
+      @media (prefers-reduced-motion: no-preference) { animation: resolve-edge .15s steps(6); }
+    }
+  }
+  /* Face the right rail's outside marker. */
+  & .ctx .strip .icon.on::after { --edge-start: -24px; transform: scaleX(-1); mask-size: 32px 4px; }
+  & :is(.side .thread.on, .ctx .strip .icon.on)::before {
+    border-radius: 0;
+    mask: linear-gradient(#000 2px, transparent 2px 4px, #000 4px calc(100% - 4px), transparent 0 calc(100% - 2px), #000 0);
+  }
+}
+/* Each step advances a whole Bayer tile, keeping the pixels aligned as density changes. */
+@keyframes resolve-edge { from { mask-position: var(--edge-start, -48px) center; } }
+
+/* One entrance per popup. Only its rim gets texture, never the controls or scrim. */
+html[data-preset="digitization"] {
+  & :is(.nav-surface, .search-scrim) {
+    animation: none;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: nav-open .12s steps(4);
+      &[data-state="closed"] { animation: nav-close 75ms steps(3) forwards; pointer-events: none; }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & .nav-surface:not([data-state="closed"]) {
+      isolation: isolate;
+      &::after {
+        content: '';
+        pointer-events: none;
+        position: absolute;
+        z-index: -1;
+        inset: 0 0 auto;
+        height: 16px;
+        border-top-left-radius: inherit;
+        border-top-right-radius: inherit;
+        background: var(--ui-primary);
+        mask: url('/bayer-rim.svg') repeat-x;
+        opacity: 0;
+        animation: nav-rim .18s steps(6);
+      }
+      &:is([data-side="top"], .bottom-full)::after { inset: auto 0 0; transform: scaleY(-1); }
+    }
+  }
+}
+@keyframes nav-open { from { opacity: .84; } }
+@keyframes nav-close { to { opacity: 0; } }
+@keyframes nav-rim { from { opacity: .24; } }
+/* Add the fixed screen to a smooth inset. Only the margins of the glow break into pixels. */
+html[data-preset="digitization"] .field-under.matrix {
+  mask-image: url('/composer-fringe.svg'),
+    linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent),
+    linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 16px), transparent);
+  mask-composite: add, intersect;
+}
 
 /* A row of a turn's work (plans/W32-work-rows.md §3.2): an icon for its kind, a sentence on one
    line, figures at its end. Here a thought's (`ThoughtFold`, `WorkLine`): its own words, italic
@@ -489,7 +617,7 @@ html[data-os="windows"] {
 
 /* ── Technical ───────────────────────────────────────────────────────────────────────────────
    The mockup's rules (ui-direction.html), on the app's components. Same skeleton and
-   micrographics as Default. One canvas with no seams: the sidebars and the session share it,
+   micrographics as Clean. One canvas with no seams: the sidebars and the session share it,
    separated by space. The dot field glows faintly behind it all (useField). Glass only on what is
    active: the composer, a request waiting on you, dialogs. Square corners, except on dots. Sans
    for reading, mono for data and labels. The accent marks where you are and where you type. */

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import type { ContextMenuItem } from '@nuxt/ui'
+import type { Session } from '~/composables/useSession'
 import type { SideView } from '~/composables/useUi'
 import { background } from '~/utils/background'
 import { copyItem, menuAt } from '~/utils/menus'
@@ -9,11 +10,8 @@ import type { MenuItems } from '~/utils/menus'
 const tabs = useTabs()
 const ws = useWorkspaces()
 const ui = useUi()
-const { groups, messages } = useActions()
-// What was said in every session, as the palette is typed in (plans/W50-sessions.md §3.1).
-const paletteTerm = ref('')
-const said = useSessionSearch(paletteTerm)
-useSettings()
+const newSessionHere = useNewSessionHere()
+const { settings } = useSettings()
 useNotifier()
 const updater = useUpdater()
 onMounted(() => void updater.offerAtLaunch())
@@ -40,8 +38,6 @@ watch(
 // A failing handler shows a toast instead of an unhandled rejection.
 const report = useReport()()
 const always = (handler: () => unknown) => ({ handler: () => background(handler, report), usingInput: true })
-// Go to message's palette lists the prompts until it closes; it opens next on everything.
-watch(ui.paletteOpen, open => open || (ui.paletteMessages.value = false))
 
 // The tab chords (plans/W58-shell.md §3.2): ⌘T opens Home, ⌘W closes the tab shown, ⌘1–9 go to
 // the first to ninth tab in the row (W58.D4), Ctrl-Tab goes back through tabs by how recently
@@ -81,8 +77,7 @@ defineShortcuts({
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`meta_${i + 2}`, goToTab(i + 1)])),
 })
 
-// Sidebars: as the user set them, but a window under 1000 px shows only one of them (the right
-// one while it is open) and under 720 px never the left. With both hidden the panel is one
+// Under 1000 px only one sidebar can dock, and under 720 px never the left. With both hidden the panel is one
 // borderless sheet. The right one opens at any width: its buttons must always do something. A
 // session's right strip (plans/W58-shell.md §3.3) shows at every width, the panel folded or not.
 const wideForRight = useMediaQuery('(min-width: 1000px)')
@@ -91,8 +86,14 @@ const wideForLeft = useMediaQuery('(min-width: 720px)')
 // is closed and its toggle is gone, whatever the user's setting, which applies again on return.
 const hasDetails = computed(() => tabs.active.value?.kind === 'session')
 const showRight = computed(() => hasDetails.value && ui.sidePanelOpen.value)
-// Under 1000 px there is room for one sidebar: the right one, while it is open.
-const showLeft = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value && (wideForRight.value || !showRight.value))
+// Snapshot before any openView request to the newly activated session, even in the same tick.
+const inspectors = new WeakMap<Session, { open: boolean, wide: boolean }>()
+watch(tabs.activeSession, (session, previous) => {
+  if (previous) inspectors.set(previous, { open: ui.sidePanelOpen.value, wide: ui.stageWide.value })
+  const saved = session && inspectors.get(session)
+  ui.sidePanelOpen.value = saved?.open ?? (!!session && ui.pinDetails.value)
+  ui.stageWide.value = saved?.wide ?? false
+}, { immediate: true, flush: 'sync' })
 
 /** Session views shown, each with its strip and side panel, kept so the panel keeps its state
  *  across switches. */
@@ -127,17 +128,23 @@ const viewWidths = useLocalStorage<Partial<Record<SideView, number>>>('ompi:view
 const { width: windowWidth } = useWindowSize()
 // Known while the panel is folded too, so folding keeps the panel's width and nothing reflows.
 const viewNow = computed(() => (hasDetails.value && tabs.activeId.value ? sideView.get(tabs.activeId.value) ?? 'overview' : undefined))
-const panelMax = computed(() => windowWidth.value - (showLeft.value ? 248 : 8) - STRIP - CHAT_MIN)
+const leftFits = computed(() => !ui.sidebarCollapsed.value && wideForLeft.value)
+const panelMax = computed(() => windowWidth.value - (leftFits.value && wideForRight.value ? 248 : 8) - STRIP - CHAT_MIN)
 const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
 /** The sidebar with its tabs over the whole width (plans/W14-artifacts.md §3.6, W20 §3.2): the
  *  panel between the sidebars shrinks to their margin and hides. */
 const stageWide = computed(() => showRight.value && ui.stageWide.value && viewNow.value === 'artifact')
+// If the split won't fit, float over the unchanged transcript instead of shrinking either pane.
+const canDock = computed(() => !viewNow.value || panelMax.value >= viewMin(viewNow.value))
+const floating = computed(() => showRight.value && !stageWide.value && !canDock.value)
+const showLeft = computed(() => leftFits.value && (wideForRight.value || !showRight.value || floating.value))
 const panelPx = computed(() => {
   const v = viewNow.value
   if (!v) return undefined
   if (stageWide.value) return Math.round(windowWidth.value - (showLeft.value ? 248 : 8) - 8 - STRIP)
   const preferred = viewWidths.value[v] ?? (v === 'artifact' ? windowWidth.value * 0.45 : VIEW_START[v] ?? LIST_WIDTH)
-  return Math.round(Math.max(viewMin(v), Math.min(panelMax.value, preferred)))
+  const max = canDock.value ? panelMax.value : windowWidth.value - STRIP - 8
+  return Math.round(Math.min(max, Math.max(viewMin(v), preferred)))
 })
 const resizing = ref(false)
 function resizePanel(e: PointerEvent): void {
@@ -154,7 +161,7 @@ function resizePanel(e: PointerEvent): void {
   }, { once: true })
 }
 
-// The field draws under the panel's content while the Default preset is on.
+// One field follows the active composer, or the window in Technical.
 const panel = useTemplateRef<HTMLElement>('panel')
 const fieldCanvas = useTemplateRef<HTMLCanvasElement>('field')
 let stopField: (() => void) | undefined
@@ -236,22 +243,22 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
           ref="shell"
           class="shell"
           :class="{ 'no-left': !showLeft, 'no-right': !hasDetails, 'stage-wide': stageWide, resizing }"
-          :style="panelPx ? { '--right': `${showRight ? panelPx + STRIP : STRIP}px`, '--right-inner': `${panelPx + STRIP}px` } : undefined"
+          :style="panelPx ? { '--right': `${showRight && !floating ? panelPx + STRIP : STRIP}px`, '--right-inner': `${panelPx + STRIP}px` } : undefined"
           @pointerdown.capture="onPointerDown"
           @contextmenu.capture="onContextMenu"
         >
           <AppSidebar
             class="side"
-            :inert="!showLeft"
+            :inert="!showLeft || floating"
           />
 
           <main
             ref="panel"
             class="panel"
             :class="{ bare: !showLeft && !showRight }"
-            :inert="stageWide"
+            :inert="stageWide || floating"
           >
-            <!-- The field (UI-OVERHAUL §5): under the panel's content, Default preset only. -->
+            <!-- Technical's window field. Clean and Digitization draw inside the composer. -->
             <canvas
               ref="field"
               class="field-under"
@@ -269,8 +276,11 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
                 v-for="t in tabs.tabs.value"
                 :key="`${t.kind}:${t.id}`"
               >
-                <!-- Views cross-fade: the one leaving blurs out under the one coming in. -->
-                <Transition name="view">
+                <!-- Digitization resolves the tab's fill instead of blurring the conversation. -->
+                <Transition
+                  name="view"
+                  :css="settings.appearance.layout !== 'digitization'"
+                >
                   <div
                     v-if="visited.has(t.id)"
                     v-show="t.id === tabs.activeId.value"
@@ -288,11 +298,21 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
 
           <aside
             class="side right"
+            :class="{ floating }"
+            aria-label="Conversation details"
             :inert="!hasDetails"
           >
+            <button
+              v-if="floating"
+              type="button"
+              class="details-backdrop"
+              aria-label="Return to conversation"
+              tabindex="-1"
+              @click="ui.sidePanelOpen.value = false"
+            />
             <!-- Dragging the sidebar's inner edge sets the width of the view it shows. -->
             <div
-              v-if="panelPx && showRight && !stageWide"
+              v-if="panelPx && showRight && !stageWide && !floating"
               class="stage-grip"
               role="separator"
               aria-orientation="vertical"
@@ -306,7 +326,9 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
               <ContextPanel
                 v-if="sideVisited.has(t.id) && tabs.sessionOf(t.id)"
                 v-show="t.id === tabs.activeId.value"
+                :tab="t"
                 :session="tabs.sessionOf(t.id)!"
+                :floating="floating && t.id === tabs.activeId.value"
                 @reveal="revealEntry"
                 @view="sideView.set(t.id, $event)"
               />
@@ -319,15 +341,7 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
         </div>
       </UContextMenu>
       <UsageDialog />
-      <UDashboardSearch
-        v-model:open="ui.paletteOpen.value"
-        v-model:search-term="paletteTerm"
-        :loading="said.loading.value"
-        :groups="ui.paletteMessages.value ? messages : [...groups, ...said.group.value]"
-        :color-mode="!ui.paletteMessages.value"
-        :placeholder="ui.paletteMessages.value ? 'Go to a message in this session…' : 'Search actions, sessions, commands…'"
-        shortcut=""
-      />
+      <SearchPalette />
     </UDashboardGroup>
   </UApp>
 </template>

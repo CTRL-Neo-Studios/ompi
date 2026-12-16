@@ -454,7 +454,7 @@ async function arm(e: Event) {
         alt="Attached image"
       />
       <template v-if="typed">
-        <p class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted">
+        <p class="you max-w-full rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted">
           {{ typed }}
         </p>
         <UButton
@@ -475,11 +475,11 @@ async function arm(e: Event) {
       <OmpMarkdown
         v-else-if="item.text && settings.composer.markdown"
         :value="bubbleMarkdown(item.text, hasChip, session.keywordList.value)"
-        class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
+        class="you max-w-full rounded-[10px] bg-elevated px-3 py-2 text-highlighted *:my-2 *:first:mt-0 *:last:mb-0 [&_p]:whitespace-pre-line"
       />
       <p
         v-else-if="item.text"
-        class="you max-w-[85%] rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
+        class="you max-w-full rounded-[10px] bg-elevated px-3 py-2 whitespace-pre-wrap text-highlighted"
       >
         <UserText
           :text="item.text"

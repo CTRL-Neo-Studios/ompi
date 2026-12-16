@@ -3,6 +3,27 @@
 // artifact's name can't have. In the order they were opened. Each remembers when it was last
 // shown, so the cap closes the one shown longest ago.
 
+import type { EditorPosition } from './codemirror'
+
+/** A parked session keeps coordinates, never editors or document contents. */
+export interface ArtifactPlace {
+  source?: boolean
+  version?: number
+  editor?: EditorPosition
+  page?: { x: number, y: number }
+  grid?: {
+    x: number
+    y: number
+    anchor: { r: number, c: number }
+    focus: { r: number, c: number }
+    header: boolean
+    filters: Record<number, string>
+    sort?: { col: number, dir: 1 | -1 }
+  }
+}
+
+export const parkedArtifacts = new WeakMap<object, { files: OpenArtifact[], shown?: string }>()
+
 /** Tabs the user opened, at once (W20.D4, W47.D4). */
 export const MAX_OPEN = 8
 
@@ -11,17 +32,24 @@ export interface OpenArtifact {
   path: string
   /** When it was last shown or opened, as a count that only grows. */
   shownAt: number
+  place?: ArtifactPlace
 }
 
 /** The tabs with `a` open, as shown at `at`: added at the end, or its time renewed. Past the cap
  *  the tab shown longest ago closes, though never `keep`, the one shown while `a` opens behind it. */
-export function openArtifact(list: OpenArtifact[], a: { name: string, path: string }, at: number, keep?: string): OpenArtifact[] {
+export function openArtifact(list: OpenArtifact[], a: { name: string, path: string }, at: number, keep?: string, pending?: ReadonlyMap<string, unknown>): OpenArtifact[] {
   const i = list.findIndex(t => t.name === a.name)
   if (i >= 0) return list.map((t, j) => (j === i ? { ...t, shownAt: at } : t))
-  const next = [...list, { ...a, shownAt: at }]
-  if (next.length <= MAX_OPEN) return next
-  const oldest = next.filter(t => t.name !== keep).reduce((o, t) => (t.shownAt < o.shownAt ? t : o))
-  return next.filter(t => t !== oldest)
+  let oldest: OpenArtifact | undefined
+  if (list.length >= MAX_OPEN) {
+    for (const t of list) {
+      if (t.name !== keep && !pending?.has(t.name) && (!oldest || t.shownAt < oldest.shownAt)) oldest = t
+    }
+    if (!oldest) return list
+  }
+  const next = oldest ? list.filter(t => t !== oldest) : list.slice()
+  next.push({ ...a, shownAt: at, place: {} })
+  return next
 }
 
 /** The tab to show once `name` closes: the one after it, else the one before; none is the view. */

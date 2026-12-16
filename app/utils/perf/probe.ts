@@ -69,9 +69,10 @@ const OFF_CSS: Record<string, string> = {
   fade: '.comark-fade,.comark-fade-marker::marker{animation:none!important}',
   layer: '.view-in,.view-enter-active{will-change:auto!important;animation:none!important}',
   acts: '.acts{display:none!important}',
-  // The living composer (plans/W59): its breathing; its following stops where the field checks
-  // `perfOff('life')`.
-  life: '.breathing,.breathing::after{animation:none!important}',
+  // `useField` switches to the static patch and `useLightsRow` stops the worker.
+  life: '',
+  // Keep frame timings and the real renderer but skip per-delta User Timing entries.
+  spans: '',
   // The dancing lights (plans/W61, W62) alone, W59's patch kept: their worker is told to stop
   // (`useLightsRow` checks `perfOff('lights')`).
   lights: '.lights-row{display:none!important}',
@@ -982,20 +983,52 @@ async function artifactStream(seconds: number): Promise<void> {
   detail.shownChars = shownChars
 }
 
-/** Stream prose-200 for 20 s and idle 10 s, over and over for `seconds`; each turn ends and syncs.
- *  Per cycle: frame p95 and longest, DOM nodes, and the heap where the engine exposes it. */
-async function soak(seconds: number): Promise<void> {
-  const cycles: { at: number, p95: number, max: number, nodes: number, heapMB?: number }[] = []
+/** Repeat the same 4,000-delta reply, settling between turns. The accelerated workload
+ *  stresses turnover, not frame rate: fewer intermediate frames get painted. */
+async function soak(seconds: number, fast: boolean): Promise<void> {
+  const streamSeconds = fast ? 2 : 20
+  // WebKit can still be releasing rendering memory for several seconds after settlement.
+  const restMs = fast ? 4000 : 10_000
+  const cycles = []
   const domStart = nodes()
+  const session = useTabs().activeSession.value
+  if (!session) throw new Error('No session to stream into')
+  // A disconnected reply can outlive its DOM removal. Compare it with an unrelated object
+  // held through the same stream: surviving until a later full collection isn't itself a leak.
+  const replies: WeakRef<Element>[] = []
+  const controls: WeakRef<object>[] = []
+  const remaining = (refs: WeakRef<object>[]) => refs.reduce((n, r) => r.deref() ? n + 1 : n, 0)
+  async function reply() {
+    const control = {}
+    const sample = setTimeout(() => {
+      const el = shown('[data-live-turn]')
+      if (el) replies.push(new WeakRef(el))
+    }, streamSeconds * 500)
+    try {
+      await stream(fast ? 'prose-2000' : 'prose-200', streamSeconds)
+    }
+    finally {
+      clearTimeout(sample)
+    }
+    controls.push(new WeakRef(control))
+  }
   for (const until = performance.now() + seconds * 1000; performance.now() < until;) {
     const from = frames.length
     const at = Date.now()
-    await stream('prose-200', 20)
-    await sleep(10_000)
+    await reply()
+    const ended = Date.now()
+    if (replies.length !== controls.length) throw new Error(`Reply ${cycles.length + 1} was not visible at mid-stream`)
+    await sleep(restMs)
+    if (!session.settled.value || session.streaming.value || session.live.value.messages.length || shown('[data-live-turn]')) {
+      throw new Error(`Reply ${cycles.length + 1} did not settle during the idle window`)
+    }
     const s = stats(frames.slice(from))
-    cycles.push({ at, p95: s.p95, max: s.max, nodes: nodes(), heapMB: heapMB() })
+    cycles.push({
+      at, ended, focused: document.hasFocus(), p95: s.p95, max: s.max, nodes: nodes(), heapMB: heapMB(),
+      repliesRemaining: remaining(replies), controlsRemaining: remaining(controls),
+    })
   }
-  detail.soak = { cycles, domStart, domEnd: nodes() }
+  detail.soak = { streamSeconds, restMs, cycles, domStart, domEnd: nodes() }
 }
 
 /** Startup with a workspace of thousands of sessions. The report covers the launch: the sidebar's
@@ -1007,7 +1040,7 @@ async function startup(path: string, seconds: number): Promise<void> {
   // The workspace lives under the temp folder, which the sidebar hides unless it was added.
   const registered = !ws.byPath(path)
   const from = registered ? performance.now() : 0
-  if (registered) await ws.addFolder(path)
+  if (registered) await ws.createProject(path, { name: path })
   const collapsed = ui.sidebarCollapsed.value
   ui.sidebarCollapsed.value = false
   try {
@@ -1052,7 +1085,7 @@ async function home(path: string): Promise<void> {
   let added = 0
   for (const f of folders) {
     if (ws.byPath(f)) continue
-    await ws.addFolder(f)
+    await ws.createProject(f, { name: f.split('/').at(-1) })
     added++
   }
   await sleep(1500)
@@ -1069,9 +1102,12 @@ async function home(path: string): Promise<void> {
     homeFrames.push(await longest(() => t.open({ kind: 'empty' })))
   }
   const cards = () => document.querySelectorAll('.card:not(.add)').length
-  const sidebarProjects = () => document.querySelectorAll('nav.side section').length
+  const sidebarProjects = () => document.querySelectorAll('nav.side section[data-project]').length
   Object.assign(detail, { projects: folders.length, added, settingsLongest: settingsFrames, homeLongest: homeFrames, cards: cards(), sidebarProjects: sidebarProjects() })
-  // Filter as typed: each key to the frame that shows its result.
+  // Filter as typed in the full collection, not Home's recent cards.
+  shown('button[aria-label="All projects"]')?.click()
+  await nextFrame()
+  detail.allCards = cards()
   const filter = shown('input[aria-label="Filter projects"]')
   if (filter instanceof HTMLInputElement) {
     filter.focus()
@@ -1180,7 +1216,8 @@ async function workload(name: string, seconds: number): Promise<void> {
     case 'artifact-open': return artifactOpen()
     case 'artifact-stream': return artifactStream(seconds)
     case 'resize': return resize(seconds)
-    case 'soak': return soak(seconds)
+    case 'soak':
+    case 'soak-fast': return soak(seconds, name === 'soak-fast')
     default: return heldEnd(() => stream(name, seconds))
   }
 }

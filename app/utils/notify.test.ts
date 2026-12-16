@@ -1,8 +1,19 @@
 import { describe, expect, test } from 'bun:test'
-import { finishedUnseen } from './notify'
+import { finishedUnseen, sessionSignal } from './notify'
 import type { HostStatus } from './omp/types'
 
 const st = (phase: HostStatus['phase'], o: Partial<HostStatus> = {}): HostStatus => ({ handle: 1, phase, needsInput: false, sessionFile: '/s.jsonl', exit: null, ...o })
+
+test('a request wins over work from either source, then agents, then an unread reply', () => {
+  const waiting = { needsInput: true, streaming: true }
+  const running = { needsInput: false, streaming: true }
+  expect(sessionSignal(waiting, running, true)).toBe('Needs you')
+  expect(sessionSignal(running, waiting, false)).toBe('Needs you')
+  expect(sessionSignal(undefined, running, true)).toBe('Working')
+  expect(sessionSignal({ needsInput: false, streaming: false, agents: 1 }, undefined, true)).toBe('Working')
+  expect(sessionSignal(undefined, undefined, true)).toBe('Unread reply')
+  expect(sessionSignal(undefined, undefined, false)).toBeUndefined()
+})
 
 describe('a session finished unseen (W48)', () => {
   test('a turn ending in a session not in front is unseen; in front, or waiting on the user, it is not', () => {

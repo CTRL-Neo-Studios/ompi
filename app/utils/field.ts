@@ -4,7 +4,7 @@
 
 export const BANDS = 14
 /** Dot spacing, in CSS pixels. */
-export const CELL = 8
+const CELL = 8
 
 /** Deterministic hash of a lattice point to [0, 1]. */
 export function hash(x: number, y: number): number {
@@ -90,61 +90,6 @@ export function palette(accent: readonly [number, number, number], dark: boolean
 
 /** The band colour for an intensity in [0, 1]. */
 export const tint = (colours: readonly string[], t: number): string => colours[Math.min(BANDS, Math.max(0, Math.floor(t * BANDS)))]!
-
-/**
- * A radial patch of dots centred on (cx, cy) with radii (rx, ry), in the canvas's own pixels.
- * `gain` scales it; `floor` is how much shows away from the crests. `toWindow` turns a canvas point
- * into window pixels for sampling, so the field lines up across every place it shows.
- * Calls `dot(x, y, t)` for each dot bright enough to draw.
- */
-export function patch(
-  area: { width: number, height: number },
-  [cx, cy, rx, ry]: readonly [number, number, number, number],
-  gain: number,
-  floor: number,
-  clock: number,
-  toWindow: (x: number, y: number) => [number, number],
-  dot: (x: number, y: number, t: number) => void,
-): void {
-  const y0 = Math.max(CELL / 2, cy - ry - ((cy - ry) % CELL) + CELL / 2)
-  const x0 = Math.max(CELL / 2, cx - rx - ((cx - rx) % CELL) + CELL / 2)
-  for (let y = y0; y < Math.min(area.height, cy + ry); y += CELL) {
-    for (let x = x0; x < Math.min(area.width, cx + rx); x += CELL) {
-      const fall = 1 - Math.hypot((x - cx) / rx, (y - cy) / ry)
-      if (fall <= 0) continue
-      const [wx, wy] = toWindow(x, y)
-      const t = gain * smooth(0, 0.7, fall) * (floor + (1.15 - floor) * smooth(0.36, 0.78, wave(wx, wy, clock)))
-      if (t * BANDS < 1) continue
-      dot(x, y, t)
-    }
-  }
-}
-
-/**
- * A send's ripple (plans/W62 §3.2): a ring of dots spreading from `from` across the box
- * `[x, y, w, h]`, `t` (0–1) through its time, reaching the box's farthest corner at the end and
- * fading as it goes. Same grid as `patch`; calls `dot(x, y, t)` for each dot it lights.
- */
-export function ripple(
-  area: { width: number, height: number },
-  [x, y, w, h]: readonly [number, number, number, number],
-  [cx, cy]: readonly [number, number],
-  t: number,
-  dot: (x: number, y: number, t: number) => void,
-): void {
-  const reach = Math.hypot(Math.max(cx - x, x + w - cx), Math.max(cy - y, y + h - cy))
-  const r = reach * t
-  const amp = 0.95 * (1 - t)
-  const band = 28
-  for (let py = Math.max(CELL / 2, y - (y % CELL) + CELL / 2); py < Math.min(area.height, y + h); py += CELL) {
-    for (let px = Math.max(CELL / 2, x - (x % CELL) + CELL / 2); px < Math.min(area.width, x + w); px += CELL) {
-      const k = 1 - Math.abs(Math.hypot(px - cx, py - cy) - r) / band
-      if (k <= 0) continue
-      const v = amp * k * k
-      if (v * BANDS >= 1) dot(px, py, v)
-    }
-  }
-}
 
 /** A region whose light is dimmed by `by` (0–1), feathered over 60 px so it has no edge. */
 export type Calm = readonly [left: number, right: number, top: number, bottom: number, by: number]

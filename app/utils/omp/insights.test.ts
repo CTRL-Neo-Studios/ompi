@@ -1,8 +1,8 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { browserActivity, changedFiles, searchEntries } from './insights'
+import { browserActivity, changedFiles, reviewFiles, reviewSteps, searchEntries } from './insights'
 import { parseEntries } from './schema'
-import { activePath, buildTree } from './transcript'
+import { activePath, buildItems, buildTree, groupItems } from './transcript'
 
 let n = 0
 const msg = (role: string, content: unknown, extra: object = {}) => ({
@@ -66,6 +66,32 @@ describe('changedFiles', () => {
     ])
     expect(changedFiles(entries)).toEqual([])
   })
+})
+
+test('turn review keeps the saved patches across events but never includes another turn', () => {
+  n = 0
+  const entries = parseEntries([
+    msg('user', 'first'),
+    call('old', 'write', { path: 'old.ts', content: 'older' }),
+    result('old', 'write', { resolvedPath: '/w/old.ts' }),
+    msg('user', 'second'),
+    call('new', 'write', { path: 'a.ts', content: 'one\ntwo\n' }),
+    result('new', 'write', { resolvedPath: '/w/a.ts' }),
+    msg('assistant', [{ type: 'text', text: 'Next step' }]),
+    call('move', 'edit', {}),
+    result('move', 'edit', { sourcePath: '/w/a.ts', move: '/w/b.ts', diff: '-1|one\n+1|new' }),
+    call('fail', 'edit', {}),
+    result('fail', 'edit', { path: '/w/failed.ts', diff: '+1|ignored' }, { isError: true }),
+    msg('assistant', [{ type: 'text', text: 'Done' }]),
+  ])
+  const items = buildItems(buildTree(entries), entries.at(-1)!.id)
+  items.splice(4, 0, { kind: 'event', entryId: 'event', icon: 'i', text: 'Compacted' })
+  const reviews = groupItems(items).flatMap((group) => {
+    const steps = reviewSteps(items, group)
+    return steps ? [reviewFiles(steps)] : []
+  })
+  expect(reviews.map(files => files.map(f => f.path))).toEqual([['/w/old.ts'], ['/w/b.ts']])
+  expect(reviews[1]![0]).toMatchObject({ adds: 3, dels: 1, edits: [{ content: 'one\ntwo\n' }, { diff: '-1|one\n+1|new' }] })
 })
 
 describe('browserActivity', () => {

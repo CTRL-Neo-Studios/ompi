@@ -12,9 +12,9 @@ import { ask, save } from '@tauri-apps/plugin-dialog'
 import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
-import { KIND_LABEL, artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, pointPrompt, sourceBlock, titleOf, wrapsByDefault } from '~/utils/omp/artifacts'
+import { artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, pointPrompt, sourceBlock, titleOf, wrapsByDefault } from '~/utils/omp/artifacts'
 import { host } from '~/utils/omp/host'
-import type { ArtifactContent, ArtifactVersion } from '~/utils/omp/host'
+import type { ArtifactPlace } from '~/utils/side-tabs'
 import { draftTail } from '~/utils/omp/live'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import { vMenu } from '~/utils/menus'
@@ -25,79 +25,21 @@ import { locate, reviewPrompt, sendPrompt, waitingForOmp } from '~/utils/omp/com
 import type { Thread } from '~/utils/omp/comments'
 
 /** `active`: its tab is the one shown in the sidebar (plans/W20-sidebar-tabs.md §3.2). */
-const props = defineProps<{ session: Session, name: string, path: string, active: boolean }>()
+const props = defineProps<{ session: Session, name: string, path: string, active: boolean, place: ArtifactPlace, sourceRequest?: number }>()
 /** `needs`: something here waits on the user, which marks the artifact's tab. */
 const emit = defineEmits<{ needs: [on: boolean] }>()
 const toast = useToast()
 const report = useReport()()
 
 const kind = computed(() => kindOf(props.name))
-const versions = ref<ArtifactVersion[]>([])
-/** The version shown; -1 until the list arrives. */
-const index = ref(-1)
-const content = shallowRef<ArtifactContent>()
-const error = ref('')
-// Versions written by tool calls never change; the last one may be the file on disk, which can.
-const cache = new Map<number, ArtifactContent>()
-
-async function loadVersions(): Promise<void> {
-  const file = props.session.sessionFile.value
-  if (!file) return
-  try {
-    const h = (await host.artifactHistory(file)).find(a => a.name === props.name)
-    if (!h) {
-      error.value = 'This artifact is no longer in the session\'s folder.'
-      return
-    }
-    const latest = index.value < 0 || index.value === versions.value.length - 1
-    cache.delete(versions.value.length - 1)
-    versions.value = h.versions
-    error.value = ''
-    // On the newest version, follow new ones; on an older one, stay put. When the index stays,
-    // nothing else reloads it, and the file on disk may have changed.
-    const before = index.value
-    if (latest) index.value = h.versions.length - 1
-    if (index.value === before) void loadContent()
-  }
-  catch (e) {
-    error.value = errorText(e)
-  }
-}
-
-async function loadContent(): Promise<void> {
-  const file = props.session.sessionFile.value
-  const i = index.value
-  if (!file || i < 0) return
-  const hit = cache.get(i)
-  if (hit) {
-    content.value = hit
-    return
-  }
-  try {
-    const c = await host.artifactVersion(file, props.name, i)
-    cache.set(i, c)
-    if (index.value === i) content.value = c
-  }
-  catch (e) {
-    error.value = errorText(e)
-  }
-}
-
-watch(() => props.name, () => {
-  cache.clear()
-  versions.value = []
-  index.value = -1
-  content.value = undefined
-  void loadVersions()
-}, { immediate: true })
-watch(index, () => void loadContent())
-// New versions land as turns finish.
-watch(() => props.session.settled.value, () => void loadVersions())
-
-function reload(): void {
-  cache.clear()
-  reloads.value++
-  void loadVersions()
+const { versions, index, content, error, newest, text: editorText, pending: unsaved, saving, saveError, keptAt, edit, flush, load, cancelRead, restore, discard } = useArtifactFile(props.session, props.name, report)
+const place = toRaw(props.place)
+place.editor ??= {}
+const coordinates = shallowRef<ArtifactPlace>(place)
+const otherVersions = new Map<number, ArtifactPlace>()
+async function discardChanges(): Promise<void> {
+  const before = editorText.value
+  if (await ask('Your unsaved text will be lost.', { title: `Discard edits to ${props.name}?`, kind: 'warning', okLabel: 'Discard edits', cancelLabel: 'Keep editing' }) && before === editorText.value) discard()
 }
 
 // While omp writes this artifact (a `write` the model is still writing, or running), the end of
@@ -116,120 +58,60 @@ const written = computed(() => {
   return { text: all.slice(-TAIL_LINES).join('\n'), lines: c ? all.length : 0 }
 })
 
-// ── Editing by hand (plans/W14-artifacts.md §3.1) ─────────────────────────────────────────
-// The user edits the newest version's source. It saves after a pause, as one version per run of
-// edits, and only over the file the editor started from; omp is told before the next message.
-const SAVE_AFTER = 800
-/** A run of edits ends after this long without a save, or when omp touches the file. */
-const RUN_GAP = 5 * 60_000
 /** omp is writing or editing this artifact: the editor waits. */
 const busy = computed(() => {
   for (const c of props.session.live.value.tools.values())
     if ((c.name === 'write' || c.name === 'edit') && c.status === 'running' && artifactTargets(c).includes(props.name)) return true
   return false
 })
-const newest = computed(() => index.value >= 0 && index.value === versions.value.length - 1)
 const editable = computed(() => newest.value && !busy.value && content.value?.kind === 'text' && !content.value.truncated)
-/** What the editor shows. */
-const editorText = ref('')
-/** What the user has typed since, saved or not: an SVG's picture follows it. */
-const typed = ref<string>()
-/** The user's text not saved yet. */
-let draft: string | undefined
-/** The file as the editor last loaded or saved it: all a save may write over. */
-let base: string | undefined
-let run = 0
-let lastSave = 0
-let timer: ReturnType<typeof setTimeout> | undefined
-let saving: Promise<void> = Promise.resolve()
-/** A save found the file changed: the next load replaces the editor's text. */
-let reloadEditor = false
-/** The version that keeps the user's text, after the file changed under the editor. */
-const keptAt = ref<number>()
+function onEdit(value: string): void {
+  if (!editable.value) return
+  showChanges.value = false
+  edit(value)
+}
 
-watch(content, (c) => {
-  if (c?.kind !== 'text') return
-  // The user's newer text stays until it is saved.
-  if (draft !== undefined && newest.value && !reloadEditor) return
-  editorText.value = c.text
-  typed.value = undefined
-  if (newest.value) {
-    base = c.text
-    reloadEditor = false
+// A grid cell is still a local input until blur. Commit it before a shortcut, close or
+// incoming write can remove the grid; don't serialize the table on every keystroke.
+const grid = useTemplateRef<{ commit: () => void }>('grid')
+function flushCell(): Promise<void> {
+  grid.value?.commit()
+  return flush()
+}
+function editingCell(on: boolean): void {
+  const saves = props.session.artifactSaves
+  if (on) {
+    cancelRead()
+    saves.set(props.name, flushCell)
+  }
+  else if (unsaved.value) saves.set(props.name, flush)
+  else saves.delete(props.name)
+}
+
+watch([() => props.active, () => props.session.sessionFile.value, () => props.session.settled.value, busy], ([active, file, settled, working], [, , wasSettled]) => {
+  if (!active || working) {
+    grid.value?.commit()
+    cancelRead()
+    if (unsaved.value && !saveError.value) void flush()
+    return
+  }
+  if (file && !props.session.artifactSaves.has(props.name) && (settled || !wasSettled || !content.value)) void load(index.value < 0 ? place.version : undefined)
+}, { immediate: true })
+onUnmounted(() => {
+  if (coordinates.value !== place) {
+    place.editor = coordinates.value.editor
+    place.page = coordinates.value.page
+    place.grid = coordinates.value.grid
   }
 })
-
-function onEdit(text: string): void {
-  // Editors also report text they were given; only a change from the file is the user's.
-  if (!editable.value || (draft === undefined && text === base)) return
-  draft = text
-  typed.value = text
-  showChanges.value = false
-  clearTimeout(timer)
-  timer = setTimeout(() => void flush(), SAVE_AFTER)
-}
-
-/** Save what the user typed, now. Saves run one at a time, each over the last one's file. */
-function flush(): Promise<void> {
-  clearTimeout(timer)
-  const file = props.session.sessionFile.value
-  const name = props.name
-  saving = saving.then(async () => {
-    let kept = false
-    while (draft !== undefined && file && base !== undefined) {
-      const text = draft
-      draft = undefined
-      if (!run || Date.now() - lastSave > RUN_GAP) run = Date.now()
-      lastSave = Date.now()
-      // A write that fails leaves this text waiting, unless newer text was typed since.
-      const wrote = await host.artifactWrite(file, name, text, base, run).catch((e: unknown) => {
-        draft ??= text
-        throw e
-      })
-      if (wrote) {
-        base = text
-        props.session.noteEdited(name)
-      }
-      else {
-        // Changed under the editor: this text, and any typed since, is kept as a version.
-        kept = true
-        run = 0
-      }
-    }
-    reloadEditor ||= kept
-    await loadVersions()
-    if (kept) keptAt.value = versions.value.findLastIndex(v => v.tool === 'user')
-  }).catch((e: unknown) => {
-    report(e)
-  })
-  return saving
-}
 onBeforeUnmount(() => {
-  if (draft !== undefined) void flush()
+  cancelRead()
+  place.source = mode.value === 'source'
+  if (index.value >= 0) place.version = newest.value ? undefined : index.value
+  if (unsaved.value) void flush()
 })
-
-watch(busy, (now) => {
-  // omp touching the file ends the run; what the user typed is saved first. Once omp is done,
-  // its version loads.
-  if (now && draft !== undefined) void flush()
-  run = 0
-  if (!now) void loadVersions()
-})
-
-/** Make the version shown the newest again: one more version, the user's. */
-async function restore(): Promise<void> {
-  const file = props.session.sessionFile.value
-  const c = content.value
-  if (!file || c?.kind !== 'text' || c.truncated) return
-  await saving
-  const last = await host.artifactVersion(file, props.name, versions.value.length - 1)
-  if (last.kind !== 'text' || last.truncated) throw new Error('The newest version is too large to replace here.')
-  run = 0
-  if (!await host.artifactWrite(file, props.name, c.text, last.text, Date.now())) throw new Error('The file just changed. Try again.')
-  props.session.noteEdited(props.name)
-  // Follow the newest version, which is now this one.
-  index.value = -1
-  await loadVersions()
+function reload(): void {
+  if (!unsaved.value) void load(undefined, true)
 }
 
 // ── Documents (plans/W14-artifacts.md §3.2) ────────────────────────────────────────────────
@@ -246,15 +128,15 @@ const previousText = ref<string>()
 watch(() => versions.value.at(-1), (v, was) => {
   if (was && v && v.at !== was.at && (v.tool === 'write' || v.tool === 'edit')) showChanges.value = true
 })
-watch([showChanges, index], async ([on, i]) => {
+watch([showChanges, index, () => props.active], async ([on, i, active], _, onCleanup) => {
+  let stale = false
+  onCleanup(() => (stale = true))
   previousText.value = undefined
   const file = props.session.sessionFile.value
-  if (!on || i < 1 || !file || kind.value !== 'document') return
+  if (!active || !on || i < 1 || !file || kind.value !== 'document') return
   try {
-    // Versions before the newest never change, so the cache keeps them.
-    const c = cache.get(i - 1) ?? await host.artifactVersion(file, props.name, i - 1)
-    cache.set(i - 1, c)
-    if (showChanges.value && index.value === i && c.kind === 'text') previousText.value = c.text
+    const c = await host.artifactVersion(file, props.name, i - 1)
+    if (!stale && c.kind === 'text') previousText.value = c.text
   }
   catch (e) {
     report(e)
@@ -264,7 +146,9 @@ watch([showChanges, index], async ([on, i]) => {
 /** Lines the user added that omp's newest version left out (W14 §6 (a): a model can read the
  *  file and still write it back from memory). */
 const dropped = ref<string[]>([])
-watch(() => versions.value.at(-1)?.at, async () => {
+watch(() => versions.value.at(-1)?.at, async (_, __, onCleanup) => {
+  let stale = false
+  onCleanup(() => (stale = true))
   dropped.value = []
   const v = versions.value
   const n = v.length
@@ -272,7 +156,7 @@ watch(() => versions.value.at(-1)?.at, async () => {
   if (!file || n < 3 || v[n - 2]!.tool !== 'user' || (v[n - 1]!.tool !== 'write' && v[n - 1]!.tool !== 'edit')) return
   try {
     const [a, b, c] = await Promise.all([n - 3, n - 2, n - 1].map(i => host.artifactVersion(file, props.name, i)))
-    if (a?.kind === 'text' && b?.kind === 'text' && c?.kind === 'text') dropped.value = droppedLines(a.text, b.text, c.text)
+    if (!stale && a?.kind === 'text' && b?.kind === 'text' && c?.kind === 'text') dropped.value = droppedLines(a.text, b.text, c.text)
   }
   catch {
     // A version that can't be read: nothing to compare.
@@ -291,10 +175,17 @@ function onStreamScroll(): void {
 }
 
 /** Code is only ever source. */
-const hasPreview = computed(() => kind.value !== 'code')
-const mode = ref<'preview' | 'source'>('preview')
+const hasPreview = computed(() => hasSourceView(props.name))
+const mode = ref<'preview' | 'source'>(place.source ? 'source' : 'preview')
+watch(() => props.sourceRequest, (seq) => {
+  if (seq) mode.value = 'source'
+}, { immediate: true })
+watch(mode, (next) => {
+  grid.value?.commit()
+  if (next === 'preview' && kind.value === 'page' && unsaved.value) void flush()
+})
 // A photo has no source to show.
-const showSource = computed(() => !hasPreview.value || (mode.value === 'source' && content.value?.kind !== 'image'))
+const showSource = computed(() => kind.value === 'code' || (mode.value === 'source' && hasPreview.value))
 /** Long lines wrap or scroll sideways: as the file's kind reads best, until the user says. */
 const wrap = ref<boolean>()
 const wraps = computed(() => wrap.value ?? wrapsByDefault(props.name))
@@ -305,12 +196,12 @@ watch(() => props.name, () => (wrap.value = undefined))
 // this session is in front and the page's tab is shown, so one page runs at a time.
 const tabs = useTabs()
 const front = computed(() => tabs.activeSession.value === props.session)
-const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && props.active && index.value >= 0 && !writing.value)
+const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && props.active && !!content.value && !writing.value && !unsaved.value && !error.value)
 /** Hosts the user let each page load from, by session file and artifact (D3). */
 const allowedHosts = useLocalStorage<Record<string, string[]>>('ompi:artifact-hosts', {})
 const hostsKey = computed(() => `${props.session.sessionFile.value}#${props.name}`)
 const hosts = computed(() => allowedHosts.value[hostsKey.value] ?? [])
-const reloads = ref(0)
+const pageError = ref('')
 const pageUrl = ref<string>()
 const frame = useTemplateRef<HTMLIFrameElement>('frame')
 /** What the page reported: its errors and what it wrote to its console, and the hosts it tried
@@ -343,8 +234,11 @@ const frameStyle = computed(() => {
 })
 /** The version the console's lines are about. */
 let shownVersion = -1
-watch([livePage, index, hosts, reloads], async () => {
+watch([livePage, index, hosts, content], async (_, __, onCleanup) => {
+  let stale = false
+  onCleanup(() => (stale = true))
   pageUrl.value = undefined
+  pageError.value = ''
   picking.value = false
   const file = props.session.sessionFile.value
   const i = index.value
@@ -358,10 +252,10 @@ watch([livePage, index, hosts, reloads], async () => {
   if (!livePage.value || !file) return
   try {
     const url = await host.artifactPage(file, props.name, i, hosts.value)
-    if (livePage.value && index.value === i) pageUrl.value = url
+    if (!stale) pageUrl.value = url
   }
   catch (e) {
-    error.value = errorText(e)
+    if (!stale) pageError.value = errorText(e)
   }
 }, { immediate: true })
 
@@ -371,7 +265,8 @@ const noteError = (text: string) => note('error', text)
 useEventListener(window, 'message', (e: MessageEvent) => {
   if (!frame.value || e.source !== frame.value.contentWindow) return
   const m = pageMessage(e.data)
-  if (m?.kind === 'error') noteError(m.text)
+  if (m?.kind === 'scroll') coordinates.value.page = m
+  else if (m?.kind === 'error') noteError(m.text)
   else if (m?.kind === 'log') note(m.level, m.text)
   else if (m?.kind === 'picked') {
     // Only as the answer to Point at…: a page can't put text in the composer by itself.
@@ -392,6 +287,10 @@ useEventListener(document, 'securitypolicyviolation', (e: SecurityPolicyViolatio
 })
 async function openLink(url: string): Promise<void> {
   if (await ask(`Open ${url} in your browser?`, { title: 'The page wants to open a link', kind: 'info', okLabel: 'Open', cancelLabel: 'Cancel' })) await openUrl(url)
+}
+function restoreScroll(): void {
+  const scroll = coordinates.value.page
+  frame.value?.contentWindow?.postMessage({ ompi: 'artifact', kind: 'scroll', x: scroll?.x, y: scroll?.y }, '*')
 }
 function allow(): void {
   allowedHosts.value = { ...allowedHosts.value, [hostsKey.value]: [...hosts.value, ...blocked.value] }
@@ -430,7 +329,7 @@ watch(openThreads, (n, was) => {
 })
 // What waits on the user marks the tab (plans/W20-sidebar-tabs.md §3): the page's errors, or a
 // thread whose last word is omp's.
-const needsUser = computed(() => pageErrors.value.length > 0 || comments.threads.value.some(t => !t.resolved && t.messages.at(-1)?.by !== 'user'))
+const needsUser = computed(() => !!saveError.value || keptAt.value !== undefined || pageErrors.value.length > 0 || comments.threads.value.some(t => !t.resolved && t.messages.at(-1)?.by !== 'user'))
 watch(needsUser, on => emit('needs', on), { immediate: true })
 
 function startComment(anchor: Pick<Thread, 'quote' | 'prefix' | 'suffix'>): void {
@@ -456,8 +355,16 @@ const bringBack = () => compose(`Your last change to ${url.value} left out lines
 const sendErrors = () => compose(`The page ${url.value} reports these errors. Fix them.\n\n\`\`\`text\n${pageErrors.value.join('\n\n')}\n\`\`\``)
 
 // Keys for the stage the user sees (Settings › Shortcuts); they work while typing in the composer.
+function goTo(i: number): void {
+  grid.value?.commit()
+  if (i < 0 || i >= versions.value.length || i === index.value || unsaved.value) return
+  keptAt.value = undefined
+  otherVersions.set(index.value, coordinates.value)
+  coordinates.value = otherVersions.get(i) ?? { editor: {} }
+  void load(i)
+}
 function step(by: number): void {
-  if (versions.value.length) index.value = Math.max(0, Math.min(versions.value.length - 1, index.value + by))
+  goTo(index.value + by)
 }
 const ui = useUi()
 const root = useTemplateRef<HTMLElement>('root')
@@ -497,13 +404,13 @@ defineShortcuts(chordMap('Artifact', {
   }),
 }))
 
-const text = computed(() => (content.value?.kind === 'text' ? content.value.text : ''))
+const text = editorText
 const isSvg = computed(() => /\.svg$/i.test(props.name))
 const image = computed(() => {
   const c = content.value
   if (c?.kind === 'image') return `data:${c.mime};base64,${c.base64}`
   // An SVG as an image: its scripts never run. It follows what the user types, before it is saved.
-  return c?.kind === 'text' && isSvg.value ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(typed.value ?? c.text)}` : undefined
+  return c?.kind === 'text' && isSvg.value ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text.value)}` : undefined
 })
 
 const version = computed(() => versions.value[index.value])
@@ -512,8 +419,19 @@ const versionLine = computed(() => {
   const v = version.value
   if (!v) return ''
   // A file no write or edit made has only its disk version: nothing "changed" it.
-  const how = v.tool === 'disk' ? (versions.value.length > 1 ? 'Changed on disk' : 'On disk') : v.tool === 'user' ? 'Edited by you' : v.tool === 'write' ? 'Written' : 'Edited'
-  return `${how}${v.agent && v.agent !== 'Main' ? ` by ${v.agent}` : ''} · ${when(v.at)}`
+  const how = v.tool === 'disk' ? (versions.value.length > 1 ? 'Changed on disk' : 'On disk') : v.tool === 'user' ? 'Saved by you' : `${v.tool === 'write' ? 'Written' : 'Edited'} by ${v.agent && v.agent !== 'Main' ? v.agent : 'omp'}`
+  return v.tool === 'user' && newest.value ? when(v.at) : `${how} · ${when(v.at)}`
+})
+const status = computed(() => {
+  if (saveError.value) return 'Not saved'
+  if (saving.value) return 'Saving…'
+  if (unsaved.value) return 'Unsaved edits'
+  if (busy.value) return 'omp is editing…'
+  if (error.value) return 'Couldn’t open file'
+  if (!version.value) return 'Opening…'
+  if (!newest.value) return 'Earlier · Read only'
+  if (content.value?.kind === 'text' && content.value.truncated) return 'Latest · Read only'
+  return version.value.tool === 'user' ? 'Latest · Saved' : 'Latest'
 })
 
 async function saveAs(): Promise<void> {
@@ -542,14 +460,14 @@ const menu = computed<DropdownMenuItem[][]>(() => [
     { label: 'Copy', icon: 'i-lucide-copy', disabled: content.value?.kind !== 'text', onSelect: () => background(() => writeText(text.value), report) },
     ...(kind.value === 'document' ? [{ label: 'Copy as formatted text', icon: 'i-lucide-clipboard-type', disabled: content.value?.kind !== 'text', onSelect: () => background(async () => writeHtml(await documentHtml(text.value), text.value), report) }] : []),
     ...(kind.value === 'image' && image.value ? [{ label: 'Copy as a picture', icon: 'i-lucide-image', onSelect: () => background(() => copyPicture(image.value!), report) }] : []),
-    { label: 'Save as…', icon: 'i-lucide-download', disabled: index.value < 0, onSelect: () => background(saveAs, report) },
+    { label: 'Save as…', icon: 'i-lucide-download', disabled: !content.value || unsaved.value, onSelect: () => background(saveAs, report) },
     ...(kind.value === 'document' ? [{ label: 'Print…', icon: 'i-lucide-printer', kbds: kbds('stagePrint'), disabled: content.value?.kind !== 'text', onSelect: () => background(print, report) }] : []),
     ...(isSvg.value && image.value ? [{ label: 'Save as PNG', icon: 'i-lucide-image-down', children: [1, 2, 4].map(scale => ({ label: `${scale}×`, onSelect: () => background(() => savePng(scale), report) })) }] : []),
   ],
   [
     { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(props.path), report) },
     { label: 'Open in default app', icon: 'i-lucide-external-link', onSelect: () => background(() => openPath(props.path), report) },
-    { label: 'Reload', icon: 'i-lucide-refresh-cw', onSelect: reload },
+    { label: 'Reload', icon: 'i-lucide-refresh-cw', disabled: unsaved.value, onSelect: reload },
   ],
 ])
 </script>
@@ -561,20 +479,32 @@ const menu = computed<DropdownMenuItem[][]>(() => [
     class="stage"
     :aria-label="titleOf(name)"
   >
-    <header class="flex items-center gap-1.5 px-2 pb-2">
-      <div class="min-w-0 flex-1">
-        <h2 class="truncate text-sm font-medium text-highlighted">
-          {{ titleOf(name) }}
-        </h2>
-        <p class="truncate text-xs text-dimmed">
-          {{ KIND_LABEL[kind] }}<template v-if="writing">
+    <header class="flex flex-wrap items-center gap-1 px-2 pb-2">
+      <div class="flex min-w-0 basis-full items-center gap-2 px-1.5 pb-0.5 text-xs">
+        <span
+          role="status"
+          class="shrink-0 font-medium"
+          :class="unsaved ? 'text-warning' : 'text-muted'"
+        >{{ status }}</span>
+        <p
+          class="min-w-0 flex-1 truncate text-dimmed"
+          :title="versionLine"
+        >
+          <template v-if="writing">
             · Writing… <span class="num">{{ written.lines.toLocaleString() }}</span> {{ written.lines === 1 ? 'line' : 'lines' }}
           </template><template v-else-if="versionLine">
-            · {{ versionLine }}
+            {{ versionLine }}
           </template><template v-if="kind === 'document' && stats && !showSource">
             · <span class="num">{{ stats.words.toLocaleString() }}</span> {{ stats.words === 1 ? 'word' : 'words' }}
           </template>
         </p>
+        <UButton
+          v-if="!newest && index >= 0 && !unsaved"
+          size="xs"
+          variant="link"
+          label="Latest"
+          @click="goTo(versions.length - 1)"
+        />
       </div>
       <div
         v-if="versions.length > 1"
@@ -585,8 +515,8 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           size="xs"
           variant="ghost"
           aria-label="Previous version"
-          :disabled="index <= 0"
-          @click="index--"
+          :disabled="index <= 0 || unsaved"
+          @click="step(-1)"
         />
         <span class="num px-0.5 text-xs text-muted">{{ index + 1 }} of {{ versions.length }}</span>
         <UButton
@@ -594,8 +524,8 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           size="xs"
           variant="ghost"
           aria-label="Next version"
-          :disabled="index >= versions.length - 1"
-          @click="index++"
+          :disabled="index >= versions.length - 1 || unsaved"
+          @click="step(1)"
         />
       </div>
       <UButton
@@ -643,7 +573,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         @click="showComments = !showComments"
       />
       <UButton
-        v-if="!newest && index >= 0 && content?.kind === 'text' && !content.truncated && !busy"
+        v-if="!newest && index >= 0 && content?.kind === 'text' && !content.truncated && !busy && !unsaved"
         label="Restore"
         icon="i-lucide-history"
         size="xs"
@@ -657,15 +587,18 @@ const menu = computed<DropdownMenuItem[][]>(() => [
       >
         <UButton
           label="Preview"
+          :aria-pressed="mode === 'preview'"
           :variant="mode === 'preview' ? 'soft' : 'ghost'"
           @click="mode = 'preview'"
         />
         <UButton
           label="Source"
+          :aria-pressed="mode === 'source'"
           :variant="mode === 'source' ? 'soft' : 'ghost'"
           @click="mode = 'source'"
         />
       </UFieldGroup>
+      <span class="flex-1" />
       <UTooltip
         text="Ask omp to change it"
         :kbds="kbds('stageChange')"
@@ -775,7 +708,8 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         size="xs"
         color="neutral"
         variant="ghost"
-        @click="index = versions.length - 2"
+        :disabled="unsaved"
+        @click="goTo(versions.length - 2)"
       />
       <UButton
         label="Bring them back"
@@ -794,21 +728,35 @@ const menu = computed<DropdownMenuItem[][]>(() => [
       />
     </div>
     <div
-      v-if="keptAt !== undefined && keptAt >= 0"
+      v-if="saveError"
+      role="alert"
+      class="mx-2 mb-2 flex items-center gap-2 rounded-md bg-elevated px-3 py-2 text-xs"
+    >
+      <span class="min-w-0 flex-1 break-words">Your edits are still open. {{ saveError }}</span>
+      <UButton
+        label="Discard…"
+        size="xs"
+        variant="ghost"
+        color="neutral"
+        @click="background(discardChanges, report)"
+      />
+      <UButton
+        label="Retry"
+        size="xs"
+        variant="outline"
+        @click="flush()"
+      />
+    </div>
+    <div
+      v-if="keptAt !== undefined"
+      role="alert"
       class="mx-2 mb-2 flex items-center gap-2 rounded-md bg-elevated px-3 py-2 text-xs text-muted"
     >
       <UIcon
         name="i-lucide-info"
         class="size-4 shrink-0"
       />
-      <span class="min-w-0 flex-1">The file changed while you were typing. Your text is kept as version <span class="num">{{ keptAt + 1 }}</span>.</span>
-      <UButton
-        label="Show it"
-        size="xs"
-        color="neutral"
-        variant="ghost"
-        @click="index = keptAt"
-      />
+      <span class="min-w-0 flex-1">The file changed while you were typing. You’re viewing your edits, saved separately as version <span class="num">{{ keptAt + 1 }}</span>.</span>
       <UButton
         icon="i-lucide-x"
         size="xs"
@@ -859,7 +807,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
     </div>
 
     <pre
-      v-if="writing"
+      v-if="writing && !unsaved"
       ref="stream"
       class="stream"
       @scroll="onStreamScroll"
@@ -885,9 +833,16 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           :title="titleOf(name)"
           class="page"
           :style="frameStyle"
+          @load="restoreScroll"
         />
+        <p
+          v-else-if="pageError"
+          class="text-sm text-error"
+        >
+          {{ pageError }}
+        </p>
         <USkeleton
-          v-else
+          v-else-if="!saveError"
           class="h-32 w-full"
         />
       </div>
@@ -901,6 +856,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
           v-if="kind === 'document' && !showSource"
           ref="docEditor"
           class="min-h-0 flex-1 px-2"
+          :position="coordinates.editor"
           :value="editorText"
           :readonly="!editable"
           :previous="previousText"
@@ -913,15 +869,19 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         />
         <TableGrid
           v-else-if="kind === 'table' && !showSource"
+          ref="grid"
           class="min-h-0 flex-1"
+          :place="coordinates"
           :value="editorText"
           :name="name"
           :readonly="!editable"
-          @change="onEdit"
+          @editing="editingCell"
+          @change="edit"
         />
         <SourceEditor
           v-else
           class="min-h-0 flex-1"
+          :position="coordinates.editor"
           :value="editorText"
           :name="name"
           :readonly="!editable"
@@ -1008,7 +968,7 @@ const menu = computed<DropdownMenuItem[][]>(() => [
         class="print-root light"
       >
         <OmpMarkdown
-          :value="typed ?? text"
+          :value="text"
           eager
         />
       </article>

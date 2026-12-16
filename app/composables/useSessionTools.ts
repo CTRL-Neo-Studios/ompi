@@ -2,7 +2,7 @@
 // it, export it as a page, share a link, copy it as text, move it to another project. An open
 // session's own omp runs the command (another omp on the same file would copy it); a closed
 // one's runs in an omp started on it in the background and closed again (W50.D3).
-import { open as openDialog, save } from '@tauri-apps/plugin-dialog'
+import { save } from '@tauri-apps/plugin-dialog'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import ConfirmModal from '~/components/ConfirmModal.vue'
@@ -61,6 +61,7 @@ export function useSessionTools() {
   const overlay = useOverlay()
   const tabs = useTabs()
   const ws = useWorkspaces()
+  const destination = useMoveDestination()
   const fail = (what: string) => (e: unknown) => void toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
 
   /** The running session holding `file`, if any; a tab whose omp hasn't started holds nothing. */
@@ -71,7 +72,7 @@ export function useSessionTools() {
     }
     return undefined
   }
-  const workspaceOf = (meta: SessionMeta) => ws.byPath(meta.cwd)?.id ?? workspaceId(meta.cwd)
+  const workspaceOf = (meta: SessionMeta) => ws.byPath(meta.cwd, meta.file)?.id ?? workspaceId(meta.cwd)
   /** `work` in the session's own omp when it runs, else in one started for it (W50.D3). */
   const inOmp = <T>(meta: SessionMeta, live: (s: Session, handle: number) => Promise<T>, closed: (handle: number, heard: (answer: RegExp) => Promise<string>) => Promise<T>) => {
     const s = liveOf(meta.file)
@@ -152,9 +153,9 @@ export function useSessionTools() {
 
   /** Move a session to another folder (§3.4); an open one is moved by its own omp (W16). */
   async function move(meta: SessionMeta): Promise<void> {
-    const picked = await openDialog({ directory: true, multiple: false, title: 'Move this session to a folder', defaultPath: meta.cwd })
-    if (typeof picked !== 'string') return
     try {
+      const picked = await destination(meta.cwd)
+      if (!picked) return
       await inOmp(meta, s => s.prompt(`/move ${picked}`), async (h, heard) => {
         await command(h, `/move ${picked}`)
         // The background omp runs nothing else, so its first answer is the move's.

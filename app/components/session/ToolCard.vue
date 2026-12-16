@@ -83,6 +83,7 @@ function initial(): Shown {
   return 'folded'
 }
 const shown = ref<Shown>(initial())
+watch(() => settings.value.transcript.tools, () => (shown.value = initial()))
 // A live call's result, and its pictures, arrive after the row is drawn.
 watch(() => view.value.images.length > 0, has => has && shown.value === 'folded' && settings.value.transcript.tools === 'preview' && (shown.value = 'preview'))
 watch(failed, f => f && shown.value === 'folded' && (shown.value = 'preview'))
@@ -115,7 +116,7 @@ function contextMenu(): MenuItems {
   const file = session?.sessionFile.value
   const onDisk = file && artifact.value ? artifactPath(file, artifact.value) : undefined
   return [
-    ...(artifact.value ? [{ label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => openView('artifact', artifact.value!) }, ...(onDisk ? [revealItem(onDisk)] : [])] : []),
+    ...(artifact.value ? [...artifactOpenItems(artifact.value), ...(onDisk ? [revealItem(onDisk)] : [])] : []),
     ...(v.command ? [copyItem('Copy command', v.command)] : typeof path === 'string' ? [copyItem('Copy path', path)] : typeof url === 'string' ? [copyItem('Copy URL', url)] : []),
     ...(v.output ? [copyItem('Copy output', v.output)] : []),
     ...(MEMORY_TOOLS.has(props.call.name) ? [{ label: 'Open Memory', icon: 'i-lucide-brain-circuit', onSelect: () => openView('memory') }] : []),
@@ -133,6 +134,7 @@ function contextMenu(): MenuItems {
   <div
     v-menu="contextMenu"
     class="flex min-w-0 flex-col"
+    :class="{ 'working-call': running && !approval }"
   >
     <component
       :is="link ? 'button' : 'div'"
@@ -145,7 +147,7 @@ function contextMenu(): MenuItems {
     >
       <i
         v-if="running && !approval"
-        class="spin"
+        class="spin work-flow"
         aria-hidden="true"
       />
       <UIcon
@@ -454,6 +456,9 @@ function contextMenu(): MenuItems {
 .more:hover { background: var(--ui-bg-accented); color: var(--ui-text-highlighted); }
 .more:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
 .diff > div { padding: 0 12px; white-space: pre; }
+:root[data-preset="digitization"] .working-call > .diff > :is(.text-success, .text-error) {
+  background: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 4px) 3px 0 / 3px 100% no-repeat;
+}
 .detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; }
 .detail pre { white-space: pre-wrap; word-break: break-word; color: var(--ui-text-muted); }
 .jobs { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; padding: 6px 12px; border-radius: 8px; background: var(--ui-bg-elevated); font-size: 13px; color: var(--ui-text); }

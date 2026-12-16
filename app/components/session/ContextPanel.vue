@@ -16,7 +16,7 @@ import type { DiffWhere, SideView } from '~/composables/useUi'
 import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import type { ShortcutId } from '~/utils/shortcuts'
-import { openArtifact, shownAfterClose, stepTab } from '~/utils/side-tabs'
+import { openArtifact, parkedArtifacts, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
 import { revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
@@ -25,7 +25,7 @@ import type { IssueState, PullState } from '~/utils/omp/repo'
 import { baseName } from '~/utils/paths'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 
-const props = defineProps<{ session: Session }>()
+const props = defineProps<{ session: Session, floating: boolean, tab: object }>()
 const emit = defineEmits<{ reveal: [entryId: string], view: [view: SideView] }>()
 const ui = useUi()
 const overlay = useOverlay()
@@ -34,22 +34,29 @@ const tabs = useTabs()
 type View = Exclude<SideView, 'artifact' | 'plugin-view'>
 const VIEWS: { value: View, label: string, icon: string, key?: ShortcutId }[] = [
   { value: 'overview', label: 'Session', icon: 'i-lucide-activity' },
+  { value: 'outline', label: 'Outline', icon: 'i-lucide-list-tree' },
   { value: 'agents', label: 'Agents', icon: 'i-lucide-bot' },
   { value: 'artifacts', label: 'Artifacts', icon: 'i-lucide-shapes' },
-  { value: 'outline', label: 'Outline', icon: 'i-lucide-list-tree' },
-  { value: 'browser', label: 'Browser', icon: 'i-lucide-globe' },
   { value: 'loaded', label: 'Loaded', icon: 'i-lucide-layers' },
   { value: 'memory', label: 'Memory', icon: 'i-lucide-brain-circuit' },
+  { value: 'browser', label: 'Browser', icon: 'i-lucide-globe' },
   { value: 'git', label: 'Git', icon: 'i-lucide-git-compare' },
   { value: 'terminal', label: 'Terminal', icon: 'i-lucide-square-terminal', key: 'terminal' },
 ]
 const view = ref<View>('overview')
 /** The artifacts open in tabs, in the order opened. */
-const staged = ref<OpenArtifact[]>([])
+const parked = parkedArtifacts.get(props.tab)
+const staged = ref<OpenArtifact[]>(parked?.files ?? [])
+parkedArtifacts.delete(props.tab)
 /** The tab shown: an artifact's name or a browser tab's key; none, the view's. */
-const shown = ref<string>()
-/** Counts each showing, so the cap closes the tab shown longest ago. */
-let showings = 0
+const shown = ref(parked?.shown)
+const sourceRequest = ref<{ name: string, seq: number }>()
+let showings = Math.max(0, ...staged.value.map(t => t.shownAt))
+onBeforeUnmount(() => {
+  const files = staged.value.filter(t => !gitTab(t.name))
+  if (files.length) parkedArtifacts.set(props.tab, { files, shown: files.find(t => t.name === shown.value)?.name })
+})
+const toast = useToast()
 /** A browser tab's key: a `/` can't be in an artifact's name, so the two never meet. */
 const BROWSER = '/browser/'
 const browserKey = (name: string) => BROWSER + name
@@ -143,7 +150,10 @@ const entries = computed((): Entry[] => [
   ...viewTabs.value.map(v => ({ key: VIEW_TAB + v.key, icon: v.icon, class: '', title: v.title, word: v.plugin, close: true, menu: () => tabMenu(VIEW_TAB + v.key) })),
 ])
 const hasTabs = computed(() => entries.value.length > 0)
-const folded = computed(() => !ui.sidePanelOpen.value)
+const active = computed(() => tabs.activeSession.value === props.session)
+const folded = computed(() => !active.value || !ui.sidePanelOpen.value)
+const visibility = useDocumentVisibility()
+const pinLabel = computed(() => ui.pinDetails.value ? 'Start new conversations with details folded' : 'Keep details open in new conversations')
 const pick = ref<{ entryId: string, seq: number }>()
 /** The file `Show in Git` asked for, by its absolute path, and lines to pick out in its diff. */
 const gitPick = ref<{ path: string, lines?: [number, number], seq: number }>()
@@ -151,13 +161,15 @@ const gitPick = ref<{ path: string, lines?: [number, number], seq: number }>()
 const gitAsk = ref<{ what: string, seq: number }>()
 const visited = reactive(new Set<View>())
 // A view mounts when first shown open, not for a folded panel.
-watch([view, folded], ([v, f]) => f || visited.add(v), { immediate: true })
+watch([view, folded, shown], ([v, f, tab]) => {
+  if (!f && !tab) visited.add(v)
+}, { immediate: true })
 // A tab shown has the stage's width, a view its own (W58 §3.3).
 watch(() => (shown.value ? 'artifact' : view.value), v => emit('view', v), { immediate: true })
 // The whole width is a tab's; it ends when a view is shown.
-watch(shown, (key) => {
-  if (!key) ui.stageWide.value = false
-})
+watch([shown, active], ([key, current]) => {
+  if (current && !key) ui.stageWide.value = false
+}, { immediate: true })
 
 /** Show a tab: a browser tab's, or an artifact's, opening it if it isn't; `quiet` opens an
  *  artifact's without showing it. */
@@ -174,7 +186,15 @@ function show(key: string, quiet = false): void {
   }
   const file = props.session.sessionFile.value
   if (!gitTab(key) && !file) return
-  staged.value = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined)
+  const next = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined, props.session.artifactSaves)
+  if (next === staged.value) {
+    if (!quiet) toast.add({ title: 'Save an open file before opening another.', color: 'warning' })
+    return
+  }
+  for (const tab of staged.value) {
+    if (!next.some(t => t.name === tab.name)) needs.delete(tab.name)
+  }
+  staged.value = next
   if (!quiet) shown.value = key
 }
 /** Artifacts whose stage has something waiting on the user (a page's errors, omp's comments):
@@ -182,6 +202,11 @@ function show(key: string, quiet = false): void {
 const needs = reactive(new Set<string>())
 /** Close an artifact's or a Git tab. omp's browser tabs are omp's to close (W20.D6). */
 async function close(name: string): Promise<void> {
+  const flush = props.session.artifactSaves.get(name)
+  if (flush) {
+    await flush()
+    if (props.session.artifactSaves.has(name)) return
+  }
   if (name === `${PULL}new` && newDirty.value && !(await overlay.create(ConfirmModal, { destroyOnClose: true }).open({ title: 'Throw the new pull request away?', description: 'What you wrote for it goes.', action: 'Throw away' }).result)) return
   if (name.startsWith(VIEW_TAB)) {
     if (shown.value === name) shown.value = undefined
@@ -254,8 +279,12 @@ function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quie
 // the panel as the second alone.
 watch(() => ui.viewRequest.value?.seq, () => {
   const r = ui.viewRequest.value
-  if (!r || r.seq <= viewHandled.seq || tabs.activeSession.value !== props.session) return
+  if (!r || r.seq <= viewHandled.seq || !active.value) return
   viewHandled.seq = r.seq
+  if (r.source && r.arg) {
+    sourceRequest.value = { name: r.arg, seq: r.seq }
+    void nextTick(() => (sourceRequest.value = undefined))
+  }
   open(r.view, r.arg, r.seq, r.lines, r.quiet)
 }, { immediate: true, flush: 'sync' })
 
@@ -293,19 +322,35 @@ const pluginItems = computed((): DropdownMenuItem[] => pluginViews.views.value.m
     ui.sidePanelOpen.value = true
   },
 })))
+const fileItems = computed<DropdownMenuItem[][]>(() => [
+  staged.value.filter(t => !gitTab(t.name)).map(t => ({
+    label: t.name,
+    icon: t.name === shown.value ? 'i-lucide-check' : KIND_ICON[kindOf(t.name)],
+    onSelect: () => show(t.name),
+  })),
+  [{ label: 'All artifacts', icon: 'i-lucide-shapes', onSelect: () => open('artifacts') }],
+])
+function fold(): void {
+  root.value?.querySelector<HTMLElement>('.icon.on')?.focus({ preventScroll: true })
+  ui.sidePanelOpen.value = false
+}
 /** The strip is one vertical toolbar: the arrow keys move along it. */
 function stripKeys(e: KeyboardEvent): void {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
   const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.icon')]
   const i = all.indexOf(document.activeElement as HTMLElement)
   if (i < 0) return
   e.preventDefault()
-  all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
+  const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length
+  all[next]?.focus()
 }
 
 // Keys for the sidebar the user sees (Settings › Shortcuts); they work while typing.
 const root = useTemplateRef<HTMLElement>('root')
-const here = () => tabs.activeSession.value === props.session && !!root.value?.offsetParent && hasTabs.value
+watch(() => props.floating, (over) => {
+  if (over && !root.value?.contains(document.activeElement)) root.value?.querySelector<HTMLElement>('.icon.on')?.focus()
+}, { flush: 'post' })
+const here = () => !folded.value && hasTabs.value
 const whileHere = (fn: () => void) => ({ usingInput: true, handler: () => here() && fn() })
 defineShortcuts(chordMap('Sidebar', {
   sideNext: whileHere(() => step(1)),
@@ -325,13 +370,51 @@ defineShortcuts(chordMap('Sidebar', {
       class="pane"
       :inert="folded"
     >
-      <header class="vhead">
+      <header
+        class="vhead"
+        @keydown.esc.stop="fold"
+      >
         <UIcon
           :name="heading.icon"
           class="size-4 shrink-0"
           :class="heading.class"
         />
-        <span class="min-w-0 flex-1 truncate text-sm font-medium text-highlighted">{{ heading.title }}</span>
+        <UDropdownMenu
+          v-if="shown && !shown.startsWith('/')"
+          :items="fileItems"
+          :content="{ align: 'start' }"
+        >
+          <button
+            type="button"
+            class="mx-2 flex min-w-0 flex-1 items-center gap-1 text-sm font-semibold text-highlighted hover:text-primary"
+            :title="shown"
+            :aria-label="`Switch artifact, ${shown}`"
+          >
+            <span class="truncate">{{ shown }}</span>
+            <UIcon
+              name="i-lucide-chevron-down"
+              class="size-3.5 shrink-0 text-muted"
+            />
+          </button>
+        </UDropdownMenu>
+        <h2
+          v-else
+          class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted"
+          :title="heading.title"
+        >
+          {{ heading.title }}
+        </h2>
+        <UTooltip :text="pinLabel">
+          <UButton
+            icon="i-lucide-pin"
+            size="sm"
+            :color="ui.pinDetails.value ? 'primary' : 'neutral'"
+            variant="ghost"
+            aria-label="Keep details open in new conversations"
+            :aria-pressed="ui.pinDetails.value"
+            @click="ui.pinDetails.value = !ui.pinDetails.value"
+          />
+        </UTooltip>
         <UTooltip
           v-if="shown"
           :text="ui.stageWide.value ? 'Back beside the conversation' : 'Use the whole width'"
@@ -347,6 +430,19 @@ defineShortcuts(chordMap('Sidebar', {
             @click="ui.stageWide.value = !ui.stageWide.value"
           />
         </UTooltip>
+        <UTooltip
+          text="Hide details"
+          :kbds="kbds('details')"
+        >
+          <UButton
+            icon="i-lucide-panel-right-close"
+            size="sm"
+            color="neutral"
+            variant="ghost"
+            aria-label="Hide details"
+            @click="fold"
+          />
+        </UTooltip>
       </header>
 
       <template
@@ -360,7 +456,9 @@ defineShortcuts(chordMap('Sidebar', {
           :session="session"
           :name="a.name"
           :path="a.path"
-          :active="shown === a.name"
+          :place="a.place!"
+          :source-request="sourceRequest?.name === a.name ? sourceRequest.seq : undefined"
+          :active="!folded && shown === a.name"
           @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
         />
         <!-- A Git tab scrolls itself, what it is and its actions kept at the top (W47 §3.2, W49). -->
@@ -424,7 +522,7 @@ defineShortcuts(chordMap('Sidebar', {
           :tab="t"
           :shot="session.browser.value.shots[t.name]"
           :handle="session.handle.value"
-          :active="shown === browserKey(t.name)"
+          :active="lit(browserKey(t.name)) && visibility === 'visible'"
           @reveal="emit('reveal', $event)"
         />
       </div>
@@ -472,6 +570,7 @@ defineShortcuts(chordMap('Sidebar', {
         >
           <ArtifactsPanel
             :session="session"
+            :active="!folded && !shown && view === 'artifacts'"
             @open="open('artifact', $event.name)"
           />
         </div>
@@ -531,6 +630,7 @@ defineShortcuts(chordMap('Sidebar', {
       aria-orientation="vertical"
       aria-label="What the panel shows"
       @keydown="stripKeys"
+      @keydown.esc.stop="fold"
     >
       <UTooltip
         v-for="v in VIEWS"
@@ -542,7 +642,7 @@ defineShortcuts(chordMap('Sidebar', {
         <button
           type="button"
           class="icon"
-          :class="{ on: lit(undefined, v.value) }"
+          :class="{ 'on': lit(undefined, v.value), 'group-start': v.value === 'loaded' || v.value === 'browser' }"
           :aria-label="v.label"
           :aria-pressed="lit(undefined, v.value)"
           @click="pickView(v.value)"
@@ -643,18 +743,23 @@ defineShortcuts(chordMap('Sidebar', {
 .ctx { display: flex; }
 .pane { display: flex; flex: 1; min-width: 0; flex-direction: column; transition: opacity .15s ease-out; }
 .ctx.folded .pane { opacity: 0; }
-.vhead { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 6px 6px 14px; }
+.vhead { display: flex; align-items: center; min-height: 42px; padding: 6px 4px 6px 14px; }
+.vhead h2 { margin-inline: 8px; }
 .body { min-height: 0; flex: 1; overflow-y: auto; padding: 0 14px 16px; }
 .term-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 10px; }
 /* The Git view scrolls its changes itself, so its commit box can stay at the foot (W45). */
 .git-body { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 /* The strip (W58 §3.3): on the ground, no border; the views at the top, the tabs under them
    scroll when there are more than the height holds. */
-.strip { display: flex; flex: none; width: 40px; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 4px; }
-.strip-tabs { display: flex; flex: 1; min-height: 0; width: 100%; flex-direction: column; align-items: center; gap: 2px; overflow-y: auto; scrollbar-width: none; }
-.icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 7px; color: var(--ui-text-dimmed); transition: background-color .15s ease-out, color .15s ease-out; }
-.icon:hover { background: var(--ui-bg-elevated); color: var(--ui-text); }
-.icon.on { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+.strip, .strip-tabs { display: flex; flex-direction: column; align-items: center; gap: 2px; overflow-y: auto; scrollbar-width: none; }
+.strip { flex: none; width: 40px; padding: 5px 0; }
+.strip-tabs { flex: 1; min-height: 32px; width: 100%; }
+.icon { position: relative; display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
+.icon.group-start { margin-top: 10px; }
+.icon:hover { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+.icon.on { color: var(--ui-text-highlighted); background: color-mix(in srgb, var(--ui-primary) 12%, transparent); }
+.icon.on::before { content: ''; position: absolute; right: -3px; width: 3px; height: 14px; border-radius: 2px; background: var(--ui-primary); }
+@media (prefers-reduced-motion: reduce) { .icon, .pane { transition: none; } }
 .icon:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
 .sep { flex: none; width: 18px; height: 1px; margin: 5px 0; background: var(--ui-border); }
 .tab-label { display: flex; align-items: center; gap: 8px; max-width: 280px; padding: 4px 4px 4px 10px; }

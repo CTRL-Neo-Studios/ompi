@@ -3,7 +3,6 @@
 // card (plans/W44-watching.md §3.8): its title, state, author and link, Show for a pull request
 // (its tab, plans/W47); for a checkout, the worktree's path and "Open a session there".
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { NO_PROJECT } from '~/composables/useWorkspaces'
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { checkoutOf, refOf } from '~/utils/omp/refs'
@@ -25,8 +24,8 @@ const STATE_COLOR: Record<string, 'success' | 'error' | 'neutral' | 'info'> = { 
 const showTab = computed(() => (item.value?.kind === 'pr' || item.value?.kind === 'issue') && !!session?.caps.value.git)
 
 function openThere(path: string): void {
-  const w = ws.byPath(path)
-  tabs.openSession({ cwd: path, workspaceId: w?.id ?? NO_PROJECT })
+  const w = session && ws.byId(session.target.workspaceId)
+  if (w) tabs.openSession({ cwd: path, workspaceId: w.id, model: w.prefs.model })
 }
 
 function menu(): MenuItems {

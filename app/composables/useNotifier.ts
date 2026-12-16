@@ -27,7 +27,7 @@ export function openNote(n: Note): void {
   const open = tabs.tabs.value.find(t => t.kind === 'session' && tabs.sessionOf(t.id)?.handle.value === n.handle)
   if (open) return tabs.activate(open.id)
   const meta = n.file ? ws.sessionByFile(n.file) : undefined
-  const w = meta && ws.byPath(meta.cwd)
+  const w = meta && ws.byPath(meta.cwd, meta.file)
   if (meta && w) tabs.openSession({ cwd: meta.cwd, workspaceId: w.id, file: meta.file })
 }
 export const markAllRead = (): void => notes.forEach(n => (n.read = true))

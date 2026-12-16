@@ -22,6 +22,7 @@ import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Modes, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, Goal, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
+import type { Paste } from '~/utils/omp/composer-extras'
 import { afterCheck, loopStep } from '~/utils/omp/modes'
 import type { Loop, LoopSpec } from '~/utils/omp/modes'
 import { isRunning, parseLspStatus } from '~/utils/omp/servers'
@@ -45,6 +46,8 @@ import { join } from '~/utils/paths'
 export interface SessionTarget {
   cwd: string
   workspaceId: string
+  /** A named move from No project can target one of several projects with the same folder. */
+  moveTo?: { id: string, path: string }
   /** Existing session file to resume; absent for a new session. */
   file?: string
   /** The mode the session starts in (its last one); Build when absent. */
@@ -176,10 +179,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
   const gitWork = ref<string>()
-  /** omp's chunks of text and its last tool start, counted as they arrive for the composer's
-   *  lights (plans/W61 §3.3); `tick`, set by the lights of the composer in front, hears each batch
-   *  that changed them. */
-  const heard: { chunks: number, toolAt: number, tick?: () => void } = { chunks: 0, toolAt: 0 }
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -479,7 +478,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const batch = queued
     queued = []
     let i = 0
-    const was = heard.chunks + heard.toolAt
     while (i < batch.length) {
       let effects: Effect[] = []
       const state = perfSpan('reduce', () => {
@@ -487,8 +485,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         while (i < batch.length && !effects.length) {
           const { raw, at } = batch[i++]!
           const frame = parseFrame(raw)
-          if (frame.type === 'message_update' && frame.assistantMessageEvent.delta) heard.chunks++
-          else if (frame.type === 'tool_execution_start') heard.toolAt = performance.now()
           const r = reduce(s, { type: 'frame', frame, at })
           s = r.state
           effects = r.effects
@@ -503,7 +499,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       // A sync or reload that failed leaves the turn's live text up, and the conversation marked.
       if (effects.length) await runEffects(effects).catch(markStale)
     }
-    if (heard.chunks + heard.toolAt !== was) heard.tick?.()
   }
 
   async function runEffects(effects: Effect[]): Promise<void> {
@@ -631,11 +626,30 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     dispatch({ type: 'goal', goal: r.goal })
   }
 
-  /** The loop ompi runs for omp, which has none over RPC (§3.3, W43.D2). The composer says
-   *  whether a draft is being written: a round waits for it, as omp's terminal does.
+  // An unsent message belongs to its session, not a particular mount of the composer.
+  const draft = {
+    text: ref(''),
+    files: ref<string[]>([]),
+    images: ref<ImageBlock[]>([]),
+    pastes: shallowRef(new Map<number, Paste>()),
+    pasteCount: 0,
+    pasteAsk: ref<string>(),
+  }
+  const drafting = computed(() => !!draft.text.value || !!draft.files.value.length || !!draft.images.value.length || !!draft.pasteAsk.value)
+
+  /** The loop ompi runs for omp, which has none over RPC (§3.3, W43.D2). A round waits for a draft.
    *  shortcut: kept in this page only; a reload of the window ends the loop. */
   const loop = ref<Loop>()
-  const drafting = ref(false)
+  const submitting = ref(false)
+  // Switching Plan on or off writes a timeline marker, not a first message.
+  const setupOnly = computed(() => items.value.every((item) => {
+    if (item.kind !== 'event') return false
+    const entry = tree.value.byId.get(item.entryId)
+    return entry?.type === 'mode_change' && !entry.data?.goal
+  }))
+  // An optimistic prompt isn't a conversation until omp accepts it or starts the turn.
+  const atStart = computed(() => !openAgent.value && setupOnly.value && !live.value.messages.length
+    && !streaming.value && (!pendingPrompt.value || submitting.value) && !(phase.value === 'starting' && target.file))
   let loopTimer: ReturnType<typeof setTimeout> | undefined
   let loopBusy = false
   watch(() => [loop.value, core.value.activity, core.value.settled, drafting.value, core.value.dialogs.length, core.value.pendingPrompt, core.value.info?.queuedMessages] as const, () => {
@@ -741,6 +755,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Artifacts the user edited since the last prompt; the bridge tells omp at the next turn
    *  (plans/W14-artifacts.md §3.1). Kept here, so an edit made while no process runs counts. */
   const edited = new Set<string>()
+  const artifactSaves = new Map<string, () => Promise<void>>()
 
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
@@ -751,6 +766,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const steer = streaming.value
     if (!steer) dispatch({ type: 'prompted', text: message, images })
     if (!message.startsWith('/')) promptedHere = true
+    if (artifactSaves.size) await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
     // A failed note mustn't stop the message; the edits stay for the next one.
     if (edited.size && caps.value.modes) {
       const names = [...edited]
@@ -982,12 +998,15 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   // ── The project (plans/W56-projects.md) ─────────────────────────────────────────────────
 
+  const projectRevision = ref(0)
   /** Give the bridge the project now: the session gains and loses folders to match, and the words
    *  join omp's prompt. */
   async function sendProject(reload = true): Promise<void> {
     const p = target.project?.()
     if (!p || handle.value === undefined || !caps.value.modes) return
     const r = await bridge.call('project.set', p, ProjectReply)
+    if (gitFolder.value && !p.folders.some(f => f.path === gitFolder.value)) await setGitFolder(undefined)
+    if (r.added.length || r.removed.length) projectRevision.value++
     // The bridge's message is in the file now; a turn going on brings it in when it ends.
     if (reload && !streaming.value && (r.added.length || r.removed.length)) await reloadEntries()
   }
@@ -1243,9 +1262,16 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
     /** Send a message. A session that isn't running starts again first, as Restart does. */
     async prompt(message: string, images?: ImageBlock[]): Promise<void> {
-      if (handle.value === undefined && !startPromise) await start()
-      await ready()
-      return prompt(message, images)
+      const first = atStart.value && !submitting.value
+      if (first) submitting.value = true
+      try {
+        if (handle.value === undefined && !startPromise) await start()
+        await ready()
+        await prompt(message, images)
+      }
+      finally {
+        if (first) submitting.value = false
+      }
     },
     async followUp(message: string): Promise<void> {
       await ready()
@@ -1280,6 +1306,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await api.setScope(runKey, next, planning.value)
     },
     setPlanning: afterStart(setPlanning),
+    /** Pending editors flush before their tab closes. A failed save keeps the tab open. */
+    artifactSaves,
     /** The user edited artifact `name` in ompi; omp is told before the next message. */
     noteEdited(name: string): void {
       edited.add(name)
@@ -1312,6 +1340,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     memoryFiles: afterStart(() => bridge.call('memory.files', {}, z.object({ dir: z.string(), files: z.array(z.object({ name: z.string(), text: z.string() })) }))),
     /** The project's folders again after a change (plans/W56 §3.3); nothing before the start. */
     sendProject: () => sendProject(),
+    projectRevision,
     /** The folder whose repository the Git view shows, when not the session's own (W56.D5). */
     gitFolder,
     setGitFolder: afterStart(setGitFolder),
@@ -1340,7 +1369,6 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     gitRun: afterStart((program: 'git' | 'gh', args: string[], cwd?: string) => bridge.call('git.run', { program, args, cwd }, RunResult, RUN_WAIT_MS)),
     /** What the Git view is doing that goes on the live line ("Pushing dev"), while it runs. */
     gitWork,
-    heard,
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),
@@ -1401,10 +1429,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     }),
     /** The loop ompi runs (§3.3). */
     loop: computed(() => loop.value),
-    /** The composer has a draft (or not): a loop's next round waits for it. */
-    setDrafting(on: boolean): void {
-      drafting.value = on
-    },
+    atStart,
+    submitting,
+    draft,
+    drafting,
     /** Send `spec.prompt` now, and again after each turn until its stop says so. */
     async startLoop(spec: LoopSpec): Promise<void> {
       await ready()

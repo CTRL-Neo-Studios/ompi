@@ -15,7 +15,9 @@ import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
 import { useSettings } from './useSettings'
-import { NO_PROJECT, projectInfo, useWorkspaces, workspaceId } from './useWorkspaces'
+import { NO_PROJECT, useWorkspaces, workspaceId } from './useWorkspaces'
+import { projectInfo, projectPaths } from '~/utils/projects'
+import { sameFolder } from '~/utils/paths'
 import type { ProjectInfo, Workspace } from './useWorkspaces'
 import { useUi } from './useUi'
 import { CREATOR } from '~/utils/modes'
@@ -43,18 +45,15 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
     icon: () => 'i-lucide-house',
   },
   session: {
-    // The pane takes its session when it mounts, not from whoever showed the tab: the pane loads
-    // asynchronously and leaves through a transition, so it can mount after its tab was shown and
-    // before, or after, its session was made or let go. A tab still open and not parked gets its
-    // session now (`sessionFor`); a pane whose tab has gone, mounting on its way out, draws nothing.
-    // Before, a pane mounting without one failed with "No session for tab …" (plans/W62 §6).
+    // Resolve once after the async import. A leaving pane keeps its session through remounts;
+    // a tab already closed or parked when the import finishes gets no pane.
     component: markRaw(defineAsyncComponent(async () => {
       const SessionTab = (await import('~/components/tabs/SessionTab.vue')).default
       return defineComponent({
         props: { tab: { type: Object as () => Tab, required: true } },
         setup(props) {
-          const has = !!useTabs().sessionFor(props.tab.id)
-          return () => (has ? h(SessionTab, { tab: props.tab }) : null)
+          const session = useTabs().sessionFor(props.tab.id)
+          return () => (session ? h(SessionTab, { tab: props.tab, session }) : null)
         },
       })
     })),
@@ -65,7 +64,7 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
       // The session's own file: `/wt` and `/move` rename it (plans/W16 §6).
       const file = session?.sessionFile.value ?? tab.target.file
       const meta = file ? useWorkspaces().sessionByFile(file) : undefined
-      return meta?.title ?? (tab.target.file ? 'Untitled session' : 'New session')
+      return meta?.title ?? (tab.target.file && !session?.atStart.value ? 'Untitled session' : 'New session')
     },
     icon: () => 'i-lucide-message-square',
   },
@@ -108,7 +107,9 @@ export interface Tabs {
   cycle(step: 1 | -1): void
 }
 
-let shared: Tabs | undefined
+// Vite can replace this module while old panes and host callbacks still use it. Only a
+// fresh page should restore tabs from disk and attach to running processes again.
+const shared: { tabs?: Tabs } = import.meta.hot?.data ?? {}
 
 /** Session processes kept running while hidden, besides any that are busy or waiting. */
 export const LIVE_SESSIONS = 4
@@ -122,7 +123,7 @@ export function openSettings(section: SettingsSection): void {
 }
 
 export function useTabs(): Tabs {
-  if (shared) return shared
+  if (shared.tabs) return shared.tabs
   const tabs = ref<Tab[]>([])
   const activeId = ref<string>()
   const sessions = shallowReactive(new Map<string, Session>())
@@ -157,17 +158,34 @@ export function useTabs(): Tabs {
     if (tab.kind !== 'session') return undefined
     let s = sessions.get(tab.id)
     if (!s) {
-      const ws = useWorkspaces().byPath(tab.target.cwd)
+      const projects = useWorkspaces()
+      const ws = projects.byId(tab.target.workspaceId)
       const saved = tab.target.file ? accessByFile[tab.target.file] : undefined
       const modes = useModes()
       const settings = useSettings().settings
       const scope = effectScope(true)
       scopes.set(tab.id, scope)
       s = scope.run(() => {
-        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make, project: () => projectFor(sess.target.cwd) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make, project: () => projectFor(sess.target) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        watch(() => sess.target.cwd, (cwd) => {
+          const choice = sess.target.moveTo
+          sess.target.moveTo = undefined
+          if (projects.worktreeOf(cwd)) return
+          const key = sameFolder(cwd)
+          const current = projects.byId(sess.target.workspaceId)
+          if (current && projectPaths(current).some(path => sameFolder(path) === key)) return
+          const moved = choice && sameFolder(choice.path) === key ? projects.byId(choice.id) : projects.byPath(cwd)
+          if (moved) {
+            sess.target.workspaceId = moved.id
+            sess.target.rules = moved.prefs.rules
+          }
+        })
+        watch([sess.sessionFile, () => sess.target.workspaceId], ([file, id]) => {
+          if (file) projects.remember(file, id)
+        }, { immediate: true })
         watch(sess.scope, () => void persist())
         // A change to the project's folders or words reaches the running session at once (W56.D6).
-        watch(() => JSON.stringify(projectFor(sess.target.cwd)), () => void sess.sendProject().catch((e: unknown) => logError(`Couldn't give a session its project: ${errorText(e)}`)))
+        watch(() => JSON.stringify(projectFor(sess.target)), () => void sess.sendProject().catch((e: unknown) => logError(`Couldn't give a session its project: ${errorText(e)}`)))
         watchVersions(sess)
         // Recorded by session file, so the session is back in its mode after a restart.
         watch(() => [sess.mode.value.id, sess.sessionFile.value] as const, ([id, file]) => {
@@ -175,7 +193,10 @@ export function useTabs(): Tabs {
         })
         watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch((e: unknown) => logError(`Couldn't tell a session the artifacts setting: ${errorText(e)}`)))
         // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
-        watch([sess.sessionFile, () => sess.target.cwd], () => void persist())
+        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId], ([file, cwd, workspaceId]) => {
+          tab.target = { ...tab.target, file, cwd, workspaceId }
+          void persist()
+        })
         return sess
       })!
       sessions.set(tab.id, s)
@@ -257,7 +278,7 @@ export function useTabs(): Tabs {
 
   const quiet = (id: string): boolean => {
     const s = sessions.get(id)
-    return !s || (!s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
+    return !s || (!s.artifactSaves.size && !s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
   }
 
   /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
@@ -282,7 +303,7 @@ export function useTabs(): Tabs {
     // process may still be shutting down under the old one.
     const id = crypto.randomUUID()
     const tab: Tab = { id, ...params }
-    if (opts.replace) {
+    if (opts.replace && !sessions.get(opts.replace)?.artifactSaves.size) {
       void drop(opts.replace)?.stop().catch((e: unknown) => logError(`Couldn't stop a replaced view's session: ${errorText(e)}`))
       tabs.value = tabs.value.map(t => (t.id === opts.replace ? tab : t))
       order.value = order.value.map(x => (x === opts.replace ? id : x))
@@ -307,7 +328,7 @@ export function useTabs(): Tabs {
     void persist()
   })
 
-  shared = {
+  shared.tabs = {
     tabs,
     activeId,
     active,
@@ -341,7 +362,7 @@ export function useTabs(): Tabs {
     async renameSession(meta, name) {
       const live = [...sessions.values()].find(s => s.sessionFile.value === meta.file && s.handle.value !== undefined)
       if (live) return live.rename(name)
-      const w = useWorkspaces().byPath(meta.cwd)
+      const w = useWorkspaces().byPath(meta.cwd, meta.file)
       const temp = createSession({ cwd: meta.cwd, workspaceId: w?.id ?? workspaceId(meta.cwd), file: meta.file }, 'always-ask', `rename-${crypto.randomUUID()}`)
       try {
         await temp.ensureRunning()
@@ -369,8 +390,13 @@ export function useTabs(): Tabs {
       if (i < 0) return
       const tab = tabs.value[i]!
       const s = sessions.get(id)
+      if (s?.artifactSaves.size) {
+        await Promise.all(Array.from(s.artifactSaves.values(), flush => flush()))
+        if (s.artifactSaves.size) return
+      }
       // Its terminals end with it, after asking if a command still runs (plans/W41 §3.1).
       if (s && !(await useTerminals().closeAll(s))) return
+      if (s?.artifactSaves.size || !tabs.value.includes(tab)) return
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
@@ -388,7 +414,17 @@ export function useTabs(): Tabs {
     },
     reopenClosed() {
       const p = closed.pop()
-      if (p) open(p)
+      if (!p) return
+      if (p.kind === 'session') {
+        const ws = useWorkspaces()
+        const { workspaceId, cwd } = p.target
+        const w = ws.byId(workspaceId)
+        if (!w || (w.id !== NO_PROJECT && !projectPaths(w).some(path => sameFolder(path) === sameFolder(ws.homeOf(cwd))))) {
+          open({ kind: 'empty' })
+          return
+        }
+      }
+      open(p)
     },
     activate,
     cycle(step) {
@@ -414,6 +450,18 @@ export function useTabs(): Tabs {
     catch (e) {
       logError(`Couldn't restore the tabs: ${errorText(e)}`)
     }
+    const projects = useWorkspaces()
+    await projects.ready
+    // An old folder-only tab has no project to run under. Its history stays available on Home.
+    saved = saved.filter((t) => {
+      if (t.kind !== 'session') return true
+      const { cwd, file, workspaceId } = t.target
+      const w = projects.isNoProject(cwd) ? projects.noProject.value : (workspaceId !== NO_PROJECT && projects.byId(workspaceId)) || projects.byPath(cwd, file)
+      if (!w) return false
+      t.target.workspaceId = w.id
+      if (file) projects.remember(file, w.id)
+      return true
+    })
     // Tabs opened while the store loaded (a sidebar click at startup) are kept, after the saved ones.
     const opened = tabs.value.filter(t => t.kind !== 'empty')
     // Tab lists saved before the overhaul can hold several Settings or New-session views.
@@ -425,27 +473,44 @@ export function useTabs(): Tabs {
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
     await adoptLive().catch((e: unknown) => logError(`Couldn't reattach running sessions: ${errorText(e)}`))
   })().catch((e: unknown) => logError(`Couldn't restore the tabs: ${errorText(e)}`))
-  return shared
+  return shared.tabs
 }
 
-export async function newSessionIn(ws: Workspace): Promise<void> {
-  if (ws.id === NO_PROJECT) return void (await newConversation())
-  useTabs().openSession({ cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model })
+export async function newSessionIn(ws: Workspace, source?: Session): Promise<void> {
+  const target = ws.id === NO_PROJECT ? await oneOffTarget() : { cwd: ws.path, workspaceId: ws.id, model: ws.prefs.model }
+  const tabs = useTabs()
+  // Recheck after the folder dialog or one-off allocation. Never retarget a running process.
+  if (source && source === tabs.activeSession.value && source.atStart.value && !source.drafting.value
+    && !source.submitting.value && !source.target.file && !source.state.value?.sessionName
+    && !source.dialogs.value.length && !source.pendingPlan.value && !source.scheduled.value.length
+    && !useTerminals().of(source).length) {
+    tabs.open({ kind: 'session', target }, { replace: tabs.activeId.value })
+  }
+  else tabs.openSession(target)
 }
 
-/** New session (⌘N, the top row's +): in the project in front, else the last used; with no project
- *  at all, the system's picker makes one (W60.D6). */
-export async function newSessionHere(): Promise<void> {
+/** The top row, shortcut and palette all respect the project in front, including No project. */
+export function useNewSessionHere() {
   const ws = useWorkspaces()
-  const w = ws.byPath(useTabs().activeSession.value?.target.cwd ?? '') ?? ws.workspaces.value[0] ?? await addWorkspaceFolder()
-  if (w) await newSessionIn(w)
+  const tabs = useTabs()
+  const ui = useUi()
+  return async () => {
+    await ws.ready
+    const active = tabs.activeSession.value
+    const w = active && ws.byId(active.target.workspaceId)
+    if (w) return newSessionIn(w)
+    ui.destinationOpen.value = true
+  }
+}
+
+async function oneOffTarget() {
+  return { cwd: await host.noProjectNew(), workspaceId: NO_PROJECT }
 }
 
 /** A conversation without a project (plans/W23-no-project.md): an empty folder of its own, made
  *  now; it starts on "Ask first" with memory off (the host's overlay). Resolves with its view. */
 export async function newConversation(): Promise<string> {
-  const cwd = await host.noProjectNew()
-  return useTabs().openSession({ cwd, workspaceId: NO_PROJECT })
+  return useTabs().openSession(await oneOffTarget())
 }
 
 /** A conversation without a project in Creator Mode (plans/W24-creator-mode.md §3.1), with
@@ -465,11 +530,11 @@ export async function newCreatorConversation(text?: string): Promise<void> {
 /** A session's project (plans/W56-projects.md §3.3): the project's folders, the session's own
  *  folder in place of the project's (a worktree's session works in the worktree). None for a
  *  conversation without a project. */
-function projectFor(cwd: string): ProjectInfo | undefined {
-  const w = useWorkspaces().byPath(cwd)
+function projectFor({ cwd, workspaceId }: SessionTarget): ProjectInfo | undefined {
+  const ws = useWorkspaces()
+  const w = ws.byId(workspaceId)
   if (!w || w.id === NO_PROJECT) return undefined
-  const p = projectInfo(w)
-  return { ...p, folders: [{ path: cwd, tags: p.folders[0]!.tags }, ...p.folders.slice(1)] }
+  return projectInfo(w, cwd, ws.homeOf(cwd))
 }
 
 export function useTabTitle(tabId: string): string {

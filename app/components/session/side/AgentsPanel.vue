@@ -88,9 +88,13 @@ async function stop(a: Agent) {
   <div class="side-pane">
     <p
       v-if="!all.length"
-      class="side-note"
+      class="side-note flex items-center gap-3"
     >
-      Agents this session starts show here.
+      <span
+        class="etching agents"
+        aria-hidden="true"
+      />
+      Agents started in this session will appear here.
     </p>
     <template v-else>
       <div>

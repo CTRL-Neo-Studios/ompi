@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 48 48" shape-rendering="crispEdges">
+  <!-- The first four ranks of Bayer 4×4, then the playground's 6% progressive blue noise without overlaps. -->
+  <pattern id="bayer" width="4" height="4" patternUnits="userSpaceOnUse" stroke="black">
+    <path d="M0 .5h1"/>
+    <path opacity=".8" d="M2 2.5h1"/>
+    <path opacity=".6" d="M2 .5h1"/>
+    <path opacity=".4" d="M0 2.5h1"/>
+  </pattern>
+  <rect width="48" height="48" fill="url(#bayer)"/>
+  <path stroke="black" d="M15 .5h1M45 .5h1M1 1.5h1M7 2.5h1M23 2.5h1M12 3.5h1M16 3.5h1M27 3.5h1M37 3.5h1M47 4.5h1
+    M3 5.5h1M20 5.5h1M40 5.5h1M43 5.5h1M9 6.5h1M25 6.5h1M33 6.5h1M14 7.5h1M30 7.5h1M37 7.5h1M45 8.5h1
+    M5 9.5h1M18 9.5h1M24 9.5h1M9 10.5h1M41 10.5h1M12 11.5h1M21 11.5h1M35 11.5h1M3 12.5h1M6 13.5h1M45 13.5h1
+    M9 14.5h1M1 15.5h1M13 15.5h1M17 15.5h1M40 15.5h1M7 17.5h1M25 17.5h1M30 17.5h1M35 17.5h1M11 18.5h1M15 18.5h1M19 18.5h1
+    M22 19.5h1M16 21.5h1M32 21.5h1M40 21.5h1M9 22.5h1M47 22.5h1M36 23.5h1M5 24.5h1M13 24.5h1M17 24.5h1M21 24.5h1
+    M26 25.5h1M30 25.5h1M39 25.5h1M43 25.5h1M2 27.5h1M9 27.5h1M16 27.5h1M20 27.5h1M13 29.5h1M23 29.5h1M28 29.5h1
+    M38 29.5h1M42 29.5h1M1 30.5h1M10 31.5h1M18 31.5h1M31 32.5h1M2 33.5h1M14 33.5h1M27 33.5h1M40 33.5h1M35 34.5h1M47 34.5h1
+    M5 35.5h1M8 35.5h1M11 35.5h1M18 35.5h1M43 36.5h1M2 37.5h1M14 37.5h1M39 37.5h1M8 39.5h1M33 39.5h1M36 39.5h1
+    M43 40.5h1M16 41.5h1M39 41.5h1M29 42.5h1M0 43.5h1M8 43.5h1M20 43.5h1M33 43.5h1M43 43.5h1M37 44.5h1M18 45.5h1M4 47.5h1M11 47.5h1M26 47.5h1M35 47.5h1"/>
+</svg>

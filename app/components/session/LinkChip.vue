@@ -4,12 +4,11 @@
 // secret's name, as omp's mentions write them. A pull request opens in the Git view, a chat opens
 // that conversation; the menu copies the link.
 import type { LinkPiece } from '~/utils/omp/mention-kinds'
-import { NO_PROJECT } from '~/composables/useWorkspaces'
 import { copyItem, vMenu } from '~/utils/menus'
 
 const props = defineProps<{ piece: LinkPiece }>()
 const ws = useWorkspaces()
-const tabs = useTabs()
+const openHistory = useOpenHistory()
 
 const chat = computed(() => {
   const id = /^session:\/\/(.+)$/.exec(props.piece.link)?.[1]
@@ -25,8 +24,7 @@ function go(): void {
   if (issue.value) return openIssue(Number(issue.value))
   const s = chat.value
   if (!s) return
-  const w = ws.byPath(s.cwd)
-  tabs.openSession({ cwd: s.cwd, workspaceId: w?.id ?? NO_PROJECT, file: s.file })
+  void openHistory(s)
 }
 </script>
 

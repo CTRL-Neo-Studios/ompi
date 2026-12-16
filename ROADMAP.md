@@ -45,12 +45,17 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W60 | The top row's buttons and notifications in ompi: Home, Search and New session kept at the tabs' left, Notifications and Settings at their right, with even room; a session that needs an answer or finished says so in ompi while ompi is in front (a notice) and with a system notification while it isn't, each with its switch, and a list under the bell; Home without its composer, Open a folder… by the projects' filter; the sidebar without the rows the top row holds. Asked for by the user on 13 December. Built; seen in the e2e harness | [plans/W60-top-row-and-notifications.md](plans/W60-top-row-and-notifications.md) |
 | W61 | Dancing lights (Default, part of "Living composer"): a row of dots along the composer's foot, above its glass; a key sends a light each way from the caret, each chunk of omp's reply lights a place that walks along the row, a tool sweeps it once, finished sends the lights out to the ends, failed and stopped freeze and fade them; still dots stay where the last stopped, breathing at rest with no frames. Asked for by the user on 13 December. Built; seen in the e2e harness; typing as fast | [plans/W61-dancing-lights.md](plans/W61-dancing-lights.md) |
 | W62 | The top row and the composer, second pass, from the user's notes: the row across the whole window from the window's buttons, 44 px, the tabs capsules gathered at its centre, the one shown filled; a send ripples through the composer's field and its lights; the lights a spectrum that always moves, highest over the caret while typing, coming and going smoothly, drawn in a worker. Asked for by the user on 14 December. Built; seen in the e2e harness; the lights' cost at rest about 5 points of a core | [plans/W62-shell-and-composer.md](plans/W62-shell-and-composer.md) |
+| W63 | New project… requires at least one folder. The sidebar lists named projects and No project. Project settings… lets you change folders, order and tags. Sessions keep their project even when folders overlap. Home lists older sessions outside projects. Built | [plans/W63-projects-as-records.md](plans/W63-projects-as-records.md) |
+| W64 | Design Language-Aesthetic V2: Minimal, Clean (formerly Default), Digitization (new default) and Technical. Built the material playground, model picker, composer field, live work, navigation and empty-state illustrations. | [plans/W64-design-language-aesthetic-v2.md](plans/W64-design-language-aesthetic-v2.md) |
+| W65.1 | Stability and performance: reduced idle and streaming work, fixed empty Artifacts, browser overlays and session loss on hot reload, and measured native memory recovery. | [W65](plans/W65-stability-settings-workspace.md#long-running-recovery) |
+| W65.2 | Settings groups and search, layout previews, day and night palettes, and project folder review with open-session safeguards. | [W65](plans/W65-stability-settings-workspace.md#w652--settings-and-project-management) |
+| W65.3 | Artifacts: open source from a reply, switch files by name, return to your place and review conflicting versions without losing edits. | [W65](plans/W65-stability-settings-workspace.md#w653--artifacts-and-workspace) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing planned | |
+| — | Nothing queued | — |
 
 ## Later
 

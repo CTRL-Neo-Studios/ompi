@@ -17,14 +17,13 @@ import { searchEntries } from '~/utils/omp/insights'
 import { branchOf, outlineOf, stepsOf, turnIndex } from '~/utils/omp/outline'
 import type { OutlineStep, OutlineTurn } from '~/utils/omp/outline'
 import { activePath } from '~/utils/omp/transcript'
-import { NO_PROJECT } from '~/composables/useWorkspaces'
 import { sameFolder } from '~/utils/paths'
 import { conversationOf, shortAgo } from '~/utils/sessions'
 
 const props = defineProps<{ session: Session, pick?: { entryId: string, seq: number } }>()
 const ui = useUi()
 const ws = useWorkspaces()
-const tabs = useTabs()
+const openHistory = useOpenHistory()
 const toast = useToast()
 const report = useReport()
 const overlay = useOverlay()
@@ -151,8 +150,7 @@ const switchTo = (v: VersionRow) => (v.id
 function openOwn(file: string) {
   const s = ws.sessionByFile(file)
   const cwd = s?.cwd ?? props.session.target.cwd
-  const w = ws.byPath(cwd)
-  tabs.openSession({ cwd, workspaceId: w?.id ?? NO_PROJECT, file })
+  void openHistory({ cwd, file })
 }
 async function deleteFile(v: VersionRow) {
   const ok = await overlay.create(ConfirmModal, { destroyOnClose: true }).open({

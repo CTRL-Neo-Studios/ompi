@@ -14,7 +14,8 @@ import { blockDragHandle, selectionToolbar, slashMenu, toolbarItems } from '@typ
 import type { EditorAction } from '@type32/codemirror-rich-obsidian-editor/kit'
 import { Editor } from '@type32/codemirror-rich-obsidian-editor/vue'
 import DocumentDrawing from './DocumentDrawing.vue'
-import { panels } from '~/utils/codemirror'
+import { panels, trackEditorPosition } from '~/utils/codemirror'
+import type { EditorPosition } from '~/utils/codemirror'
 import { changedLines, wordCount } from '~/utils/document-changes'
 import { anchorAt, locate } from '~/utils/omp/comments'
 import type { Thread } from '~/utils/omp/comments'
@@ -24,7 +25,7 @@ export interface DocumentStats {
   words: number
 }
 
-const props = defineProps<{ value: string, readonly: boolean, previous?: string, threads?: readonly Thread[], activeThread?: string }>()
+const props = defineProps<{ value: string, readonly: boolean, previous?: string, threads?: readonly Thread[], activeThread?: string, position?: EditorPosition }>()
 const emit = defineEmits<{
   change: [text: string]
   stats: [stats: DocumentStats]
@@ -101,7 +102,6 @@ const report = (view: EditorView) => {
   clearTimeout(statsTimer)
   statsTimer = setTimeout(() => emit('stats', { headings: view.state.field(headingsField), words: wordCount(view.state.doc.toString()) }), 300)
 }
-onBeforeUnmount(() => clearTimeout(statsTimer))
 
 const EXTENSIONS = [
   selectionToolbar({ items: [['bold', 'italic', 'strikethrough'], ['link']] }),
@@ -125,15 +125,42 @@ const EXTENSIONS = [
   }),
 ]
 
-const editor = useTemplateRef<{ view?: EditorView }>('editor')
+const editor = useTemplateRef<{ view?: EditorView, $el: HTMLElement }>('editor')
 const view = computed(() => editor.value?.view)
-watch(view, v => v && report(v))
-// After the render: the editor takes a new `value` in its own watcher, and the marks are lines of that text.
-watch([view, () => props.previous, () => props.value], ([v, prev]) => {
+let release: (() => void) | undefined
+function detach() {
+  clearTimeout(statsTimer)
+  release?.()
+  release = undefined
+}
+onBeforeUnmount(detach)
+watch(view, (v) => {
+  if (!v || !editor.value) return
+  release = trackEditorPosition(v, props.position, editor.value.$el)
+  report(v)
+})
+
+// The rich wrapper dispatches model replacements as edits (including undo and change
+// events). Only give it initial text, and start a fresh history on an external load.
+let text = props.value
+const initial = shallowRef({ text: text.replace(/\r\n?/g, '\n'), revision: 0 })
+watch(() => props.value, (value) => {
+  if (value === text) return
+  detach()
+  text = value
+  initial.value = { text: text.replace(/\r\n?/g, '\n'), revision: initial.value.revision + 1 }
+})
+function onChange(value = '') {
+  text = value
+  emit('change', value)
+}
+
+// The fields map their own decorations through edits; recompute only on load or new marks.
+watch([view, () => props.previous], ([v, prev]) => {
   if (!v) return
   v.dispatch({ effects: setChanged.of(prev === undefined ? [] : changedLines(prev, v.state.doc.toString())) })
 }, { flush: 'post' })
-watch([view, () => props.threads, () => props.activeThread, () => props.value], ([v]) => v && markThreads(v), { flush: 'post' })
+watch([view, () => props.threads, () => props.activeThread], ([v]) => v && markThreads(v), { flush: 'post' })
 
 defineExpose({
   /** Put the cursor at `pos` and bring it to the top. */
@@ -150,15 +177,16 @@ defineExpose({
 
 <template>
   <Editor
+    :key="initial.revision"
     ref="editor"
-    :model-value="value"
+    :model-value="initial.text"
     :markdown="MARKDOWN"
     :extensions="EXTENSIONS"
     :special-code-block-map="DRAWINGS"
     :disabled="readonly"
     :properties="false"
     class="h-full w-full overflow-y-auto"
-    @update:model-value="emit('change', $event ?? '')"
+    @update:model-value="onChange"
   />
 </template>
 

@@ -1,104 +1,134 @@
 import { describe, expect, test } from 'bun:test'
-import { ENDING_MS, SEND_MS, chunkPlace, easeHeight, life, rowError, rowTarget, typed } from './composer-life'
-import type { LifeInput, RowInput } from './composer-life'
+import { ENDING_MS, Matrix, easeHeight, pixelHeight, rowOpacity, rowTarget, selectionPoints, typed } from './composer-life'
+import type { LifeInput } from './composer-life'
 
-const at = (o: Partial<LifeInput> = {}): LifeInput => ({ now: 100_000, focused: false, typedAt: 0, typing: 0, running: false, ...o })
+const idle: LifeInput = { focused: false, typedAt: 0, typing: 0, sentAt: 0 }
+const tick = (m: Matrix, input: LifeInput, frames: number) => {
+  for (let i = 0; i < frames; i++) m.step(input, 720, 120, 0.05, 100_000 + 50 * i, false)
+}
+const spread = (m: Matrix) => Math.max(...m.blobs.map(b => b.x)) - Math.min(...m.blobs.map(b => b.x))
 
-describe('the living composer (plans/W59 §3.2)', () => {
-  test('idle, it rests in the middle, dimmer than any other state', () => {
-    const l = life(at())
-    expect(l).toMatchObject({ x: 0.5, resting: true, steady: true, error: 0 })
-    // At the caret, still: steady, so nothing is drawn for it, but not breathing.
-    expect(life(at({ focused: true, caret: 0.3 }))).toMatchObject({ resting: false, steady: true })
-    expect(l.glow).toBeLessThan(life(at({ focused: true, caret: 0.5 })).glow)
+describe('the living composer', () => {
+  test('the leader follows the caret first, ignoring a competing pointer until blur', () => {
+    const m = new Matrix()
+    const input = { ...idle, focused: true, caret: 0.9, caretY: 0.2, pointer: { x: 0.1, y: 0.8 } }
+    tick(m, input, 5)
+    expect(m.blobs[0]!.x).toBeGreaterThan(0.75)
+    expect(spread(m)).toBeGreaterThan(0.3)
+    tick(m, input, 40)
+    expect(m.blobs.every(b => b.x > 0.84 && b.y < 0.45)).toBe(true)
+    tick(m, { ...input, focused: false }, 60)
+    expect(m.blobs.every(b => b.x < 0.3 && b.y > 0.5)).toBe(true)
   })
 
-  test('it sits at the caret, and spreads over a selection', () => {
-    expect(life(at({ focused: true, caret: 0.2 }))).toMatchObject({ x: 0.2, resting: false })
-    const sel = life(at({ focused: true, caret: 0.6, selection: { from: 0.4, to: 0.8, lines: false } }))
-    expect(sel.x).toBeCloseTo(0.6)
-    expect(sel.spread).toBeCloseTo(0.24)
-    expect(life(at({ focused: true, selection: { from: 0.1, to: 0.3, lines: true } }))).toMatchObject({ spread: 0.5, wide: 1 })
+  test('the mass lingers before dispersing and keeps wandering without input', () => {
+    const m = new Matrix()
+    tick(m, { ...idle, focused: true, caret: 0.45 }, 60)
+    tick(m, idle, 5)
+    expect(spread(m)).toBeLessThan(0.1)
+    tick(m, idle, 60)
+    expect(spread(m)).toBeGreaterThan(0.4)
+    const x = m.blobs[0]!.x
+    tick(m, idle, 60)
+    expect(Math.abs(m.blobs[0]!.x - x)).toBeGreaterThan(0.05)
   })
 
-  test('a key kicks it, fast typing adds up to a ceiling, and the kick is gone in about a second', () => {
+  test('sparser idle frames preserve drift and still let the leader change course first', () => {
+    const regular = new Matrix()
+    const sparse = new Matrix()
+    tick(regular, idle, 200)
+    for (let i = 0; i < 40; i++) sparse.step(idle, 720, 120, 0.25, 100_000 + 250 * i, false)
+    for (const [i, b] of sparse.blobs.entries()) {
+      const expected = regular.blobs[i]!
+      expect(Math.abs(b.x - expected.x) * 720).toBeLessThan(6)
+      expect(Math.abs(b.y - expected.y) * 120).toBeLessThan(2)
+      expect(b.rx).toBeCloseTo(expected.rx, 0)
+    }
+    const start = sparse.blobs[0]!.x
+    sparse.step({ ...idle, focused: true, caret: 0.05 }, 720, 120, 0.04, 110_000, false)
+    expect(sparse.blobs[0]!.x).toBeLessThan(start)
+    expect(sparse.fast).toBe(true)
+  })
+
+  test('chasing the caret stretches the leader without flooding more of the writing surface', () => {
+    const still = new Matrix()
+    const moving = new Matrix()
+    tick(still, { ...idle, focused: true, caret: 0.5 }, 3)
+    tick(moving, { ...idle, focused: true, caret: 0.95 }, 3)
+    const a = still.blobs[0]!
+    const b = moving.blobs[0]!
+    expect(b.rx).toBeGreaterThan(a.rx)
+    expect(b.ry).toBeLessThan(a.ry)
+    expect(b.rx * b.ry).toBeCloseTo(a.rx * a.ry)
+  })
+
+  test('visitors follow visible selected ink across lines, not empty space or clipped paragraphs', () => {
+    const box = { left: 100, top: 50, width: 720, height: 120 }
+    const lines = [
+      { left: 0, right: 600, top: 0, height: 20 },
+      { left: 120, right: 720, top: 24, height: 20 },
+      { left: 720, right: 720, top: 24, height: 20 }, // WebKit returns the newline separately.
+      { left: 0, right: 720, top: 48, height: 24 },
+      { left: 0, right: 300, top: 50, height: 20 },
+    ]
+    const selection = selectionPoints(lines, box, { top: 70, bottom: 140 }, 100, 50)!
+    const m = new Matrix()
+    tick(m, { ...idle, focused: true, selection, caret: 0.99 }, 60)
+    const first = m.blobs.filter(b => b.y < 0.4)
+    const last = m.blobs.filter(b => b.y > 0.4)
+    expect(first).toHaveLength(4)
+    expect(last).toHaveLength(2)
+    expect(first.every(b => b.x * 720 > 120)).toBe(true)
+    expect(last.every(b => b.x * 720 < 300)).toBe(true)
+    expect(spread(m)).toBeGreaterThan(0.75)
+    tick(m, { ...idle, focused: true, caret: 0.99 }, 60)
+    expect(m.blobs.every(b => b.x > 0.93)).toBe(true)
+  })
+
+  test('fast typing adds up to a ceiling, then the kick fades', () => {
     const now = 100_000
-    const one = life(at({ focused: true, caret: 0.5, typedAt: now, typing: typed(0, 0, now) }))
-    const many = life(at({ focused: true, caret: 0.5, typedAt: now, typing: [1, 2, 3, 4, 5, 6].reduce(n => typed(n, now, now), 0) }))
-    expect(many.glow).toBeGreaterThan(one.glow)
-    expect(typed(99, now, now)).toBe(3)
-    const later = life(at({ now: now + 1500, focused: true, caret: 0.5, typedAt: now, typing: 3 }))
-    expect(later.glow).toBeCloseTo(1.05, 1)
-  })
-
-  test('while omp runs it wanders by itself, unless a follow-up is being typed', () => {
-    const xs = [0, 2000, 4500, 7000].map(dt => life(at({ now: 100_000 + dt, running: true })).x)
-    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.3)
-    const typing = life(at({ now: 101_000, running: true, focused: true, caret: 0.9, typedAt: 100_500, typing: 1 }))
-    expect(typing.x).toBe(0.9)
-    expect(life(at({ running: true })).resting).toBe(false)
+    const m = new Matrix()
+    const typing = typed(99, now, now)
+    expect(typing).toBe(3)
+    const input = { ...idle, focused: true, caret: 0.5, typedAt: now, typing }
+    m.step(input, 720, 120, 0.05, now, false)
+    expect(m.glow).toBeGreaterThan(1.2)
+    m.step(input, 720, 120, 0.05, now + 2000, false)
+    expect(m.glow).toBeCloseTo(1, 1)
   })
 
   test('each ending is one gesture, then rest again', () => {
-    const end = (kind: 'finished' | 'failed' | 'stopped', t: number) => life(at({ now: 100_000 + t * ENDING_MS[kind], ending: { kind, at: 100_000 } }))
-    // Finished swells to the whole width.
-    expect(end('finished', 0.5)).toMatchObject({ spread: 0.5, wide: 1 })
+    const end = (kind: 'finished' | 'failed' | 'stopped', t: number) => {
+      const m = new Matrix()
+      m.step({ ...idle, ending: { kind, at: 100_000 } }, 720, 120, 0.05, 100_000 + t * ENDING_MS[kind], false)
+      return m
+    }
     expect(end('finished', 0.5).glow).toBeGreaterThan(end('finished', 0).glow)
-    // Failed dims and takes the error colour.
     expect(end('failed', 0.5).error).toBeCloseTo(1)
     expect(end('failed', 0.5).glow).toBeLessThan(0.5)
-    // Stopped is cut off at once and comes back slowly.
     expect(end('stopped', 0.05).glow).toBeLessThan(0.01)
     expect(end('stopped', 0.5).glow).toBeLessThan(end('stopped', 0.9).glow)
-    for (const kind of ['finished', 'failed', 'stopped'] as const) expect(end(kind, 1.01)).toMatchObject({ resting: true, error: 0, glow: 0.9 })
+    for (const kind of ['finished', 'failed', 'stopped'] as const) expect(end(kind, 1.01)).toMatchObject({ error: 0, glow: 1 })
   })
 
   describe('the dancing lights as a spectrum (plans/W62 §3.3)', () => {
-    const now = 100_000
-    const row = (o: Partial<RowInput> = {}): RowInput => ({ now, focused: false, typedAt: 0, typing: 0, running: false, chunks: 0, chunkAt: 0, toolAt: 0, sentAt: 0, ...o })
-    const along = (i: RowInput) => Array.from({ length: 101 }, (_, k) => rowTarget(k / 100, i))
-    test('at rest it never stops: low, and moving along the row over time', () => {
-      const a = along(row())
-      const b = along(row({ now: now + 700 }))
-      expect(Math.max(...a)).toBeLessThan(0.35)
-      expect(Math.min(...a)).toBeGreaterThan(0.1)
-      expect(a.some((h, k) => Math.abs(h - b[k]!) > 0.02)).toBe(true)
+    test('a pause between keys keeps the lights on, then they fade out completely', () => {
+      expect(rowOpacity(200)).toBe(1)
+      expect(rowOpacity(400)).toBeGreaterThan(rowOpacity(500))
+      expect(rowOpacity(500)).toBeGreaterThan(0)
+      expect(rowOpacity(600)).toBe(0)
+      expect(rowOpacity(60_000)).toBe(0)
     })
-    test('typing sets the whole row dancing, highest over the caret', () => {
-      const typing = row({ focused: true, caret: 0.3, typedAt: now - 50, typing: 3 })
-      const hs = along(typing)
-      const peak = hs.indexOf(Math.max(...hs))
-      expect(Math.abs(peak - 30)).toBeLessThanOrEqual(4)
-      expect(hs[30]!).toBeGreaterThan(0.8)
-      // Far from the caret it still moves more than at rest.
-      const far = Array.from({ length: 20 }, (_, k) => rowTarget(0.9, { ...typing, now: now + k * 30 }))
-      const rest = Array.from({ length: 20 }, (_, k) => rowTarget(0.9, row({ now: now + k * 30 })))
-      const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs)
-      expect(spread(far)).toBeGreaterThan(spread(rest))
-      // A second after the last key it is back to rest.
-      expect(rowTarget(0.3, { ...typing, now: now + 2000 })).toBeLessThan(0.35)
+    test('pixel lights keep the same complete squares through small height fluctuations', () => {
+      expect([0, 1, 2.8, 3.1, 4.4, 4.6, 11.9].map(pixelHeight)).toEqual([0, 0, 3, 3, 3, 6, 12])
     })
-    test('omp\'s chunks lift where its reply has walked to; its chunks walk back and forth', () => {
-      const hs = along(row({ running: true, chunks: 4, chunkAt: now - 20 }))
-      expect(Math.abs(hs.indexOf(Math.max(...hs)) - Math.round(chunkPlace(4) * 100))).toBeLessThanOrEqual(5)
-      expect(chunkPlace(30)).toBeLessThan(chunkPlace(20))
-    })
-    test('a send ripples from the send button at the right towards the left', () => {
-      const peak = (t: number) => {
-        const hs = along(row({ sentAt: now - t * SEND_MS }))
-        return hs.indexOf(Math.max(...hs))
+    test('the typing spectrum peaks at the caret, including at either edge', () => {
+      for (const caret of [0.03, 0.3, 0.97]) {
+        const hs = Array.from({ length: 101 }, (_, k) => rowTarget(k / 100, 100, 1, caret))
+        expect(hs.indexOf(Math.max(...hs))).toBe(Math.round(caret * 100))
+        expect(Math.max(...hs)).toBeGreaterThan(0.8)
+        expect(Math.max(...hs)).toBeLessThan(1)
       }
-      expect(peak(0.1)).toBeGreaterThan(80)
-      expect(peak(0.5)).toBeLessThan(peak(0.1))
-      expect(peak(0.8)).toBeLessThan(peak(0.5))
-    })
-    test('finished runs two fronts out from the middle; failed sinks into the error colour', () => {
-      const fin = along(row({ ending: { kind: 'finished', at: now - 0.5 * ENDING_MS.finished } }))
-      expect(fin[22]! > 0.6 && fin[78]! > 0.6).toBe(true)
-      const failed = row({ ending: { kind: 'failed', at: now - 0.9 * ENDING_MS.failed } })
-      expect(Math.max(...along(failed))).toBeLessThan(0.05)
-      expect(rowError(failed)).toBe(1)
-      expect(rowError(row())).toBe(0)
     })
     test('a light comes in and goes out smoothly: no jump in one frame either way', () => {
       expect(easeHeight(0, 1, 1 / 60)).toBeLessThan(0.3)
@@ -107,12 +137,5 @@ describe('the living composer (plans/W59 §3.2)', () => {
       for (let k = 0; k < 18; k++) h = easeHeight(h, 1, 1 / 60)
       expect(h).toBeGreaterThan(0.95)
     })
-  })
-
-  test('with pointer play it leans towards a pointer nearby', () => {
-    const l = life(at({ pointer: { x: 0.1, near: 1 } }))
-    expect(l.x).toBeLessThan(0.3)
-    expect(l.resting).toBe(false)
-    expect(life(at({ pointer: { x: 0.1, near: 0 } }))).toMatchObject({ x: 0.5, resting: true })
   })
 })

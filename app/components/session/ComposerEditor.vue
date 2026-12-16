@@ -1,50 +1,86 @@
 <script setup lang="ts">
-// The composer's text box when Settings › Appearance › Composer › "Format Markdown as you type"
-// is on (QoL1 §3.5): Nuxt UI's editor in `UChatPrompt`'s body, loaded only then. Bold, italic,
-// strikethrough, inline code, code blocks and the two lists format as they're typed; nothing else
-// does. The message it holds (`v-model`) is `promptText`'s, never the editor's own Markdown,
-// which escapes text meant literally; text the app puts in, and every paste, goes in as plain
-// lines. Keys go to the composer first (`onKey`): Enter sends, Shift+Enter is the editor's Enter.
-import { Extension, markInputRule } from '@tiptap/core'
-import type { Editor } from '@tiptap/core'
-import { INPUT_RULES, plainDoc, plainParagraphs, promptText } from '~/utils/composer-markdown'
-import type { PmNode } from '~/utils/composer-markdown'
+// Keep the editor's JSON while typing. Markdown is the wire format, not the live document.
+import { Extension, Mark, Node, markInputRule } from '@tiptap/core'
+import type { Editor, JSONContent } from '@tiptap/core'
+import { Markdown } from '@tiptap/markdown'
+import type { Slice } from '@tiptap/pm/model'
+import type { EditorToolbarItem } from '@nuxt/ui'
+import { INPUT_RULES, promptDoc, promptText } from '~/utils/composer-markdown'
 import { fitBefore, mentionTail } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
-const props = defineProps<{ placeholder: string, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
-const emit = defineEmits<{ caret: [before: string] }>()
+const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
+const emit = defineEmits<{ caret: [before: string], preview: [kind: 'paste' | 'image', id: number] }>()
 const text = defineModel<string>({ required: true })
 
-/** The text this editor last sent out: a change to the model that isn't it came from outside. */
-let sent = text.value
-const doc = ref<PmNode>(plainDoc(text.value))
+const initialDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
+// Only external changes (history, image removal, etc.) need to rebuild the document.
+let sent = ''
 const editorRef = useTemplateRef<{ editor?: Editor }>('editor')
-
-watch(text, (v) => {
-  if (v === sent) return
-  sent = v
-  const editor = editorRef.value?.editor
-  if (!editor) return
-  editor.commands.setContent(plainDoc(v))
+watch([text, () => editorRef.value?.editor], ([value, editor]) => {
+  if (!editor || value === sent) return
+  sent = value
+  editor.commands.setContent(promptDoc(value, editor.markdown!, props.attached), { emitUpdate: false })
   editor.commands.focus('end')
+})
+
+const toolbar = [[
+  { kind: 'mark', mark: 'bold', icon: 'i-lucide-bold', tooltip: { text: 'Bold' } },
+  { kind: 'mark', mark: 'italic', icon: 'i-lucide-italic', tooltip: { text: 'Italic' } },
+  { kind: 'mark', mark: 'strike', icon: 'i-lucide-strikethrough', tooltip: { text: 'Strikethrough' } },
+  { kind: 'mark', mark: 'code', icon: 'i-lucide-code', tooltip: { text: 'Inline code' } },
+], [
+  { kind: 'heading', level: 2, icon: 'i-lucide-heading', tooltip: { text: 'Heading' } },
+  { kind: 'blockquote', icon: 'i-lucide-text-quote', tooltip: { text: 'Quote' } },
+  { kind: 'bulletList', icon: 'i-lucide-list', tooltip: { text: 'Bulleted list' } },
+  { kind: 'orderedList', icon: 'i-lucide-list-ordered', tooltip: { text: 'Numbered list' } },
+]] satisfies EditorToolbarItem[][]
+const appendTo = () => document.body
+
+// Each reference is one caret stop. The clipboard and outgoing message keep omp's marker.
+const Attachment = Node.create({
+  name: 'attachment',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  selectable: false,
+  addAttributes: () => ({ token: {} }),
+  renderText: ({ node }) => node.attrs.token,
+  renderHTML({ node }) {
+    const token: string = node.attrs.token
+    const [label, number] = token.slice(1, -1).split(' #')
+    const paste = token.startsWith('[Pasted ')
+    return ['button', {
+      'type': 'button',
+      'class': 'prompt-chip',
+      'data-kind': paste ? 'paste' : 'image',
+      'data-id': number,
+      'aria-label': token.slice(1, -1),
+      'aria-haspopup': 'dialog',
+      'title': paste ? 'View pasted text' : 'View image',
+    }, label!, ['span', `#${number}`]]
+  },
+})
+const Reference = Mark.create({
+  name: 'reference',
+  inclusive: false,
+  renderHTML: () => ['span', { class: 'mention' }, 0],
 })
 
 // UEditor configures its placeholder once, so the composer's changing one (steering, an agent's
 // name) stayed at the first. A function is read on every redraw; a change asks for one.
-const placeholderOption = { placeholder: () => props.placeholder }
+const placeholderOption = { mode: 'firstLine' as const, placeholder: () => props.placeholder }
 watch(() => props.placeholder, () => {
   const editor = editorRef.value?.editor
   editor?.view.dispatch(editor.state.tr)
 })
 
-function onUpdate(value: PmNode): void {
+function onUpdate(value: JSONContent): void {
   sent = promptText(value)
   text.value = sent
 }
 
-// Only the marks' own rules, which form around words (`INPUT_RULES`); lists and code blocks keep
-// the editor's, at the start of a line. Everything else's input rules are off (`enableInputRules`).
+// Keep paths, arithmetic and identifiers out of inline formatting.
 const ComposerMarks = Extension.create({
   name: 'composerMarks',
   addInputRules() {
@@ -93,30 +129,47 @@ const ComposerKeys = Extension.create({
   },
 })
 
+function insert(text: string) {
+  const editor = editorRef.value?.editor
+  if (!editor || !text) return
+  const chain = editor.chain().focus()
+  if (editor.isActive('codeBlock') || editor.isActive('code')) return chain.insertContent({ type: 'text', text }).run()
+  const blocks = promptDoc(text, editor.markdown!, props.attached).content!
+  const first = blocks[0]!
+  const inline = blocks.length === 1 && first.type === 'paragraph'
+  chain.insertContent(inline ? first.content! : blocks).run()
+}
+
 const editorProps = {
+  handleDOMEvents: {
+    mousedown(_view: unknown, event: MouseEvent) {
+      // Keep the editor selection where it was while inspecting an attachment.
+      if (event.target instanceof Element && event.target.closest('.prompt-chip')) event.preventDefault()
+    },
+    keydown(_view: unknown, event: KeyboardEvent) {
+      if (!(event.target instanceof HTMLButtonElement)) return false
+      // Let the button handle Enter and Space instead of sending the draft.
+      event.stopPropagation()
+      return true
+    },
+    click(_view: unknown, event: MouseEvent) {
+      const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.prompt-chip')
+      if (button) emit('preview', button.dataset.kind === 'image' ? 'image' : 'paste', Number(button.dataset.id))
+    },
+  },
+  clipboardTextSerializer(slice: Slice) {
+    const content = slice.content.toJSON()
+    return promptText({ content: slice.content.firstChild?.isInline ? [{ type: 'paragraph', content }] : content })
+  },
   handleKeyDown: (_view: unknown, e: KeyboardEvent) => {
     props.onKey(e)
     return e.defaultPrevented
   },
-  // Pasted text is always text, a paragraph per line (in a code block, as it is): never parsed as
-  // Markdown, so pasted code arrives as it was. Images and files copied in the file manager go to
-  // the composer.
+  // File, image and folded-paste handling is shared with the plain text composer.
   handlePaste: (_view: unknown, e: ClipboardEvent) => {
-    const editor = editorRef.value?.editor
-    if (!editor) return false
-    if (holdsFiles(e.clipboardData) || [...(e.clipboardData?.items ?? [])].some(i => i.type.startsWith('image/'))) {
-      props.onPaste(e)
-      return true
-    }
     const pasted = e.clipboardData?.getData('text/plain') ?? ''
-    if (!pasted) return false
-    // A long paste is the composer's to collapse (plans/W42 §3.2).
-    if (collapses(pasted)) {
-      props.onPaste(e)
-      return true
-    }
-    if (editor.isActive('codeBlock')) editor.commands.insertContent({ type: 'text', text: pasted })
-    else editor.commands.insertContent(plainParagraphs(pasted))
+    if (holdsFiles(e.clipboardData) || [...(e.clipboardData?.items ?? [])].some(i => i.type.startsWith('image/')) || collapses(pasted)) props.onPaste(e)
+    else insert(pasted)
     return true
   },
 }
@@ -131,33 +184,82 @@ defineExpose({
     const { $from, from } = editor.state.selection
     const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size, undefined, ' ')
     const tail = mentionTail(after, quoted)
-    editor.chain().focus().deleteRange({ from: from - length, to: from + tail }).insertContent(fitBefore(insert, after.slice(tail))).run()
+    const put = fitBefore(insert, after.slice(tail))
+    const word = put.trimEnd()
+    const mention: JSONContent = { type: 'text', text: word }
+    if (insert.endsWith(' ') && !editor.isActive('codeBlock')) mention.marks = [{ type: 'reference' }]
+    const content = put === word ? [mention] : [mention, { type: 'text', text: put.slice(word.length) }]
+    editor.chain().focus().insertContentAt({ from: from - length, to: from + tail }, content).run()
   },
-  /** Put `text` at the caret (a paste's token, a picture's marker). */
-  insert: (text: string) => editorRef.value?.editor?.chain().focus().insertContent(text).run(),
+  insert,
 })
 </script>
 
 <template>
   <UEditor
     ref="editor"
-    :model-value="doc"
+    v-slot="{ editor }"
+    :model-value="initialDoc"
     content-type="json"
-    :starter-kit="{ heading: false, blockquote: false, horizontalRule: false, link: false, underline: false, dropcursor: false, gapcursor: false, trailingNode: false }"
+    aria-label="Message"
+    aria-multiline="true"
+    :starter-kit="{ link: { autolink: false, openOnClick: false, linkOnPaste: false, markdownLinks: true }, underline: false, dropcursor: false, gapcursor: false, trailingNode: false }"
     :image="false"
     :mention="false"
     :placeholder="placeholderOption"
-    :extensions="[ComposerMarks, ComposerKeys, ComposerCaret]"
-    :enable-input-rules="['bulletList', 'orderedList', 'codeBlock', 'composerMarks']"
+    :extensions="[Markdown, Attachment, Reference, ComposerMarks, ComposerKeys, ComposerCaret]"
+    :enable-input-rules="['heading', 'blockquote', 'bulletList', 'orderedList', 'codeBlock', 'horizontalRule', 'link', 'composerMarks']"
     :enable-paste-rules="false"
     :editor-props="editorProps"
     autofocus="end"
-    class="composer-editor min-h-10 w-full pe-6"
-    :ui="{ base: '*:my-0 sm:px-0 px-0 py-1 [&_p]:leading-6 [&_pre]:my-1 [&_:is(ul,ol)]:my-0.5 [&_li]:my-0 text-base' }"
+    class="composer-editor w-full"
+    :ui="{
+      base: [
+        'min-h-12 sm:px-0 ps-1.5! pe-8! py-1 text-[15px] leading-6 text-highlighted *:my-0 [&_p]:leading-6',
+        '[&_:is(ul,ol)]:ps-5 [&_li]:my-0 [&_li]:ps-0.5 [&_ul]:marker:text-muted',
+        '[&_pre]:my-1 [&_pre]:px-3 [&_pre]:py-2 [&_code]:inline [&_code]:px-1 [&_code]:py-px [&_code]:rounded [&_code]:text-[0.9em]',
+        '[&_blockquote]:border-s-2 [&_blockquote]:ps-3 [&_blockquote]:not-italic [&_blockquote]:text-default',
+        '[&_h1]:text-xl [&_h2]:text-lg [&_h3]:text-base [&_h4]:text-base [&_[data-type=horizontalRule]]:my-2',
+      ],
+    }"
     @update:model-value="onUpdate"
-  />
+  >
+    <UEditorToolbar
+      :editor="editor"
+      :items="toolbar"
+      :append-to="appendTo"
+      layout="bubble"
+      size="xs"
+      class="shadow-md"
+      :ui="{ root: 'z-50' }"
+    />
+  </UEditor>
 </template>
 
 <style scoped>
 .composer-editor { max-height: 15rem; overflow-y: auto; }
+.composer-editor :deep(:is(h1,h2,h3,h4,h5,h6)) { line-height: 1.45; letter-spacing: -.015em; margin-block: .25em; }
+.composer-editor :deep(.mention) { background: color-mix(in srgb, var(--ui-primary) 10%, transparent); border-radius: 4px; padding-inline: .2em; }
+.composer-editor :deep(.prompt-chip) {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  vertical-align: .06em;
+  padding: 0 .42rem;
+  border-radius: .4rem;
+  background: var(--ui-bg-elevated);
+  box-shadow: inset 0 0 0 1px var(--ui-border);
+  color: var(--ui-text);
+  font-size: .8125rem;
+  line-height: 1.35rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.composer-editor :deep(.prompt-chip > span) { color: var(--ui-text-muted); font-size: .75rem; }
+.composer-editor :deep(.prompt-chip:is(:hover, :focus-visible)) {
+  background: var(--ui-bg-accented);
+  box-shadow: inset 0 0 0 1px var(--ui-primary);
+}
 </style>

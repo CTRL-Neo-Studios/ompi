@@ -16,11 +16,12 @@ watch(() => props.open, v => (shown.value = v ?? false))
       :aria-expanded="shown"
       @click="shown = !shown"
     >
-      <span>{{ title }}</span>
+      <span class="min-w-0 truncate">{{ title }}</span>
       <span
         v-if="summary"
-        class="num"
-      >· {{ summary }}</span>
+        class="num max-w-[55%] truncate text-xs text-dimmed"
+        :title="summary"
+      >{{ summary }}</span>
       <UIcon
         name="i-lucide-chevron-right"
         class="chev"
@@ -32,10 +33,12 @@ watch(() => props.open, v => (shown.value = v ?? false))
 </template>
 
 <style scoped>
-.fold { display: flex; align-items: center; gap: 4px; width: 100%; text-align: left; transition: color .15s ease-out; }
+.fold { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; margin-bottom: 0; text-align: left; font-size: 13px; color: var(--ui-text); transition: color .15s ease-out; }
+.fold > :first-child { margin-right: auto; font-weight: 500; }
+.fold[aria-expanded="true"] { margin-bottom: 6px; color: var(--ui-text-highlighted); }
 .fold:hover { color: var(--ui-text-highlighted); }
 .fold:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; border-radius: 4px; }
-.chev { width: 12px; height: 12px; opacity: 0; transition: opacity .15s ease-out, rotate .15s var(--ease-out); }
-.fold:hover .chev, .fold:focus-visible .chev, .chev:not(.open) { opacity: 1; }
+.chev { flex: none; width: 14px; height: 14px; color: var(--ui-text-dimmed); }
 .chev.open { rotate: 90deg; }
+@media (prefers-reduced-motion: no-preference) { .chev { transition: rotate .15s var(--ease-out); } }
 </style>

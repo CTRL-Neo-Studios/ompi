@@ -12,6 +12,7 @@ import { KIND_LABEL, artifactTargets, kindOf } from '~/utils/omp/artifacts'
 import { draftTail } from '~/utils/omp/live'
 import { askSummary } from '~/utils/omp/questions'
 import type { Part, ToolView } from '~/utils/omp/transcript'
+import { routineCall } from '~/utils/omp/work'
 
 /** `under`: these calls follow a thought in the step before, so they are set in under it too
  *  (`underThought`, plans/W32-work-rows.md §3.3). */
@@ -19,7 +20,7 @@ const props = defineProps<{ parts: Part[], streaming?: boolean, under?: boolean 
 
 type Segment = { kind: 'tools', calls: ToolView[] } | Exclude<Part, { kind: 'tool' }>
 
-// Tool calls hidden (plans/W44 §3.11): a finished one goes; one running, or a question, stays.
+// Questions, reviews, failures and pending approvals survive even when tools are hidden.
 const { settings } = useSettings()
 const session = useSessionHere()
 const hidden = computed(() => session?.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
@@ -29,7 +30,7 @@ const segments = computed(() => {
     const last = out.at(-1)
     // A thinking block with no text (models that think silently) would show an empty "Thought".
     if (p.kind === 'thinking' && !p.text.trim()) continue
-    if (p.kind === 'tool' && hidden.value && p.call.status !== 'running' && p.call.name !== 'ask') continue
+    if (p.kind === 'tool' && hidden.value && routineCall(p.call)) continue
     if (p.kind !== 'tool') out.push(p)
     else if (last?.kind === 'tools') last.calls.push(p.call)
     else out.push({ kind: 'tools', calls: [p.call] })
@@ -89,6 +90,7 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
       v-else-if="s.kind === 'text'"
       :value="s.text"
       :streaming="live(i)"
+      class="answer"
     />
     <OmpImage
       v-else-if="s.kind === 'image'"
@@ -98,7 +100,7 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
     />
     <div
       v-else
-      class="flex flex-col gap-0.5 self-stretch text-[13px]"
+      class="tool-calls flex flex-col gap-0.5 self-stretch text-[13px]"
       :class="{ 'ps-[23px]': setIn(i), '-mt-1.5': segments[i - 1]?.kind === 'thinking' }"
     >
       <!-- A task call shows the agents it started (it falls back to a row when there are none). -->
