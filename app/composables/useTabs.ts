@@ -45,18 +45,15 @@ export const TAB_KINDS: Record<TabParams['kind'], TabKind> = {
     icon: () => 'i-lucide-house',
   },
   session: {
-    // The pane takes its session when it mounts, not from whoever showed the tab: the pane loads
-    // asynchronously and leaves through a transition, so it can mount after its tab was shown and
-    // before, or after, its session was made or let go. A tab still open and not parked gets its
-    // session now (`sessionFor`); a pane whose tab has gone, mounting on its way out, draws nothing.
-    // Before, a pane mounting without one failed with "No session for tab …" (plans/W62 §6).
+    // Resolve once after the async import. A leaving pane keeps its session through remounts;
+    // a tab already closed or parked when the import finishes gets no pane.
     component: markRaw(defineAsyncComponent(async () => {
       const SessionTab = (await import('~/components/tabs/SessionTab.vue')).default
       return defineComponent({
         props: { tab: { type: Object as () => Tab, required: true } },
         setup(props) {
-          const has = !!useTabs().sessionFor(props.tab.id)
-          return () => (has ? h(SessionTab, { tab: props.tab }) : null)
+          const session = useTabs().sessionFor(props.tab.id)
+          return () => (session ? h(SessionTab, { tab: props.tab, session }) : null)
         },
       })
     })),
@@ -110,7 +107,9 @@ export interface Tabs {
   cycle(step: 1 | -1): void
 }
 
-let shared: Tabs | undefined
+// Vite can replace this module while old panes and host callbacks still use it. Only a
+// fresh page should restore tabs from disk and attach to running processes again.
+const shared: { tabs?: Tabs } = import.meta.hot?.data ?? {}
 
 /** Session processes kept running while hidden, besides any that are busy or waiting. */
 export const LIVE_SESSIONS = 4
@@ -124,7 +123,7 @@ export function openSettings(section: SettingsSection): void {
 }
 
 export function useTabs(): Tabs {
-  if (shared) return shared
+  if (shared.tabs) return shared.tabs
   const tabs = ref<Tab[]>([])
   const activeId = ref<string>()
   const sessions = shallowReactive(new Map<string, Session>())
@@ -329,7 +328,7 @@ export function useTabs(): Tabs {
     void persist()
   })
 
-  shared = {
+  shared.tabs = {
     tabs,
     activeId,
     active,
@@ -469,7 +468,7 @@ export function useTabs(): Tabs {
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
     await adoptLive().catch((e: unknown) => logError(`Couldn't reattach running sessions: ${errorText(e)}`))
   })().catch((e: unknown) => logError(`Couldn't restore the tabs: ${errorText(e)}`))
-  return shared
+  return shared.tabs
 }
 
 export async function newSessionIn(ws: Workspace, source?: Session): Promise<void> {

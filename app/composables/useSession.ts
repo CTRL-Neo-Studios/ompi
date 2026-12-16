@@ -22,6 +22,7 @@ import { initialCore, reduce, statusOf } from '~/utils/omp/session-state'
 import type { Effect, Modes, Notice, SessionCore, SessionEvent } from '~/utils/omp/session-state'
 import { EntriesPage, Goal, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
+import type { Paste } from '~/utils/omp/composer-extras'
 import { afterCheck, loopStep } from '~/utils/omp/modes'
 import type { Loop, LoopSpec } from '~/utils/omp/modes'
 import { isRunning, parseLspStatus } from '~/utils/omp/servers'
@@ -625,11 +626,20 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     dispatch({ type: 'goal', goal: r.goal })
   }
 
-  /** The loop ompi runs for omp, which has none over RPC (§3.3, W43.D2). The composer says
-   *  whether a draft is being written: a round waits for it, as omp's terminal does.
+  // An unsent message belongs to its session, not a particular mount of the composer.
+  const draft = {
+    text: ref(''),
+    files: ref<string[]>([]),
+    images: ref<ImageBlock[]>([]),
+    pastes: shallowRef(new Map<number, Paste>()),
+    pasteCount: 0,
+    pasteAsk: ref<string>(),
+  }
+  const drafting = computed(() => !!draft.text.value || !!draft.files.value.length || !!draft.images.value.length || !!draft.pasteAsk.value)
+
+  /** The loop ompi runs for omp, which has none over RPC (§3.3, W43.D2). A round waits for a draft.
    *  shortcut: kept in this page only; a reload of the window ends the loop. */
   const loop = ref<Loop>()
-  const drafting = ref(false)
   const submitting = ref(false)
   // Switching Plan on or off writes a timeline marker, not a first message.
   const setupOnly = computed(() => items.value.every((item) => {
@@ -1417,6 +1427,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     loop: computed(() => loop.value),
     atStart,
     submitting,
+    draft,
     drafting,
     /** Send `spec.prompt` now, and again after each turn until its stop says so. */
     async startLoop(spec: LoopSpec): Promise<void> {

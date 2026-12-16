@@ -233,6 +233,20 @@ describe('session lifecycle', () => {
     expect(h.count('get_entries')).toBeGreaterThan(before)
   })
 
+  test('a draft protects only its own session from parking, even without a mounted composer', () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'draft', h.api)
+    const other = createSession(target, 'write', 'other', h.api)
+    s.draft.pasteAsk.value = 'a paste waiting for a choice'
+    expect(s.drafting.value).toBe(true)
+    expect(other.drafting.value).toBe(false)
+    s.draft.pasteAsk.value = undefined
+    s.draft.files.value = ['notes.txt']
+    expect(s.drafting.value).toBe(true)
+    s.draft.files.value = []
+    expect(s.drafting.value).toBe(false)
+  })
+
   test('reattaching mid-turn shows the turn, keeps the live scope, and steers the next prompt', async () => {
     const h = fakeHost({ opened: { reattached: true, scope: 'yolo' }, status: 'streaming' })
     const s = createSession(target, 'write', 'k2', h.api)

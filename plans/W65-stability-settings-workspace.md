@@ -80,7 +80,11 @@ Checked in the macOS app with two live pages: both session directions, a tab wit
 
 The preview stays inside the sidebar as it opens, without shrinking the page. Checked mid-animation on macOS when expanding the floating preview, returning to its tab, and reopening after folding.
 
-Next: investigate the “No session for tab” seen during development hot reload, not on a fresh load.
+### Development hot reload
+
+A hot update could give the same running conversation a second session object and clear the composer. Reproduced both in the browser harness, though not the occasional “No session for tab” error itself. The pane now receives its session directly rather than looking it up again. Hot updates keep the same open sessions and their unsent drafts. A full reload still restores saved conversations, not drafts.
+
+Checked with two sessions and different drafts, switching back to the hidden one, updating during a live local reply, closing a tab before an update, and restoring the saved reply on a fresh load.
 
 ## W65.2 · Settings and project management
 

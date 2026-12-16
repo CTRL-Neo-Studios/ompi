@@ -39,9 +39,8 @@ const toast = useToast()
 const { settings } = useSettings()
 const markdown = computed(() => settings.value.composer.markdown)
 const tall = ref(false)
-const text = ref('')
-const files = ref<string[]>([])
-const images = ref<ImageBlock[]>([])
+const { draft } = props.session
+const { text, files, images, pastes, pasteAsk } = draft
 const imageUrls = computed(() => images.value.map(img => `data:${img.mimeType};base64,${img.data}`))
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
@@ -150,10 +149,6 @@ const queued = computed(() => {
 
 const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"` : `@${p}`)
 
-/** Long pastes behind their tokens in the text, by number (plans/W42 §3.2). */
-const pastes = ref(new Map<number, Paste>())
-let pasteCount = 0
-
 const preview = shallowRef<{ title: string, kind: 'paste' | 'image', content: string }>()
 function showPreview(kind: 'paste' | 'image', id: number) {
   const content = kind === 'image' ? imageUrls.value[id - 1] : pastes.value.get(id)?.text
@@ -203,10 +198,9 @@ function removeImage(i: number): void {
 }
 
 // Long pastes (§3.2): a token in the text; from omp's line count, its choice first.
-const pasteAsk = ref<string>()
 function attachPaste(content: string, how: 'block' | 'inline'): void {
   const p: Paste = { text: content, wrapped: how === 'block' }
-  const n = ++pasteCount
+  const n = ++draft.pasteCount
   pastes.value = new Map(pastes.value).set(n, p)
   insertAtCaret(`${pasteToken(p, n)} `)
 }
@@ -232,8 +226,6 @@ const sideEarlier = ref(false)
 // Goal… and Loop… from the Mode menu (plans/W43-modes.md §3.2, §3.3); a loop's round waits
 // while a draft is being written.
 const modeForm = ref<'goal' | 'loop'>()
-const { drafting } = props.session
-watchEffect(() => (drafting.value = !!text.value || !!files.value.length || !!images.value.length || !!pasteAsk.value))
 
 // Send later (§3.8).
 const atTime = ref<string>()

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Tab } from '~/composables/useTabs'
+import type { Session } from '~/composables/useSession'
 import type { RewindPlan } from '~/utils/omp/transcript'
 import { rewindPlan } from '~/utils/omp/transcript'
 import { clockText, doingOf } from '~/utils/omp/agents'
@@ -15,18 +16,15 @@ import { background, errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import { baseName } from '~/utils/paths'
 
-const props = defineProps<{ tab: Tab }>()
+const props = defineProps<{ tab: Tab, session: Session }>()
 const tabs = useTabs()
 const terminals = useTerminals()
 const ws = useWorkspaces()
 const ui = useUi()
 const toast = useToast()
 
-// Resolved once: closing a tab drops its session before this pane unmounts, so it must never
-// re-look it up. Mounted only once its session exists (`TAB_KINDS.session` in useTabs).
-const resolved = tabs.sessionOf(props.tab.id)
-if (!resolved) throw new Error(`No session for tab ${props.tab.id}`)
-const session = computed(() => resolved)
+const resolved = props.session
+const session = toRef(props, 'session')
 provideSession(resolved)
 const resumePicker = ref(false)
 /** omp exits at start when no provider gives it a model (`sdk.ts`): "No default model selected",
