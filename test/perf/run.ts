@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { Subprocess } from 'bun'
+import { dlopen } from 'bun:ffi'
 import { generate } from './gen-session'
 import { DEFAULT_SETTINGS, LAYOUTS } from '../../app/utils/settings'
 
@@ -30,7 +31,7 @@ const { values: args } = parseArgs({
     'only': { type: 'string' },
     // Ad-hoc runs instead of a suite: `idle@t200,type@t200+chat` (after `+`: kill-switches).
     'runs': { type: 'string' },
-    // How long `soak` loops; 2 is enough to see that it works.
+    // `soak-fast` replays the same delta count in 2 s instead of 20 s, resting 4 s instead of 10.
     'soak-minutes': { type: 'string', default: '30' },
     'cwd': { type: 'string', default: resolve(import.meta.dir, '../..') },
     'no-build': { type: 'boolean', default: false },
@@ -146,7 +147,7 @@ type Run = { name: string, open?: { cwd: string, file?: string }, preset: string
 /** Seconds per workload; the scroll runs' limit applies to each half (up, then back down). */
 const SECONDS: Record<string, number> = { 'scroll-read': 40, 'scroll-fast': 120, 'scroll-jump': 30, 'scroll-hand': 20 }
 const secondsOf = (workload: string) =>
-  workload === 'soak' ? soakMinutes * 60 : SECONDS[workload] ?? (workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20)
+  workload === 'soak' || workload === 'soak-fast' ? soakMinutes * 60 : SECONDS[workload] ?? (workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20)
 const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string[] } = {}): Run => {
   const [workload, t = ''] = spec.split(/@(?=[tmr]\d)/) as [string, string?]
   const turns = Number(t.slice(1))
@@ -304,7 +305,17 @@ process.on('SIGINT', () => {
 // The clock starts when the app process appears; a first dev build takes a while before that.
 const LAUNCH_LIMIT = 15 * 60_000
 /** `t` is wall-clock ms; `launch` indexes `launches`. */
-type Sample = { t: number, launch: number, procs: { pid: number, role: string, cpuS: number, rssMB: number }[] }
+type Sample = { t: number, launch: number, procs: { pid: number, role: string, cpuS: number, rssMB: number, footprintMB?: number }[] }
+
+// Darwin's physical footprint (the MEM column in top) accounts for shared and compressed
+// pages differently from RSS. Read both at the same cadence without pausing the renderer.
+const libproc = process.platform === 'darwin' && dlopen('/usr/lib/libproc.dylib', {
+  proc_pid_rusage: { args: ['i32', 'i32', 'ptr'], returns: 'i32' },
+})
+const usage = new BigUint64Array(12) // sys/resource.h: rusage_info_v0, ri_phys_footprint at byte 72
+function footprint(pid: number) {
+  if (libproc && libproc.symbols.proc_pid_rusage(pid, 0, usage) === 0) return Math.round(Number(usage[9]) / 2 ** 20)
+}
 const samples: Sample[] = []
 let timedOut = false
 const shells = ['zsh', 'bash', 'sh', 'fish', 'env']
@@ -344,7 +355,9 @@ async function launch(l: Launch, index: number): Promise<number> {
       ...webkit.map(p => ({ p, role: p.comm.endsWith('GPU') ? 'gpu' : 'webcontent' })),
       ...descendants(all, app.pid).filter(p => p !== app && !shells.includes(p.comm)).map(p => ({ p, role: 'omp' })),
     ]
-    samples.push({ t: now, launch: index, procs: procs.map(({ p, role }) => ({ pid: p.pid, role, cpuS: p.cpuS, rssMB: Math.round(p.rss / 1024) })) })
+    samples.push({ t: now, launch: index, procs: procs.map(({ p, role }) => ({
+      pid: p.pid, role, cpuS: p.cpuS, rssMB: Math.round(p.rss / 1024), footprintMB: footprint(p.pid),
+    })) })
   }, 1000)
   const code = await proc.exited
   clearInterval(sampler)
@@ -394,10 +407,19 @@ function runCpu(wall?: { start: number, end: number }): string {
   const c = cpuBetween(inside[0]!, inside.at(-1)!)
   return ROLES.map(r => c[r]).join(' / ')
 }
-/** Peak WebKit content RSS over one run's window (MB). */
-const rssPeak = (wall?: { start: number, end: number }) => {
-  const inside = within(wall)
-  return inside.length ? Math.max(...inside.map(s => rssOf(s, 'webcontent'))) : undefined
+// Don't attribute other apps' memory to this window when more than one WebContent PID appears.
+function webFootprint(sample: Sample) {
+  const web = sample.procs.filter(p => p.role === 'webcontent')
+  return web.length === 1 ? web[0]!.footprintMB : undefined
+}
+const webRss = (s: Sample) => rssOf(s, 'webcontent')
+function peak(inside: Sample[], read: (s: Sample) => number | undefined) {
+  let max: number | undefined
+  for (const sample of inside) {
+    const mb = read(sample)
+    if (mb !== undefined && (max === undefined || mb > max)) max = mb
+  }
+  return max
 }
 /** WebKit content RSS over one run's window (MB), for the soak: start, end, peak, growth. */
 function rssOver(wall?: { start: number, end: number }) {
@@ -419,7 +441,7 @@ type Report = {
   wall?: { start: number, end: number }
   focused?: boolean
   detail?: Record<string, unknown> & { soak?: {
-    cycles: { at: number, ended: number, p95: number, nodes: number, repliesRemaining: number, controlsRemaining: number }[]
+    cycles: { at: number, ended: number, focused: boolean, p95: number, nodes: number, repliesRemaining: number, controlsRemaining: number }[]
     domStart: number
     domEnd: number
   } }
@@ -456,7 +478,7 @@ for (const r of runs) {
   const open = j.open ? `${Math.round(j.open.firstContentMs)} / ${Math.round(j.open.settledMs)}` : ''
   const over = j.frames.count ? f((100 * j.frames.over33) / j.frames.count) : ''
   const cpu = `${runCpu(j.wall)}${j.focused === false ? ' (unfocused)' : ''}`
-  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${rssPeak(j.wall) ?? ''} | ${notes(j.detail)} | ${top} |`)
+  rows.push(`| ${r.name} | ${f(j.fps)} | ${f(j.frames.p50)} | ${f(j.frames.p95)} | ${f(j.frames.max)} | ${over} | ${f(j.input?.p95)} | ${open} | ${j.dom?.nodes ?? ''} | ${cpu} | ${peak(within(j.wall), webRss) ?? ''} | ${notes(j.detail)} | ${top} |`)
   const soak = j.detail?.soak
   if (soak) {
     // The probe can't see process memory: the runner's samples add it to the report.
@@ -464,14 +486,21 @@ for (const r of runs) {
     const c = soak.cycles
     // Match the stream and idle phases to their actual boundaries, not the planned durations.
     const cycles = c.map((cycle, i) => {
-      const streamPeakMB = rssPeak({ start: cycle.at, end: cycle.ended })
+      const stream = within({ start: cycle.at, end: cycle.ended })
       const idle = within({ start: cycle.ended, end: c[i + 1]?.at ?? j.wall!.end }).at(-1)
-      return { ...cycle, streamPeakMB, idleMB: idle && rssOf(idle, 'webcontent') }
+      return {
+        ...cycle,
+        streamPeakMB: peak(stream, webRss),
+        streamPeakFootprintMB: peak(stream, webFootprint),
+        idleMB: idle && webRss(idle),
+        idleFootprintMB: idle && webFootprint(idle),
+      }
     })
     await Bun.write(path, JSON.stringify({ ...j, rss, detail: { ...j.detail, soak: { ...soak, cycles } } }, null, 2))
-    soaks.push(`${r.name}: ${c.length} cycles; frame p95 first / last ${f(c[0]?.p95)} / ${f(c.at(-1)?.p95)} ms; DOM nodes ${soak.domStart} → ${soak.domEnd}`
+    soaks.push(`${r.name}: ${c.length} cycles, focused at ${c.filter(x => x.focused).length} rests; frame p95 first / last ${f(c[0]?.p95)} / ${f(c.at(-1)?.p95)} ms; DOM nodes ${soak.domStart} → ${soak.domEnd}`
       + `; uncollected reply wrappers / controls after each rest: ${c.map(x => `${x.repliesRemaining}/${x.controlsRemaining}`).join(', ')}`
-      + (rss ? `; WebContent RSS ${rss.startMB} → ${rss.endMB} MB, peak ${rss.peakMB}, growth ${rss.growthMB} MB (${rss.perMinuteMB} MB/min); after each rest: ${cycles.map(x => x.idleMB ?? '–').join(', ')} MB` : ''))
+      + (rss ? `; WebContent RSS ${rss.startMB} → ${rss.endMB} MB, peak ${rss.peakMB}, growth ${rss.growthMB} MB (${rss.perMinuteMB} MB/min); after each rest: ${cycles.map(x => x.idleMB ?? '–').join(', ')} MB` : '')
+      + `; physical footprint after each rest: ${cycles.map(x => x.idleFootprintMB ?? '–').join(', ')} MB`)
   }
 }
 console.log(`\n${label} (${build}), app exited ${codes.join(', ')}${timedOut ? ' after a timeout' : ''}: ${out}\n`)

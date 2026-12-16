@@ -3,14 +3,13 @@
 // the sidebar, the transcript, artifacts (`useSettings`, `usePalettes`).
 import { invoke } from '@tauri-apps/api/core'
 import { open, save as saveDialog } from '@tauri-apps/plugin-dialog'
-import colors from 'tailwindcss/colors'
 import { errorText } from '~/utils/background'
 import { vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { BUILT_IN, COLOUR_FIELDS, accentColour, isBuiltIn, paletteFile, readPaletteFile } from '~/utils/palettes'
 import type { Palette } from '~/utils/palettes'
 import { ACCENTS, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, TOOL_FOLDS, WORKING } from '~/utils/settings'
-import type { Accent, DayNight, ToolFold } from '~/utils/settings'
+import type { Accent } from '~/utils/settings'
 import { configArg } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
 import type { OmpConfigEntry } from '~/utils/omp/types'
@@ -36,20 +35,21 @@ async function setOmp(key: string, value: unknown) {
     toast.add({ title: 'Couldn\'t save the setting', description: errorText(e), color: 'error' })
   }
 }
-const RECAP_AFTER = [60, 120, 240]
+const RECAP_AFTER = [60, 120, 240].map(value => ({ value, label: `${value / 60} min` }))
 const recapAfter = computed(() => Number(omp.value?.['recap.idleSeconds']?.value ?? 240))
 
-/** The palette in use now, as `useSettings` puts it on the page. */
-const inUse = computed(() => palettes.find(night.value ? appearance.value.night : appearance.value.day) ?? BUILT_IN[night.value ? 1 : 0]!)
-
-/** Each accent's swatch: Tailwind's 500 shade, as Nuxt UI takes an accent's shades (the
- *  stylesheet keeps only the palettes it uses); the palette's own as it shows now. */
-const swatch = (a: Accent) => (a === 'palette' ? accentColour(inUse.value) : a === 'mono' ? 'var(--ui-text-highlighted)' : colors[a][500])
+/** Match useSettings even when a stored palette is missing. */
+const chosen = computed(() => ({
+  day: palettes.find(appearance.value.day) ?? BUILT_IN[0]!,
+  night: palettes.find(appearance.value.night) ?? BUILT_IN[1]!,
+}))
+const inUse = computed(() => (night.value ? chosen.value.night : chosen.value.day))
+const swatch = (a: Accent) => (a === 'mono' ? 'var(--ui-text-highlighted)' : accentColour(inUse.value, a === 'palette' ? undefined : a))
 const accentName = (a: Accent) => (a === 'palette' ? 'The palette\'s own' : a === 'mono' ? 'Black and white' : a[0]!.toUpperCase() + a.slice(1))
 
 /** A palette's nine colours, as its tile shows them. */
 const strip = (p: Palette) => COLOUR_FIELDS.map(f => (f.key === 'accent' ? accentColour(p) : p.colors[f.key]))
-const use = (when: 'day' | 'night', p: Palette) => save(update('appearance', { [when]: p.id }))
+const use = (when: 'day' | 'night', id: string) => save(update('appearance', { [when]: id }))
 
 /** The palette open in the editor: a stored one, or a new one not kept until saved. */
 const editing = ref<Palette>()
@@ -96,8 +96,8 @@ function menuOf(p: Palette): MenuItems {
   const own = !isBuiltIn(p.id)
   return [
     [
-      { label: 'Use by day', icon: 'i-lucide-sun', disabled: appearance.value.day === p.id, onSelect: () => use('day', p) },
-      { label: 'Use by night', icon: 'i-lucide-moon', disabled: appearance.value.night === p.id, onSelect: () => use('night', p) },
+      { label: 'Use by day', icon: 'i-lucide-sun', disabled: chosen.value.day.id === p.id, onSelect: () => use('day', p.id) },
+      { label: 'Use by night', icon: 'i-lucide-moon', disabled: chosen.value.night.id === p.id, onSelect: () => use('night', p.id) },
     ],
     [
       ...own ? [{ label: 'Edit', icon: 'i-lucide-pencil', onSelect: () => (editing.value = p) }] : [],
@@ -112,13 +112,12 @@ function menuOf(p: Palette): MenuItems {
 <template>
   <SettingsSection
     title="Appearance"
-    description="How ompi looks. omp's own theme in a terminal isn't affected."
+    description="Layouts and colours don’t change omp’s terminal theme."
   >
     <div class="set-card">
       <SettingRow
         id="layout"
         label="Layout"
-        description="Digitization is the default. Any palette goes with any layout."
         stacked
       >
         <div
@@ -126,65 +125,145 @@ function menuOf(p: Palette): MenuItems {
           role="radiogroup"
           aria-label="Layout"
         >
-          <button
+          <label
             v-for="l in LAYOUTS"
             :key="l.value"
-            type="button"
-            role="radio"
             class="tile"
             :class="{ on: appearance.layout === l.value }"
-            :aria-checked="appearance.layout === l.value"
-            @click="save(update('appearance', { layout: l.value }))"
+            :title="l.description"
           >
-            <span class="text-sm font-medium text-highlighted">{{ l.label }}</span>
-            <span class="text-xs text-muted">{{ l.description }}</span>
-          </button>
+            <input
+              type="radio"
+              name="appearance-layout"
+              class="sr-only"
+              :checked="appearance.layout === l.value"
+              :aria-description="l.description"
+              @change="save(update('appearance', { layout: l.value }))"
+            >
+            <span
+              class="preview"
+              :class="l.value"
+              aria-hidden="true"
+            >
+              <i class="question" />
+              <i class="answer" />
+              <i class="draft" />
+            </span>
+            <span class="flex items-center justify-between gap-1 px-1 text-sm font-medium text-highlighted">
+              {{ l.label }}
+              <UIcon
+                v-if="appearance.layout === l.value"
+                name="i-lucide-check"
+                class="size-3.5 shrink-0"
+              />
+            </span>
+          </label>
         </div>
       </SettingRow>
       <SettingRow
         id="mode"
         label="Day or night"
-        description="The day's palette, the night's, or as your system is."
+        :description="appearance.mode === 'system' ? `Following your system: ${night ? 'night' : 'day'}.` : undefined"
       >
         <div
           class="seg"
           role="radiogroup"
           aria-label="Day or night"
         >
-          <button
+          <label
             v-for="m in MODES"
             :key="m.value"
-            type="button"
-            role="radio"
-            :aria-checked="appearance.mode === m.value"
-            :class="{ on: appearance.mode === m.value }"
-            @click="save(update('appearance', { mode: m.value as DayNight }))"
           >
+            <input
+              type="radio"
+              name="appearance-mode"
+              class="sr-only"
+              :checked="appearance.mode === m.value"
+              @change="save(update('appearance', { mode: m.value }))"
+            >
             <UIcon
               :name="m.icon"
               class="size-3.5"
             />
             {{ m.label }}
-          </button>
+          </label>
         </div>
       </SettingRow>
       <SettingRow
         id="palettes"
         label="Palettes"
-        description="The colours ompi is drawn in: one by day, one by night."
         stacked
       >
-        <div class="flex w-full flex-col gap-3">
-          <div class="grid grid-cols-3 gap-2">
+        <div class="w-full min-w-0">
+          <div class="pair grid grid-cols-2 gap-3">
             <div
-              v-for="p in palettes.all.value"
-              :key="p.id"
-              v-menu="() => menuOf(p)"
-              class="pal"
-              :class="{ on: p.id === inUse.id }"
-              :data-palette="p.id"
+              v-for="when in (['day', 'night'] as const)"
+              :key="when"
+              class="min-w-0"
             >
-              <div class="flex items-center gap-0.5">
+              <div class="mb-1 flex items-center gap-1.5 text-xs text-muted">
+                <UIcon
+                  :name="when === 'day' ? 'i-lucide-sun' : 'i-lucide-moon'"
+                  class="size-3.5"
+                />
+                {{ when === 'day' ? 'Day' : 'Night' }}
+                <span
+                  v-if="night === (when === 'night')"
+                  class="ml-auto text-toned"
+                >In use</span>
+              </div>
+              <USelect
+                :model-value="chosen[when].id"
+                :items="palettes.all.value"
+                label-key="name"
+                value-key="id"
+                :aria-label="when === 'day' ? 'Day palette' : 'Night palette'"
+                class="w-full"
+                size="sm"
+                @update:model-value="id => use(when, id)"
+              >
+                <template #item-leading="{ item }">
+                  <span
+                    class="size-3 shrink-0 rounded-full ring ring-accented"
+                    :style="{ background: item.colors.panel, border: `3px solid ${accentColour(item)}` }"
+                  />
+                </template>
+              </USelect>
+              <div class="strip mt-2">
+                <i
+                  v-for="(c, i) in strip(chosen[when])"
+                  :key="i"
+                  :style="{ background: c }"
+                />
+              </div>
+            </div>
+          </div>
+          <details class="mt-1">
+            <summary>Manage and import palettes</summary>
+            <div class="gallery grid gap-2 py-2">
+              <div
+                v-for="p in palettes.all.value"
+                :key="p.id"
+                v-menu="() => menuOf(p)"
+                class="pal"
+                :class="{ on: p.id === inUse.id }"
+                :data-palette="p.id"
+              >
+                <div class="flex items-center gap-1">
+                  <span
+                    class="min-w-0 flex-1 truncate text-xs text-highlighted"
+                    :title="p.name"
+                  >{{ p.name }}</span>
+                  <UDropdownMenu :items="menuOf(p)">
+                    <UButton
+                      icon="i-lucide-ellipsis"
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      :aria-label="`More for ${p.name}`"
+                    />
+                  </UDropdownMenu>
+                </div>
                 <div class="strip">
                   <i
                     v-for="(c, i) in strip(p)"
@@ -192,91 +271,72 @@ function menuOf(p: Palette): MenuItems {
                     :style="{ background: c }"
                   />
                 </div>
-                <UTooltip
-                  v-for="when in (['day', 'night'] as const)"
-                  :key="when"
-                  :text="appearance[when] === p.id ? `In use by ${when}` : `Use by ${when}`"
-                >
-                  <UButton
-                    :icon="when === 'day' ? 'i-lucide-sun' : 'i-lucide-moon'"
-                    size="xs"
-                    :color="appearance[when] === p.id ? 'primary' : 'neutral'"
-                    :variant="appearance[when] === p.id ? 'soft' : 'ghost'"
-                    :aria-label="`Use ${p.name} by ${when}`"
-                    :aria-pressed="appearance[when] === p.id"
-                    @click="use(when, p)"
-                  />
-                </UTooltip>
-                <UDropdownMenu :items="menuOf(p)">
-                  <UButton
-                    icon="i-lucide-ellipsis"
-                    size="xs"
-                    color="neutral"
-                    variant="ghost"
-                    :aria-label="`More for ${p.name}`"
-                  />
-                </UDropdownMenu>
               </div>
-              <span class="truncate text-sm text-highlighted">{{ p.name }}</span>
             </div>
-          </div>
+            <div
+              v-if="!editing"
+              class="flex flex-wrap gap-2 pt-1"
+            >
+              <UButton
+                label="New palette"
+                icon="i-lucide-plus"
+                size="sm"
+                color="neutral"
+                variant="soft"
+                @click="editing = copyOf(inUse, 'New palette')"
+              />
+              <UButton
+                label="Import…"
+                icon="i-lucide-download"
+                size="sm"
+                color="neutral"
+                variant="ghost"
+                @click="run('import palettes', importPalettes)()"
+              />
+            </div>
+          </details>
           <PaletteEditor
             v-if="editing"
             :key="editing.id"
+            class="mt-2"
             :palette="editing"
             @close="editing = undefined"
           />
-          <div
-            v-else
-            class="flex gap-2"
-          >
-            <UButton
-              label="New palette"
-              icon="i-lucide-plus"
-              size="sm"
-              color="neutral"
-              variant="soft"
-              @click="editing = copyOf(inUse, 'New palette')"
-            />
-            <UButton
-              label="Import…"
-              icon="i-lucide-download"
-              size="sm"
-              color="neutral"
-              variant="ghost"
-              @click="run('import palettes', importPalettes)()"
-            />
-          </div>
         </div>
       </SettingRow>
       <SettingRow
         id="accent"
         label="Accent"
-        description="Marks status, the current item and slider heads. The palette's own, or one in its place for every palette."
+        :description="appearance.accent === 'palette' ? 'Each palette uses its own accent.' : `${accentName(appearance.accent)} for every palette.`"
         stacked
       >
-        <div class="flex flex-wrap gap-2">
-          <UTooltip
+        <div
+          class="flex flex-wrap gap-2.5 py-1"
+          role="radiogroup"
+          aria-label="Accent"
+        >
+          <label
             v-for="a in ACCENTS"
             :key="a"
-            :text="accentName(a)"
+            class="relative grid place-items-center"
           >
-            <button
-              type="button"
-              class="flex size-6 items-center justify-center rounded-full ring-offset-2 ring-offset-(--ui-bg)"
-              :class="appearance.accent === a ? 'ring-2 ring-(--ui-border-inverted)' : ''"
-              :style="{ background: swatch(a) }"
-              :aria-label="`Accent: ${accentName(a)}`"
-              :aria-pressed="appearance.accent === a"
-              @click="save(update('appearance', { accent: a }))"
-            >
-              <UIcon
-                v-if="a === 'palette'"
-                name="i-lucide-palette"
-                class="size-3.5 text-(--ui-bg)"
-              />
-            </button>
-          </UTooltip>
+            <UTooltip :text="accentName(a)">
+              <input
+                type="radio"
+                name="appearance-accent"
+                class="accent size-6 appearance-none rounded-full"
+                :style="{ background: swatch(a) }"
+                :aria-label="`Accent: ${accentName(a)}`"
+                :checked="appearance.accent === a"
+                @change="save(update('appearance', { accent: a }))"
+              >
+            </UTooltip>
+            <UIcon
+              v-if="a === 'palette'"
+              name="i-lucide-palette"
+              class="pointer-events-none absolute size-3.5 text-(--ui-bg)"
+            />
+          </label>
         </div>
       </SettingRow>
     </div>
@@ -288,55 +348,59 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="fold-tools"
         label="Tool calls"
-        description="Preview shows the first lines of edits and failures. Expanded keeps every call open. Hidden leaves questions, failures and reviewable results visible. The conversation header can hide calls for one session."
+        description="Preview shows the start of edits and failures. Hidden keeps questions, failures and results for review. You can also hide calls per session."
       >
         <div
           class="seg"
           role="radiogroup"
           aria-label="Tool calls"
         >
-          <button
+          <label
             v-for="f in TOOL_FOLDS"
             :key="f.value"
-            type="button"
-            role="radio"
             :title="f.description"
-            :aria-checked="transcript.tools === f.value"
-            :class="{ on: transcript.tools === f.value }"
-            @click="save(update('transcript', { tools: f.value as ToolFold }))"
           >
+            <input
+              type="radio"
+              name="transcript-tools"
+              class="sr-only"
+              :checked="transcript.tools === f.value"
+              @change="save(update('transcript', { tools: f.value }))"
+            >
             {{ f.label }}
-          </button>
+          </label>
         </div>
       </SettingRow>
       <SettingRow
         id="fold-thinking"
         label="Thinking"
-        description="A thought shows as its own words, dimmed: how many of its lines before a click opens the rest. While it streams it shows in full either way."
+        description="How much to show after streaming. Click a thought to read it all."
       >
         <div
           class="seg"
           role="radiogroup"
           aria-label="Thinking"
         >
-          <button
+          <label
             v-for="f in THOUGHT_LINES"
             :key="f.value"
-            type="button"
-            role="radio"
             :title="f.description"
-            :aria-checked="transcript.thinking === f.value"
-            :class="{ on: transcript.thinking === f.value }"
-            @click="save(update('transcript', { thinking: f.value }))"
           >
+            <input
+              type="radio"
+              name="transcript-thinking"
+              class="sr-only"
+              :checked="transcript.thinking === f.value"
+              @change="save(update('transcript', { thinking: f.value }))"
+            >
             {{ f.label }}
-          </button>
+          </label>
         </div>
       </SettingRow>
       <SettingRow
         id="fold-work"
         label="Fold work"
-        description="Group routine calls and thoughts under one line with the step count and elapsed time. Click it to see the steps. Expanded tool calls stay open."
+        description="Group thoughts and calls under a step count and elapsed time. Expanded calls stay open."
       >
         <USwitch
           :model-value="transcript.work"
@@ -344,53 +408,61 @@ function menuOf(p: Palette): MenuItems {
           @update:model-value="v => save(update('transcript', { work: v }))"
         />
       </SettingRow>
-      <SettingRow
-        id="work-shape"
-        label="While omp works"
-        description="What a run shows before its turn is over. Segments: each thought on a line with what it led to, the newest part open. Thoughts: thoughts only. Steps: the last three steps with every call."
-      >
-        <div
-          class="seg"
-          role="radiogroup"
-          aria-label="While omp works"
+      <details>
+        <summary>
+          Folded work details
+          <span>{{ transcript.work ? WORKING.find(w => w.value === transcript.working)?.label : 'Fold work is off' }}</span>
+        </summary>
+        <SettingRow
+          id="work-shape"
+          label="While omp works"
+          description="Segments: each thought and its calls, latest open. Thoughts: no calls. Steps: the last three steps with all calls."
         >
-          <button
-            v-for="w in WORKING"
-            :key="w.value"
-            type="button"
-            role="radio"
-            :title="w.description"
-            :disabled="!transcript.work"
-            :aria-checked="transcript.working === w.value"
-            :class="{ on: transcript.working === w.value }"
-            @click="save(update('transcript', { working: w.value }))"
+          <div
+            class="seg"
+            role="radiogroup"
+            aria-label="While omp works"
           >
-            {{ w.label }}
-          </button>
-        </div>
-      </SettingRow>
-      <SettingRow
-        id="work-rail"
-        label="Rail"
-        description="A hairline down a run's rows, with a dot for each thought in place of its icon."
-      >
-        <USwitch
-          :model-value="transcript.rail"
-          :disabled="!transcript.work"
-          aria-label="Rail"
-          @update:model-value="v => save(update('transcript', { rail: v }))"
-        />
-      </SettingRow>
+            <label
+              v-for="w in WORKING"
+              :key="w.value"
+              :title="w.description"
+            >
+              <input
+                type="radio"
+                name="transcript-working"
+                class="sr-only"
+                :disabled="!transcript.work"
+                :checked="transcript.working === w.value"
+                @change="save(update('transcript', { working: w.value }))"
+              >
+              {{ w.label }}
+            </label>
+          </div>
+        </SettingRow>
+        <SettingRow
+          id="work-rail"
+          label="Rail"
+          description="Connect the steps with a line and mark each thought with a dot."
+        >
+          <USwitch
+            :model-value="transcript.rail"
+            :disabled="!transcript.work"
+            aria-label="Rail"
+            @update:model-value="v => save(update('transcript', { rail: v }))"
+          />
+        </SettingRow>
+      </details>
     </div>
 
     <h3 class="mt-2 text-sm font-medium text-highlighted">
-      Browser
+      Workspace
     </h3>
     <div class="set-card">
       <SettingRow
         id="browser-live"
         label="Show omp's browser live"
-        description="The page omp works in shows in a small window over the conversation, and in its sidebar tab, and you can use it. Off, omp browses out of sight and you see its screenshots. Applies to sessions started after the change."
+        description="In new sessions, use the live page in a floating window or the sidebar. Turn off to see screenshots instead."
       >
         <USwitch
           :model-value="settings.browser.live"
@@ -398,16 +470,10 @@ function menuOf(p: Palette): MenuItems {
           @update:model-value="v => save(update('browser', { live: v }))"
         />
       </SettingRow>
-    </div>
-
-    <h3 class="mt-2 text-sm font-medium text-highlighted">
-      Sidebar
-    </h3>
-    <div class="set-card">
       <SettingRow
         id="sidebar-projects"
         label="Recent projects"
-        description="How many of your most recently active projects the sidebar lists. Home has all of them; a project with a session open always shows."
+        description="How many to list in the sidebar. Open projects always show. Home lists them all."
       >
         <UInputNumber
           :model-value="settings.sidebar.projects"
@@ -422,12 +488,23 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="sidebar-delete-empty"
         label="Delete empty sessions"
-        description="omp writes a session each time it starts, used or not. Sessions nothing was asked in are never listed; with this on, they are deleted once untouched for a day."
+        description="Delete sessions with no prompts after a day of inactivity. They stay hidden either way."
       >
         <USwitch
           :model-value="settings.sidebar.deleteEmpty"
           aria-label="Delete empty sessions"
           @update:model-value="v => save(update('sidebar', { deleteEmpty: v }))"
+        />
+      </SettingRow>
+      <SettingRow
+        id="artifacts-make"
+        label="Artifacts on request"
+        description="Tell omp to make files that open beside the chat when you ask. Turning this off keeps existing artifacts."
+      >
+        <USwitch
+          :model-value="settings.artifacts.make"
+          aria-label="Artifacts on request"
+          @update:model-value="v => save(update('artifacts', { make: v }))"
         />
       </SettingRow>
     </div>
@@ -439,7 +516,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="composer-markdown"
         label="Format Markdown as you type"
-        description="Write headings, quotes, lists, links and code, or select text to format it. Long pastes and images appear as chips. Turn this off for plain text in the composer and your messages."
+        description="Format selected text and show long pastes and images as chips. Turn off for plain text in the composer and your messages."
       >
         <USwitch
           :model-value="settings.composer.markdown"
@@ -450,7 +527,7 @@ function menuOf(p: Palette): MenuItems {
       <SettingRow
         id="composer-living"
         label="Living composer"
-        description="In Clean and Digitization, soft pools of light gather at your caret, spread across selections and drift apart at rest. When the editor loses focus, they follow the pointer inside the composer. The bottom lights appear only as you type. Reduced motion keeps the glow still."
+        description="In Clean and Digitization, light follows the caret, selection or pointer and drifts at rest. Reduced motion keeps it still."
       >
         <USwitch
           :model-value="settings.composer.living"
@@ -458,11 +535,12 @@ function menuOf(p: Palette): MenuItems {
           @update:model-value="v => save(update('composer', { living: v }))"
         />
       </SettingRow>
-      <template v-if="omp">
+      <details v-if="omp">
+        <summary>Suggestions and recaps <span>Shared with omp in the terminal</span></summary>
         <SettingRow
           id="composer-suggest"
           label="Suggest my next message"
-          description="After each turn, the empty composer shows the message omp thinks you'll send next; Tab puts it in. One short request on the session's model after each turn. omp's own setting, which its terminal uses too; sessions started after the change follow it."
+          description="In new sessions, make one short model request after each turn. Press Tab in the empty composer to accept the suggestion."
         >
           <USwitch
             :model-value="ompOn('composer.predictions')"
@@ -473,27 +551,19 @@ function menuOf(p: Palette): MenuItems {
         <SettingRow
           id="composer-recap"
           label="Recap after a pause"
-          description="A conversation left alone says where things stand, in one muted line at its end, until your next message. One short request on the session's model after a pause. omp's own setting, which its terminal uses too."
+          description="Make one short model request after a pause. The recap stays until your next message."
         >
-          <div class="flex items-center gap-2">
-            <div
-              class="seg"
-              role="radiogroup"
+          <div class="flex flex-wrap items-center gap-3">
+            <URadioGroup
+              :items="RECAP_AFTER"
+              :model-value="recapAfter"
+              :disabled="!ompOn('recap.enabled')"
+              orientation="horizontal"
+              size="sm"
+              loop
               aria-label="Recap after"
-            >
-              <button
-                v-for="s in RECAP_AFTER"
-                :key="s"
-                type="button"
-                role="radio"
-                :disabled="!ompOn('recap.enabled')"
-                :aria-checked="recapAfter === s"
-                :class="{ on: recapAfter === s }"
-                @click="setOmp('recap.idleSeconds', s)"
-              >
-                {{ s / 60 }} min
-              </button>
-            </div>
+              @update:model-value="v => setOmp('recap.idleSeconds', v)"
+            />
             <USwitch
               :model-value="ompOn('recap.enabled')"
               aria-label="Recap after a pause"
@@ -501,54 +571,91 @@ function menuOf(p: Palette): MenuItems {
             />
           </div>
         </SettingRow>
-      </template>
-    </div>
-
-    <h3 class="mt-2 text-sm font-medium text-highlighted">
-      Artifacts
-    </h3>
-    <div class="set-card">
-      <SettingRow
-        id="artifacts-make"
-        label="Artifacts on request"
-        description="Ask omp for a page, document or program you want to keep, and it makes it as a file that opens beside the chat. Without asking, omp answers in the conversation. Off, omp isn't told about artifacts; ones it already made still show."
-      >
-        <USwitch
-          :model-value="settings.artifacts.make"
-          aria-label="Artifacts on request"
-          @update:model-value="v => save(update('artifacts', { make: v }))"
-        />
-      </SettingRow>
+      </details>
     </div>
   </SettingsSection>
 </template>
 
 <style scoped>
-.pal { display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 8px 10px; border-radius: 10px; background: var(--ui-bg); box-shadow: 0 0 0 1px var(--ui-border-muted); transition: box-shadow .15s ease-out; }
-.pal:hover { box-shadow: 0 0 0 1px var(--ui-border-accented); }
-.pal.on { box-shadow: 0 0 0 1.5px var(--ui-primary); }
-.strip { display: flex; flex: 1; height: 14px; margin-right: 4px; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--ui-border-muted); }
-.strip i { flex: 1; }
-.layouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.layouts .tile { position: relative; }
-.tile {
+.layouts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tile, .pal { min-width: 0; padding: 6px; border-radius: 9px; background: var(--ui-bg); box-shadow: 0 0 0 1px var(--ui-border); }
+.tile { position: relative; display: grid; gap: 5px; }
+.tile:hover, .pal:hover { box-shadow: 0 0 0 1px var(--ui-border-accented); }
+.tile.on, .pal.on { box-shadow: 0 0 0 1.5px var(--ui-primary); }
+.tile:has(:focus-visible), .accent:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 3px; }
+
+/* The same exchange on four canvases, in the colours currently in use. */
+.preview {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  text-align: left;
-  border-radius: 10px;
-  background: var(--ui-bg);
-  box-shadow: 0 0 0 1px var(--ui-border-muted);
-  transition: box-shadow .15s ease-out, background-color .15s ease-out;
+  gap: 6px;
+  padding: 7px 8% 5px 29%;
+  background: linear-gradient(to right, var(--ground) 22%, var(--ui-bg) 22%);
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--ui-border);
+  overflow: hidden;
 }
-.tile:hover:enabled { box-shadow: 0 0 0 1px var(--ui-border-accented); }
-.tile.on { box-shadow: 0 0 0 1.5px var(--ui-primary); }
-.tile:disabled { opacity: .5; cursor: default; }
-.tile:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
-.seg { display: flex; padding: 2px; border-radius: 8px; background: var(--ui-bg-elevated); }
-.seg button { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
-.seg button:hover { color: var(--ui-text-highlighted); }
-.seg button.on { background: var(--ui-bg); color: var(--ui-text-highlighted); box-shadow: 0 1px 2px #0000001a; }
-.seg button:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+.preview::before {
+  content: '';
+  position: absolute;
+  inset: 11px auto auto 4%;
+  width: 14%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ui-primary);
+  box-shadow: 0 7px var(--ui-border-accented), 0 14px var(--ui-border-accented);
+}
+.question { align-self: flex-end; width: 57%; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ui-primary) 24%, var(--ui-bg)); }
+.answer { width: 80%; height: 7px; background: linear-gradient(var(--ui-text-muted) 0 2px, transparent 2px), linear-gradient(var(--ui-text-dimmed) 0 0) left bottom / 68% 2px no-repeat; }
+.draft { height: 12px; border: 1px solid var(--ui-border-accented); border-radius: 4px; }
+.clean .draft {
+  background: radial-gradient(ellipse at 30% 100%, color-mix(in srgb, var(--ui-primary) 46%, transparent), transparent 70%), var(--glass);
+  box-shadow: 0 1px 4px var(--edge), inset 0 1px var(--shine);
+}
+.digitization::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--ui-primary);
+  mask: url('/bayer-edge.svg') left / 32px 4px repeat-y;
+  opacity: .45;
+}
+.digitization .draft { background: radial-gradient(var(--ui-primary) 1px, transparent 1px) 0 0 / 3px 3px; }
+.technical { background: radial-gradient(var(--ui-border-accented) .7px, transparent 1px) 0 0 / 5px 5px, var(--ground); }
+.technical, .technical .draft { border-radius: 0; }
+.technical .question { align-self: flex-start; border-radius: 0; border-left: 2px solid var(--ui-text); }
+.technical .draft { background: var(--glass); font: 10px/10px var(--font-mono); color: var(--ui-primary); padding-left: 2px; }
+.technical .draft::before { content: '>'; }
+
+.strip { display: flex; height: 8px; border-radius: 3px; overflow: hidden; box-shadow: 0 0 0 1px var(--ui-border); }
+.strip i { flex: 1; }
+.gallery { grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr)); }
+.pal { padding: 2px 8px 8px; }
+.pal .strip { margin-top: 3px; }
+.accent { box-shadow: inset 0 0 0 1px var(--ui-border); }
+.accent:checked { box-shadow: 0 0 0 2px var(--ui-bg), 0 0 0 4px var(--ui-border-inverted); }
+.accent:checked:focus-visible { outline-offset: 5px; }
+
+summary { padding: 9px 0; color: var(--ui-text-toned); font-size: 13px; cursor: pointer; }
+summary:hover { color: var(--ui-text-highlighted); }
+summary span { margin-inline-start: 6px; font-size: 12px; color: var(--ui-text-muted); }
+summary:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+details .set-row { border-top: 1px solid var(--ui-border-muted); }
+.seg { display: flex; flex-wrap: wrap; padding: 2px; border-radius: 8px; background: var(--ui-bg-elevated); }
+.seg label { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 8px; border-radius: 6px; font-size: 13px; color: var(--ui-text-toned); }
+.seg label:hover { color: var(--ui-text-highlighted); }
+.seg label:has(:checked) { background: var(--ui-bg); color: var(--ui-text-highlighted); box-shadow: 0 1px 2px var(--edge); }
+.seg label:has(:disabled) { opacity: .55; }
+.seg label:has(:focus-visible) { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+
+@container preferences (width < 540px) {
+  .layouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg label { padding-inline: 6px; }
+}
+@container preferences (width < 400px) {
+  .pair { grid-template-columns: 1fr; }
+  .seg:has(label:nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .editor :deep([aria-label="Code theme"]), .editor :deep(.flex-1) { min-width: 0; }
+}
 </style>

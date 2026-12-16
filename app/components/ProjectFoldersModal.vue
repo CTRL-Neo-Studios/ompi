@@ -5,14 +5,16 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import type { Workspace } from '~/composables/useWorkspaces'
 import { errorText } from '~/utils/background'
 import { host } from '~/utils/omp/host'
-import { baseName, sameFolder, tilde } from '~/utils/paths'
+import { baseName, sameFolder } from '~/utils/paths'
+import { projectPaths } from '~/utils/projects'
 
 const props = defineProps<{ project?: Workspace, initialFolders?: string[] }>()
 const emit = defineEmits<{ close: [saved?: Workspace] }>()
 const ws = useWorkspaces()
 const toast = useToast()
 
-const original = props.project ? [props.project.path, ...props.project.prefs.extraDirs] : []
+const working = computed(() => props.project && ws.workingFolders(props.project.id))
+const original = props.project ? projectPaths(props.project) : []
 const folders = ref<{ path: string, tags: string[] }[]>([])
 const paths = computed(() => folders.value.map(f => f.path))
 const main = computed(() => paths.value[0])
@@ -66,8 +68,23 @@ async function checkFolders(): Promise<void> {
 }
 watch(paths, checkFolders, { immediate: true })
 
+const folderSection = useTemplateRef<HTMLElement>('folderSection')
+function focusFolder(index: number) {
+  nextTick(() => {
+    const section = folderSection.value
+    const row = section?.querySelector<HTMLElement>(`[data-folder-index="${index}"]`)
+    ;(row ?? section)?.focus()
+  })
+}
+
 function move(from: number, to: number): void {
   folders.value.splice(to, 0, ...folders.value.splice(from, 1))
+  focusFolder(to)
+}
+
+function remove(index: number) {
+  folders.value.splice(index, 1)
+  focusFolder(Math.min(index, folders.value.length - 1))
 }
 
 // Tauri handles native file drops, so use pointer capture for reordering inside the dialog.
@@ -120,10 +137,10 @@ async function save(): Promise<void> {
 <template>
   <UModal
     :title="project ? 'Project settings' : 'New project'"
-    description="Sessions start in the first folder and can use all the others."
+    description="New sessions start in the main folder and can use the other available folders."
     :close="false"
     :dismissible="!saving"
-    :ui="{ content: 'max-w-xl', footer: 'justify-end' }"
+    :ui="{ content: 'max-w-xl motion-reduce:animate-none!', overlay: 'motion-reduce:animate-none!', footer: 'flex-wrap justify-end' }"
   >
     <template #body>
       <!-- Enter ends a tag, so it doesn't save: Save does. -->
@@ -144,8 +161,12 @@ async function save(): Promise<void> {
             class="w-full"
           />
         </UFormField>
-        <section aria-label="Folders">
-          <div class="flex items-center justify-between gap-2">
+        <section
+          ref="folderSection"
+          aria-label="Folders"
+          tabindex="-1"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="text-sm font-medium text-highlighted">
               Folders
             </h3>
@@ -159,7 +180,7 @@ async function save(): Promise<void> {
             />
           </div>
           <p class="mt-1 text-xs text-muted">
-            {{ folders.length ? 'Tags tell omp what each folder is for.' : 'Choose at least one folder to start.' }}
+            {{ folders.length ? 'Tags tell omp what each folder is for. Press Enter or comma after each tag.' : 'Choose at least one folder to start.' }}
           </p>
           <ol
             v-if="folders.length"
@@ -169,6 +190,8 @@ async function save(): Promise<void> {
               v-for="(f, i) in folders"
               :key="f.path"
               :data-folder-index="i"
+              tabindex="-1"
+              :aria-label="`${i === 0 ? 'Main' : 'Additional'} folder: ${f.path}`"
               class="relative flex items-start gap-2 py-3 last:pb-0"
               :class="{ 'opacity-50': drag?.from === i }"
             >
@@ -193,25 +216,25 @@ async function save(): Promise<void> {
                 />
               </span>
               <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1">
-                  <span
-                    class="min-w-0 flex-1 truncate text-sm font-medium"
-                    :title="f.path"
-                  >
-                    {{ baseName(f.path) || f.path }}
-                  </span>
+                <div class="flex flex-wrap items-center justify-between gap-1">
                   <UBadge
                     v-if="i === 0"
-                    label="Main"
+                    label="Main folder"
                     variant="subtle"
                     size="sm"
                   />
-                  <span
-                    v-if="missing?.has(f.path)"
-                    class="text-xs text-warning"
-                  >Not found</span>
-                  <template v-if="folders.length > 1">
+                  <UButton
+                    v-else
+                    label="Make main"
+                    :aria-label="`Make ${f.path} the main folder`"
+                    color="neutral"
+                    variant="subtle"
+                    size="xs"
+                    @click="move(i, 0)"
+                  />
+                  <div class="flex items-center gap-1">
                     <UButton
+                      v-if="folders.length > 1"
                       icon="i-lucide-chevron-up"
                       size="xs"
                       color="neutral"
@@ -221,6 +244,7 @@ async function save(): Promise<void> {
                       @click="move(i, i - 1)"
                     />
                     <UButton
+                      v-if="folders.length > 1"
                       icon="i-lucide-chevron-down"
                       size="xs"
                       color="neutral"
@@ -229,28 +253,40 @@ async function save(): Promise<void> {
                       :aria-label="`Move ${f.path} down`"
                       @click="move(i, i + 1)"
                     />
-                  </template>
-                  <UButton
-                    icon="i-lucide-x"
-                    size="xs"
-                    color="neutral"
-                    variant="ghost"
-                    :aria-label="`Remove ${f.path} from the project`"
-                    @click="folders.splice(i, 1)"
-                  />
+                    <UButton
+                      icon="i-lucide-x"
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      :aria-label="`Remove ${f.path} from the project`"
+                      :disabled="working?.has(sameFolder(f.path))"
+                      @click="remove(i)"
+                    />
+                  </div>
                 </div>
+                <ProjectPath
+                  :path="f.path"
+                  class="my-1.5"
+                />
                 <p
-                  class="mb-2 truncate text-xs text-muted"
-                  :title="f.path"
+                  v-if="missing?.has(f.path)"
+                  class="mb-1.5 text-xs text-warning"
                 >
-                  {{ tilde(f.path, ws.home.value) }}
+                  {{ i ? 'Not found. Sessions will skip this folder.' : 'Not found.' }}
+                </p>
+                <p
+                  v-if="working?.has(sameFolder(f.path))"
+                  class="mb-1.5 text-xs text-muted"
+                >
+                  Close sessions working here before removing this folder.
                 </p>
                 <UInputTags
                   v-model="f.tags"
                   delimiter=","
                   add-on-blur
                   size="sm"
-                  placeholder="Add tags, e.g. frontend, tests"
+                  placeholder="Add tags…"
+                  :ui="{ input: 'min-w-20 max-w-full', item: 'max-w-full' }"
                   :aria-label="`Tags for ${f.path}`"
                   class="w-full"
                 />
@@ -260,7 +296,7 @@ async function save(): Promise<void> {
           <div
             v-if="checkError || (main && missing?.has(main))"
             role="alert"
-            class="mt-3 flex items-center justify-between gap-2 text-sm text-error"
+            class="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm wrap-anywhere text-error"
           >
             {{ checkError ? `Couldn’t check folders: ${checkError}` : 'Choose an available folder as the main folder.' }}
             <UButton
@@ -276,6 +312,18 @@ async function save(): Promise<void> {
       </form>
     </template>
     <template #footer>
+      <p
+        v-if="project"
+        class="me-auto basis-72 text-xs text-muted"
+      >
+        <template v-if="working?.size">
+          Open sessions keep their working folder. Saving updates the project name, tags and available folders for them too.
+        </template>
+        <template v-else>
+          No sessions are open in this project.
+        </template>
+        Removing a folder doesn’t delete files or sessions.
+      </p>
       <UButton
         color="neutral"
         variant="ghost"

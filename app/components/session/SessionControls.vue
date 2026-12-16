@@ -109,10 +109,7 @@ async function toggleComputer() {
     description: 'omp can\'t fully see or work your windows until macOS allows ompi.',
     color: 'warning',
     icon: 'i-lucide-mouse-pointer-2',
-    actions: [{ label: 'Open Settings', onClick: () => {
-      ui.settingsSection.value = 'computer'
-      tabs.open({ kind: 'settings' })
-    } }],
+    actions: [{ label: 'Open Settings', onClick: () => openSettings('computer') }],
   })
 }
 
@@ -134,7 +131,7 @@ const modeItems = computed(() => [
     { label: 'Goal…', icon: 'i-lucide-target', description: props.session.planning.value ? 'Not while planning' : 'Works towards an objective until it is done', disabled: props.session.planning.value || !!props.session.goal.value || !!props.session.loop.value, onSelect: () => emit('form', 'goal') },
     { label: 'Loop…', icon: 'i-lucide-repeat', description: 'Sends a prompt again after each turn', disabled: !!props.session.goal.value || !!props.session.loop.value, onSelect: () => emit('form', 'loop') },
   ],
-  [{ label: 'New mode…', icon: 'i-lucide-plus', onSelect: () => tabs.open({ kind: 'settings' }) }],
+  [{ label: 'New mode…', icon: 'i-lucide-plus', onSelect: () => openSettings('modes') }],
 ])
 
 // --- the Advisor (plans/W43-modes.md §3.4): this session only, as omp's `/advisor`.
@@ -159,10 +156,7 @@ watch(advisorLook, (look) => {
     description: 'Pick one for the advisor role in Settings › Models.',
     color: 'warning',
     icon: 'i-lucide-eye',
-    actions: [{ label: 'Open Settings', onClick: () => {
-      ui.settingsSection.value = 'models'
-      tabs.open({ kind: 'settings' })
-    } }],
+    actions: [{ label: 'Open Settings', onClick: () => openSettings('models') }],
   })
 })
 

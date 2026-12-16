@@ -28,12 +28,14 @@ defineProps<{ label: string, description?: string, id?: string, stacked?: boolea
 </template>
 
 <style scoped>
-.set-row { display: flex; align-items: center; gap: 24px; padding: 14px 0; scroll-margin-top: calc(var(--ui-header-height) + 24px); }
+.set-row { display: flex; align-items: center; gap: 20px; padding: 14px 0; scroll-margin-block: 20px; }
 .set-row.stacked { flex-direction: column; align-items: stretch; gap: 12px; }
-.set-control { display: flex; flex: none; align-items: center; gap: 8px; }
+.set-control { display: flex; max-width: 100%; flex: none; align-items: center; gap: 8px; }
 .stacked .set-control { flex: auto; }
-/* Search lands here: the row glows once. */
-.set-row:target, .set-row.flash { animation: set-flash 1.2s var(--ease-out); }
-@keyframes set-flash { 0%, 30% { box-shadow: -16px 0 0 0 var(--ui-bg-accented), 16px 0 0 0 var(--ui-bg-accented); background: var(--ui-bg-accented); } }
-@media (prefers-reduced-motion: reduce) { .set-row.flash { animation: none; } }
+@container preferences (width < 520px) {
+  .set-row:not(:has(.set-control > [role="switch"]:only-child)) { flex-direction: column; align-items: stretch; gap: 8px; }
+  .set-control { flex-wrap: wrap; }
+  .set-control > :deep(*) { max-width: 100%; }
+  .set-control :deep(.seg) { flex-wrap: wrap; }
+}
 </style>

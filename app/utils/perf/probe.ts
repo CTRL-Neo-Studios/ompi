@@ -983,9 +983,12 @@ async function artifactStream(seconds: number): Promise<void> {
   detail.shownChars = shownChars
 }
 
-/** Stream prose-200 for 20 s and idle 10 s, over and over for `seconds`; each turn ends and syncs.
- *  Per cycle: frame p95 and longest, DOM nodes, and the heap where the engine exposes it. */
-async function soak(seconds: number): Promise<void> {
+/** Repeat the same 4,000-delta reply, settling between turns. The accelerated workload
+ *  stresses turnover, not frame rate: fewer intermediate frames get painted. */
+async function soak(seconds: number, fast: boolean): Promise<void> {
+  const streamSeconds = fast ? 2 : 20
+  // WebKit can still be releasing rendering memory for several seconds after settlement.
+  const restMs = fast ? 4000 : 10_000
   const cycles = []
   const domStart = nodes()
   const session = useTabs().activeSession.value
@@ -1000,9 +1003,9 @@ async function soak(seconds: number): Promise<void> {
     const sample = setTimeout(() => {
       const el = shown('[data-live-turn]')
       if (el) replies.push(new WeakRef(el))
-    }, 10_000)
+    }, streamSeconds * 500)
     try {
-      await stream('prose-200', 20)
+      await stream(fast ? 'prose-2000' : 'prose-200', streamSeconds)
     }
     finally {
       clearTimeout(sample)
@@ -1015,17 +1018,17 @@ async function soak(seconds: number): Promise<void> {
     await reply()
     const ended = Date.now()
     if (replies.length !== controls.length) throw new Error(`Reply ${cycles.length + 1} was not visible at mid-stream`)
-    await sleep(10_000)
+    await sleep(restMs)
     if (!session.settled.value || session.streaming.value || session.live.value.messages.length || shown('[data-live-turn]')) {
       throw new Error(`Reply ${cycles.length + 1} did not settle during the idle window`)
     }
     const s = stats(frames.slice(from))
     cycles.push({
-      at, ended, p95: s.p95, max: s.max, nodes: nodes(), heapMB: heapMB(),
+      at, ended, focused: document.hasFocus(), p95: s.p95, max: s.max, nodes: nodes(), heapMB: heapMB(),
       repliesRemaining: remaining(replies), controlsRemaining: remaining(controls),
     })
   }
-  detail.soak = { cycles, domStart, domEnd: nodes() }
+  detail.soak = { streamSeconds, restMs, cycles, domStart, domEnd: nodes() }
 }
 
 /** Startup with a workspace of thousands of sessions. The report covers the launch: the sidebar's
@@ -1213,7 +1216,8 @@ async function workload(name: string, seconds: number): Promise<void> {
     case 'artifact-open': return artifactOpen()
     case 'artifact-stream': return artifactStream(seconds)
     case 'resize': return resize(seconds)
-    case 'soak': return soak(seconds)
+    case 'soak':
+    case 'soak-fast': return soak(seconds, name === 'soak-fast')
     default: return heldEnd(() => stream(name, seconds))
   }
 }

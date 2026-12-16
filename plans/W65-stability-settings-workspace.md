@@ -70,7 +70,23 @@ Idle growth was 80 MB lower in this comparison. The sixth reply still reached 1,
 
 The soak now reports how many sampled reply elements and unrelated control objects are still uncollected after each rest. Both reached six out of six. This is consistent with delayed collection, not proof of an application leak. Collection varies between launches: in two accelerated runs of the same earlier build, two of ten reply elements survived in one and all ten in the other. Compare runs with similar collection behavior. No forced collection in the app.
 
-Still open: establish where native memory levels off in longer sessions.
+### Long-running recovery
+
+The idle footprint did not keep growing by a fixed amount per reply. In a focused macOS window, the last ten rests of a 30-reply run stayed between **455 and 465 MB**. WebKit collected all sampled reply wrappers at nine different rests, most recently after reply 27. Only one wrapper and one unrelated control remained after reply 30. No forced collection or renderer restart.
+
+Production frontend, debug Rust, Digitization, 40 saved turns. Each synthetic reply delivers the same 4,000 deltas, then disappears at settlement without adding history. `soak-fast` delivers them in 2 seconds and rests 4 seconds; the usual `soak` takes 20 and 10. Faster delivery paints fewer intermediate states. Every rest returned to 1,147 elements.
+
+| WebContent, MB | Sampled peak including settlement | Last rest, physical footprint | After close, physical footprint | Last rest, RSS | After close, RSS |
+|---|---:|---:|---:|---:|---:|
+| 30 accelerated replies, focused at every rest | 1,617 | 465 | 426 | 572 | 574 |
+| Separate launch, 30 accelerated replies | 1,629 | 433 | 377 | 533 | 538 |
+| Same renderer as the row above, 6 normal-paced replies | 814 | 418 | 382 | 596 | 597 |
+
+After each batch the tab closed and an empty session sat idle for 15 seconds. Both batches in the second launch ended unfocused. Its last ten accelerated rests ranged from 428 to 494 MB. The normal-paced batch ran at 60 fps, frame p95 18 ms. Each launch had a single WebContent PID throughout.
+
+These are observed ranges, not a ceiling. In an initial stress run with only 1.25 seconds of rest, collection of all the sampled wrappers and controls first occurred at reply 19. RSS then rose only 7 MB over the next four replies, but the physical footprint was still 678 MB after close. Short rests can include large transient peaks. This check doesn't bound a growing saved transcript or rule out other leaks.
+
+Repeat: `bun test/perf/run.ts --build prod --runs 'soak-fast@t40,idle@t0,soak@t40,idle@t0#digitization' --soak-minutes 3`. The runner records physical footprint alongside RSS each second in `proc.json`. Check the WebContent PID and focus before comparing runs. Per-cycle stream peaks exclude settlement; the table uses the whole workload.
 
 ### Live browser across tabs
 
@@ -88,9 +104,13 @@ Checked with two sessions and different drafts, switching back to the hidden one
 
 ## W65.2 · Settings and project management
 
-- Make preferences easy to find, with clear grouping, search, current values and a way back. Keep less common options close to the setting they affect, not permanently expanded.
-- Make project names, primary folders, additional folders and tags easy to review and change. Show what a change means for open sessions before it is applied.
-- Carry the four layouts and palette choices through Settings without changing existing preferences. Check keyboard navigation, narrow windows, reduced motion and persistence after a restart.
+Settings stays a reference view. Personal, Workspace, Tools and System group the sections. Search shows current local preferences, keyboard shortcuts, custom modes and projects, including hidden projects and folder tags. Use ↑ and ↓ to pick a result, Enter to open it and Escape to clear the search. Back to results keeps the query and selection. The back arrow returns to the session or Home.
+
+Appearance previews Minimal, Clean, Digitization and Technical in the current colours. Day and night palettes are side by side. Palette management, folded work details and composer suggestions expand in place. No existing preferences need resetting.
+
+Projects shows each folder and its tags. Make main changes where new sessions start. The editor explains what changes for open sessions and prevents removing a folder they're working in. Removing a folder from a project doesn't delete its files.
+
+Checked in the browser harness at 360 and 1280 px, including reduced motion, keyboard navigation, a main-folder change with an open session, and restoring preferences and project edits after a reload.
 
 ## W65.3 · Artifacts and workspace
 

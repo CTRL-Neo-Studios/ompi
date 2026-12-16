@@ -5,8 +5,8 @@ defineProps<{ title: string, description?: string }>()
 
 <template>
   <section class="flex flex-col gap-4">
-    <header class="flex items-start gap-4">
-      <div class="min-w-0 flex-1">
+    <header class="flex flex-wrap items-start gap-x-2 gap-y-3">
+      <div class="min-w-0 flex-1 basis-64">
         <h2 class="text-lg font-semibold text-highlighted">
           {{ title }}
         </h2>

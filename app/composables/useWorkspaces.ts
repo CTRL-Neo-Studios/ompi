@@ -67,6 +67,8 @@ export interface Workspaces {
   recheck(): Promise<void>
   createProject(path: string, prefs: Partial<WorkspacePrefs>): Promise<Workspace>
   updateProject(id: string, path: string, prefs: Partial<WorkspacePrefs>): Promise<Workspace>
+  /** Project folders in use, keyed by checkout, including parked and not-yet-started sessions. */
+  workingFolders(id: string): Map<string, string>
   removeProject(id: string): Promise<void>
   hideProject(id: string, hidden: boolean): Promise<void>
   deleteSessions(id: string): Promise<void>
@@ -174,6 +176,17 @@ export function useWorkspaces(): Workspaces {
     }
   }
 
+  function workingFolders(id: string) {
+    const tabs = useTabs()
+    const folders = new Map<string, string>()
+    for (const t of tabs.tabs.value) {
+      if (t.kind !== 'session') continue
+      const target = tabs.sessionOf(t.id)?.target ?? t.target
+      if (target.workspaceId === id) folders.set(sameFolder(homeOf(target.cwd)), target.cwd)
+    }
+    return folders
+  }
+
   async function saveProject(id: string, path: string, prefs: Partial<WorkspacePrefs>): Promise<Workspace> {
     await ready
     const old = projects.value.find(p => p.id === id)
@@ -183,13 +196,8 @@ export function useWorkspaces(): Workspaces {
     const keys = new Set(paths.map(sameFolder))
     if (keys.size !== paths.length) throw new Error('Choose each folder only once.')
     if (old) {
-      const tabs = useTabs()
-      for (const t of tabs.tabs.value) {
-        if (t.kind !== 'session') continue
-        const target = tabs.sessionOf(t.id)?.target ?? t.target
-        if (target.workspaceId !== id) continue
-        const cwd = sameFolder(homeOf(target.cwd))
-        if (!keys.has(cwd) && projectPaths(old).some(p => sameFolder(p) === cwd)) throw new Error(`Close the sessions working in ${target.cwd} before removing that folder.`)
+      for (const [folder, cwd] of workingFolders(id)) {
+        if (!keys.has(folder) && projectPaths(old).some(p => sameFolder(p) === folder)) throw new Error(`Close the sessions working in ${cwd} before removing that folder.`)
       }
     }
     await saveProjects(old ? projects.value.map(p => p === old ? project : p) : [project, ...projects.value])
@@ -228,6 +236,7 @@ export function useWorkspaces(): Workspaces {
     recheck: () => refresh(true),
     createProject: (path, prefs) => saveProject(crypto.randomUUID(), path, prefs),
     updateProject: saveProject,
+    workingFolders,
     async removeProject(id) {
       await saveProjects(projects.value.filter(p => p.id !== id))
     },

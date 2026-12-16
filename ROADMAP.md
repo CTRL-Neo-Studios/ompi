@@ -47,14 +47,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W62 | The top row and the composer, second pass, from the user's notes: the row across the whole window from the window's buttons, 44 px, the tabs capsules gathered at its centre, the one shown filled; a send ripples through the composer's field and its lights; the lights a spectrum that always moves, highest over the caret while typing, coming and going smoothly, drawn in a worker. Asked for by the user on 14 December. Built; seen in the e2e harness; the lights' cost at rest about 5 points of a core | [plans/W62-shell-and-composer.md](plans/W62-shell-and-composer.md) |
 | W63 | New project… requires at least one folder. The sidebar lists named projects and No project. Project settings… lets you change folders, order and tags. Sessions keep their project even when folders overlap. Home lists older sessions outside projects. Built | [plans/W63-projects-as-records.md](plans/W63-projects-as-records.md) |
 | W64 | Design Language-Aesthetic V2: Minimal, Clean (formerly Default), Digitization (new default) and Technical. Built the material playground, model picker, composer field, live work, navigation and empty-state illustrations. | [plans/W64-design-language-aesthetic-v2.md](plans/W64-design-language-aesthetic-v2.md) |
-| W65.1 | Stability and performance: stopped unnecessary display clocks in cached sessions, fixed empty Artifacts and measured native idle CPU and memory. In progress. | [W65](plans/W65-stability-settings-workspace.md#w651--stability-and-performance) |
+| W65.1 | Stability and performance: reduced idle and streaming work, fixed empty Artifacts, browser overlays and session loss on hot reload, and measured native memory recovery. | [W65](plans/W65-stability-settings-workspace.md#long-running-recovery) |
+| W65.2 | Settings groups and search, layout previews, day and night palettes, and project folder review with open-session safeguards. | [W65](plans/W65-stability-settings-workspace.md#w652--settings-and-project-management) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W65.1 | Track longer-run memory recovery and establish where native memory levels off. | [W65](plans/W65-stability-settings-workspace.md#native-memory-retention) |
-| W65.2 | Redesign Settings, project management and preferences. | [W65](plans/W65-stability-settings-workspace.md#w652--settings-and-project-management) |
 | W65.3 | Artifacts and workspace: tabs, previews and editing alongside conversations. | [W65](plans/W65-stability-settings-workspace.md#w653--artifacts-and-workspace) |
 
 ## Later
