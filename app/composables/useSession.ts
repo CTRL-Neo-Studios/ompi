@@ -1536,6 +1536,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     stats: afterStart(async (): Promise<SessionStats> => fit(SessionStats, await api.request(need(), { type: 'get_session_stats' }), 'get_session_stats')),
     /** Browser tabs omp manages for this session's process. */
     browserTabs: afterStart(async (): Promise<BrowserTab[]> => (await bridge.call('browser.tabs', {}, BrowserTabs)).tabs),
+    closeBrowserTab: afterStart(async ({ name, targetId }: BrowserTab) => void await bridge.call('browser.close', { name, targetId }, z.object({}))),
     /** Everything this session loads (context files, skills, rules, MCP servers, extensions…)
      *  and omp's off-list. */
     inventory: afterStart(async (): Promise<Inventory> => bridge.call('inventory', {}, Inventory)),

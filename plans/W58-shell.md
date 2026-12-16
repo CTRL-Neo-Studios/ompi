@@ -57,7 +57,7 @@ the switch for tool calls, tokens and cost, and the right sidebar's button (⌘\
   Memory, Git, Terminal) and the views plugins bring.
 - Beside the menu, only while something is open, a row of tabs: artifacts, pull requests,
   commits, files' changes and issues (each closes, has a right-click menu and a mark when it
-  waits on the user), omp's browser tabs (omp's to close, W20.D6), plugin views.
+  waits on the user), omp's browser tabs (W20.D6), plugin views.
 - Then "Use the whole width" and an X that closes the panel.
 - While a tab is open every tab and the view have one width, the stage's (W20.D3), so the row of
   tabs stays put under the pointer. Without tabs each view has its own width.
@@ -129,8 +129,8 @@ the switch for tool calls, tokens and cost, and the right sidebar's button (⌘\
   - A click shows the tab, opening the panel if it was folded.
   - Hovering, or keyboard focus, opens a small label to the icon's left: the title, what it is
     ("open", "commit", "omp's browser tab"), and the X. The pointer can move into the label to
-    press the X. omp's browser tabs have no X.
-  - The right-click menu stays: Close, Close the others, Show in Finder.
+    press the X.
+  - Right-click a browser tab to close it, close the other browser tabs, copy its address or open a web address in your browser. File tabs keep Close, Close the others and Show in Finder.
   - More tabs than the height holds: this part of the strip scrolls.
 - **Folding.** The panel's column closes; the strip stays. ⌘\\ and the header's button fold and
   unfold (W58.D6).

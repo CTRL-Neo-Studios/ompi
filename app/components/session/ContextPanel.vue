@@ -1,15 +1,15 @@
 <script setup lang="ts">
 // The right sidebar for one session (plans/W12-focus.md §3.2, plans/W20-sidebar-tabs.md,
 // plans/W58-shell.md §3.3): one thing at a time, chosen from the strip of icons at the window's
-// edge. Its top holds the views; under a separator, the open tabs: each artifact opened, its
-// stage, kept as left until closed, each browser tab omp has open, there while omp keeps it, Git
-// tabs and plugin views. Hovering a tab's icon names it, with its X. The strip stays when the
+// edge. Its top holds the views; under a separator, the open tabs: artifacts, omp's browser
+// tabs, Git tabs and plugin views. Hovering a tab's icon names it, with its X. The strip stays when the
 // panel folds; a click on the lit icon folds it, any other shows that thing. Views also open from
 // what they are about (`openView`): a part of the live line, a tool row, an artifact card,
 // `/tree`, the palette. A view or a stage stays mounted once shown, so going back to it doesn't
 // load it again. The shell sizes the panel to the view shown, or to the stage's width while a tab
 // is (app.vue), so the panel says which. Usage is its own dialog.
 import type { DropdownMenuItem } from '@nuxt/ui'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import type { BrowserTab, Session } from '~/composables/useSession'
 import { viewHandled } from '~/composables/useUi'
 import type { DiffWhere, SideView } from '~/composables/useUi'
@@ -18,7 +18,7 @@ import { chordMap, kbds } from '~/utils/shortcuts'
 import type { ShortcutId } from '~/utils/shortcuts'
 import { openArtifact, parkedArtifacts, shownAfterClose, stepTab } from '~/utils/side-tabs'
 import type { OpenArtifact } from '~/utils/side-tabs'
-import { revealItem, vMenu } from '~/utils/menus'
+import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { shortRef } from '~/utils/omp/repo'
 import type { IssueState, PullState } from '~/utils/omp/repo'
@@ -123,16 +123,68 @@ function created(n: number): void {
 /** omp's browser tabs now (§3.3): read when a turn settles and after each browser result, which
  *  may have opened or closed one. */
 const browserTabs = ref<BrowserTab[]>([])
+const live = useLivePages()
+const closing = new Set<string>()
+const reportClose = useReport()('close the browser tab')
+let tabRequest = 0
 async function loadTabs(): Promise<void> {
   const s = props.session
-  if (!s.caps.value.browser || s.handle.value === undefined) return
-  browserTabs.value = await s.browserTabs().catch(() => browserTabs.value)
+  const request = ++tabRequest
+  if (!s.caps.value.browser || s.handle.value === undefined) {
+    browserTabs.value = []
+    return
+  }
+  const list = await s.browserTabs().catch(() => undefined)
+  if (list && request === tabRequest) browserTabs.value = list
 }
-watch([() => props.session.settled.value, () => props.session.caps.value.browser, () => props.session.browser.value.results], () => void loadTabs(), { immediate: true })
-// A tab omp closed leaves the strip; if it was shown, the view shows.
-watch(browserTabs, (list) => {
-  if (shown.value?.startsWith(BROWSER) && !list.some(t => browserKey(t.name) === shown.value)) shown.value = undefined
+watch([props.session.handle, () => props.session.settled.value, () => props.session.caps.value.browser, () => props.session.browser.value.results], () => void loadTabs(), { immediate: true })
+watch(browserTabs, (list, previous) => {
+  if (!shown.value?.startsWith(BROWSER) || list.some(t => browserKey(t.name) === shown.value)) return
+  const i = previous.findIndex(t => browserKey(t.name) === shown.value)
+  const next = list[i] ?? list.at(-1)
+  shown.value = next && browserKey(next.name)
 })
+
+async function closeBrowser(tab: BrowserTab): Promise<void> {
+  const matches = (t: BrowserTab) => t.name === tab.name && t.targetId === tab.targetId
+  if (closing.has(tab.name) || !browserTabs.value.some(matches)) return
+  closing.add(tab.name)
+  try {
+    await props.session.closeBrowserTab(tab)
+    // A list read before the close must not bring this tab back.
+    tabRequest++
+    browserTabs.value = browserTabs.value.filter(t => !matches(t))
+  }
+  catch (e) {
+    reportClose(e)
+    await loadTabs()
+  }
+  finally {
+    closing.delete(tab.name)
+  }
+}
+
+function browserMenu(tab: BrowserTab): MenuItems {
+  const page = /^\d+$/.test(tab.targetId) ? live.pages.get(Number(tab.targetId)) : undefined
+  const url = (page?.handle === props.session.handle.value && page?.url) || tab.url
+  const others = browserTabs.value.filter(t => t.name !== tab.name)
+  const address = url ? [copyItem('Copy address', url)] : []
+  if (/^https?:\/\//i.test(url)) address.unshift({ label: 'Open in your browser', icon: 'i-lucide-external-link', onSelect: () => openUrl(url) })
+  return [
+    [
+      { label: 'Close', icon: 'i-lucide-x', onSelect: () => closeBrowser(tab) },
+      {
+        label: 'Close other browser tabs',
+        icon: 'i-lucide-copy-x',
+        disabled: !others.length,
+        onSelect: async () => {
+          for (const other of others) await closeBrowser(other)
+        },
+      },
+    ],
+    ...(address.length ? [address] : []),
+  ]
+}
 /** A browser tab's label: its title, led by omp's name for it where another tab has the same. */
 function browserLabel(t: BrowserTab): string {
   if (!t.title) return t.name
@@ -140,14 +192,14 @@ function browserLabel(t: BrowserTab): string {
 }
 
 /** The strip's open tabs, in its order: what each shows and what its hover label says. */
-interface Entry { key: string, icon: string, class: string, title: string, word?: string, close: boolean, menu?: () => MenuItems }
+interface Entry { key: string, icon: string, class: string, title: string, word?: string, menu: () => MenuItems }
 const entries = computed((): Entry[] => [
   ...staged.value.map((a) => {
     const l = tabLook(a.name)
-    return { key: a.name, icon: l.icon, class: l.class, title: l.title, word: needs.has(a.name) ? 'waiting on you' : l.word, close: true, menu: () => tabMenu(a.name, a.path || undefined) }
+    return { key: a.name, icon: l.icon, class: l.class, title: l.title, word: needs.has(a.name) ? 'waiting on you' : l.word, menu: () => tabMenu(a.name, a.path || undefined) }
   }),
-  ...browserTabs.value.map(t => ({ key: browserKey(t.name), icon: 'i-lucide-globe', class: '', title: browserLabel(t), word: 'omp\'s browser tab', close: false })),
-  ...viewTabs.value.map(v => ({ key: VIEW_TAB + v.key, icon: v.icon, class: '', title: v.title, word: v.plugin, close: true, menu: () => tabMenu(VIEW_TAB + v.key) })),
+  ...browserTabs.value.map(t => ({ key: browserKey(t.name), icon: 'i-lucide-globe', class: '', title: browserLabel(t), word: 'omp\'s browser tab', menu: () => browserMenu(t) })),
+  ...viewTabs.value.map(v => ({ key: VIEW_TAB + v.key, icon: v.icon, class: '', title: v.title, word: v.plugin, menu: () => tabMenu(VIEW_TAB + v.key) })),
 ])
 const hasTabs = computed(() => entries.value.length > 0)
 const active = computed(() => tabs.activeSession.value === props.session)
@@ -200,8 +252,12 @@ function show(key: string, quiet = false): void {
 /** Artifacts whose stage has something waiting on the user (a page's errors, omp's comments):
  *  their tabs are marked. A stage says so again when it mounts. */
 const needs = reactive(new Set<string>())
-/** Close an artifact's or a Git tab. omp's browser tabs are omp's to close (W20.D6). */
 async function close(name: string): Promise<void> {
+  if (name.startsWith(BROWSER)) {
+    const tab = browserTabs.value.find(t => browserKey(t.name) === name)
+    if (tab) await closeBrowser(tab)
+    return
+  }
   const flush = props.session.artifactSaves.get(name)
   if (flush) {
     await flush()
@@ -223,7 +279,7 @@ async function close(name: string): Promise<void> {
   }
   staged.value = staged.value.filter(t => t.name !== name)
 }
-/** Close every artifact and plugin view tab but `name`; omp's browser tabs stay (W20.D6). */
+/** Closing other workspace tabs must not stop browser work. */
 function closeOthers(name: string): void {
   for (const other of [...staged.value.map(t => t.name), ...viewTabs.value.map(v => VIEW_TAB + v.key)]) {
     if (other !== name) void close(other)
@@ -355,7 +411,7 @@ const whileHere = (fn: () => void) => ({ usingInput: true, handler: () => here()
 defineShortcuts(chordMap('Sidebar', {
   sideNext: whileHere(() => step(1)),
   sidePrev: whileHere(() => step(-1)),
-  sideClose: whileHere(() => shown.value && !shown.value.startsWith(BROWSER) && void close(shown.value)),
+  sideClose: whileHere(() => shown.value && void close(shown.value)),
   stageWide: whileHere(() => shown.value && (ui.stageWide.value = !ui.stageWide.value)),
 }))
 </script>
@@ -683,16 +739,17 @@ defineShortcuts(chordMap('Sidebar', {
             :open-delay="120"
             :close-delay="150"
             :content="{ side: 'left', sideOffset: 6 }"
+            :ui="{ content: 'strip-tab-label' }"
           >
             <button
-              v-menu="e.menu ?? (() => [])"
+              v-menu="e.menu"
               type="button"
               class="icon"
               :class="{ on: lit(e.key) }"
               :aria-label="`${e.title}${e.word ? `, ${e.word}` : ''}`"
               :aria-pressed="lit(e.key)"
               @click="pickTab(e.key)"
-              @keydown.delete.prevent="e.close && close(e.key)"
+              @keydown.delete.prevent="close(e.key)"
             >
               <span class="relative flex">
                 <UIcon
@@ -707,7 +764,10 @@ defineShortcuts(chordMap('Sidebar', {
               </span>
             </button>
             <template #content>
-              <div class="tab-label">
+              <div
+                v-menu="e.menu"
+                class="tab-label"
+              >
                 <div class="min-w-0">
                   <p class="truncate text-sm text-highlighted">
                     {{ e.title }}
@@ -720,7 +780,6 @@ defineShortcuts(chordMap('Sidebar', {
                   </p>
                 </div>
                 <UButton
-                  v-if="e.close"
                   icon="i-lucide-x"
                   size="xs"
                   color="neutral"
@@ -762,6 +821,8 @@ defineShortcuts(chordMap('Sidebar', {
 @media (prefers-reduced-motion: reduce) { .icon, .pane { transition: none; } }
 .icon:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
 .sep { flex: none; width: 18px; height: 1px; margin: 5px 0; background: var(--ui-border); }
+/* A delayed hover can otherwise cover the first item of the tab's right-click menu. */
+:global(body:has([role="menu"][data-state="open"]) .strip-tab-label) { visibility: hidden; }
 .tab-label { display: flex; align-items: center; gap: 8px; max-width: 280px; padding: 4px 4px 4px 10px; }
 /* Something waits on the user: on the icon. */
 .mark { position: absolute; top: -2px; right: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--ui-warning); }

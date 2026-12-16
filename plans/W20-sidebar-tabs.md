@@ -92,7 +92,7 @@ Artifacts need nothing new from omp: their files, versions and previews come fro
 | W20.D3 | The sidebar's width | One width while there is a strip; each view's own while there is none. The other way: each tab its own width, and the strip moves when tabs change |
 | W20.D4 | How many artifacts stay open | Each in its own tab, kept as left, up to six; a seventh closes the one shown longest ago. The other way: one tab that the next artifact replaces unless pinned, as editors do |
 | W20.D5 | What stays mounted | Every open artifact's stage, hidden, so going back to one doesn't load it again (as W12 does for views); only the shown page runs. The other way: only the shown one, loaded again each time |
-| W20.D6 | Closing a browser tab | The user can't: omp's tabs are omp's, and go when it closes them. The other way: a close button that has omp release the tab, if W20.0 finds that safe |
+| W20.D6 | Closing a browser tab | Close releases the tab in omp, not just its sidebar view. Close other browser tabs affects only that session’s browser tabs. Closing other workspace tabs leaves browser tabs running. |
 | W20.D7 | A browser tab's picture | The newest screenshot of that tab, from the conversation (W20.0 (b): a live picture costs omp; see §6). The other way: a live picture, which needs a capture omp offers a host |
 | W20.D8 | Too many tabs | Give way to icons, then scroll. The other way: a menu of the ones that don't fit |
 | W20.D9 | Keys | ⌘⌥→ and ⌘⌥← for the next and previous tab, ⌘⌥W to close the one shown; ⌘⇧F, the whole width, moved from the stage to the strip. ⌘⌥] and ⌘⌥[ were proposed and can't be bound (§6) |
@@ -129,7 +129,7 @@ Artifacts need nothing new from omp: their files, versions and previews come fro
   when such a result arrives and when a turn settles. omp also closes tabs idle for
   `browser.idleCloseSec` (30 minutes by default) on a timer between turns; such a tab stays in
   the strip until the next read.
-- **W20.0 (d), releasing a tab.** Not needed: by D6 the user doesn't close omp's tabs.
+- **W20.0 (d), releasing a tab.** Closing a tab interrupts any browser action running in it. A page borrowed from a personal browser is detached, not closed.
 - **W20.0 (e) and (f).** The cost of six stages kept mounted wasn't measured; six is the cap
   (D4), and a page's frame exists only while its tab is shown, so at most one page runs. The
   strip was looked at in the harness at 614 px with six tabs: the shown one whole, the others

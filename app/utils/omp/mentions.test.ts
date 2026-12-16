@@ -1,6 +1,6 @@
 // bun test app/utils/omp/mentions.test.ts
 import { describe, expect, test } from 'bun:test'
-import { chipOf, fitBefore, mentionAt, mentionPieces, mentionTail, mentionText, rankFiles, readKind } from './mentions'
+import { chipOf, mentionAt, mentionPieces, mentionText, placeMention, rankFiles, readKind } from './mentions'
 
 describe('@ mentions', () => {
   test('the mention being typed is the word at the caret that starts with @', () => {
@@ -14,18 +14,29 @@ describe('@ mentions', () => {
     expect(mentionAt('@"a b" ')).toBeUndefined()
     expect(mentionAt('@"a b"')).toBeUndefined()
     // The caret moved back into a mention: the rest of the word is replaced too.
-    expect(mentionTail('ocs/guide.md then', false)).toBe(12)
-    expect(mentionTail('a b.md" then', true)).toBe(7)
-    expect(mentionTail(' then', false)).toBe(0)
-    expect(fitBefore('@a.md ', ' then')).toBe('@a.md')
-    expect(fitBefore('@a.md ', '')).toBe('@a.md ')
+    expect(placeMention('@a.md ', 'ocs/guide.md then', false)).toEqual({ tail: 12, put: '@a.md', caret: 5 })
+    expect(placeMention('@a.md ', 'a b.md" then', true)).toEqual({ tail: 7, put: '@a.md', caret: 5 })
+    expect(placeMention('@a.md ', ' then', false)).toEqual({ tail: 0, put: '@a.md', caret: 5 })
+    expect(placeMention('@a.md ', '', false)).toEqual({ tail: 0, put: '@a.md ', caret: 6 })
   })
 
   test('picking writes the path omp resolves; a folder stays open for its contents', () => {
     expect(mentionText({ path: 'app/app.vue', dir: false })).toBe('@app/app.vue ')
     expect(mentionText({ path: 'app', dir: true })).toBe('@app/')
     expect(mentionText({ path: 'my notes.txt', dir: false })).toBe('@"my notes.txt" ')
-    expect(mentionText({ path: 'my docs', dir: true })).toBe('@"my docs/')
+    expect(mentionText({ path: 'my docs', dir: true })).toBe('@"my docs/"')
+  })
+
+  test('a secondary project folder is a complete mention even while browsing inside it', () => {
+    const path = '/Users/administrator/Documents/WebStorm Projects/client-server-utils'
+    const folder = placeMention(mentionText({ path, dir: true }), '', false)
+    expect(mentionPieces(folder.put)).toEqual([{ path: `${path}/`, raw: `@"${path}/"` }])
+    const before = folder.put.slice(0, folder.caret)
+    expect(mentionAt(before)?.query).toBe(`${path}/`)
+    const after = folder.put.slice(folder.caret) + ' then'
+    const file = placeMention(mentionText({ path: `${path}/notes.txt`, dir: false }), after, true)
+    expect(file.put + after.slice(file.tail)).toBe(`@"${path}/notes.txt" then`)
+    expect(file.caret).toBe(file.put.length)
   })
 
   test('the list: the name\'s match first, changed files first among equals, then omp\'s order', () => {

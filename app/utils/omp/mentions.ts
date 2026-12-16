@@ -23,20 +23,19 @@ export function mentionAt(before: string): { length: number, query: string, quot
   return { length: body.length + 1, query: quoted ? body.slice(1) : body, quoted }
 }
 
-/** How much of the mention is after the caret, when it is moved back into one: picking replaces
- *  the whole word, its closing quote included. */
-export const mentionTail = (after: string, quoted: boolean): number => (quoted ? /^[^"]*"?/ : /^[^\s@"]*/).exec(after)![0].length
+/** Replace the whole mention, including any closing quote after the caret. A folder keeps
+ *  the caret inside its quotes so typing can continue into a child. */
+export function placeMention(insert: string, after: string, quoted: boolean) {
+  const tail = (quoted ? /^[^"]*"?/ : /^[^\s@"]*/).exec(after)![0].length
+  const put = /^\s/.test(after.slice(tail)) ? insert.trimEnd() : insert
+  return { tail, put, caret: insert.endsWith('/"') ? put.length - 1 : put.length }
+}
 
-/** `insert` for a place followed by `after`: a file's mention ends in a space, unless one follows. */
-export const fitBefore = (insert: string, after: string): string => (/^\s/.test(after) ? insert.trimEnd() : insert)
-
-/** What picking `hit` writes: `@path ` for a file; `@path/` for a folder, which keeps the list
- *  open inside it. A path with a space or a quote is quoted, as the composer's attachments are;
- *  a folder's quote stays open while its contents are listed. */
+/** A file ends in a space; a folder ends in a slash and keeps the list open. */
 export function mentionText(hit: FileHit): string {
   const path = hit.path.replaceAll('"', '') + (hit.dir ? '/' : '')
-  if (!/[\s']/.test(path)) return hit.dir ? `@${path}` : `@${path} `
-  return hit.dir ? `@"${path}` : `@"${path}" `
+  const token = /[\s']/.test(path) ? `@"${path}"` : `@${path}`
+  return hit.dir ? token : `${token} `
 }
 
 /** How well a path matches what is typed, as omp's list ranks it: lower is better. */

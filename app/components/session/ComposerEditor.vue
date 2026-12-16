@@ -6,11 +6,11 @@ import { Markdown } from '@tiptap/markdown'
 import type { Slice } from '@tiptap/pm/model'
 import type { EditorToolbarItem } from '@nuxt/ui'
 import { INPUT_RULES, promptDoc, promptText } from '~/utils/composer-markdown'
-import { fitBefore, mentionTail } from '~/utils/omp/mentions'
+import { placeMention } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
 const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
-const emit = defineEmits<{ caret: [before: string], preview: [kind: 'paste' | 'image', id: number] }>()
+const emit = defineEmits<{ caret: [before: string, beforeQuote: boolean], preview: [kind: 'paste' | 'image', id: number] }>()
 const text = defineModel<string>({ required: true })
 
 const initialDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -92,8 +92,9 @@ const ComposerMarks = Extension.create({
 const ComposerCaret = Extension.create({
   name: 'composerCaret',
   onSelectionUpdate() {
-    const { $from } = this.editor.state.selection
-    emit('caret', $from.parent.textBetween(0, $from.parentOffset, undefined, ' '))
+    const { $from, empty } = this.editor.state.selection
+    const before = $from.parent.textBetween(0, $from.parentOffset, undefined, ' ')
+    emit('caret', before, empty && before.endsWith('/') && $from.nodeAfter?.text?.[0] === '"')
   },
 })
 // Shift+Enter is what Enter is in an editor: the next list item, a new line in a code block, a
@@ -183,13 +184,13 @@ defineExpose({
     if (!editor) return
     const { $from, from } = editor.state.selection
     const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size, undefined, ' ')
-    const tail = mentionTail(after, quoted)
-    const put = fitBefore(insert, after.slice(tail))
+    const { tail, put, caret } = placeMention(insert, after, quoted)
     const word = put.trimEnd()
     const mention: JSONContent = { type: 'text', text: word }
     if (insert.endsWith(' ') && !editor.isActive('codeBlock')) mention.marks = [{ type: 'reference' }]
     const content = put === word ? [mention] : [mention, { type: 'text', text: put.slice(word.length) }]
-    editor.chain().focus().insertContentAt({ from: from - length, to: from + tail }, content).run()
+    const start = from - length
+    editor.chain().focus().insertContentAt({ from: start, to: from + tail }, content).setTextSelection(start + caret).run()
   },
   insert,
 })

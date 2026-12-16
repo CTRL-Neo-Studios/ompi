@@ -588,7 +588,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
   const loadContext = () => (contextModule ??= import('@oh-my-pi/pi-coding-agent/session/context-usage-runtime'))
   // omp's registry of the browser tabs its `eval` prelude manages. Module state: this import
   // resolves to the instance omp itself uses.
-  let tabsModule: Promise<{ listTabs?(): BrowserTab[] }> | undefined
+  let tabsModule: Promise<{ listTabs?(): BrowserTab[], releaseTab?(name: string): Promise<boolean> }> | undefined
   const loadTabs = () => (tabsModule ??= import('@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor'))
   // omp's prompt history (`history.db`), which its terminal recalls with ↑ (plans/W35 §3.2).
   let historyModule: Promise<{ HistoryStorage?: { open(): { getRecent(limit: number, filter?: { cwd?: string }): { prompt: string }[], search(query: string, limit: number, filter?: { cwd?: string }): { prompt: string }[], add(prompt: string, cwd?: string, sessionId?: string): Promise<void> } } }> | undefined
@@ -1854,6 +1854,19 @@ export default function ompiBridge(pi: ExtensionApi): void {
       }
       const r = await ctx.navigateTree(leaf, { summarize: false })
       return { entryId: leaf, cancelled: r.cancelled }
+    },
+
+    async 'browser.close'(a) {
+      const name = str(a.name, 'name')
+      const targetId = str(a.targetId, 'targetId')
+      const m = await loadTabs()
+      if (!m.listTabs || !m.releaseTab) throw new Error('This omp version cannot close browser tabs.')
+      // A tab can expire or its name can be reused while the menu is open.
+      const tab = m.listTabs().find(t => t.name === name)
+      if (!tab) return {}
+      if (String(tab.targetId ?? '') !== targetId) throw new Error('That browser tab has been replaced. Select the new tab to close it.')
+      await m.releaseTab(name)
+      return {}
     },
 
     async 'browser.tabs'() {
