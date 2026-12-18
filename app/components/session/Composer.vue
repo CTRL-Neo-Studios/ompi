@@ -65,10 +65,10 @@ const menu = useTemplateRef<HTMLElement>('menu')
 // files (omp's own search) and the other kinds that match well, `@m:` `@git:` and the like one
 // kind, `^` models, `#` pull requests and issues.
 const caret = ref('')
-let beforeQuote = false
-function updateCaret(before: string, quote: boolean): void {
+let canFinishFolder = false
+function updateCaret(before: string, finish: boolean): void {
   caret.value = before
-  beforeQuote = quote
+  canFinishFolder = finish
 }
 /** Escape dismisses this occurrence, not future searches for the same text. */
 const atDismissed = ref(false)
@@ -419,10 +419,10 @@ function onKeydown(e: KeyboardEvent) {
     void openHistory()
     return
   }
-  // Space accepts the folder itself, outside the closing quote.
-  if (e.key === ' ' && beforeQuote && at.value?.quoted && at.value.query.endsWith('/')) {
+  // Accept a typed folder, outside the closing quote if it has one.
+  if (e.key === ' ' && canFinishFolder && at.value?.query.endsWith('/') && (markdown.value || at.value.quoted)) {
     e.preventDefault()
-    replaceToken(`@"${at.value.query}" `, true)
+    replaceToken(at.value.quoted ? `@"${at.value.query}" ` : `@${at.value.query} `, at.value.quoted)
     return
   }
   const hits = picks.value

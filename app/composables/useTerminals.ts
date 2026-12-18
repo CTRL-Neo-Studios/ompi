@@ -1,4 +1,4 @@
-// The user's own terminals (plans/W41-terminal.md): each session has its own, in its folder, kept
+// The user's own terminals (plans/W41-terminal.md): each session has its own, in its folders, kept
 // running while the user works elsewhere and ended with the session's tab (W41.D5). The shell runs
 // in ompi's Rust side (`terminal.rs`); xterm.js draws it. An xterm outlives the view that shows it:
 // the view hands it an element, and takes it back when shown again.
@@ -13,6 +13,8 @@ import { baseName } from '~/utils/paths'
 
 export interface Term {
   id: number
+  /** Launch folder, independent of the tab title and any later `cd` in the shell. */
+  cwd: string
   title: string
   xterm: Terminal
   fit: FitAddon
@@ -97,9 +99,7 @@ export function useTerminals() {
     })
     const fit = new FitAddon()
     xterm.loadAddon(fit)
-    const n = of(s).length + 1
-    const title = cwd !== s.target.cwd ? baseName(cwd) : n === 1 ? 'Terminal' : `Terminal ${n}`
-    const term = reactive({ id: 0, title, xterm: markRaw(xterm), fit: markRaw(fit), waiting: false, marks: markRaw<IMarker[]>([]), lastOutput: 0, openLine: false }) as Term
+    const term = reactive({ id: 0, cwd, title: '', xterm: markRaw(xterm), fit: markRaw(fit), waiting: false, marks: markRaw<IMarker[]>([]), lastOutput: 0, openLine: false }) as Term
     term.id = await host.terminalOpen(cwd, xterm.cols, xterm.rows, (m) => {
       if (m instanceof Uint8Array) {
         // The shell's own escapes (titles, bracketed paste) follow a newline: the cursor, not the
@@ -123,7 +123,12 @@ export function useTerminals() {
       void host.terminalWrite(term.id, data).catch(() => undefined)
     })
     xterm.onResize(({ cols, rows }) => void host.terminalResize(term.id, cols, rows).catch(() => undefined))
-    bySession.set(s, [...of(s), term])
+    const list = of(s)
+    const multi = (s.target.project?.()?.folders.length ?? 0) > 1
+    const name = multi || cwd !== s.target.cwd ? baseName(cwd) || cwd : 'Terminal'
+    term.title = name
+    for (let n = 2; list.some(t => t.title === term.title); n++) term.title = `${name} ${n}`
+    bySession.set(s, [...list, term])
     poll ??= setInterval(() => void readBusy(), 1000)
     return term
   }

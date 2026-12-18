@@ -3,14 +3,17 @@
 import { Extension, Mark, Node, markInputRule } from '@tiptap/core'
 import type { Editor, JSONContent } from '@tiptap/core'
 import { Markdown } from '@tiptap/markdown'
-import type { Slice } from '@tiptap/pm/model'
+import type { ResolvedPos, Slice } from '@tiptap/pm/model'
+import { TextSelection } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 import type { EditorToolbarItem } from '@nuxt/ui'
-import { INPUT_RULES, promptDoc, promptText } from '~/utils/composer-markdown'
+import { INPUT_RULES, pathMention, promptDoc, promptText } from '~/utils/composer-markdown'
+import { baseName } from '~/utils/paths'
 import { placeMention } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
 const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
-const emit = defineEmits<{ caret: [before: string, beforeQuote: boolean], preview: [kind: 'paste' | 'image', id: number] }>()
+const emit = defineEmits<{ caret: [before: string, canFinishFolder: boolean], preview: [kind: 'paste' | 'image', id: number] }>()
 const text = defineModel<string>({ required: true })
 
 const initialDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -61,6 +64,27 @@ const Attachment = Node.create({
     }, label!, ['span', `#${number}`]]
   },
 })
+const PathMention = Node.create({
+  name: 'pathMention',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  selectable: false,
+  addAttributes: () => ({ token: {}, path: {} }),
+  renderText: ({ node }) => node.attrs.token,
+  renderHTML({ node }) {
+    const path: string = node.attrs.path
+    const name = baseName(path)
+    return ['span', { 'class': 'path-chip', 'title': path, 'aria-label': `@${path}` }, `@${name || path}${name && path.endsWith('/') ? '/' : ''}`]
+  },
+})
+
+// A picked folder is one editor position, but autocomplete searches its full path.
+function folderBefore(pos: ResolvedPos): string | undefined {
+  if (pos.textOffset) return
+  const node = pos.nodeBefore
+  if (node?.type.name === 'pathMention' && node.attrs.path.endsWith('/')) return node.attrs.path
+}
 const Reference = Mark.create({
   name: 'reference',
   inclusive: false,
@@ -91,10 +115,13 @@ const ComposerMarks = Extension.create({
 // The text before the caret in its paragraph, for the composer's `@` list (plans/W15 §3.1).
 const ComposerCaret = Extension.create({
   name: 'composerCaret',
-  onSelectionUpdate() {
+  onTransaction({ transaction }) {
+    if (!transaction.docChanged && !transaction.selectionSet) return
     const { $from, empty } = this.editor.state.selection
+    const folder = empty && folderBefore($from)
+    if (folder) return emit('caret', `@"${folder}`, false)
     const before = $from.parent.textBetween(0, $from.parentOffset, undefined, ' ')
-    emit('caret', before, empty && before.endsWith('/') && $from.nodeAfter?.text?.[0] === '"')
+    emit('caret', before, empty && before.endsWith('/') && (!$from.nodeAfter || $from.nodeAfter.text?.[0] === '"'))
   },
 })
 // Shift+Enter is what Enter is in an editor: the next list item, a new line in a code block, a
@@ -142,6 +169,18 @@ function insert(text: string) {
 }
 
 const editorProps = {
+  // Typing a child resumes editing inside the quotes. Space or a new line keeps the chip.
+  handleTextInput(view: EditorView, from: number, to: number, text: string) {
+    if (from !== to || view.composing || /^\s/.test(text)) return false
+    const { $from } = view.state.selection
+    const folder = folderBefore($from)
+    if (from !== $from.pos || !folder) return false
+    const quoted = /[\s']/.test(folder)
+    const prefix = quoted ? `@"${folder}` : `@${folder}`
+    const tr = view.state.tr.insertText(prefix + text + (quoted ? '"' : ''), from - 1, to)
+    view.dispatch(tr.setSelection(TextSelection.create(tr.doc, from - 1 + prefix.length + text.length)))
+    return true
+  },
   handleDOMEvents: {
     mousedown(_view: unknown, event: MouseEvent) {
       // Keep the editor selection where it was while inspecting an attachment.
@@ -184,13 +223,17 @@ defineExpose({
     if (!editor) return
     const { $from, from } = editor.state.selection
     const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size, undefined, ' ')
-    const { tail, put, caret } = placeMention(insert, after, quoted)
+    const folder = folderBefore($from)
+    const { tail, put, caret } = placeMention(insert, folder ? '' : after, quoted)
     const word = put.trimEnd()
-    const mention: JSONContent = { type: 'text', text: word }
-    if (insert.endsWith(' ') && !editor.isActive('codeBlock')) mention.marks = [{ type: 'reference' }]
+    const code = editor.isActive('codeBlock') || editor.isActive('code')
+    const chip = !code && pathMention(word)
+    const mention: JSONContent = chip || { type: 'text', text: word }
+    if (!chip && !code && insert.endsWith(' ')) mention.marks = [{ type: 'reference' }]
     const content = put === word ? [mention] : [mention, { type: 'text', text: put.slice(word.length) }]
-    const start = from - length
-    editor.chain().focus().insertContentAt({ from: start, to: from + tail }, content).setTextSelection(start + caret).run()
+    const start = from - (folder ? 1 : length)
+    const end = start + (chip ? content.length : caret)
+    editor.chain().focus().insertContentAt({ from: start, to: from + tail }, content).setTextSelection(end).run()
   },
   insert,
 })
@@ -208,7 +251,7 @@ defineExpose({
     :image="false"
     :mention="false"
     :placeholder="placeholderOption"
-    :extensions="[Markdown, Attachment, Reference, ComposerMarks, ComposerKeys, ComposerCaret]"
+    :extensions="[Markdown, Attachment, PathMention, Reference, ComposerMarks, ComposerKeys, ComposerCaret]"
     :enable-input-rules="['heading', 'blockquote', 'bulletList', 'orderedList', 'codeBlock', 'horizontalRule', 'link', 'composerMarks']"
     :enable-paste-rules="false"
     :editor-props="editorProps"
@@ -241,8 +284,8 @@ defineExpose({
 .composer-editor { max-height: 15rem; overflow-y: auto; }
 .composer-editor :deep(:is(h1,h2,h3,h4,h5,h6)) { line-height: 1.45; letter-spacing: -.015em; margin-block: .25em; }
 .composer-editor :deep(.mention) { background: color-mix(in srgb, var(--ui-primary) 10%, transparent); border-radius: 4px; padding-inline: .2em; }
-.composer-editor :deep(.prompt-chip) {
-  cursor: pointer;
+.composer-editor :deep(.prompt-chip) { cursor: pointer; }
+.composer-editor :deep(:is(.prompt-chip, .path-chip)) {
   display: inline-flex;
   align-items: center;
   gap: .32rem;
@@ -257,6 +300,17 @@ defineExpose({
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.composer-editor :deep(.path-chip) {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  font-family: var(--font-mono);
+  color: var(--ui-text-highlighted);
+  background: color-mix(in srgb, var(--ui-primary) 10%, var(--ui-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 24%, transparent);
 }
 .composer-editor :deep(.prompt-chip > span) { color: var(--ui-text-muted); font-size: .75rem; }
 .composer-editor :deep(.prompt-chip:is(:hover, :focus-visible)) {

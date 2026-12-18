@@ -29,6 +29,15 @@ describe('the composer sends what was typed', () => {
     expect(bubbleMarkdown(text)).toBe(text)
   })
 
+  test('folder chips keep their slash, quoting and full path across recall and copy', () => {
+    const text = 'Compare @"/WebStorm Projects/tessera/" with @references/ and @references/a.png.\n`@raw/` @git:topic/one me@site.com'
+    const draft = readDraft(text)
+    const chips = draft.content!.flatMap(p => p.content!.filter(n => n.type === 'pathMention'))
+    expect(chips.map(n => n.attrs?.path)).toEqual(['/WebStorm Projects/tessera/', 'references/', 'references/a.png'])
+    expect(promptText(draft)).toBe(text)
+    expect(promptText(doc(p(chips[0]!)))).toBe('@"/WebStorm Projects/tessera/"')
+  })
+
   test('only real attachments become single chips, never code or an unmatched label', () => {
     const text = 'Check [Pasted 68 lines #2] [Image #1] `[Image #1]` [Image #3]'
     const draft = promptDoc(text, markdown, token => token !== '[Image #3]')

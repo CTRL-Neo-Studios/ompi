@@ -1,6 +1,6 @@
 [package]
 name = "ompi"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 description = "An app interface for the omp harness."
 edition = "2021"
 rust-version = "1.90"

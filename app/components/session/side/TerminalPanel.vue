@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // The Terminal view (plans/W41-terminal.md §3.1): the session's own terminals, a tab each, the
-// user's login shell in the session's folder. Keys typed in it go to the shell, Esc too. Send to
+// user's login shell in a project folder. Keys typed in it go to the shell, Esc too. Send to
 // omp puts the selection, or the last command and what it printed, in the composer (W41.D6).
 import '@xterm/xterm/css/xterm.css'
 import type { Session } from '~/composables/useSession'
 import type { Term } from '~/composables/useTerminals'
 import { errorText } from '~/utils/background'
 import { vMenu } from '~/utils/menus'
+import { baseName, tilde } from '~/utils/paths'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 
 const props = defineProps<{ session: Session }>()
@@ -17,18 +18,29 @@ const toast = useToast()
 const terms = computed(() => T.of(props.session))
 const shownId = ref<number>()
 const shown = computed(() => terms.value.find(t => t.id === shownId.value) ?? terms.value.at(-1))
+const { home } = useWorkspaces()
+const folders = computed(() => props.session.target.project?.()?.folders ?? [])
+const folder = computed(() => folders.value.find(f => f.path === shown.value?.cwd)?.path)
+const startIn = computed(() => folder.value ?? props.session.target.cwd)
 
 const screen = useTemplateRef<HTMLElement>('screen')
 const visible = useElementVisibility(screen)
 
-async function add(): Promise<void> {
+async function add(cwd = startIn.value): Promise<void> {
   try {
-    shownId.value = (await T.open(props.session)).id
+    shownId.value = (await T.open(props.session, cwd)).id
   }
   catch (e) {
     toast.add({ title: 'Couldn\'t start a terminal', description: errorText(e), color: 'error' })
   }
 }
+// Never send `cd` to a shell: it may be running a command or waiting for input.
+function pickFolder(path: string): void {
+  const existing = terms.value.findLast(t => t.cwd === path && t.exited === undefined)
+  if (existing) shownId.value = existing.id
+  else void add(path)
+}
+
 // Opening the view asks for a terminal: the first one starts with it.
 watch(visible, v => v && !terms.value.length && void add(), { immediate: true })
 // One opened from elsewhere (a project's folder, plans/W56 §3.5) is the one shown.
@@ -97,6 +109,20 @@ const menu = () => {
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
+    <USelect
+      v-if="folders.length > 1"
+      :model-value="folder"
+      :items="folders.map(({ path }) => ({ label: baseName(path) || path, value: path, description: tilde(path, home) }))"
+      placeholder="Choose a terminal folder"
+      icon="i-lucide-folder"
+      size="xs"
+      variant="ghost"
+      class="mb-1.5 max-w-full self-start"
+      :ui="{ content: 'w-80 max-w-[calc(100vw-2rem)]', itemDescription: 'whitespace-normal wrap-anywhere' }"
+      aria-label="Terminal folder"
+      :title="folder"
+      @update:model-value="pickFolder"
+    />
     <div class="thead">
       <div
         class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
@@ -124,7 +150,7 @@ const menu = () => {
             role="tab"
             class="flex min-w-0 items-center gap-1.5 truncate"
             :aria-selected="t === shown"
-            :title="t.busy ? `${t.title} · ${t.busy}` : t.title"
+            :title="t.busy ? `${t.cwd} · ${t.busy}` : t.cwd"
             @click="shownId = t.id"
             @dblclick="rename(t)"
           >
@@ -143,16 +169,16 @@ const menu = () => {
             <UIcon name="i-lucide-x" />
           </button>
         </div>
-        <UButton
-          icon="i-lucide-plus"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          aria-label="New terminal"
-          title="New terminal"
-          @click="add"
-        />
       </div>
+      <UButton
+        icon="i-lucide-plus"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        aria-label="New terminal"
+        :title="`New terminal in ${startIn}`"
+        @click="add()"
+      />
       <UButton
         icon="i-lucide-message-square-quote"
         label="Send to omp"
