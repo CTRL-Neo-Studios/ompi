@@ -23,7 +23,7 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 | 1 | Ompi Artifacts | Built: A0–A5; W14, artifacts as tools the user edits (editing by hand, the document editor, comments, the grid, page, image and code tools); W19, rows, tiles and the catalog. Left: printing and the clipboard checked in the built app (`plans/W14-artifacts.md` §6 (n)) | `plans/ARTIFACTS.md`, `plans/W14-artifacts.md`, `plans/W19-artifact-fold.md` |
 | 2 | Computer use | Built as W36: the switch, cards in words, the live line with Stop, Settings › Computer use. Left: §2's "Missing" | `plans/W36-computer-use.md` |
 | 3 | Hub | Built as W39: the Agents view, messaging a finished or parked agent. Left: §3's "Missing" not covered by W39 (see the plan's §6) | `plans/W39-agent-hub.md` |
-| 4 | Collab | Not started; whether it works over RPC is unchecked | none yet |
+| 4 | Collab | W67.0 probed omp 19.8.4: terminal hosting works, RPC hosting and joining unavailable. Plan proposed | [plans/W67-collab.md](../plans/W67-collab.md) |
 | 5 | Sessions | Built as W50 (12 December): search by what was said (the palette), export as a page, share a link and copy as text, pins, moving a closed session, unfinished marks, Settings › Storage. Left out: importing Claude Code or Codex sessions, `--restore`, `/clear` and `/fresh`, a list of archived sessions | `plans/W50-sessions.md` |
 | 6 | Composer: `@` mentions, pastes, suggestions | Built: W15 (files), W35 (the suggestion, the recap, ↑ ↓), W42 (every other kind of `@`, pastes, picture markers, Ctrl+R, side questions, Send later, keywords, find). Left: §6.1's "Missing" | `plans/W15-mentions.md`, `plans/W35-empty-composer.md`, `plans/W42-composer.md` |
 | 7 | Everything else in omp's docs (144 entries, §7) | Built in part: jobs and to-dos, W5 (what is loaded), W8 (accounts), W9 (memory), W10, W17 and W33 (git, review), W11 (approvals), W16 (worktrees), W34 (the browser), W41 (`!cmd`, a terminal), W42 (§7.2's composer rows), W43 (§7.3, modes: all but Vibe, Autoresearch and Ratchet), W44 (§7.1, seeing what omp is doing: all but commands that need typing) | each row says |
@@ -96,9 +96,11 @@ Built as W39 ([plans/W39-agent-hub.md](../plans/W39-agent-hub.md)): the Agents v
 - **Missing:** hosting from ompi (start, stop, view-only or control, the link and its QR code,
   who is in the room), a guest's prompts shown as theirs, joining someone else's session as a
   guest.
-- **Not checked, and it decides the whole design:** whether collab works at all in the RPC
-  mode ompi runs omp in, or only in the terminal UI. `collab.autoStart` through ompi's config
-  overlay is one route to try.
+- **Checked 19 December ([W67.0](../plans/W67-collab.md#6-w670--19-december-2026)):** with
+  omp 19.8.4, neither `view` nor `control` auto-start hosted over `rpc-ui`. Sending `/join`
+  directly started a model turn. A terminal host accepted a terminal guest over loopback.
+  `omp collab list` and `link` can find existing local hosts and get browser invites, not
+  start sharing an ompi tab. W67 proposes that list and joining in the browser.
 
 ## 5. Sessions
 

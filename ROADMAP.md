@@ -56,7 +56,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | — |
+| W67 | Collab. W67.0 found that omp 19.8.4 hosts from its terminal, not from ompi's RPC session. Proposed: join in the browser and copy invites from existing local hosts. Scope and decisions pending | [plans/W67-collab.md](plans/W67-collab.md) |
 
 ## Later
 
