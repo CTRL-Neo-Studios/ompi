@@ -11,6 +11,7 @@ import type { GitDiff } from '~/utils/omp/git'
 import { COMMIT_FORMAT, checksOf, githubSlug, parseCommit, parseNumstat, resetQuestion } from '~/utils/omp/repo'
 import type { CommitFile } from '~/utils/omp/repo'
 import { baseName } from '~/utils/paths'
+import { reviewArgs } from '~/utils/omp/review'
 
 /** What an action needs of a commit. */
 export interface CommitRef { sha: string, parents: string[], subject: string }
@@ -41,7 +42,8 @@ export function useCommitActions(session: Session, repo: Repo) {
   }
   async function review(c: CommitRef): Promise<void> {
     try {
-      await session.prompt(`/review the commit ${short(c)} (${c.subject})`)
+      const other = reviewArgs(session.gitFolder.value)
+      await session.prompt(`/review ${other ? `${other} ` : ''}the commit ${short(c)} (${c.subject})`)
     }
     catch (e) {
       repo.report('ask omp to review', e)

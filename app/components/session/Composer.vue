@@ -21,7 +21,7 @@ import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-k
 import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
 import { PASTE_MENU_LINES, collapses, dropImageMarker, expandPastes, holdsFiles, imageMarker, keywordNote, keywordsIn, laterChoices, nextAt, pasteToken, sideQuestion } from '~/utils/omp/composer-extras'
 import type { Paste } from '~/utils/omp/composer-extras'
-import { baseName, inside, join, parentOf, sameFolder } from '~/utils/paths'
+import { baseName, inside, parentOf, sameFolder } from '~/utils/paths'
 import { imageBlock } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
@@ -96,17 +96,31 @@ watch([() => at.value?.query, props.session.projectRevision], async ([query]) =>
 })
 /** Match the bridge's relative paths here and absolute paths in the other folders. */
 const roots = computed(() => props.session.target.project?.()?.folders ?? [])
+const F = useFolders(props.session)
+/** Where a listed file is: its folder below the main one, or `library › src` in another
+ *  (plans/W66 §3.3), so the part that tells two apart is the part not cut off. */
+function whereIs(path: string): string {
+  const p = F.place(path)
+  const parent = parentOf(p.rest)
+  return p.folder ? (parent ? `${p.folder} › ${parent}` : p.folder) : parent
+}
+/** A mention's chip: the file's name, with its folder's when it isn't the main one. */
+function chipName(path: string): string {
+  const p = F.place(path)
+  return p.folder && p.rest ? `${p.folder} › ${baseName(p.rest)}` : baseName(path)
+}
 function inFolder(path: string): string | undefined {
   const here = inside(props.session.target.cwd, path)
   if (here) return here
   if (roots.value.some(f => inside(f.path, path))) return path
 }
-// Files with uncommitted changes get a dot; read once each time the list opens.
+// Files with uncommitted changes get a dot, in every repository of the project whatever the Git
+// view shows (plans/W66 §3.3); read once each time the list opens.
 const dirty = ref<ReadonlySet<string>>(new Set())
 watch(() => !!at.value, async (open) => {
   if (!open || !props.session.caps.value.git) return
-  const s = await props.session.gitStatus().catch(() => undefined)
-  if (s?.repo) dirty.value = new Set([...s.staged, ...s.unstaged].flatMap(f => inFolder(join(s.root, f.path)) ?? []).map(sameFolder))
+  await F.read().catch(() => {})
+  dirty.value = new Set(F.changedFiles.value.flatMap(p => inFolder(p) ?? []).map(sameFolder))
 })
 const changedHere = computed(() => props.session.changes.value.filter(c => c.kind !== 'deleted').flatMap(c => inFolder(c.path) ?? []))
 const fileList = computed(() => (at.value ? rankFiles(at.value.query, found.value, dirty.value, changedHere.value) : []))
@@ -771,7 +785,7 @@ const placeholder = computed(() =>
             class="size-4 shrink-0 text-dimmed"
           />
           <span class="shrink-0 font-mono text-highlighted">{{ baseName(p.file.path) }}{{ p.file.dir ? '/' : '' }}</span>
-          <span class="min-w-0 flex-1 truncate font-mono text-xs text-dimmed">{{ parentOf(p.file.path) }}</span>
+          <span class="min-w-0 flex-1 truncate font-mono text-xs text-dimmed">{{ whereIs(p.file.path) }}</span>
           <span
             v-if="p.file.dirty"
             class="size-1.5 shrink-0 rounded-full bg-warning"
@@ -1049,6 +1063,7 @@ const placeholder = computed(() =>
           v-model="text"
           :placeholder="placeholder"
           :attached="attached"
+          :chip-name="chipName"
           :on-key="onKeydown"
           :on-paste="onPaste"
           @caret="updateCaret"

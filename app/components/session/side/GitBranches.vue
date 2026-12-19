@@ -9,7 +9,7 @@ import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { branchRows, defaultFavourites, deleteBranchQuestion, diverged, nextOp, onRemote, recentBranches, remoteOf, updateArgs, worktreeFolder } from '~/utils/omp/repo'
 import type { Branch, GroupId, HeadOp, ListAction, ListRow } from '~/utils/omp/repo'
-import { baseName, sameFolder } from '~/utils/paths'
+import { baseName, sameFolder, tilde } from '~/utils/paths'
 
 const props = defineProps<{ repo: Repo }>()
 const emit = defineEmits<{ done: [] }>()
@@ -266,6 +266,17 @@ const mark = (r: Extract<ListRow, { kind: 'branch' }>) => (r.branch.current ? 'i
 
 <template>
   <div class="flex w-96 flex-col gap-1 p-2">
+    <div
+      v-if="repo.root.value"
+      class="flex items-center gap-1.5 px-1.5 py-1 text-xs text-muted"
+      :title="repo.root.value"
+    >
+      <UIcon
+        name="i-lucide-folder-git-2"
+        class="size-3.5 shrink-0"
+      />
+      <span class="min-w-0 [overflow-wrap:anywhere]">{{ tilde(repo.root.value, ws.home.value) }}</span>
+    </div>
     <UInput
       ref="field"
       v-model="query"

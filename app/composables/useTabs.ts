@@ -193,8 +193,8 @@ export function useTabs(): Tabs {
         })
         watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch((e: unknown) => logError(`Couldn't tell a session the artifacts setting: ${errorText(e)}`)))
         // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
-        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId], ([file, cwd, workspaceId]) => {
-          tab.target = { ...tab.target, file, cwd, workspaceId }
+        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId, sess.gitFolder], ([file, cwd, workspaceId, gitFolder]) => {
+          tab.target = { ...tab.target, file, cwd, workspaceId, gitFolder }
           void persist()
         })
         return sess

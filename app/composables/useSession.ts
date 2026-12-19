@@ -65,6 +65,8 @@ export interface SessionTarget {
   project?: () => ProjectInfo | undefined
   /** Whether omp is told to make artifacts (Settings); read at every start. On when absent. */
   artifacts?: () => boolean
+  /** Another of the project's folders the Git view shows, kept with the tab (plans/W66 §3.5). */
+  gitFolder?: string
 }
 
 export type { Notice }
@@ -1011,10 +1013,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (reload && !streaming.value && (r.added.length || r.removed.length)) await reloadEntries()
   }
   /** Another of the project's folders the Git view shows; none for the session's own. */
-  const gitFolder = ref<string>()
+  const gitFolder = ref<string | undefined>(target.gitFolder)
   async function setGitFolder(path: string | undefined): Promise<void> {
     await bridge.call('git.folder', { path: path ?? null }, GitFolderReply)
-    gitFolder.value = path
+    gitFolder.value = target.gitFolder = path
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
@@ -1105,7 +1107,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         if (caps.value.modes && target.artifacts?.() === false) await bridge.call('artifacts.set', { on: false }, ArtifactsReply)
         // The project's folders and words, and the folder the Git view shows: the bridge forgets both.
         if (caps.value.modes && target.project?.()) await sendProject(false)
-        if (gitFolder.value) await bridge.call('git.folder', { path: gitFolder.value }, GitFolderReply)
+        // Always: a process that outlived a reload may still hold another (plans/W66 §6).
+        if (caps.value.git) await bridge.call('git.folder', { path: gitFolder.value ?? null }, GitFolderReply)
         // A name given before the first message lives only in omp's memory until the session's
         // file is written: a process that restarts before then gets it again.
         if (nameBeforeFirst && !items.value.length && state.value?.sessionName !== nameBeforeFirst) {

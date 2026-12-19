@@ -8,9 +8,7 @@ import { errorText } from '~/utils/background'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import type { GitStatus } from '~/utils/omp/git'
-import { baseName, sameFolder, tilde } from '~/utils/paths'
-import { copyItem, revealItem, vMenu } from '~/utils/menus'
-import type { MenuItems } from '~/utils/menus'
+import { sameFolder, tilde } from '~/utils/paths'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
 import { isRunning, serverLook } from '~/utils/omp/servers'
@@ -26,14 +24,6 @@ const toast = useToast()
 const project = computed(() => props.session.target.project?.())
 const workspace = computed(() => ws.byId(props.session.target.workspaceId))
 const folders = useProjectFolders()
-const terminals = useTerminals()
-const folderMenu = (path: string): MenuItems => [
-  [{ label: 'Open a terminal there', icon: 'i-lucide-square-terminal', onSelect: async () => {
-    await terminals.open(props.session, path)
-    openView('terminal')
-  } }],
-  [revealItem(path), copyItem('Copy path', path)],
-]
 
 const breakdown = ref<ContextBreakdown>()
 async function load() {
@@ -351,26 +341,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
       title="Folders"
       :summary="String(project.folders.length)"
     >
-      <div
-        v-for="(f, i) in project.folders"
-        :key="f.path"
-        v-menu="() => folderMenu(f.path)"
-        class="folder"
-        :title="f.path"
-      >
-        <span class="flex max-w-[60%] shrink-0 items-center gap-1.5">
-          <UIcon
-            :name="i === 0 ? 'i-lucide-folder-open' : 'i-lucide-folder'"
-            class="size-3.5 shrink-0 text-dimmed"
-          />
-          <span class="truncate text-default">{{ baseName(f.path) }}</span>
-        </span>
-        <span
-          v-if="f.tags.length"
-          class="min-w-0 truncate text-dimmed"
-          :title="f.tags.join(', ')"
-        >{{ f.tags.join(', ') }}</span>
-      </div>
+      <FolderStates :session="session" />
       <button
         v-if="workspace"
         type="button"
@@ -507,7 +478,6 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 .kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
 .kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
 .kv.part { cursor: default; border-radius: 4px; }
-.folder { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 13px; }
 .kv.part:hover > :first-child { color: var(--ui-text-highlighted); }
 .meter { position: relative; height: 4px; margin: 6px 0 8px; border-radius: 2px; background: var(--ui-bg-accented); }
 /* Where omp compacts: a tick on the bar, a ring on that percent's dot. */

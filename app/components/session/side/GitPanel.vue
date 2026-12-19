@@ -16,6 +16,7 @@ import type { MenuItems } from '~/utils/menus'
 import { discardQuestion, fileNote, hunkPatch, removeWorktreeQuestion } from '~/utils/omp/git'
 import type { GitDiff, GitFile, HunkAction, Worktree } from '~/utils/omp/git'
 import { STASH_FORMAT, dropStashQuestion, operationArgs, parseStashes, takeSide } from '~/utils/omp/repo'
+import { reviewArgs } from '~/utils/omp/review'
 import type { Stash } from '~/utils/omp/repo'
 import { baseName, inside, join, sameFolder, tilde } from '~/utils/paths'
 import { shortAgo } from '~/utils/sessions'
@@ -31,30 +32,33 @@ const { repo: r, status, readers } = sessionRepo(props.session)
 const error = ref('')
 const loading = ref(false)
 
-/** The project's folders that are repositories (W56.D5): the picker shows when there is a choice. */
-const repoFolders = ref<string[]>([])
-const projectPaths = () => props.session.target.project?.()?.folders.map(f => f.path) ?? []
-watch(() => [JSON.stringify(projectPaths()), props.session.handle.value] as const, async () => {
-  const paths = projectPaths()
-  if (paths.length < 2 || props.session.handle.value === undefined) return void (repoFolders.value = [])
-  const found = await Promise.all(paths.map(p => props.session.gitRun('git', ['rev-parse', '--show-toplevel'], p).then(x => (x.code === 0 ? p : undefined), () => undefined)))
-  repoFolders.value = found.filter((p): p is string => !!p)
-}, { immediate: true })
+/** The project's folders that are repositories (W56.D5), with their branch and changes, read
+ *  with every folder's state (plans/W66 §3.5): the picker shows when there is a choice. */
+const F = useFolders(props.session)
+const readFolders = () => void (F.several.value && props.session.handle.value !== undefined && F.read())
+watch(() => [JSON.stringify(F.paths.value), props.session.handle.value] as const, readFolders, { immediate: true })
+const repoStates = computed(() => (F.several.value ? (F.states.value ?? []).filter(s => s.repo) : []))
+const repoFolders = computed(() => repoStates.value.map(s => s.path))
 const folderShown = computed(() => props.session.gitFolder.value ?? props.session.target.cwd)
+const changedNote = (n: number) => (n ? ` · ${n} changed` : '')
+/** The other repositories with changes, said under Changes (plans/W66 §3.5). */
+const alsoChanged = computed(() => F.repos.value.filter(s => s.repo!.files.length && sameFolder(s.path) !== sameFolder(folderShown.value)))
 async function pickFolder(path: string): Promise<void> {
   try {
     await props.session.setGitFolder(path === props.session.target.cwd ? undefined : path)
   }
   catch (e) {
     toast.add({ title: 'Couldn\'t show that repository', description: errorText(e), color: 'error' })
-    return
   }
-  // Another repository: its GitHub, branch's request and chosen file are read afresh.
+}
+// Another repository, however it was chosen (here, the header's list, a folder's menu): its
+// GitHub, branch's request and chosen file are read afresh.
+watch(props.session.gitFolder, () => {
   githubRead = false
   r.github.value = r.branchPull.value = undefined
   chosen.value = diff.value = undefined
-  await load()
-}
+  void load()
+})
 const repo = computed(() => (status.value?.repo ? status.value : undefined))
 // This view's read is the repository's read after an action, while it is mounted.
 readers.add(load)
@@ -97,6 +101,7 @@ async function load(): Promise<void> {
       }
     }
     error.value = ''
+    readFolders()
     const still = chosenFile.value
     if (still) await show(still, chosen.value!.staged)
     else chosen.value = diff.value = undefined
@@ -321,7 +326,8 @@ const focus = ref('')
 async function review(): Promise<void> {
   reviewOpen.value = false
   try {
-    await props.session.prompt(`/review ${focus.value.trim()}`.trim())
+    const words = [reviewArgs(props.session.gitFolder.value), focus.value.trim()].filter(Boolean).join(' ')
+    await props.session.prompt(words ? `/review ${words}` : '/review')
     focus.value = ''
   }
   catch (e) {
@@ -396,7 +402,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
     >
       <USelect
         :model-value="repoFolders.includes(folderShown) ? folderShown : undefined"
-        :items="repoFolders.map(p => ({ label: baseName(p), value: p, description: tilde(p, useWorkspaces().home.value) }))"
+        :items="repoStates.map(s => ({ label: s.name, value: s.path, description: `${s.repo!.branch ?? 'detached'}${changedNote(s.repo!.files.length)}` }))"
         placeholder="Choose a folder's repository"
         icon="i-lucide-folder"
         size="xs"
@@ -604,6 +610,22 @@ const worktreeMenu = (w: Worktree): MenuItems => [
               </VirtualRows>
             </section>
 
+            <p
+              v-if="alsoChanged.length"
+              class="side-note flex flex-wrap items-center gap-x-1"
+            >
+              Also changed:
+              <button
+                v-for="(s, i) in alsoChanged"
+                :key="s.path"
+                type="button"
+                class="hover:text-highlighted"
+                :title="`Show ${s.repo!.root} in Git`"
+                @click="pickFolder(s.path)"
+              >
+                {{ s.name }} ({{ s.repo!.files.length }}){{ i < alsoChanged.length - 1 ? ',' : '' }}
+              </button>
+            </p>
             <p
               v-if="pickNote && !chosen"
               class="side-note"

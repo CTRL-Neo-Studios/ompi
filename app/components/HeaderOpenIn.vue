@@ -2,11 +2,12 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Session } from '~/composables/useSession'
 import { host } from '~/utils/omp/host'
-import { baseName, tilde } from '~/utils/paths'
+import { tilde } from '~/utils/paths'
 import { fileManager } from '~/utils/platform'
 
 const props = defineProps<{ session: Session }>()
 const { home } = useWorkspaces()
+const { names } = useFolders(props.session)
 const report = useReport()
 const editors = shallowRef<string[]>([])
 const icons: Record<string, string> = {
@@ -43,8 +44,8 @@ const items = computed<DropdownMenuItem[][]>(() => {
     return {
       label,
       icon,
-      children: folders.map(({ path }) => ({
-        label: baseName(path) || path,
+      children: folders.map(({ path }, i) => ({
+        label: names.value[i],
         description: tilde(path, home.value),
         icon: path === cwd ? 'i-lucide-folder-open' : 'i-lucide-folder',
         onSelect: () => open(path),

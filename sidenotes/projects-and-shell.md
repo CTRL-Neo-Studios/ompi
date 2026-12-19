@@ -7,6 +7,8 @@ Status: all four are built: W58, W56, W59 and W57 (`plans/W58-shell.md`, `plans/
 `plans/W59-living-composer.md`, `plans/W57-branch-dropdown.md`); W59's Technical part is left.
 §1's reading was wrong in one thing the user corrected on 14 December: a project is something the
 user makes, with at least one folder, not a folder by itself (`plans/W63-projects-as-records.md`).
+How each view names a project's folders and places a file among them is W66
+(`plans/W66-multi-folder.md`).
 §1–§4 are how the words were read; where the reading is a guess, it is under "To settle", and a
 plan's decisions take over from there.
 

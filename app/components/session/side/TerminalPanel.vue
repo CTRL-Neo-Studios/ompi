@@ -7,7 +7,7 @@ import type { Session } from '~/composables/useSession'
 import type { Term } from '~/composables/useTerminals'
 import { errorText } from '~/utils/background'
 import { vMenu } from '~/utils/menus'
-import { baseName, tilde } from '~/utils/paths'
+import { tilde } from '~/utils/paths'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 
 const props = defineProps<{ session: Session }>()
@@ -20,6 +20,7 @@ const shownId = ref<number>()
 const shown = computed(() => terms.value.find(t => t.id === shownId.value) ?? terms.value.at(-1))
 const { home } = useWorkspaces()
 const folders = computed(() => props.session.target.project?.()?.folders ?? [])
+const { names } = useFolders(props.session)
 const folder = computed(() => folders.value.find(f => f.path === shown.value?.cwd)?.path)
 const startIn = computed(() => folder.value ?? props.session.target.cwd)
 
@@ -112,7 +113,7 @@ const menu = () => {
     <USelect
       v-if="folders.length > 1"
       :model-value="folder"
-      :items="folders.map(({ path }) => ({ label: baseName(path) || path, value: path, description: tilde(path, home) }))"
+      :items="folders.map(({ path }, i) => ({ label: names[i], value: path, description: tilde(path, home) }))"
       placeholder="Choose a terminal folder"
       icon="i-lucide-folder"
       size="xs"

@@ -24,6 +24,19 @@ const session = useSessionHere()
 const changed = computed(() => (props.call.result ? changesOf(props.call.name, props.call.result.details, props.call.args, props.call.status === 'error').map(c => c.path) : []))
 
 const view = computed(() => toolCallView(props.call))
+// A path in another of the project's folders says which (plans/W66 §3.3): `library › src/a.ts`,
+// and a row in words gets the folder's name after it.
+const { home } = useWorkspaces()
+const subjectLine = computed(() => {
+  const line = view.value.subject.split('\n')[0]!
+  return artifact.value ? line : placedPath(session, line, home.value)
+})
+const sentenceFolder = computed(() => {
+  const arg = props.call.args?.path
+  const path = typeof arg === 'string' ? arg : changed.value[0]
+  const p = view.value.sentence && path ? placeFor(session, path, home.value) : undefined
+  return p?.folder && p.rest ? p.folder : undefined
+})
 const failed = computed(() => props.call.status === 'error')
 const running = computed(() => props.call.status === 'running')
 const isBrowser = computed(() => props.call.name === 'browser')
@@ -125,7 +138,7 @@ function contextMenu(): MenuItems {
     // A pull request omp opened, updated or checked out opens in its tab (plans/W47 §3.8).
     ...(v.pull && session?.caps.value.git ? [{ label: `Show pull request #${v.pull}`, icon: 'i-lucide-git-pull-request', onSelect: () => openPull(v.pull!) }] : []),
     // The files an edit or write changed, each opening on its diff in the Git view (plans/W10 §3.4).
-    ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${baseName(p)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => openView('git', p) })) : []),
+    ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${baseName(p)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => void showFileInGit(session, p).catch(() => openView('git', p)) })) : []),
   ]
 }
 </script>
@@ -155,17 +168,20 @@ function contextMenu(): MenuItems {
         :name="view.icon"
         class="ico"
       />
-      <span
-        v-if="view.sentence"
-        class="truncate"
-      >{{ view.sentence }}</span>
+      <template v-if="view.sentence">
+        <span class="truncate">{{ view.sentence }}</span>
+        <span
+          v-if="sentenceFolder"
+          class="shrink-0 text-dimmed"
+        >· {{ sentenceFolder }}</span>
+      </template>
       <template v-else>
         <span class="shrink-0">{{ view.verb }}</span>
         <span
           v-if="view.subject"
           class="subject"
           :class="{ art: artifact }"
-        >{{ view.subject.split('\n')[0] }}</span>
+        >{{ subjectLine }}</span>
         <span
           v-if="view.after"
           class="shrink-0"

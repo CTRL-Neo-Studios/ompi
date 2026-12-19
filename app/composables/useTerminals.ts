@@ -9,7 +9,8 @@ import type { Session } from '~/composables/useSession'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import { host } from '~/utils/omp/host'
 import { lastCommand } from '~/utils/terminal'
-import { baseName } from '~/utils/paths'
+import { folderNames } from '~/utils/folders'
+import { baseName, sameFolder } from '~/utils/paths'
 
 export interface Term {
   id: number
@@ -124,8 +125,10 @@ export function useTerminals() {
     })
     xterm.onResize(({ cols, rows }) => void host.terminalResize(term.id, cols, rows).catch(() => undefined))
     const list = of(s)
-    const multi = (s.target.project?.()?.folders.length ?? 0) > 1
-    const name = multi || cwd !== s.target.cwd ? baseName(cwd) || cwd : 'Terminal'
+    // Named as the project names its folders (plans/W66 §3.1); 'Terminal' in a project of one.
+    const paths = s.target.project?.()?.folders.map(f => f.path) ?? []
+    const at = paths.findIndex(p => sameFolder(p) === sameFolder(cwd))
+    const name = paths.length > 1 || cwd !== s.target.cwd ? (at >= 0 ? folderNames(paths)[at]! : baseName(cwd) || cwd) : 'Terminal'
     term.title = name
     for (let n = 2; list.some(t => t.title === term.title); n++) term.title = `${name} ${n}`
     bySession.set(s, [...list, term])

@@ -142,6 +142,13 @@ export function reviewHead(r: Review): { verdict: string, rest: string } {
   return { verdict, rest: parts.filter(Boolean).join(' · ') }
 }
 
+/** `/review`'s first words for another of the project's repositories (plans/W66 §6): omp reviews
+ *  the folder a leading path names (since 19.4), quoted for spaces; the findings are asked for by
+ *  whole path, as ompi places a relative one in the session's folder.
+ *  shortcut: a reviewer that still answers relative paths opens them in the session's folder; read
+ *  the reviewed folder from the request if that happens. */
+export const reviewArgs = (root: string | undefined): string => (root ? `"${root}" Name each finding's file by its absolute path.` : '')
+
 /** What Fix this and Fix these… send omp (plans/W17-review.md §3.3): each finding as the
  *  reviewer wrote it, with its place, so omp can find and change the lines. */
 export function fixPrompt(findings: readonly Finding[]): string {

@@ -69,8 +69,12 @@ const approval = computed(() => {
   const call = callByDialog.value.get(r.dialog.id)
   // A computer call names its window by id; what omp listed this turn names its app (W36 §3.2).
   const apps = r.dialog.title.startsWith('Allow tool: computer') ? windowApps(toolTexts(props.session.live.value.tools.values())) : undefined
-  return approvalView(r.dialog, call ? toolCallView(call).subject : undefined, apps)
+  const v = approvalView(r.dialog, call ? toolCallView(call).subject : undefined, apps)
+  // A file in another of the project's folders says which (plans/W66 §3.3); the whole path is on hover.
+  const detail = v.detail.replace(/^(File|Path): (.+)$/gm, (_, k: string, p: string) => `${k}: ${placedPath(props.session, p, home.value)}`)
+  return { ...v, detail, fullDetail: v.detail }
 })
+const { home } = useWorkspaces()
 /** The Remember… menu (Ask and remember's grants, plans/W11). */
 const rememberItems = computed(() => {
   const r = shown.value
@@ -283,6 +287,7 @@ watch(() => current.value?.key, async (k) => {
           </p>
           <pre
             v-if="approval.detail"
+            :title="approval.detail === approval.fullDetail ? undefined : approval.fullDetail"
             class="detail"
           >{{ approval.detail }}</pre>
           <div class="btns">

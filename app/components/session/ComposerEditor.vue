@@ -12,7 +12,7 @@ import { baseName } from '~/utils/paths'
 import { placeMention } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
-const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void }>()
+const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void, chipName?: (path: string) => string }>()
 const emit = defineEmits<{ caret: [before: string, canFinishFolder: boolean], preview: [kind: 'paste' | 'image', id: number] }>()
 const text = defineModel<string>({ required: true })
 
@@ -74,7 +74,7 @@ const PathMention = Node.create({
   renderText: ({ node }) => node.attrs.token,
   renderHTML({ node }) {
     const path: string = node.attrs.path
-    const name = baseName(path)
+    const name = props.chipName?.(path) ?? baseName(path)
     return ['span', { 'class': 'path-chip', 'title': path, 'aria-label': `@${path}` }, `@${name || path}${name && path.endsWith('/') ? '/' : ''}`]
   },
 })

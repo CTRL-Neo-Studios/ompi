@@ -625,3 +625,14 @@ From `plans/W62-shell-and-composer.md` §6, 14 December 2026.
 | The lights' cost at rest | The lights now stop drawing when typing stops. The matrix stays visible. | `workers/lights.worker.ts` |
 | "No session for tab …" | Fixed: the pane takes its session as it mounts (`sessionFor`); never reproduced, so the fix rests on reading the code | `TAB_KINDS.session` in `useTabs.ts` |
 | Not seen | The native window (the 44 px row with the window's buttons needs the app rebuilt); reduced motion; a failed run | The dev build |
+
+## 23. Several folders, left by W66
+
+From `plans/W66-multi-folder.md` §6, 19 December 2026.
+
+| What | Seen | Where to start |
+|---|---|---|
+| A session that starts in another of the project's folders | Not built (W66.D6): the bridge and omp's prompt call the first folder the working folder | `projectInfo` in `utils/projects.ts` |
+| A reviewer that answers relative paths in another repository | Asked for whole paths; a relative one opens in the session's folder | `reviewArgs` in `utils/omp/review.ts` |
+| One commit across several repositories | Not built | `GitPanel.vue` |
+| Not seen | A folder inside another and two folders of one last part in the app (tests only); ahead and behind; the native window; Windows | The dev build |
