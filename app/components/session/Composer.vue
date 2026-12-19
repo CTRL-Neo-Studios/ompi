@@ -13,6 +13,7 @@ import type { Session } from '~/composables/useSession'
 import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
+import { collabDraft } from '~/utils/omp/collab'
 import { recallStep } from '~/utils/omp/composer-side'
 import { needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from '~/utils/omp/slash'
 import { mentionText, placeMention, rankFiles } from '~/utils/omp/mentions'
@@ -185,6 +186,20 @@ function compose(): string {
   const paths = files.value.map(f => inside(props.session.target.cwd, f) || f)
   return [expandPastes(text.value.trim(), pastes.value), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
 }
+
+// An invite must never become a prompt, including when queued or addressed to an agent.
+const collabWarning = ref(false)
+watch([text, files, images, () => props.session.openAgent.value], () => (collabWarning.value = false))
+function handleCollab(message: string, restricted: boolean): boolean {
+  const action = collabDraft(message, restricted)
+  if (!action) return false
+  if (action === 'refuse') collabWarning.value = true
+  else {
+    emit('tuiCommand', action.name, action.args)
+    sent()
+  }
+  return true
+}
 /** A message went: what it held goes with it. */
 function sent(): void {
   text.value = ''
@@ -229,6 +244,10 @@ async function answerPaste(how: 'block' | 'file' | 'inline' | 'text'): Promise<v
   if (content === undefined) return
   if (how === 'text') return insertAtCaret(content)
   if (how !== 'file') return attachPaste(content, how)
+  if (collabDraft(content, true) || collabDraft(text.value, true)) {
+    insertAtCaret(content)
+    return
+  }
   try {
     insertAtCaret(`${await props.session.savePaste(content)} `)
   }
@@ -250,8 +269,9 @@ const modeForm = ref<'goal' | 'loop'>()
 const atTime = ref<string>()
 async function sendLater(when: number | 'reset'): Promise<void> {
   const s = props.session
-  if (images.value.length) return void toast.add({ title: 'Pictures can\'t be sent later', description: 'omp keeps text only for a message it sends later.', color: 'warning' })
   const message = compose()
+  if (handleCollab(message, true)) return
+  if (images.value.length) return void toast.add({ title: 'Pictures can\'t be sent later', description: 'omp keeps text only for a message it sends later.', color: 'warning' })
   if (!message) return
   const raw = text.value
   sent()
@@ -357,9 +377,11 @@ async function send(mode: 'send' | 'followUp') {
   const s = props.session
   const raw = text.value.trim()
   tall.value = false
+  const attached = files.value.length > 0 || images.value.length > 0
+  const message = compose()
+  if (handleCollab(message, attached || !!agent.value)) return
   if (agent.value) {
     const { id } = agent.value
-    const message = compose()
     if (!message || !(agentBusy.value || agentWakes.value)) return
     text.value = ''
     files.value = []
@@ -372,7 +394,6 @@ async function send(mode: 'send' | 'followUp') {
     }
     return
   }
-  const attached = files.value.length > 0 || images.value.length > 0
   // A side question (§3.7): a follow-up on the topic while its card is open.
   const aside = sideQuestion(raw)
   if (aside && !attached) {
@@ -406,7 +427,6 @@ async function send(mode: 'send' | 'followUp') {
     text.value = ''
     return
   }
-  const message = compose()
   if (!message && !images.value.length) return
   const imgs = images.value
   const kept = { text: text.value, files: files.value, pastes: pastes.value }
@@ -928,6 +948,13 @@ const placeholder = computed(() =>
       :session="session"
     />
     <ModeDetails :session="session" />
+    <p
+      v-if="collabWarning"
+      class="mb-2 text-sm text-warning"
+      role="alert"
+    >
+      Not sent. Use Collab… from Home or the palette. Invites and Collab commands can’t go to an agent, be scheduled or include attachments.
+    </p>
 
     <!-- Messages waiting to go later, opened from the live line (plans/W42 §3.8). -->
     <div

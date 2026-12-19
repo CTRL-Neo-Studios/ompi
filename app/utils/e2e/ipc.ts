@@ -13,6 +13,7 @@ const HOST_COMMANDS = new Set([
   'session_pin', 'session_search', 'session_text', 'storage_report', 'storage_clean',
   'omp_config_list', 'omp_config_set', 'omp_config_reset', 'omp_config_options', 'mcp_servers', 'mcp_save', 'mcp_test', 'omp_blob', 'omp_auth_key', 'dir_bytes', 'memory_list',
   'folders', 'folder_editors', 'open_folder', 'clipboard_files',
+  'collab_list', 'collab_link',
   'plugin_list', 'plugin_set_enabled', 'plugin_features', 'plugin_set_features', 'plugin_settings', 'plugin_set_setting', 'plugin_doctor', 'plugin_upgrade', 'plugin_uninstall',
   'plugin_search', 'plugin_package', 'plugin_install', 'marketplace_list', 'marketplace_add', 'marketplace_refresh', 'marketplace_remove', 'marketplace_upgrade', 'plugin_updates',
   'no_project_root', 'no_project_new', 'no_project_files', 'no_project_remove', 'missing_folders',
@@ -163,7 +164,7 @@ async function plugin(cmd: string, args: Args, call: (cmd: string, args?: Args) 
     case 'plugin:dialog|message':
       return 'Ok'
     case 'plugin:clipboard-manager|write_text':
-      await navigator.clipboard?.writeText(String(args.text ?? '')).catch(() => {})
+      await navigator.clipboard.writeText(String(args.text ?? ''))
       return null
     case 'plugin:clipboard-manager|read_text':
       return navigator.clipboard?.readText().catch(() => '') ?? ''

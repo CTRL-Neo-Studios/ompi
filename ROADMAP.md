@@ -52,11 +52,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W65.3 | Artifacts: open source from a reply, switch files by name, return to your place and review conflicting versions without losing edits. | [W65](plans/W65-stability-settings-workspace.md#w653--artifacts-and-workspace) |
 | W66 | Several folders, one clear place: every view names a project's folders the same way (unique when two share a last part) and says which folder a file is in (`library › src/strings.ts`) in the `@` list, chips, tool rows, approvals and changed files, which group by folder; the header's branch list switches among the project's repositories, each with its branch and changes, and the choice is kept with the session; "Also changed" under Git › Changes; the Session view's Folders shows each folder's state; reviews of another repository review it. A project of one folder looks as before. Agreed with the user on 19 December. Built; seen in the e2e harness with a real omp | [plans/W66-multi-folder.md](plans/W66-multi-folder.md) |
 
+| W67 | Collab: Home and the palette open browser invites and list rooms hosted by local omp terminals. Copy a view link, or confirm a control link. Share a snapshot… shares a copy. Agreed and built 19 December | [plans/W67-collab.md](plans/W67-collab.md) |
+
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W67 | Collab. W67.0 found that omp 19.8.4 hosts from its terminal, not from ompi's RPC session. Proposed: join in the browser and copy invites from existing local hosts. Scope and decisions pending | [plans/W67-collab.md](plans/W67-collab.md) |
+| — | Nothing queued | — |
 
 ## Later
 

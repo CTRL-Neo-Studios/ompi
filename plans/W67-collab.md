@@ -1,6 +1,6 @@
 # W67 — Collab: joining a live session — plan
 
-Written 19 December 2026. Status: W67.0 done. Scope and decisions in §4 proposed, not agreed.
+Written 19 December 2026. Status: built 19 December; the decisions in §4 agreed as proposed.
 Direction: interface first, commands second (`AGENTS.md`). From the [catalog, §4](../sidenotes/missing-features.md#4-collab).
 
 ## 1. What it is for
@@ -9,9 +9,8 @@ Someone sends me a live session. I can join it without typing a command. If I al
 session sharing from omp on this machine, I can find it and invite someone to watch or help.
 
 **The probe rules out sharing the current ompi tab with omp 19.8.4.** Only the interactive
-terminal hosted a room (§6). I propose we build the two things that work now, and say exactly
-where they happen: the host is in omp, the guest opens in the browser. Neither changes the
-conversation open in ompi. If the point is to host *this tab*, wait for §3.5 instead.
+terminal hosted a room (§6). W67 keeps the host in omp and opens the guest in the browser.
+Neither changes the conversation open in ompi. Hosting this tab needs the support in §3.5.
 
 ## 2. What there is
 
@@ -98,9 +97,9 @@ an old link cannot follow a fork or resume. Native guest tabs need a guest API w
 read-only mode, replica isolation, Leave and disconnect events. No second writer on a session
 file, terminal automation, private protocol implementation or automatic sharing of every session.
 
-## 4. Decisions (proposed)
+## 4. Decisions (agreed as proposed, 19 December)
 
-| # | Question | Proposed | Other way |
+| # | Question | Agreed | Other way |
 |---|---|---|---|
 | W67.D1 | What to build now | Join in the browser and invite from existing local hosts | Wait for omp to support sharing the current ompi tab over RPC |
 | W67.D2 | Where | Home and palette; rename the existing action Share a snapshot… | Put both in the session menu, suggesting the list shares that session |
@@ -116,7 +115,7 @@ file, terminal automation, private protocol implementation or automatic sharing 
 | W67.2 | Rooms, listing and access-specific copying | Empty, unsupported and failed list; same-name hosts; view/control, decline, reconnect, rotation between list and click, stopped host, clipboard failure. No URL in diagnostics |
 | W67.3 | Walk the dialog with a real local host and browser guest; update README, catalog and roadmap | Open the copied view link, verify read-only, join and leave; confirm and try control on a disposable host; stop, refresh, check the original tab and draft. Check native browser handoff and clipboard separately |
 
-**Not in the proposed build:** §3.5, QR codes for other processes, changing global auto-start,
+**Not in W67:** §3.5, QR codes for other processes, changing global auto-start,
 starting a new terminal session in place of the user's conversation, or operating a relay.
 
 ## 6. W67.0 — 19 December 2026

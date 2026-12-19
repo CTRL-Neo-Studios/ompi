@@ -1,4 +1,5 @@
 mod artifacts;
+mod collab;
 mod commands;
 mod computer;
 #[cfg(feature = "e2e")]
@@ -131,6 +132,8 @@ pub fn run() {
             commands::omp_blob,
             commands::omp_redetect,
             commands::omp_check_update,
+            commands::collab_list,
+            commands::collab_link,
             commands::omp_candidates,
             commands::omp_choose,
             commands::omp_models,

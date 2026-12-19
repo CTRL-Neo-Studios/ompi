@@ -6,7 +6,8 @@ import { newSessionIn, useTabTitle, useTabs } from './useTabs'
 import { openGit, openView, revealEntry, useUi } from './useUi'
 import { SCOPES, useWorkspaces } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
-import { useSessionTools } from './useSessionTools'
+import { useOpenCollab, useSessionTools } from './useSessionTools'
+import { isCollabCommand } from '~/utils/omp/collab'
 import { background } from '~/utils/background'
 import { firstLine } from '~/utils/omp/outline'
 import type { Item } from '~/utils/omp/transcript'
@@ -40,6 +41,7 @@ export function useActions(scope: Ref<string>) {
   const report = useReport()()
   const move = useMoveSession()
   const tools = useSessionTools()
+  const collab = useOpenCollab()
   const pluginViews = usePluginViews()
   const livePages = useLivePages()
 
@@ -104,6 +106,7 @@ export function useActions(scope: Ref<string>) {
               }]
             : []),
           { label: 'New project…', icon: 'i-lucide-folder-plus', onSelect: () => create() },
+          { label: 'Collab…', icon: 'i-lucide-users', description: 'Join a live session or copy an invite', onSelect: () => collab() },
         ],
       },
     ]
@@ -158,7 +161,7 @@ export function useActions(scope: Ref<string>) {
       })
       const bySource = new Map<string, CommandPaletteItem[]>()
       for (const c of s.commands.value) {
-        if (c.name === 'ompi') continue
+        if (c.name === 'ompi' || isCollabCommand(c.name)) continue
         const item: CommandPaletteItem = {
           label: `/${c.name}`,
           description: c.description,

@@ -46,10 +46,18 @@ const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>(
 const requests = { primary: () => slot.value?.primary() ?? false, dismiss: () => slot.value?.dismiss() ?? false }
 const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
 const move = useMoveSession()
+const collab = useOpenCollab()
 async function onTuiCommand(name: string, args: string) {
   const s = session.value
   const w = ws.byId(s.target.workspaceId)
   switch (name) {
+    case 'join':
+      return collab(args)
+    case 'collab':
+      if (args === 'stop') return toast.add({ title: 'Stop sharing in the omp terminal that hosts the room.' })
+      return collab('', true)
+    case 'leave':
+      return toast.add({ title: 'Leave in the browser, or stop sharing in the host terminal.' })
     case 'plan':
       if (!s.caps.value.plan) return toast.add({ title: 'Plan mode isn\'t available with this omp version', color: 'warning' })
       if (!s.planning.value) await s.setPlanning(true)

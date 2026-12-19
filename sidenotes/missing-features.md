@@ -23,7 +23,7 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 | 1 | Ompi Artifacts | Built: A0–A5; W14, artifacts as tools the user edits (editing by hand, the document editor, comments, the grid, page, image and code tools); W19, rows, tiles and the catalog. Left: printing and the clipboard checked in the built app (`plans/W14-artifacts.md` §6 (n)) | `plans/ARTIFACTS.md`, `plans/W14-artifacts.md`, `plans/W19-artifact-fold.md` |
 | 2 | Computer use | Built as W36: the switch, cards in words, the live line with Stop, Settings › Computer use. Left: §2's "Missing" | `plans/W36-computer-use.md` |
 | 3 | Hub | Built as W39: the Agents view, messaging a finished or parked agent. Left: §3's "Missing" not covered by W39 (see the plan's §6) | `plans/W39-agent-hub.md` |
-| 4 | Collab | W67.0 probed omp 19.8.4: terminal hosting works, RPC hosting and joining unavailable. Plan proposed | [plans/W67-collab.md](../plans/W67-collab.md) |
+| 4 | Collab | Built as W67: join in the browser and copy invites from existing local hosts. Left: hosting and joining inside ompi (§4) | [plans/W67-collab.md](../plans/W67-collab.md) |
 | 5 | Sessions | Built as W50 (12 December): search by what was said (the palette), export as a page, share a link and copy as text, pins, moving a closed session, unfinished marks, Settings › Storage. Left out: importing Claude Code or Codex sessions, `--restore`, `/clear` and `/fresh`, a list of archived sessions | `plans/W50-sessions.md` |
 | 6 | Composer: `@` mentions, pastes, suggestions | Built: W15 (files), W35 (the suggestion, the recap, ↑ ↓), W42 (every other kind of `@`, pastes, picture markers, Ctrl+R, side questions, Send later, keywords, find). Left: §6.1's "Missing" | `plans/W15-mentions.md`, `plans/W35-empty-composer.md`, `plans/W42-composer.md` |
 | 7 | Everything else in omp's docs (144 entries, §7) | Built in part: jobs and to-dos, W5 (what is loaded), W8 (accounts), W9 (memory), W10, W17 and W33 (git, review), W11 (approvals), W16 (worktrees), W34 (the browser), W41 (`!cmd`, a terminal), W42 (§7.2's composer rows), W43 (§7.3, modes: all but Vibe, Autoresearch and Ratchet), W44 (§7.1, seeing what omp is doing: all but commands that need typing) | each row says |
@@ -92,15 +92,16 @@ Built as W39 ([plans/W39-agent-hub.md](../plans/W39-agent-hub.md)): the Agents v
   `/collab view` shares read-only; `/collab status`, `stop` and `list`; `/leave`. A relay
   carries it (`collab.relayUrl`); `collab.autoStart: view | control` shares every interactive
   session as it starts. Rooms follow the session: `/new`, `/resume` and `/fork` end the room.
-- **In ompi today:** nothing. `/collab`, `/join` and `/leave` answer "TUI only".
-- **Missing:** hosting from ompi (start, stop, view-only or control, the link and its QR code,
-  who is in the room), a guest's prompts shown as theirs, joining someone else's session as a
-  guest.
+- **In ompi today (W67):** Collab… on Home and in the palette opens a browser invite and
+  lists rooms shared by local omp terminals, with guest counts and Copy view link or Copy
+  control link… after confirmation. `/join`, `/collab` and `/leave` stay local.
+- **Missing:** hosting the open tab (start, stop, view-only or control, link and QR code,
+  participant names), a guest's prompts shown as theirs, and a native guest tab.
 - **Checked 19 December ([W67.0](../plans/W67-collab.md#6-w670--19-december-2026)):** with
   omp 19.8.4, neither `view` nor `control` auto-start hosted over `rpc-ui`. Sending `/join`
   directly started a model turn. A terminal host accepted a terminal guest over loopback.
   `omp collab list` and `link` can find existing local hosts and get browser invites, not
-  start sharing an ompi tab. W67 proposes that list and joining in the browser.
+  start sharing an ompi tab. W67 covers that list and joining in the browser.
 
 ## 5. Sessions
 
@@ -454,8 +455,10 @@ From asking the installed omp (19.4.7, `--mode rpc-ui`, `get_available_commands`
   Agents are; W6), `login` and `logout` (Settings › Accounts, W8), `queue`, `resume`,
   `settings`, `hotkeys`, `quit`, `exit`, `q`; and `wt` (`worktree`) and `move` (`cd`) typed
   bare, which ask for the branch or the folder first (W16; with an argument they go to omp).
-- **Terminal only; ompi answers "TUI only":** `agents`, `btw`, `cleanse`, `clear`, `collab`,
-  `copy`, `debug`, `delete`, `git`, `goal`, `guided-goal`, `join`, `leave`, `live`, `local`,
+- **Collab (W67):** `join` opens the browser invite dialog, `collab` shows rooms or explains
+  how to stop sharing, `leave` explains where to leave.
+- **Terminal only; ompi answers "TUI only":** `agents`, `btw`, `cleanse`, `clear`,
+  `copy`, `debug`, `delete`, `git`, `goal`, `guided-goal`, `live`, `local`,
   `loop`, `omfg`, `open`, `pause`, `plan-review`, `record`, `restart`,
   `schedule`, `setup` (`providers`), `skills`, `tan`, `vibe`. None is in omp's RPC list
   (`schedule`, `local`, `hub` and `subagents` checked again on 19.4.8). Before W6, `/schedule`,

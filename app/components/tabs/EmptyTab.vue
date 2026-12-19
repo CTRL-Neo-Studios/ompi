@@ -27,6 +27,7 @@ const greeting = computed(() => {
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
 const create = useNewProject()
+const collab = useOpenCollab()
 const openHistory = useOpenHistory()
 const expanded = ref<string>()
 const overview = useProjectOverview()
@@ -384,6 +385,20 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             </span>
           </button>
         </section>
+
+        <button
+          v-if="!all"
+          type="button"
+          class="link self-start"
+          aria-haspopup="dialog"
+          @click="collab()"
+        >
+          <UIcon
+            name="i-lucide-users"
+            class="size-4"
+          />
+          Collab…
+        </button>
 
         <details
           v-if="!all && ws.outside.value.length"

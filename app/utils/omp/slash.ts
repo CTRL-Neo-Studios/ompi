@@ -1,6 +1,7 @@
 // Slash commands typed in the composer: which ones omp runs over RPC, which ompi handles
 // itself, and which only exist in omp's terminal UI.
 import type { SlashCommand } from './schema'
+import { isCollabCommand } from './collab'
 
 /** Handled by ompi (the session tab), not sent to omp. */
 export const OMPI_COMMANDS: readonly SlashCommand[] = [
@@ -13,6 +14,9 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
   { name: 'logout', source: 'ompi', description: 'Sign out of an account (Settings › Accounts)' },
   { name: 'memory', source: 'ompi', description: 'Show what omp remembers about this project' },
   { name: 'git', source: 'ompi', description: 'Show the repository: changes, diffs, staging and committing' },
+  { name: 'join', source: 'ompi', description: 'Join a live session in your browser' },
+  { name: 'collab', source: 'ompi', description: 'Show local Collab rooms and how to share' },
+  { name: 'leave', source: 'ompi', description: 'How to leave a live session' },
 ]
 
 /** Commands ompi does itself, with its own UI, even where omp also offers them over RPC. `ompi`
@@ -28,19 +32,21 @@ const BARE_LOCAL = new Set(['wt', 'worktree', 'move', 'cd', 'plugins', 'plugin',
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
  *  newer omp that adds one over RPC gets it sent. */
 const TUI_ONLY = new Set([
-  'agents', 'btw', 'cleanse', 'clear', 'collab', 'copy', 'debug', 'delete', 'goal',
-  'guided-goal', 'join', 'leave', 'live', 'local', 'loop', 'omfg', 'open', 'pause', 'plan-review',
+  'agents', 'btw', 'cleanse', 'clear', 'copy', 'debug', 'delete', 'goal',
+  'guided-goal', 'live', 'local', 'loop', 'omfg', 'open', 'pause', 'plan-review',
   'record', 'restart', 'schedule', 'setup', 'providers', 'skills', 'tan', 'vibe',
 ])
 
 export type Routed = { kind: 'local', name: string, args: string } | { kind: 'send' }
 
-/** Where a composer message goes. Messages with attachments always go to omp. */
+/** Attachments go to omp except for Collab commands, which can carry an invite. */
 export function routeSlash(text: string, hasAttachments: boolean, fromOmp: readonly SlashCommand[] = []): Routed {
   const m = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim())
-  if (!m || hasAttachments) return { kind: 'send' }
+  if (!m) return { kind: 'send' }
   const name = m[1]!
   const local = { kind: 'local' as const, name, args: m[2]!.trim() }
+  if (isCollabCommand(name)) return local
+  if (hasAttachments) return { kind: 'send' }
   if (OMPI_HANDLED.has(name) || (BARE_LOCAL.has(name) && !local.args)) return local
   if (fromOmp.some(c => c.name === name || c.aliases?.includes(name))) return { kind: 'send' }
   return TUI_ONLY.has(name) ? local : { kind: 'send' }
@@ -59,7 +65,7 @@ export function slashSuggestions(text: string, fromOmp: readonly SlashCommand[],
   const m = /^\/(\S*)$/.exec(text)
   if (!m) return undefined
   const q = m[1]!.toLowerCase()
-  return [...OMPI_COMMANDS, ...fromOmp.filter(c => c.name !== 'ompi')]
+  return [...OMPI_COMMANDS, ...fromOmp.filter(c => c.name !== 'ompi' && !isCollabCommand(c.name))]
     .filter(c => c.name.toLowerCase().startsWith(q) || c.aliases?.some(a => a.startsWith(q)))
     .slice(0, limit)
 }

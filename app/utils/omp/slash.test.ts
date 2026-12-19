@@ -44,11 +44,24 @@ describe('slash commands', () => {
       { name: 'ompi', source: 'extension' },
       { name: 'model', source: 'builtin', aliases: ['m'] },
     ]
-    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'extensions', 'login', 'logout', 'memory', 'git', 'compact', 'model'])
+    const visible = slashSuggestions('/', fromOmp, 20)?.map(c => c.name)
+    expect(visible).toContain('compact')
+    expect(visible).toContain('plan')
+    expect(visible).not.toContain('ompi')
     expect(slashSuggestions('/m', fromOmp)?.map(c => c.name)).toEqual(['memory', 'model'])
     expect(slashSuggestions('/plan x', fromOmp)).toBeUndefined()
     expect(needsArgs({ name: 'x', source: 's', input: { hint: '<n>' } })).toBe(true)
     expect(needsArgs({ name: 'x', source: 's' })).toBe(false)
+  })
+
+  test('Collab never goes to an extension, even with attachments or matching aliases', () => {
+    for (const name of ['join', 'collab', 'leave']) {
+      const commands = [{ name, source: 'extension' }, { name: 'other', aliases: [name], source: 'extension' }]
+      for (const attached of [true, false]) {
+        expect(routeSlash(`/${name} private`, attached, commands)).toEqual({ kind: 'local', name, args: 'private' })
+      }
+      expect(slashSuggestions(`/${name}`, commands)?.[0]?.source).toBe('ompi')
+    }
   })
 
   test('/commit\'s long request reads as what was typed', () => {

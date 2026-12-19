@@ -7,6 +7,7 @@ import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
 import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
+import type { CollabAccess, CollabRoom } from './collab'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
 export interface OpenArgs {
@@ -72,6 +73,8 @@ function release(handle: number): void {
 
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
+  collabList: () => invoke<CollabRoom[]>('collab_list'),
+  collabLink: ({ instanceId, generation }: CollabRoom, access: CollabAccess) => invoke<string>('collab_link', { instanceId, generation, access }),
   /** An image a session's entries refer to as `blob:sha256:<hash>`, as base64. */
   ompBlob: (hash: string) => invoke<string>('omp_blob', { hash }),
   /** Look for omp again, after it was installed or updated. */
