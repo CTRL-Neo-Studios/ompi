@@ -85,6 +85,35 @@ const items = computed(() => {
 })
 const selected = computed(() => (ws.omp.value?.pickedBy === 'chosen' ? ws.omp.value.path : AUTO))
 const switching = ref(false)
+const checkingOmp = ref(false)
+const ompNote = ref<string>()
+watch(ws.omp, () => {
+  checkingOmp.value = false
+  ompNote.value = undefined
+})
+
+async function checkOmp() {
+  const install = ws.omp.value
+  checkingOmp.value = true
+  ompNote.value = 'Checking for omp updates…'
+  try {
+    const result = await host.ompCheckUpdate()
+    if (install !== ws.omp.value) return
+    if (result.kind === 'managed') {
+      const status = result.latest === install?.version ? 'omp is up to date.' : `Latest stable omp: ${result.latest}.`
+      ompNote.value = `${status} Updates are managed by ${result.manager}.`
+    }
+    else if (result.kind === 'available') ompNote.value = `omp ${result.version} is available. Run “omp update” in a terminal for this installation, then click Check again.`
+    else ompNote.value = 'omp is up to date.'
+  }
+  catch (e) {
+    if (install === ws.omp.value) ompNote.value = `Couldn’t check for omp updates: ${errorText(e)}`
+  }
+  finally {
+    if (install === ws.omp.value) checkingOmp.value = false
+  }
+}
+
 async function choose(v: string) {
   if (v === selected.value) return
   switching.value = true
@@ -189,9 +218,19 @@ async function choose(v: string) {
         <SettingRow
           id="omp-version"
           label="Version"
-          :description="ws.omp.value.supported ? undefined : `Too old: ompi needs ${ws.omp.value.minVersion} or later. Run omp update.`"
+          :description="ws.omp.value.supported ? ompNote : `Too old: ompi needs ${ws.omp.value.minVersion} or later. Run omp update.`"
         >
           <span class="num text-sm text-muted">{{ ws.omp.value.version }}</span>
+          <UButton
+            v-if="ws.omp.value.supported"
+            label="Check for omp updates"
+            size="sm"
+            color="neutral"
+            variant="outline"
+            :loading="checkingOmp"
+            :disabled="switching || ws.loading.value"
+            @click="checkOmp"
+          />
         </SettingRow>
         <SettingRow
           id="omp-path"

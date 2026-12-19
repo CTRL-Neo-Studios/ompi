@@ -338,7 +338,12 @@ const sections = computed<{ group?: string, count?: number, rows: Row[] }[]>(() 
                     v-if="e.description"
                     class="mt-0.5 text-xs text-muted"
                   >
-                    {{ e.description }}
+                    <template v-if="key === 'steeringTarget'">
+                      In the omp terminal, Enter either steers the running turn or asks on the side. In ompi, start with ? to ask on the side, then choose whether to send the suggestion.
+                    </template>
+                    <template v-else>
+                      {{ e.description }}
+                    </template>
                   </p>
                 </div>
                 <div class="ctl">

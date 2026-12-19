@@ -88,7 +88,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 26, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 27, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -313,7 +313,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(stats.tokens).toMatchObject({ input: expect.any(Number), output: expect.any(Number) })
     expect(await data({ type: 'get_tree' })).toMatchObject({ tree: expect.any(Array) })
     expect(await omp.bridge('browser.tabs')).toMatchObject({ ok: true, tabs: expect.any(Array) })
-    // omp's /reload-plugins without its line in the conversation (plans/W21 §3.3).
+    // omp's /reload keep without its line in the conversation (plans/W21 §3.3).
     expect(await omp.bridge('plugins.reload')).toMatchObject({ ok: true })
     const history = StatsReport.parse(JSON.parse(await Bun.$`${process.env.OMPI_OMP ?? 'omp'} stats --json < /dev/null`.quiet().text()))
     expect(history.overall.totalRequests).toBeNumber()

@@ -15,6 +15,7 @@ mod nets;
 mod noproject;
 mod omp;
 mod ompcfg;
+mod open_in;
 mod overlays;
 mod pages;
 mod perf;
@@ -119,6 +120,8 @@ pub fn run() {
             tern::tern_blocks,
             computer::computer_permissions,
             computer::computer_open_pane,
+            open_in::folder_editors,
+            open_in::open_folder,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -127,6 +130,7 @@ pub fn run() {
             commands::omp_info,
             commands::omp_blob,
             commands::omp_redetect,
+            commands::omp_check_update,
             commands::omp_candidates,
             commands::omp_choose,
             commands::omp_models,

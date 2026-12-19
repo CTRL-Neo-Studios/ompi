@@ -15,7 +15,7 @@ import { MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
 import { editHandled } from '~/composables/useUi'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
-import { tilde } from '~/utils/paths'
+import { baseName, tilde } from '~/utils/paths'
 
 // One message (UI-OVERHAUL §7): a user turn is a right-aligned bubble, a reply is unboxed. Under
 // each, on hover or focus: copy, edit, rewind to here, show in outline, and the time.
@@ -74,7 +74,7 @@ async function forgetMemory(id: string): Promise<void> {
 
 const textParts = computed(() => (props.item.kind === 'assistant' ? props.item.parts.filter((p): p is Extract<Part, { kind: 'text' }> => p.kind === 'text') : []))
 const label = computed(() => (props.item.kind !== 'event' ? props.session.entryLabels.value.get(props.item.entryId) : undefined))
-const canEdit = computed(() => props.item.kind === 'user' || (props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant))
+const canEdit = computed(() => props.item.kind === 'user' ? !props.item.audio : props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant)
 
 async function startEdit() {
   if (props.item.kind === 'user') draft.value = [typed.value ?? props.item.text]
@@ -134,7 +134,7 @@ const menu = computed<DropdownMenuItem[][]>(() => {
   const s = props.session
   return [
     [
-      ...(item.kind === 'user' ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images)) }] : []),
+      ...(item.kind === 'user' && canEdit.value ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images)) }] : []),
       { label: 'Fork from here', icon: 'i-lucide-git-fork', onSelect: () => void run('fork', () => s.fork(item.entryId)) },
       ...(s.caps.value.label
         ? [{
@@ -446,6 +446,15 @@ async function arm(e: Event) {
           :path="f"
         />
       </div>
+      <UBadge
+        v-for="(clip, i) in item.audio"
+        :key="`audio-${i}`"
+        icon="i-lucide-file-audio"
+        color="neutral"
+        variant="subtle"
+        :label="clip.sourcePath ? baseName(clip.sourcePath) : clip.mimeType || 'Audio'"
+        title="Audio attached in omp. To send it again, attach the file to a new message."
+      />
       <OmpImage
         v-for="(img, i) in item.images"
         :key="i"

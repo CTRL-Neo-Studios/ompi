@@ -111,6 +111,27 @@ describe('session reducer', () => {
     expect(r.state.commandOutput.map(o => o.text)).toEqual(['Share URL: https://my.omp.sh/s/a#k'])
   })
 
+  test('repeated compactions leave no cards or toasts and do not displace command replies or failures', () => {
+    const going = run(frames([
+      { type: 'command_output', text: 'Share URL: https://example.org/s' },
+      { type: 'auto_compaction_start', reason: 'threshold' },
+    ]))
+    expect(going.state.compacting).toBe(true)
+    const done = run(frames([
+      { type: 'command_output', text: 'Server compacted. Tokens: 139785 → 28124 (saved 111661).' },
+      { type: 'auto_compaction_end' },
+      { type: 'command_output', text: '\x1B[2mServer compacted. Tokens: 702393 → 47168 (saved 655225).\x1B[0m\n' },
+      { type: 'command_output', text: 'Snapcompacted. Tokens: 8192 → 4096.' },
+      { type: 'command_output', text: 'Server compaction failed: timed out' },
+    ]), going.state)
+    expect(done.state.compacting).toBe(false)
+    expect(done.state.notices).toEqual([])
+    expect(done.state.commandOutput.map(o => o.text)).toEqual(['Share URL: https://example.org/s', 'Server compaction failed: timed out'])
+    expect(done.effects).toContainEqual({ type: 'reload' })
+    const failed = run(frames([{ type: 'auto_compaction_end', errorMessage: 'offline' }]), going.state)
+    expect(failed.state.notices).toMatchObject([{ level: 'error', text: 'Compaction failed: offline' }])
+  })
+
   test('`/compact` is answered at once and shows Compacting… until it ends, however it ends', () => {
     const going = run(frames([{ type: 'manual_compaction_start' }]))
     expect(going.state.compacting).toBe(true)

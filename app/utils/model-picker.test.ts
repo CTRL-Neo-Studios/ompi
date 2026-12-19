@@ -23,5 +23,7 @@ test('respect the ranked warning; derive it only when both limits are known', ()
 test('details omit missing costs without hiding known zero prices or inventing capabilities', () => {
   expect(modelDetail(model)).toBe('')
   expect(modelDetail({ ...model, cost: { input: 0 } })).toBe('$0 in per 1M')
+  expect(modelDetail({ ...model, pricingStatus: 'included', input: ['audio'], cost: { input: 3 } })).toBe('Included (list price: $3 in per 1M) · Audio')
+  expect(modelDetail({ ...model, pricingStatus: 'unknown', cost: { input: 0 } })).toBe('Price unknown')
   expect(modelDetail({ ...model, reasoning: true, thinkingLevel: 'high', input: ['image'], cost: { output: 1.25 } })).toBe('$1.25 out per 1M · Thinking high · Images')
 })

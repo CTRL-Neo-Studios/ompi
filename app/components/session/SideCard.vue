@@ -27,13 +27,19 @@ function askMore(): void {
   earlier.value = false
   ui.composerInsert.value = { text: '? ', seq: (ui.composerInsert.value?.seq ?? 0) + 1 }
 }
+const sending = ref(false)
 async function steer(text: string): Promise<void> {
+  const side = btw.value
+  sending.value = true
   try {
-    await props.session.prompt(text)
-    props.session.closeSide()
+    await props.session.steerFromSide(text)
+    if (btw.value === side) props.session.closeSide()
   }
   catch (e) {
     toast.add({ title: 'Couldn\'t send it', description: errorText(e), color: 'error' })
+  }
+  finally {
+    sending.value = false
   }
 }
 function close(): void {
@@ -141,6 +147,7 @@ function close(): void {
           <UButton
             v-if="btw.inject"
             label="Send as steering"
+            :loading="sending"
             title="omp suggests this for the main conversation"
             size="xs"
             color="neutral"

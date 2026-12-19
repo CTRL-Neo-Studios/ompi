@@ -76,6 +76,7 @@ export const host = {
   ompBlob: (hash: string) => invoke<string>('omp_blob', { hash }),
   /** Look for omp again, after it was installed or updated. */
   ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
+  ompCheckUpdate: () => invoke<{ kind: 'current' } | { kind: 'available', version: string } | { kind: 'managed', manager: string, latest: string }>('omp_check_update'),
   /** Every omp install found (PATH, then the usual places), with versions. */
   ompCandidates: () => invoke<OmpCandidate[]>('omp_candidates'),
   /** Run this omp from now on; `null` goes back to the first on PATH. */
@@ -91,6 +92,8 @@ export const host = {
   dirBytes: (paths: string[]) => invoke<number>('dir_bytes', { paths }),
   /** Which of `paths` are folders, in order. */
   folders: (paths: string[]) => invoke<boolean[]>('folders', { paths }),
+  folderEditors: () => invoke<string[]>('folder_editors'),
+  openFolder: (path: string, editor?: string) => invoke('open_folder', { path, editor: editor ?? null }),
   /** Files and folders copied in Finder or File Explorer, as paths; empty when none were. */
   clipboardFiles: () => invoke<string[]>('clipboard_files'),
   /** What omp remembers about a project, newest first, from the memory file omp's status names. */

@@ -1403,6 +1403,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     askSide: afterStart(async (question: string, followUp?: string) => {
       await api.request(need(), { type: 'btw', question, inject: true, ...(followUp ? { recordId: followUp } : {}) })
     }),
+    steerFromSide: afterStart(async (text: string) => void await bridge.call('btw.inject', { text }, z.object({}))),
     /** Close the side answer's card, stopping it if it still runs. */
     closeSide(): void {
       const s = core.value.btw
@@ -1542,7 +1543,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     inventory: afterStart(async (): Promise<Inventory> => bridge.call('inventory', {}, Inventory)),
     /** Every provider omp takes an API key for (`[]` from an omp that can't say). */
     keyProviders: afterStart(async (): Promise<KeyProvider[]> => (caps.value.keyProviders ? (await bridge.call('keyProviders', {}, KeyProviders)).providers : [])),
-    /** Load plugins' skills and commands again (omp's `/reload-plugins`, plans/W21 §3.3). A
+    /** Load plugins' skills and commands again (omp's `/reload keep`, plans/W21 §3.3). A
      *  session that isn't running loads them when it starts. */
     async reloadPlugins(): Promise<void> {
       if (handle.value === undefined || !caps.value.plugins) return

@@ -1,11 +1,50 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
+import { parseFrame } from './frames'
+import { approvalsByCall } from './live'
 import type { ApprovalDialog } from './requests'
 import { approvalChoices, approvalDetail, approvalTool, approvalView, approveOnce, askAnswer, askReady, cancel, dialogView, isApproval, togglePick } from './requests'
 
 const approval = (options: string[], title = 'Allow tool: bash\nrm -rf build'): ApprovalDialog => ({ id: 'd1', method: 'select', title, options })
 
 describe('approvals', () => {
+  function request(fields: Record<string, unknown>): ApprovalDialog {
+    const frame = parseFrame({ type: 'extension_ui_request', ...approval(['Approve', 'Deny']), ...fields })
+    if (frame.type !== 'dialog' || !isApproval(frame)) throw new Error('Expected an approval dialog')
+    return frame
+  }
+
+  test('RPC call ids take precedence over title matching, even for identical concurrent commands', () => {
+    const older = request({ id: 'older', approval: true })
+    const exact = request({ id: 'exact', approval: true, toolCallId: 'second' })
+    const calls = ['first', 'second'].map(id => ({ id, name: 'bash', args: {}, status: 'running' as const }))
+    const out = approvalsByCall([older, exact], calls)
+    expect(out.get('first')?.id).toBe('older')
+    expect(out.get('second')?.id).toBe('exact')
+    expect(approvalsByCall([request({ approval: true, toolCallId: 'missing' })], calls).size).toBe(0)
+    const custom = request({ title: 'Authorize deployment?', approval: true, toolCallId: 'first' })
+    expect(approvalsByCall([custom], calls).get('first')).toBe(custom)
+  })
+
+  test('nested approvals mark the enclosing eval or bash row but ask about the inner tool', () => {
+    for (const name of ['eval', 'bash']) {
+      const first = request({
+        title: 'Allow tool: write\nPath: notes.md',
+        approval: { approvalId: 'a1', toolCallId: 'nested', toolName: 'write' },
+        toolCallId: 'nested',
+        parentToolCallId: 'outer',
+      })
+      const second = request({ id: 'd2', approval: true, toolCallId: 'another', parentToolCallId: 'outer' })
+      const out = approvalsByCall([first, second], [
+        { id: 'outer', name, args: {}, status: 'running' },
+        { id: 'unrelated', name: 'write', args: {}, status: 'running' },
+      ])
+      expect([...out.keys()]).toEqual(['outer'])
+      expect(out.get('outer')).toBe(first)
+      expect(approvalView(first)).toMatchObject({ what: 'Write this file?', detail: 'Path: notes.md' })
+    }
+  })
+
   test('"Always allow here" approves the call with the option omp 19 actually offers', () => {
     expect(approveOnce(approval(['Approve', 'Approve bash for this session', 'Deny']))).toEqual({ value: 'Approve' })
     // With a grant in place omp 19 renames the one-call option; sending "Approve" would be a deny.

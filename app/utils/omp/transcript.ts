@@ -1,7 +1,7 @@
 // Turn omp session entries into renderable transcript items for the active branch.
 // Pure functions over parsed entries; the session composable feeds them.
 import { ProposeDetails } from './schema'
-import type { ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
+import type { AudioBlock, ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
 import { turnText } from './memory'
 import { splitAttachments } from './mentions'
 import type { FileRead } from './mentions'
@@ -50,6 +50,7 @@ export type Item
     entryId: string
     text: string
     images: ImageBlock[]
+    audio?: AudioBlock[]
     /** Files the paperclip attached; mentions written in `text` stay there. */
     files: string[]
     /** What omp did with each mentioned path (its `fileMention` message), by the path as
@@ -172,7 +173,7 @@ function siblingsOf(tree: Tree, entry: MessageEntry): Siblings {
   return { index: Math.max(0, ids.indexOf(entry.id)), count: ids.length, ids }
 }
 
-type UserBlock = { type: 'text', text: string } | ImageBlock | { type: 'other' }
+type UserBlock = { type: 'text', text: string } | ImageBlock | AudioBlock | { type: 'other' }
 
 export function textOf(content: string | readonly UserBlock[] | readonly ContentBlock[]): string {
   if (typeof content === 'string') return content
@@ -181,9 +182,15 @@ export function textOf(content: string | readonly UserBlock[] | readonly Content
   return out
 }
 
-function imagesOf(content: string | readonly UserBlock[]): ImageBlock[] {
-  if (typeof content === 'string') return []
-  return content.filter((b): b is ImageBlock => b.type === 'image')
+function mediaOf(content: string | readonly UserBlock[]) {
+  const media: { images: ImageBlock[], audio?: AudioBlock[] } = { images: [] }
+  if (typeof content !== 'string') {
+    for (const b of content) {
+      if (b.type === 'image') media.images.push(b)
+      else if (b.type === 'audio') (media.audio ??= []).push(b)
+    }
+  }
+  return media
 }
 
 function assistantParts(content: readonly ContentBlock[], results: Map<string, ToolResult>): Part[] {
@@ -289,7 +296,7 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       if (m.role === 'user') {
         seenMessage = true
         const { text, files } = splitAttachments(textOf(m.content))
-        items.push({ kind: 'user', entryId: e.id, text, images: imagesOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp })
+        items.push({ kind: 'user', entryId: e.id, text, ...mediaOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp })
       }
       else if (m.role === 'fileMention') {
         const user = items.at(-1)
@@ -322,6 +329,11 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     if (e.type === 'custom_message') {
       if (e.customType === 'async-result') continue
+      if (e.customType === 'btw-inject') {
+        seenMessage = true
+        items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-message-circle-question', text: `btw → main: ${textOf(e.content)}` })
+        continue
+      }
       if (e.customType === 'lsp-late-diagnostic') {
         for (const f of e.details.files) items.push({ kind: 'event', entryId: `${e.id}:${f.path}`, icon: f.errored ? 'i-lucide-circle-x' : 'i-lucide-triangle-alert', text: `Problems in ${f.path}: ${f.summary}`, ...(f.messages.length && { more: { label: 'Show them', text: f.messages.join('\n') } }) })
         continue

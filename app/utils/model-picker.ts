@@ -23,10 +23,13 @@ export function exceedsContext(m: Model & PickerRow, tokens?: number) {
 export function modelDetail(m: Model & PickerRow) {
   const { input, output } = m.cost ?? {}
   const prices = [input !== undefined && `${formatPrice(input)} in`, output !== undefined && `${formatPrice(output)} out`].filter(Boolean)
+  const rate = prices.length ? `${prices.join(' / ')} per 1M` : ''
+  const pricing = { free: 'Free', included: rate ? `Included (list price: ${rate})` : 'Included', variable: 'Price varies', unknown: 'Price unknown' }
   return [
-    prices.length && `${prices.join(' / ')} per 1M`,
+    m.pricingStatus ? pricing[m.pricingStatus] : rate,
     m.thinkingLevel ? `Thinking ${m.thinkingLevel}` : m.reasoning && 'Thinking',
     m.input?.includes('image') && 'Images',
+    m.input?.includes('audio') && 'Audio',
     m.roles?.map(r => r.label).join(', '),
   ].filter(Boolean).join(' · ')
 }

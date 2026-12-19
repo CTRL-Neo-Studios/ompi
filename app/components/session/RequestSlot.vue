@@ -10,7 +10,7 @@ import { parseHtmlForm } from '~/utils/omp/form'
 import { approvalsByCall } from '~/utils/omp/live'
 import { askForm, askReply } from '~/utils/omp/questions'
 import type { Answer, ApprovalAction, ApprovalDialog } from '~/utils/omp/requests'
-import { approvalView, approveOnce, cancel as cancelled, choose, confirm, dialogView, formAnswer, isApproval, notesMessage, text as typedText, timeoutOf } from '~/utils/omp/requests'
+import { approvalTool, approvalView, approveOnce, cancel as cancelled, choose, confirm, dialogView, formAnswer, isApproval, notesMessage, text as typedText, timeoutOf } from '~/utils/omp/requests'
 import type { Dialog } from '~/utils/omp/schema'
 import { toolCallView } from '~/utils/omp/tools'
 import { pendingCalls } from '~/utils/omp/transcript'
@@ -80,7 +80,7 @@ const rememberItems = computed(() => {
 
 /** "Always allow <tool> here": a workspace rule, then this call approved once. */
 async function alwaysAllow(d: ApprovalDialog) {
-  const tool = d.approval?.toolName ?? /^Allow tool: (\S+)/.exec(d.title)?.[1]
+  const tool = approvalTool(d)
   const w = ws.byId(props.session.target.workspaceId)
   if (tool && w) {
     const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }

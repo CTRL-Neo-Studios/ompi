@@ -318,6 +318,66 @@ async fn run(bin: &PathBuf, args: &[&str], env: &HashMap<String, String>) -> Res
     Ok(ran.stdout)
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum UpdateCheck {
+    Current,
+    Available { version: String },
+    Managed { manager: String, latest: String },
+}
+
+pub async fn check_update() -> Result<UpdateCheck, String> {
+    let omp = get().await?;
+    if !omp.info.supported {
+        return Err(format!("Update omp to {} or later first.", omp.info.min_version));
+    }
+    let bin = Path::new(&omp.info.path);
+    let mut env = omp.env.clone();
+    // omp looks itself up on PATH to decide which installer or manager owns the update.
+    if let Some(dir) = bin.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let paths = env.get("PATH").into_iter().flat_map(std::env::split_paths);
+        let path = std::env::join_paths(std::iter::once(dir.to_owned()).chain(paths)).map_err(|e| e.to_string())?;
+        env.insert("PATH".into(), path.to_string_lossy().into_owned());
+    }
+    env.remove("FORCE_COLOR");
+    env.insert("NO_COLOR".into(), "1".into());
+    let ran = exec(bin, &["update", "--check"], &env, None, None).await?;
+    // Tern owns its binary: omp reports the manager instead of looking up a release.
+    if let Some(manager) = update_manager(&ran.stdout).filter(|_| ran.ok) {
+        let package = crate::market::package("@oh-my-pi/pi-coding-agent").await.map_err(|e| format!("Managed by {manager}. {e}"))?;
+        let latest = package["version"].as_str().filter(|v| parse_version(v).is_some()).ok_or("npm returned no stable omp version")?;
+        return Ok(UpdateCheck::Managed { manager: manager.into(), latest: latest.into() });
+    }
+    update_result(ran)
+}
+
+fn update_manager(output: &str) -> Option<&str> {
+    let (_, managed) = output.split_once(" is installed and kept up to date by ")?;
+    managed.split_once("; update it from ").map(|(name, _)| name)
+}
+
+fn update_result(ran: Ran) -> Result<UpdateCheck, String> {
+    let output = ran.stdout.trim();
+    let error = ran.stderr.trim();
+    if ran.ok {
+        for line in output.lines().map(str::trim) {
+            if line.ends_with("Already up to date") {
+                return Ok(UpdateCheck::Current);
+            }
+            if let Some(version) = line.strip_prefix("New version available: ").filter(|v| parse_version(v).is_some()) {
+                return Ok(UpdateCheck::Available { version: version.to_owned() });
+            }
+        }
+    }
+    if !error.is_empty() {
+        Err(error.to_owned())
+    } else if !output.is_empty() {
+        Err(format!("No update result from omp: {output}"))
+    } else {
+        Err("omp update --check returned no output.".into())
+    }
+}
+
 fn parse_version(v: &str) -> Option<[u32; 3]> {
     let mut it = v.split(['.', '-']).map(|p| p.parse::<u32>().ok());
     Some([it.next()??, it.next()??, it.next()??])
@@ -326,6 +386,27 @@ fn parse_version(v: &str) -> Option<[u32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_check_reads_the_offer_not_the_version_header() {
+        let check = |stdout: &str| update_result(Ran { ok: true, stdout: stdout.into(), stderr: String::new() });
+        assert_eq!(check("Current version: 19.8.2\n✓ Already up to date"), Ok(UpdateCheck::Current));
+        assert_eq!(
+            check("Current version: 19.4.0\r\nCurrent channel: canary\r\nNew version available: 19.8.2-canary.1\r\n"),
+            Ok(UpdateCheck::Available { version: "19.8.2-canary.1".into() })
+        );
+        let reason = "/bin/omp is installed and kept up to date by Tern; update it from Tern.";
+        assert_eq!(update_manager(reason), Some("Tern"));
+        assert!(check(reason).is_err());
+        assert!(check("Current version: 19.8.2").is_err());
+        assert!(check("").is_err());
+    }
+
+    #[test]
+    fn update_check_surfaces_errors_even_after_a_version_line() {
+        let ran = Ran { ok: false, stdout: "Current version: 19.4.0".into(), stderr: "Failed to check for updates: offline\n".into() };
+        assert_eq!(update_result(ran), Err("Failed to check for updates: offline".into()));
+    }
 
     /// omp is `omp.exe` from its installer and bun, `omp.cmd` from npm; the first folder on PATH
     /// that has either wins, and in one folder the `.exe` does.

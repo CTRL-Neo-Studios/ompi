@@ -52,9 +52,9 @@ export function approveOnce(d: ApprovalDialog): Answer {
   return { value: once.value }
 }
 
-/** The tool an approval is for: the title is `Allow tool: <name>` and may carry details after it. */
+/** The gated tool (not its enclosing eval or bash call), from the bridge or omp's title. */
 export function approvalTool(d: ApprovalDialog): string | undefined {
-  return /^Allow tool: (\S+)/.exec(d.title)?.[1]
+  return typeof d.approval === 'object' ? d.approval.toolName : /^Allow tool: (\S+)/.exec(d.title)?.[1]
 }
 
 /** The approval's explanation, without the `Allow tool: <name>` heading. */
@@ -119,7 +119,7 @@ export function approvalView(d: ApprovalDialog, subject?: string, apps?: Readonl
       remember: [],
     }
   }
-  const tool = d.approval?.toolName ?? approvalTool(d)
+  const tool = approvalTool(d)
   const choices = approvalChoices(d)
   const actions: ApprovalAction[] = []
   const remember: ApprovalAction[] = []

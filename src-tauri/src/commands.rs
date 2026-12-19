@@ -53,6 +53,11 @@ pub async fn omp_info() -> Res<omp::OmpInfo> {
     omp::get().await.map(|o| o.info.clone())
 }
 
+#[tauri::command]
+pub async fn omp_check_update() -> Res<omp::UpdateCheck> {
+    omp::check_update().await
+}
+
 /// Every omp install found on this computer, for Settings › About.
 #[tauri::command]
 pub async fn omp_candidates() -> Res<Vec<omp::Candidate>> {

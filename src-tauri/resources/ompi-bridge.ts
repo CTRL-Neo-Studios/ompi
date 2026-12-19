@@ -16,7 +16,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 
-const VERSION = 26
+const VERSION = 27
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -255,6 +255,7 @@ interface AgentSession {
   setPlanReferencePath?(path: string): void
   hasBuiltInTool?(name: string): boolean
   getEnabledToolNames?(): string[]
+  forceHeadFold?(): Promise<void>
   refreshBaseSystemPrompt?(): Promise<void>
   /** Resolves once a memory setting change has restarted the session's memory. */
   settleMemoryBackend?(): Promise<void>
@@ -269,8 +270,15 @@ interface AgentSession {
   effectiveExtensionRoots?: unknown
   /** Where each provider's credential comes from (`auth/cascade.ts`). */
   modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
-  /** Reloads skills and slash commands, as omp's `/reload-plugins` does after clearing its plugin caches. */
+  /** `/reload keep` in omp 19.7.1+, and its predecessor. */
+  reloadContext?(keepCache: boolean): Promise<boolean>
   refreshSkillsAndCommands?(): Promise<void>
+  promptCustomMessage?(message: { customType: string, content: string, display: boolean, attribution: 'user' }, options: {
+    streamingBehavior: 'steer'
+    queueChipText: string
+    throwOnDrop: boolean
+    onPromptAdmitted(): void
+  }): Promise<boolean>
   /** omp's `/schedule`: inert until started (plans/W42 §3.8). */
   scheduledPrompts?: {
     readonly prompts: { id: number, text: string, dueAt: number }[]
@@ -554,6 +562,9 @@ function callPaths(input: Record<string, unknown>, cwd: string): string[] {
 
 const inside = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(pathSep) ? root : root + pathSep)
 
+// A workspace or memory change must take effect even while omp keeps the prompt cache warm.
+const refreshPrompt = (s?: AgentSession) => s?.forceHeadFold ? s.forceHeadFold() : s?.refreshBaseSystemPrompt?.()
+
 const str = (v: unknown, name: string): string => {
   if (typeof v !== 'string' || v === '') throw new Error(`${name} must be a non-empty string`)
   return v
@@ -625,7 +636,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // Where the `local` kind keeps its files for a project; its parent holds every kind's folder.
   let memoriesModule: Promise<{ getMemoryRoot?(agentDir: string, cwd: string): string }> | undefined
   const loadMemories = () => (memoriesModule ??= import('@oh-my-pi/pi-coding-agent/memories'))
-  // omp's plugin roots and their caches, which its `/reload-plugins` clears (`discovery/helpers`).
+  // omp's plugin roots and their caches (`discovery/helpers`).
   let discoveryModule: Promise<{ clearPluginRootsAndCaches?(extra?: readonly string[]): void, resolveActiveProjectRegistryPath?(cwd: string): Promise<string | null> }> | undefined
   const loadDiscovery = () => (discoveryModule ??= import('@oh-my-pi/pi-coding-agent/discovery/helpers'))
   /** The session's memory backend with the folder and project its hooks take. */
@@ -706,7 +717,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     inventory: await Promise.all([loadInventory(), loadSettings()]).then(([m, c]) => typeof m.loadAllExtensions === 'function' && !!c.cfgDisabledExtensions, () => false),
     keyProviders: await loadEnvKeys().then(m => typeof m.listProvidersWithEnvKey === 'function', () => false),
     files: await loadNatives().then(m => typeof m.fuzzyFind === 'function', () => false),
-    plugins: !!s?.refreshSkillsAndCommands && await loadDiscovery().then(m => typeof m.clearPluginRootsAndCaches === 'function', () => false),
+    plugins: !!(s?.reloadContext || s?.refreshSkillsAndCommands) && await loadDiscovery().then(m => typeof m.clearPluginRootsAndCaches === 'function', () => false),
     creator: !!(pi.getActiveTools && pi.setActiveTools && pi.sendMessage && pi.events),
     // The empty composer (plans/W35-empty-composer.md).
     predict: !!s?.runEphemeralTurn,
@@ -1129,7 +1140,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
           return { text: '' }
         case 'clear':
           await backend.clear(agentDir, cwd, s)
-          await s.refreshBaseSystemPrompt?.()
+          await refreshPrompt(s)
           return { text: '' }
         default:
           throw new Error(`unknown memory command ${String(a.verb)}`)
@@ -1381,16 +1392,45 @@ export default function ompiBridge(pi: ExtensionApi): void {
       }
     },
 
-    /** What omp's `/reload-plugins` does, without its line in the conversation: plugin caches
+    /** What omp's `/reload keep` does, without its line in the conversation: plugin caches
      *  cleared, skills and slash commands loaded again. Extensions and tools keep what the
      *  process started with (plans/W21-plugins.md §3.3). */
     async 'plugins.reload'(_a, ctx) {
       const s = requireSession()
       const m = await loadDiscovery()
-      if (!m.clearPluginRootsAndCaches || !s.refreshSkillsAndCommands) throw new Error('this omp version can\'t reload its plugins')
+      if (!m.clearPluginRootsAndCaches || !(s.reloadContext || s.refreshSkillsAndCommands)) throw new Error('this omp version can\'t reload its plugins')
       const project = await m.resolveActiveProjectRegistryPath?.(s.sessionManager?.getCwd?.() ?? ctx.cwd ?? '')
       m.clearPluginRootsAndCaches(project ? [project] : undefined)
-      await s.refreshSkillsAndCommands()
+      if (s.reloadContext) await s.reloadContext(true)
+      else await s.refreshSkillsAndCommands!()
+      return {}
+    },
+
+    // Text drafted by a side answer must never run as a slash command or prompt template.
+    async 'btw.inject'(a, ctx) {
+      const s = requireSession()
+      const content = str(a.text, 'text')
+      const message = { customType: 'btw-inject', content, display: true, attribution: 'user' as const }
+      if (!s.promptCustomMessage) {
+        if (!pi.sendMessage) throw new Error('This omp version cannot forward a side answer')
+        pi.sendMessage(message, { triggerTurn: true })
+        return {}
+      }
+      // An idle send runs the entire turn. Reply on admission, reporting any later failure separately.
+      const send = s.promptCustomMessage.bind(s)
+      await new Promise<void>((resolve, reject) => {
+        let admitted = false
+        send(message, {
+          streamingBehavior: 'steer', queueChipText: content, throwOnDrop: true,
+          onPromptAdmitted() {
+            admitted = true
+            resolve()
+          },
+        }).then(() => resolve(), (e: unknown) => {
+          if (admitted) ctx.ui.notify(`Side answer: ${e instanceof Error ? e.message : String(e)}`, 'error')
+          else reject(e)
+        })
+      })
       return {}
     },
 
@@ -1672,7 +1712,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const sm = s?.sessionManager
       if (root && sm?.addWorkspaceDirectory && !(sm.getAdditionalDirectories?.() ?? []).some(d => pathResolve(d) === root)) {
         await sm.addWorkspaceDirectory(root)
-        await s?.refreshBaseSystemPrompt?.()
+        await refreshPrompt(s)
       }
       if (mode && (mode.name !== previous?.name || mode.instructions !== previous.instructions)) {
         // `restore`: ompi giving a restarted process the mode the session already had.
@@ -1730,7 +1770,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
           await sm.addWorkspaceDirectory(f.path)
           added.push(f.path)
         }
-        if (added.length || removed.length) await s?.refreshBaseSystemPrompt?.()
+        if (added.length || removed.length) await refreshPrompt(s)
       }
       const worded = folders.length > 1 || folders.some(f => f.tags.length)
       const text = worded
@@ -1943,7 +1983,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     const choice = await ctx.ui.select(title, [GUARD_ALLOW, GUARD_FULL, GUARD_DENY])
     if (choice === GUARD_ALLOW && sm?.addWorkspaceDirectory) {
       await sm.addWorkspaceDirectory(folder)
-      await s?.refreshBaseSystemPrompt?.()
+      await refreshPrompt(s)
       return undefined
     }
     if (choice === GUARD_FULL) {
