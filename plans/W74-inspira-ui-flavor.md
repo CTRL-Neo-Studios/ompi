@@ -1,6 +1,6 @@
 # W74 — Inspira UI flavor pass
 
-Status: agreed as proposed, not built. Builds on [Focus](W12-focus.md), [entry points](entry-points.md), [Digitization](W64-design-language-aesthetic-v2.md) and [W73](W73-duplicate-session-and-better-queuing.md).
+Status: built. Builds on [Focus](W12-focus.md), [entry points](entry-points.md), [Digitization](W64-design-language-aesthetic-v2.md) and [W73](W73-duplicate-session-and-better-queuing.md). [Visual sources and license](../public/inspira-ui.txt).
 
 **Answer here. This is waiting. This is my draft.** Make these three things unmistakable before adding any effects. Give ompi a recognizable horizon at rest, light that responds to the pointer on Home, and a short movement when a selection changes. The conversation itself stays still apart from the existing live reveal.
 
@@ -58,4 +58,25 @@ Use short, interruptible transitions (roughly 120–180 ms; up to 320 ms for the
 3. **Appearance.** Compare all four layouts, day/night, custom accent, monochrome, reduced motion, 1× and Retina. Verify contrast, focus order, screen reader names and no layout jumps. Compare stills at rest and short recordings in motion. Keep only effects that clarify the target or give empty space character without competing with work.
 4. **Native cost.** Before W74.1 and after the pass, use the same machine, window, preset, data and production WKWebView. Repeat [W73’s workloads](W73-duplicate-session-and-better-queuing.md#9-reading-position-and-performance-baseline), including long and short question cases. Record matched idle foreground/background, first open, Home card motion, filter changes, drag and tab switching as well. Compare frame and input p95, frames over 33 ms, scroll drift, startup, CPU/GPU and peak memory against the paired baseline. Repeat noisy comparisons. Require no new idle work, no lost focus or settled scroll drift and no repeatable slowdown; simplify or cut the responsible effect now. Save the comparison for the separate [performance pass](PERFORMANCE.md), not a promise to fix visual regressions later.
 
-No implementation in this proposal. A broader performance pass follows separately; it is not numbered or approved here.
+### Native comparison for the performance pass
+
+Production frontend, debug Rust, macOS WKWebView, Digitization. Repeat with `bun test/perf/run.ts --build prod --label comparison --runs 'open@t40,file-drag@t40,tab-switch@t40,home-3@t0,startup-10@t0'`. Register the projects first: a fresh Home fixture changes the number of restored rows. Run `question-scroll@t2+motion~md` in a fresh process; `+motion` turns CSS motion **off**, not the system preference. The longer stream cases use [W73’s commands](W73-duplicate-session-and-better-queuing.md#9-reading-position-and-performance-baseline). Run `idle-cpu@t40` both normally and with `--background`.
+
+| Measurement | Before | W74 |
+|---|---:|---:|
+| Warm Home card motion, frame p95 | 19 ms | 19 ms |
+| Warm Search filters, frame p95 | 20 ms | 19–21 ms |
+| Home workload, frames over 33 ms | 1.5% | 1.4–1.9% |
+| Home web CPU / GPU process CPU, average | 24% / 5.5% | 23.3% / 6.2% |
+| Home web memory peak | 364 MB | 370 MB |
+| Warm startup, first rows / settled | 398 / 441 ms | 339 / 452 ms |
+| Open 40 turns, first content / settled | 119 / 1031 ms | 132 / 1037 ms |
+| Tab switch / drag feedback, input p95 | 45 / 17 ms | 47 / 17 ms |
+| Short question, frame p95 in fresh process | 37 ms | 33 ms |
+| Streaming prose / thinking, frame p95 | 19 / 18 ms | 18 / 19 ms |
+| Typing while streaming, input p95 | 15.3 ms | 11–17.3 ms |
+| Idle web CPU, foreground / background | 1.1% / 0.2% | 1.2% / 0.2% |
+
+Treat these as reference samples, not thresholds. Short-question frame p95 varied up to 44 ms in the combined runs. Across all four layouts the request checks preserved the draft and focus, stayed at the end when following and settled with zero reading drift. The drag probe sends Tauri-shaped events through the app’s drop router, including cancellation and dropping a real file and directory. It does not exercise Finder itself.
+
+A broader performance pass follows separately; it is not numbered or approved here.

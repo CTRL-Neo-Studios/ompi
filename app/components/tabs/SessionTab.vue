@@ -140,6 +140,7 @@ async function onTuiCommand(name: string, args: string, current: () => boolean) 
 // "Scroll to bottom" sits just above the island. (Nuxt UI's own button is placed at 86% of the
 // transcript's height, which lands behind the composer; UI-POLISH B4.)
 const island = useTemplateRef<HTMLElement>('island')
+const dock = useTemplateRef<HTMLElement>('dock')
 const scroller = shallowRef<HTMLElement | null>(null)
 const transcript = useTemplateRef<{ toNewest: () => Promise<void>, away: boolean, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
 const pageAway = ref(false)
@@ -324,6 +325,24 @@ watch(atStart, async (start) => {
 // Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
 // and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
 const rewinding = ref<{ index: number, plan: RewindPlan }>()
+// Reserve the live line, queue and actual draft first. An oversized stack scrolls with history.
+const oversized = ref(false)
+watchEffect((cleanup) => {
+  const panel = scroller.value
+  const group = dock.value
+  const request = island.value?.querySelector<HTMLElement>('.slot')
+  if (!panel || !group || !request || !active.value || !blocked.value) return
+  const resize = new ResizeObserver(() => {
+    if (!group.offsetHeight) return
+    const room = panel.clientHeight - Number.parseFloat(getComputedStyle(panel).scrollPaddingTop)
+      - (group.offsetHeight - request.offsetHeight)
+    group.style.setProperty('--request-room', `${room}px`)
+    oversized.value = room < request.offsetHeight
+  })
+  resize.observe(panel)
+  resize.observe(group)
+  cleanup(() => resize.disconnect())
+})
 function askRewind(i: number) {
   // The button is hidden while a reply streams (MessageItem's CSS); a keyboard path must not slip by.
   if (session.value.streaming.value) return
@@ -543,15 +562,14 @@ watch(
           </div>
         </div>
 
-        <!-- The island: the request slot fused to the top of the composer. -->
         <div
+          ref="dock"
           class="z-10 pb-4"
-          :class="atStart ? 'draft-page' : 'sticky bottom-0'"
+          :class="atStart ? 'draft-page' : blocked && oversized ? 'relative' : 'sticky bottom-0'"
         >
-          <span
+          <SessionHorizon
             v-if="atStart && !session.drafting.value && !session.submitting.value && !blocked && !strip"
-            class="etching horizon"
-            aria-hidden="true"
+            :tab="tab"
           />
           <NewSessionContext
             v-if="atStart"
@@ -667,7 +685,7 @@ watch(
             <Composer
               v-show="!session.readOnly.value"
               :session="session"
-              :fused="blocked"
+              :blocked="blocked"
               :requests="requests"
               :run-command="onTuiCommand"
             />
@@ -685,8 +703,9 @@ watch(
 <style scoped>
 .draft-page { position: relative; display: flex; flex-direction: column; margin-top: auto; padding-top: calc(var(--ui-header-height) + 1rem); }
 /* Keep the first keystroke anchored. Alerts and widgets above the draft take priority. */
-.draft-page .horizon { position: absolute; bottom: calc(100% - var(--ui-header-height) + 1.5rem); align-self: center; }
-.draft-page:not(:only-child) .horizon { visibility: hidden; }
+.draft-page .horizon { position: absolute; bottom: calc(100% - var(--ui-header-height) + 1.5rem); align-self: center; max-width: 100%; }
+/* The alerts container is always mounted, even when the draft has the page to itself. */
+:not(:empty) + .draft-page .horizon { visibility: hidden; }
 @media (max-height: 600px) {
   .draft-page .horizon { visibility: hidden; }
 }

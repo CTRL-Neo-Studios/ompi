@@ -32,6 +32,8 @@ const report = useReport()()
 const toast = useToast()
 const field = useTemplateRef('field')
 const results = useTemplateRef('results')
+const filterBar = useTemplateRef('filterBar')
+const { settings } = useSettings()
 const scope = ref('')
 const filter = ref<Filter>('All')
 const selected = ref<string>()
@@ -147,10 +149,31 @@ function reset() {
   selected.value = undefined
   if (results.value) results.value.scrollTop = 0
 }
-function chooseFilter(kind: Filter) {
+function revealFilter(button: Element | null | undefined) {
+  const bar = filterBar.value
+  if (bar && bar.scrollWidth > bar.clientWidth) {
+    button?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'instant' })
+  }
+}
+useResizeObserver(filterBar, () => revealFilter(filterBar.value?.querySelector('[aria-pressed="true"]')))
+
+function chooseFilter(kind: Filter, event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
+  const travel = kind !== filter.value && settings.value.appearance.layout !== 'minimal'
+    && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  // Read the moving fill, not the old button, so a rapid second choice continues from mid-flight.
+  const from = travel && filterBar.value?.querySelector('.filter-fill')?.getBoundingClientRect()
+  const to = from && button.getBoundingClientRect()
+  revealFilter(button)
   filter.value = kind
   reset()
   focus()
+  if (from && to && to.width) {
+    nextTick(() => button.querySelector('.filter-fill')?.animate([
+      { transform: `translateX(${from.left - to.left}px) scaleX(${from.width / to.width})` },
+      { transform: 'none' },
+    ], { duration: 120, easing: 'ease-out' }))
+  }
 }
 function chooseScope(id: string) {
   scope.value = id === '*' ? '' : id
@@ -340,18 +363,24 @@ watch(open, (on) => {
       </div>
       <div
         v-if="main"
+        ref="filterBar"
         role="group"
         aria-label="Result type"
-        class="flex gap-1 overflow-x-auto px-3 py-2"
+        class="isolate flex gap-1 overflow-x-auto px-3 py-2"
       >
         <button
           v-for="kind in filters"
           :key="kind"
           type="button"
           :aria-pressed="filter === kind"
-          class="rounded-full px-2.5 py-1 text-[13px] font-medium text-muted hover:bg-elevated aria-pressed:bg-primary/10 aria-pressed:text-primary"
-          @click="chooseFilter(kind)"
+          class="result-filter relative shrink-0 scroll-mx-1 rounded-full px-2.5 py-1 text-[13px] font-medium text-muted underline-offset-4 aria-pressed:text-highlighted aria-pressed:underline aria-[pressed=false]:hover:bg-elevated"
+          @click="chooseFilter(kind, $event)"
         >
+          <span
+            v-if="filter === kind"
+            aria-hidden="true"
+            class="filter-fill pointer-events-none absolute inset-0 -z-10 origin-left rounded-full bg-primary/10"
+          />
           {{ kind }}
         </button>
       </div>
@@ -480,3 +509,19 @@ watch(open, (on) => {
     </template>
   </UModal>
 </template>
+
+<style scoped>
+.result-filter:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: 2px; }
+/* Keep the ordered edge anchored to the destination, never stretched by the travelling fill. */
+:root[data-preset="digitization"] .result-filter[aria-pressed="true"]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--ui-primary);
+  opacity: .16;
+  mask: url('/bayer-edge.svg') left center / 64px 8px repeat-y;
+}
+</style>

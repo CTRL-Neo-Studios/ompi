@@ -61,7 +61,7 @@
   --ui-error: #b3402c;
   --ui-warning: #b26a00;
 
-  /* A request that blocks the model (approvals): a warm card fused to the composer. */
+  /* A request that blocks the model (approvals): a warm card above the composer. */
   --ask: #fbf3e4;
   --ask-line: #e5cfa3;
 
@@ -314,19 +314,17 @@ html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
    body keeps `auto` and nothing below restyles. Menus and popovers (no scrim) keep the lock. */
 body:has(> [data-slot="overlay"]) { pointer-events: auto !important; }
 
-/* The island's rim is lit, dimly, by whatever part of the field is passing beneath it (`--rim`).
-   Registered as non-inheriting so the field's writes restyle the island and its rim, not
-   everything inside it; the rim takes it explicitly. */
+/* Keep the moving rim on the editor itself, clear of the request and queue above it. */
 @property --rim { syntax: '*'; inherits: false; }
 .island { position: relative; }
-html:is([data-preset="clean"], [data-preset="digitization"]) .island::after {
+html:is([data-preset="clean"], [data-preset="digitization"]) .composer::after {
   --rim: inherit;
   content: '';
   position: absolute;
-  inset: 0;
+  inset: -1px;
   z-index: 1;
   padding: 1px;
-  border-radius: 12px;
+  border-radius: inherit;
   pointer-events: none;
   background: var(--rim, none);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -450,7 +448,6 @@ html[data-preset="minimal"] .deco { display: none; }
   pointer-events: none;
   background: var(--ui-text-muted);
   mask-repeat: no-repeat;
-  &.horizon { width: 176px; height: 56px; mask-image: url('/illustrations/horizon.svg'); }
   &.telescope { width: 112px; height: 64px; mask-image: url('/illustrations/telescope.svg'); }
   &.agents { mask-image: url('/illustrations/agents.svg'); }
   &.sheets { mask-image: url('/illustrations/sheets.svg'); }
@@ -635,13 +632,13 @@ html[data-preset="technical"] :is(.composer, .ask) {
 html[data-preset="technical"] .composer.soft-edge::before { display: none; }
 /* A short shadow: the composer sits a few pixels above the panel's bottom edge, which cut a longer one off. */
 html[data-preset="technical"] .composer { box-shadow: inset 0 1px 0 var(--shine), 0 6px 16px -6px #00000030; }
-html[data-preset="technical"] .composer.fused { box-shadow: 0 6px 16px -6px #00000030; }
-html[data-preset="technical"] .ask { position: relative; border-bottom: 0; box-shadow: inset 0 1px 0 var(--shine); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
+html[data-preset="technical"] .queue-shelf + .composer { box-shadow: 0 6px 16px -6px #00000030; }
+html[data-preset="technical"] .ask { position: relative; box-shadow: inset 0 1px 0 var(--shine); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
 html[data-preset="technical"] .ask::after { content: ''; position: absolute; top: 13px; right: -1px; width: 20px; border-top: 1px solid var(--shine); transform-origin: right center; transform: rotate(45deg); }
 html[data-preset="technical"] .composer [data-slot="body"] { display: flex; }
 /* `>` in the accent before where you type. (The prompt hides its own ::before.) */
 html[data-preset="technical"] .composer [data-slot="body"]::before { content: '>' !important; display: block !important; position: static !important; margin-right: 8px; font-family: var(--font-mono); line-height: 1.75; color: var(--ui-primary); background: none !important; }
-html[data-preset="technical"] .qopt.on { background: none; border-color: var(--ui-text-highlighted); }
+html[data-preset="technical"] .qopt.on { box-shadow: inset 2px 0 var(--ui-text-highlighted); }
 html[data-preset="technical"] .big b { font-size: 36px; }
 
 /* Usage in Technical: the year as a halftone, each day a dot sized by its spend; the dialog is glass. */

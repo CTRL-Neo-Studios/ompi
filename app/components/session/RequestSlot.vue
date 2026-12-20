@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The request slot (UI-OVERHAUL §7, Island): anything blocking the model waits in one card that
-// grows out of the top of the composer, rounded on top and fused to it below. In order: a rewind
+// sits above the queue and draft. In order: a rewind
 // waiting for confirmation, omp's dialogs as they arrived (approvals, questions, choices), then
 // plan review. Enter picks the primary action and Esc the dismissing one, from inside the card or
 // from an empty composer (`primary`, `dismiss`). Dialog time limits are enforced here.
@@ -208,15 +208,16 @@ const ping = ref(false)
 function focusControl(field?: HTMLElement) {
   const el = card.value
   if (!el || !props.active || !open.value || (field && !el.contains(field))) return
-  if (!field) el.scrollTop = 0
+  const body = el.querySelector<HTMLElement>('.q') ?? el
+  if (!field) body.scrollTop = 0
   const target = field ?? el
   target.focus({ preventScroll: true })
   if (!field) return
   // Reveal an overflowing input inside the card, never by scrolling its sticky ancestors.
-  const box = el.getBoundingClientRect()
+  const box = body.getBoundingClientRect()
   const rect = field.getBoundingClientRect()
-  if (rect.bottom > box.bottom) el.scrollTop += rect.bottom - box.bottom + 12
-  else if (rect.top < box.top) el.scrollTop += rect.top - box.top - 12
+  if (rect.bottom > box.bottom) body.scrollTop += rect.bottom - box.bottom + 12
+  else if (rect.top < box.top) body.scrollTop += rect.top - box.top - 12
 }
 watch(() => current.value?.key, async (k) => {
   const hadFocus = card.value?.contains(document.activeElement)
@@ -248,7 +249,7 @@ watch(() => current.value?.key, async (k) => {
         ref="card"
         tabindex="-1"
         class="ask"
-        :class="{ calm: shown.kind !== 'approval', ping }"
+        :class="{ calm: shown.kind !== 'approval', questions: shown.kind === 'questions' && questionsForm, ping }"
         role="dialog"
         :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : shown.kind === 'offer' ? 'omp made a plugin' : 'Question from omp'"
         @keydown="onKey"
@@ -485,7 +486,7 @@ watch(() => current.value?.key, async (k) => {
 </template>
 
 <style scoped>
-/* Grows out of the composer when a request arrives and folds back when it is answered. */
+/* The gap folds away with the request, not with the queue. */
 .slot { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .22s var(--ease-out); }
 .slot.open { grid-template-rows: 1fr; }
 .slot > div { overflow: hidden; min-height: 0; }
@@ -494,13 +495,19 @@ watch(() => current.value?.key, async (k) => {
   overflow-y: auto;
   background: var(--ask);
   border: 1px solid var(--ask-line);
-  border-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  margin-bottom: 8px;
+  border-radius: 12px;
   padding: 12px;
   font-size: 14px;
   opacity: 0;
   outline: none;
   transition: opacity .18s ease-out, background-color .18s, border-color .18s;
+}
+.ask.questions:has(.q) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: clamp(9.5rem, var(--request-room, 60dvh) - 8px, 21rem);
 }
 .slot.open .ask { opacity: 1; }
 .ask.calm { background: var(--ui-bg); border-color: var(--ui-border); }

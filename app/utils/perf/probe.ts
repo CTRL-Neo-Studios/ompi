@@ -13,6 +13,7 @@ import { openView, useUi } from '~/composables/useUi'
 import { useWorkspaces, workspaceId } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import { enablePerf, perfSpan } from '~/utils/perf'
+import { isWindows } from '~/utils/platform'
 import type { Layout } from '~/utils/settings'
 import { STREAM_PAGE, pasteText, streamOf } from './streams'
 import type { Stream } from './streams'
@@ -65,9 +66,9 @@ const OFF_CSS: Record<string, string> = {
   blur: '*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
   // The canvas stops painting; its JS loop runs on unless it checks `perfOff('field')`.
   field: '.field-under{display:none!important}',
-  // `--rim` is written inline on `.island` and drawn by its `::after`; the write itself goes on
+  // `--rim` is written inline on `.composer` and drawn by its `::after`; the write itself goes on
   // unless the field checks `perfOff('rim')`.
-  rim: '.island{--rim:none!important}.island::after{display:none!important}',
+  rim: '.composer{--rim:none!important}.composer::after{display:none!important}',
   fade: '.comark-fade,.comark-fade-marker::marker{animation:none!important}',
   layer: '.view-in,.view-enter-active{will-change:auto!important;animation:none!important}',
   motion: '*,*::before,*::after{transition:none!important;animation:none!important}',
@@ -1080,12 +1081,12 @@ async function startup(path: string, seconds: number): Promise<void> {
   }
 }
 
-/** Exercise native hit testing without importing a file or opening the folder outside the editor. */
+/** Cross the target, cancel, then drop a real fixture file and folder without sending them. */
 async function fileDrag() {
   const target = shown('.composer')!
   const router = useDropRouter()
   const { x, y, width, height } = target.getBoundingClientRect()
-  const scale = navigator.userAgent.includes('Windows') ? devicePixelRatio : 1
+  const scale = isWindows ? devicePixelRatio : 1
   try {
     for (let i = 0; i < 10; i++) {
       const position = new PhysicalPosition((x + width / 2) * scale, (y + (i % 2 ? -12 : height / 2)) * scale)
@@ -1102,6 +1103,18 @@ async function fileDrag() {
   }
   await nextFrame()
   if (target.querySelector('.drop-target')) throw new Error('Cancelled drag did not clear')
+  const s = useTabs().activeSession.value
+  const open = current?.open
+  if (!s || s.drafting.value || !open?.file || open.file !== s.sessionFile.value) throw new Error('Expected an empty draft on a fixture')
+  const position = new PhysicalPosition((x + width / 2) * scale, (y + height / 2) * scale)
+  const paths = [open.file, open.cwd]
+  router.dispatch({ type: 'enter', position, paths })
+  if (router.hovered.value?.el() !== target) throw new Error('Drop missed the editor')
+  router.dispatch({ type: 'drop', position, paths })
+  await waitFor(() => s.draft.files.value.includes(paths[0]!) && s.draft.text.value.includes(open.cwd), 'Missing attachment or folder path')
+  s.draft.files.value = []
+  composer().clear()
+  await nextFrame()
 }
 
 /** `home-N` (QoL1 P2): N projects under `path`, 20 sessions each. Adds the project folders (the
@@ -1314,7 +1327,16 @@ async function questionScroll(): Promise<void> {
     phase = id
     feed({ type: 'agent_start' })
     dialog(id, request)
-    await until(() => slot.classList.contains('open') && slot.offsetHeight === card().offsetHeight, 'card did not open')
+    await until(() => slot.classList.contains('open') && slot.offsetHeight >= card().offsetHeight, 'card did not open')
+    const body = card().querySelector<HTMLElement>('.q')!
+    const choices = body.querySelectorAll<HTMLButtonElement>('.qopt')
+    const footer = card().querySelector<HTMLElement>('.qfoot')!
+    if (choices[0]!.querySelector('span')!.offsetLeft !== choices[9]!.querySelector('span')!.offsetLeft) throw new Error('Choices lose alignment after 9')
+    for (const top of [body.scrollHeight, 0]) {
+      body.scrollTop = top
+      const rect = footer.getBoundingClientRect()
+      if (rect.top < body.getBoundingClientRect().bottom - 1 || rect.bottom > Math.min(innerHeight, card().getBoundingClientRect().bottom)) throw new Error('Question actions not visible')
+    }
     sample('open')
   }
   const key = (key: string) => card().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
@@ -1393,9 +1415,9 @@ async function questionScroll(): Promise<void> {
     const note = card().querySelector<HTMLInputElement>('.qnote input')!
     note.value = 'Fixture note'
     note.dispatchEvent(new Event('input', { bubbles: true }))
-    click('.qfoot button')
-    await until(() => !!card().querySelector('.q input:focus') && !!card().querySelector('.qfoot button:nth-child(2)'), 'next field did not take focus')
-    click('.qfoot button:nth-child(2)')
+    click('.qfoot button:last-child')
+    await until(() => !!card().querySelector('.q input:focus'), 'next field did not take focus')
+    click('.qfoot button:last-child')
     await resume()
     detail.draftPreserved = s.draft.text.value === draft
     feed({ type: 'queue_update', steering: [], followUp: [] })
@@ -1404,7 +1426,7 @@ async function questionScroll(): Promise<void> {
 
     await open('override', form)
     click('.qopt')
-    click('.qfoot button')
+    click('.qfoot button:last-child')
     await nextFrame()
     await readUp(950)
     await resume()

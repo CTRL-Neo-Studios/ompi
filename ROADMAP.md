@@ -58,12 +58,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W71 | Resolve Git conflicts after a pull or other local operation: take a whole file or combine lines in a full-width Local / Result / Incoming editor. Built | [plans/W71-conflict-resolution.md](plans/W71-conflict-resolution.md) |
 | W72 | Queue and session control: steer or recover queued messages, edit to-dos, save a handoff, reconnect or clear context, and review interrupted work before continuing. Built | [plans/W72-queue-and-session-control.md](plans/W72-queue-and-session-control.md) |
 | W73 | Duplicate saved sessions into new tabs, queue messages by default with Edit and Send now, keep the reading position through questions, and reveal answers and full-height, tighter live reasoning without a trailing glyph. Built | [plans/W73-duplicate-session-and-better-queuing.md](plans/W73-duplicate-session-and-better-queuing.md) |
+| W74 | Separate questions from the queue and draft, add light on Home and New session, a moving Search selection and clearer file drops. Built | [plans/W74-inspira-ui-flavor.md](plans/W74-inspira-ui-flavor.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W74 | [Inspira UI](https://inspira-ui.com/docs/en/getting-started) flavor pass: separate questions from the queue and draft, then add light on Home and New session, a moving Search selection and clearer file drops. Agreed as proposed | [plans/W74-inspira-ui-flavor.md](plans/W74-inspira-ui-flavor.md) |
+| — | Nothing waiting | — |
 
 ## Later
 

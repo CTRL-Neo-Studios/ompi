@@ -2,8 +2,7 @@
 // The composer (UI-OVERHAUL §7, Island): Enter and Ctrl/⌘Enter send or queue a follow-up;
 // Esc stops and takes back pending input. `/` autocompletes commands, `@` files (plans/W15);
 // TUI-only commands map to ompi features or are refused. With a request waiting in the slot
-// above (`requests`), Enter and Esc in an empty composer answer it instead. `fused` squares the
-// top corners to join the slot's card. With
+// above (`requests`), Enter and Esc in an empty composer answer it instead. With
 // Settings › Appearance › Composer › "Format Markdown as you type" on, the text box is
 // `ComposerEditor` (its own chunk, never loaded otherwise); either way the arrows in the corner
 // make the box tall for a long message, until it's sent.
@@ -32,7 +31,7 @@ const ComposerEditor = defineAsyncComponent(() => import('./ComposerEditor.vue')
 
 const props = defineProps<{
   session: Session
-  fused?: boolean
+  blocked?: boolean
   requests?: { primary: () => boolean, dismiss: () => boolean }
   runCommand: (name: string, args: string, current: () => boolean) => Promise<unknown>
 }>()
@@ -205,7 +204,7 @@ function attached(token: string): boolean {
 const warning = shallowRef<Refusal>()
 const sending = ref(false)
 const held = ref(false)
-const blocked = computed(() => sending.value || props.session.admitting.value || props.session.controlBusy.value)
+const sendBusy = computed(() => sending.value || props.session.admitting.value || props.session.controlBusy.value)
 watch([text, files, images, pastes, () => props.session.openAgent.value, () => props.session.handle.value], () => {
   warning.value = undefined
   held.value = false
@@ -393,10 +392,10 @@ const agentBusy = computed(() => !!agent.value?.busy)
  *  watches (W39.D5). */
 const agentWakes = computed(() => !!agent.value && !agent.value.busy && !agent.value.advisor && props.session.caps.value.agents)
 
-const commandBusy = computed(() => props.session.phase.value !== 'idle' || props.session.shellRunning.value || !!props.session.pendingPrompt.value || !!props.fused)
+const commandBusy = computed(() => props.session.phase.value !== 'idle' || props.session.shellRunning.value || !!props.session.pendingPrompt.value || !!props.blocked)
 async function send(mode: 'send' | 'reload' | number | 'reset') {
   if (!active() || pasteAsk.value !== undefined) return
-  if (blocked.value) {
+  if (sendBusy.value) {
     held.value = props.session.drafting.value
     return
   }
@@ -688,7 +687,7 @@ function editQueued() {
  *  user (plans/W35 §3.1). */
 const suggestion = computed(() => {
   const s = props.session
-  return agent.value || props.fused || s.planning.value || s.streaming.value || s.admitting.value || waiting.value || recalled.value >= 0 ? undefined : s.side.value.suggestion
+  return agent.value || props.blocked || s.planning.value || s.streaming.value || s.admitting.value || waiting.value || recalled.value >= 0 ? undefined : s.side.value.suggestion
 })
 // Asked once for each of the model's answers, while this session is in front with an empty
 // composer and nothing waiting on the user (W35.D7); the answer lands in the session file.
@@ -697,12 +696,12 @@ watchEffect(() => {
   const s = props.session
   const side = s.side.value
   if (!s.caps.value.predict || !s.allowSideTurns.value || side.asked || !side.anchor || side.anchor === askedFor) return
-  if (tabs.activeSession.value !== s || text.value || props.fused || agent.value || s.planning.value || s.admitting.value || s.pendingPrompt.value || waiting.value) return
+  if (tabs.activeSession.value !== s || text.value || props.blocked || agent.value || s.planning.value || s.admitting.value || s.pendingPrompt.value || waiting.value) return
   askedFor = side.anchor
   void s.predict().catch(() => undefined)
 })
 // omp's recap after a pause waits while a draft is being written or a request waits (W35 §3.3).
-const recapHeld = computed(() => !props.session.allowSideTurns.value || !!text.value.trim() || !!props.fused || props.session.admitting.value || !!props.session.pendingPrompt.value || waiting.value)
+const recapHeld = computed(() => !props.session.allowSideTurns.value || !!text.value.trim() || !!props.blocked || props.session.admitting.value || !!props.session.pendingPrompt.value || waiting.value)
 watch([recapHeld, () => props.session.caps.value.recap, () => props.session.handle.value], ([held, on, h]) => {
   if (on && h !== undefined) void props.session.holdRecap(held).catch(() => undefined)
 }, { immediate: true })
@@ -746,12 +745,13 @@ const placeholder = computed(() =>
     <QueuedMessages
       v-if="!agent"
       :session="session"
+      :blocked="blocked"
       @edit="editQueued"
     />
     <div
       ref="root"
       class="composer soft-edge"
-      :class="{ fused, tall }"
+      :class="{ tall }"
     >
       <!-- Above the transcript blur, below the writing surface. -->
       <canvas
@@ -773,10 +773,15 @@ const placeholder = computed(() =>
         :class="{ over: dropping }"
       >
         <template v-if="dropping">
-          <UIcon
-            name="i-lucide-paperclip"
-            class="size-4"
-          />
+          <span
+            class="drop-tile"
+            aria-hidden="true"
+          >
+            <UIcon
+              name="i-lucide-paperclip"
+              class="size-4"
+            />
+          </span>
           <span>Drop to attach. A folder goes in as its path.</span>
         </template>
       </div>
@@ -1226,7 +1231,7 @@ const placeholder = computed(() =>
                 :title="`${sendLabel} · Enter`"
                 :aria-label="sendLabel"
                 class="ms-1 size-8 shrink-0 justify-center rounded-full p-0 disabled:bg-accented disabled:text-muted disabled:opacity-100 motion-safe:transition-[background-color,color,scale] motion-safe:enabled:active:scale-95"
-                :disabled="blocked || !hasDraft || pasteAsk !== undefined"
+                :disabled="sendBusy || !hasDraft || pasteAsk !== undefined"
                 @mousedown.prevent
                 @click.prevent="send('send')"
               />
@@ -1270,7 +1275,7 @@ const placeholder = computed(() =>
 @media (prefers-reduced-motion: no-preference) {
   .composer { transition: border-radius .22s var(--ease-out), border-color .2s var(--ease-out); }
 }
-.composer.fused { border-radius: 0 0 12px 12px; }
+.queue-shelf + .composer { border-radius: 0 0 12px 12px; }
 .composer :deep(:is(textarea, .ProseMirror)) { caret-color: var(--ui-primary); }
 .composer :deep(.ProseMirror [data-placeholder]::before) { color: var(--ui-text-muted); }
 /* About 60% of the panel: room to write a long message and see it whole. The textarea sizes
@@ -1285,6 +1290,7 @@ const placeholder = computed(() =>
   align-items: center;
   justify-content: center;
   gap: 8px;
+  padding: 0 2rem;
   border: 1.5px dashed color-mix(in srgb, var(--ui-primary) 45%, transparent);
   border-radius: inherit;
   font-size: 13px;
@@ -1295,8 +1301,38 @@ const placeholder = computed(() =>
 .drop-target.over {
   border-style: solid;
   border-color: var(--ui-primary);
-  background: color-mix(in srgb, var(--ui-bg) 78%, var(--ui-primary));
+  bottom: 46px;
+  border-bottom: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  background: color-mix(in srgb, var(--ui-bg) 94%, var(--ui-primary));
+  color: var(--ui-text-highlighted);
 }
+.drop-tile { display: grid; place-items: center; flex: none; }
+:root:not([data-preset="minimal"]) .drop-target.over::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(var(--ui-primary) 1px, transparent 1px),
+    linear-gradient(90deg, var(--ui-primary) 1px, transparent 1px);
+  background-size: 14px 14px;
+  mask-image: radial-gradient(ellipse, transparent 25%, #000);
+  opacity: .16;
+}
+:root:not([data-preset="minimal"]) .drop-tile {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border-accented);
+  background: var(--ui-bg-elevated);
+  color: var(--ui-primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-preset="minimal"]) .drop-tile { animation: lift .16s var(--ease-out); }
+  :root[data-preset="digitization"] .drop-tile { animation-timing-function: steps(4); }
+}
+@keyframes lift { from { transform: translateY(4px) scale(.88); } }
 /* Keep the transcript frosted beneath the composer's glow. */
 :root:is([data-preset="clean"], [data-preset="digitization"]) .composer {
   --shine: #ffffffea;
@@ -1307,7 +1343,7 @@ const placeholder = computed(() =>
   box-shadow: inset 0 1px var(--shine), 0 2px 4px -2px #0001, 0 8px 18px -10px #0002;
 }
 :root:is([data-preset="clean"], [data-preset="digitization"]).dark .composer { --shine: #ffffff18; }
-:root:is([data-preset="clean"], [data-preset="digitization"]) .composer.fused { --shine: transparent; }
+:root:is([data-preset="clean"], [data-preset="digitization"]) .queue-shelf + .composer { --shine: transparent; }
 :root:is([data-preset="clean"], [data-preset="digitization"]) .composer:focus-within { border-color: color-mix(in srgb, var(--ui-primary) 12%, transparent); }
 /* Its own layer, so its frames don't repaint the frosted composer around it. */
 .lights-row { position: absolute; bottom: 0; left: 0; display: none; width: 100%; height: 12px; pointer-events: none; transform: translateZ(0); }

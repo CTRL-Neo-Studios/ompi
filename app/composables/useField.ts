@@ -130,7 +130,7 @@ export function useField(): FieldApi {
       const watched = new Set<Element>()
       const shown = new WeakMap<Element, boolean>()
       let p = new DOMRect()
-      let island: HTMLElement | undefined
+      let composer: HTMLElement | null | undefined
       let matrix: CanvasRenderingContext2D | null | undefined
       let islandRect: DOMRect | undefined
       let composerRect: DOMRect | undefined
@@ -261,11 +261,11 @@ export function useField(): FieldApi {
       function measure(technical: boolean) {
         if (refs) collect()
         dirty = false
-        island = islands.find(e => shown.get(e))
-        const composer = island?.querySelector<HTMLElement>('.composer')
+        const island = islands.find(e => shown.get(e))
+        composer = island?.querySelector<HTMLElement>('.composer')
         matrix = composer?.querySelector<HTMLCanvasElement>('canvas.field-under.matrix')?.getContext('2d')
         if (technical) p = panel.getBoundingClientRect()
-        islandRect = island?.getBoundingClientRect()
+        islandRect = technical ? island?.getBoundingClientRect() : undefined
         composerRect = composer?.getBoundingClientRect()
         locatePointer()
         headerRect = technical ? panel.querySelector(':scope > header')?.getBoundingClientRect() : undefined
@@ -287,7 +287,7 @@ export function useField(): FieldApi {
         errorSpot = gaussian(error)
       }
 
-      // `--rim` is written only when its value or its island changes.
+      // `--rim` is written only when its value or its editor changes.
       let rimOn: HTMLElement | undefined
       let rimFailed = false
       let rimValue = ''
@@ -384,7 +384,7 @@ export function useField(): FieldApi {
       /** The soft layer needs no device-pixel detail. Its CSS opacity caps even a
        *  six-way overlap at the caret, independent of typing speed. */
       function paintPanel(alive: boolean, updateRim: boolean) {
-        if (!matrix || !island || !islandRect || !composerRect) return
+        if (!matrix || !composer || !composerRect) return
         const c = matrix
         const b = composerRect
         fit(c, b.width, b.height, 0.5)
@@ -432,19 +432,18 @@ export function useField(): FieldApi {
         c.globalAlpha = 1
 
         // The rim takes the field's colour along the box, strongest over a crest.
-        if (!perfOff('rim') && (updateRim || island !== rimOn || red > 0 || rimFailed)) {
+        if (!perfOff('rim') && (updateRim || composer !== rimOn || red > 0 || rimFailed)) {
           rimFailed = red > 0
-          const r = islandRect
-          const mid = alive ? b.left + b.width * swarm.blobs[0]!.x : r.left + r.width / 2
+          const mid = b.left + b.width * (alive ? swarm.blobs[0]!.x : 0.5)
           const lit = alive ? swarm.glow : 1
           const band = red > 0.5 ? errorColours : colours.value
           const stops = Array.from({ length: 13 }, (_, i) => {
-            const x = r.left + (r.width * i) / 12
+            const x = b.left + (b.width * i) / 12
             const fall = 1 - Math.abs(x - mid) / Math.max(rx, 60)
             const t = Math.min(1, lit * smooth(0, 0.7, fall) * (0.4 + 0.75 * smooth(0.36, 0.78, wave(x, b.top + b.height * 0.56, motion.clock))))
             return `color-mix(in srgb, ${tint(band, 0.4 + 0.6 * t)} ${Math.round(t * 62)}%, transparent)`
           })
-          rim(island, `linear-gradient(90deg, ${stops.join(', ')})`)
+          rim(composer, `linear-gradient(90deg, ${stops.join(', ')})`)
         }
       }
 
