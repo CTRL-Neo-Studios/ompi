@@ -112,6 +112,37 @@ describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session co
     }
   }, 10_000)
 
+  test('duplicating an open saved session keeps its lease, history and artifacts without a turn', async () => {
+    await begin()
+    await data('abort_and_restore_queue')
+    await omp.waitFor(f => f.type === 'agent_end')
+    await data('clear_context')
+    await data('set_session_name', { name: 'Original' })
+    const { sessionId, sessionFile } = await data('get_state') as { sessionId: string, sessionFile: string }
+    const artifact = (path: string) => join(path.replace(/\.jsonl$/, ''), 'local', 'saved.txt')
+    await Bun.write(artifact(sessionFile), 'kept')
+    const before = await Bun.file(sessionFile).text()
+    const id = crypto.randomUUID()
+    const copy = await startOmp({ omp: bin, isolatedHome: home, cwd: home, args: ['--fork', sessionFile, '--session-id', id] })
+    try {
+      const state = (await copy.request({ type: 'get_state' })).data as Frame
+      expect(state).toMatchObject({ sessionId: id, sessionName: 'Original', messageCount: 0, model: { id: 'controlled' } })
+      const file = String(state.sessionFile)
+      expect(file).not.toBe(sessionFile)
+      expect(await Bun.file(artifact(file)).text()).toBe('kept')
+      const entries = ((await copy.request({ type: 'get_entries' })).data as Frame).entries as Frame[]
+      expect(entries.some(e => e.type === 'reset_boundary')).toBe(true)
+      expect(await copy.request({ type: 'set_session_name', name: 'Copy of Original' })).toMatchObject({ success: true })
+      expect(await data('get_state')).toMatchObject({ sessionId, sessionFile, sessionName: 'Original' })
+      expect(await data('get_session_lease', { sessionIds: [sessionId] })).toEqual({ held: [sessionId], unknown: [] })
+      expect(await Bun.file(sessionFile).text()).toBe(before)
+      expect(requests).toHaveLength(1)
+    }
+    finally {
+      await copy.close()
+    }
+  }, 30_000)
+
   test('local controls do not prompt; clear persists a boundary, not a replacement session', async () => {
     const { sessionId, sessionFile } = await data('get_state') as { sessionId: string, sessionFile: string }
     expect(await data('handoff', { local: true })).toBeNull()

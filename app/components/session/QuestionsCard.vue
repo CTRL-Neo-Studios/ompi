@@ -10,7 +10,7 @@ import type { DeckState } from '~/utils/omp/questions'
 import { answeredCount, deckAnswer, deckCurrent, deckUndo, dragVerdict, isAnswered, pickedText, questionSteps } from '~/utils/omp/questions'
 
 const props = defineProps<{ form: HtmlForm }>()
-const emit = defineEmits<{ submit: [input: FormInput, notes: Record<number, string | undefined>], cancel: [] }>()
+const emit = defineEmits<{ submit: [input: FormInput, notes: Record<number, string | undefined>], cancel: [], focusControl: [field?: HTMLElement] }>()
 
 const steps = computed(() => questionSteps(props.form))
 const input = ref<FormInput>(initialInput(props.form))
@@ -154,10 +154,15 @@ function onKey(e: KeyboardEvent) {
 defineExpose({ onKey })
 
 const textInput = useTemplateRef<{ inputRef?: HTMLInputElement, textareaRef?: HTMLTextAreaElement }>('textInput')
+const noteInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('noteInput')
 watch([at, phase], () => nextTick(() => {
-  const el = textInput.value?.inputRef ?? textInput.value?.textareaRef
-  el?.focus()
+  emit('focusControl', textInput.value?.inputRef ?? textInput.value?.textareaRef ?? noteInput.value?.inputRef)
 }))
+async function addNote(field: number) {
+  noting.value[field] = true
+  await nextTick()
+  emit('focusControl', noteInput.value?.inputRef)
+}
 </script>
 
 <template>
@@ -268,17 +273,17 @@ watch([at, phase], () => nextTick(() => {
           >
             <UInput
               v-if="noting[step.field] || notes[step.field]"
+              ref="noteInput"
               v-model="notes[step.field]"
               :placeholder="`Note for ${pickedText(form, input, step.field)}`"
               :aria-label="`Note for ${pickedText(form, input, step.field)}`"
               size="sm"
               class="w-full"
-              autofocus
             />
             <button
               v-else
               type="button"
-              @click="noting[step.field] = true"
+              @click="addNote(step.field)"
             >
               Add a note
             </button>

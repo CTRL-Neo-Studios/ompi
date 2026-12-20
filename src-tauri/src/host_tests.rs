@@ -65,6 +65,7 @@ fn fake(scenario: &str) -> SpawnArgs {
         key: format!("test-{}", KEY.fetch_add(1, Ordering::Relaxed)),
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
         resume: None,
+        fork: None,
         model: None,
         api_key: None,
         extra_dirs: vec![],
@@ -266,6 +267,42 @@ async fn a_missing_saved_target_never_silently_starts_a_new_session() {
     let _ = std::fs::remove_file(&log);
 }
 
+#[tokio::test]
+async fn a_duplicate_opens_the_spaced_source_as_a_fork_not_a_resume() {
+    let host = Arc::new(Host::default());
+    let log = std::env::temp_dir().join(format!("ompi-fork-argv-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let mut args = fake("idle.jsonl");
+    let source = "/work with spaces/sessions/source --resume other.jsonl";
+    let key = "3d11b827-abca-4bbb-8aaa-2bf2cde7306d";
+    args.env.insert("FAKE_OMP_LOG".into(), log.to_string_lossy().into_owned());
+    args.key = key.into();
+    args.fork = Some(source.into());
+    let h = host.open(Arc::new(Seen::default()), args).await.unwrap();
+    host.close(h).await;
+    let logged = std::fs::read_to_string(&log).unwrap();
+    let _ = std::fs::remove_file(&log);
+    let launch: serde_json::Value = serde_json::from_str(logged.lines().next().unwrap()).unwrap();
+    assert_eq!(launch["argv"], serde_json::json!(["--mode", "rpc-ui", "--fork", source, "--session-id", key]));
+}
+
+#[tokio::test]
+async fn an_idle_snapshot_excludes_other_duplicates_sends_switches_and_close() {
+    let host = Arc::new(Host::default());
+    let h = host.open(Arc::new(Seen::default()), fake("idle.jsonl")).await.unwrap();
+    let snapshot = host.hold_idle(h).unwrap();
+    assert!(host.hold_idle(h).is_err());
+    assert!(host.send(h, r#"{"type":"prompt","message":"wrong turn"}"#.into()).is_err());
+    assert!(host.request(h, r#"{"type":"new_session"}"#.into()).await.is_err());
+    let closing = host.close(h);
+    tokio::pin!(closing);
+    assert!(tokio::time::timeout(Duration::from_millis(20), &mut closing).await.is_err());
+    assert_eq!(host.status(h).unwrap().phase, Phase::Idle);
+    drop(snapshot);
+    closing.await;
+    assert!(host.status(h).is_none());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_session_is_guarded_by_the_file_omp_names_at_close() {
     // A session started in this run has no file when it opens; omp names one after the first turn.
@@ -393,6 +430,7 @@ async fn a_real_omp_starts_a_session_with_the_bridge() {
         key: "real".into(),
         cwd: cwd.to_string_lossy().into_owned(),
         resume: None,
+        fork: None,
         model: None,
         api_key: None,
         extra_dirs: vec![],

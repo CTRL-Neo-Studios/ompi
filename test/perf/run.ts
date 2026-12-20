@@ -62,7 +62,7 @@ const sessions = sessionsOf(agent, workspace)
 mkdirSync(sessions, { recursive: true })
 mkdirSync(workspace, { recursive: true })
 
-const TURNS = [40, 200, 1000]
+const TURNS = [40, 200, 1000, 2]
 /** Session `k` of `turns` turns, found again by its timestamp prefix or generated. `tabs-N` uses
  *  k = 1…N-1 for sessions that are distinct files with the same shape. `mixed`: the history with
  *  the extras (`@mN` in a run's name; gen-session.ts). */
@@ -460,6 +460,7 @@ const rows = [
 ]
 const soaks: string[] = []
 let missing = 0
+let scrollFailed = false
 for (const r of runs) {
   const path = join(out, `${r.name}.json`)
   const file = Bun.file(path)
@@ -469,6 +470,7 @@ for (const r of runs) {
     continue
   }
   const j: Report & { error?: string } = await file.json()
+  if (j.detail?.scrollPass === false) scrollFailed = true
   if (j.error) {
     missing++
     rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | | | | |`)
@@ -510,4 +512,4 @@ if (soaks.length) console.log(`\n${soaks.join('\n')}`)
 const guessed = runs.some(r => r.workload === 'artifact-pages') && existsSync(join(out, 'artifact-guessed-key.json'))
 if (guessed) console.log('\nFAIL: an artifact page ran an app command with a guessed invoke key (artifact-guessed-key.json).')
 console.log(`\nprocesses: ${JSON.stringify(summary)}`)
-process.exit(timedOut || missing || guessed ? 1 : 0)
+process.exit(timedOut || missing || guessed || scrollFailed ? 1 : 0)

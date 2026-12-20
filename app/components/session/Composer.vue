@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The composer (UI-OVERHAUL §7, Island): Enter sends (steers while streaming), ⌘Enter queues a
-// follow-up, Esc aborts. `/` autocompletes slash commands, `@` files and folders (plans/W15);
+// The composer (UI-OVERHAUL §7, Island): Enter and Ctrl/⌘Enter send or queue a follow-up;
+// Esc stops and takes back pending input. `/` autocompletes commands, `@` files (plans/W15);
 // TUI-only commands map to ompi features or are refused. With a request waiting in the slot
 // above (`requests`), Enter and Esc in an empty composer answer it instead. `fused` squares the
 // top corners to join the slot's card. With
@@ -52,7 +52,11 @@ const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
 const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void, insert: (text: string) => void, withPaste: (text: string) => string }>('editor')
-const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
+function focusInput() {
+  if (!active()) return
+  if (markdown.value) editor.value?.focus()
+  else prompt.value?.textareaRef?.focus({ preventScroll: true })
+}
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
 const active = () => useTabs().activeSession.value === props.session
@@ -146,7 +150,13 @@ const scopes = computed(() => (token.value?.trigger === '@' && !token.value.scop
 watch(picks, () => (selected.value = 0))
 // A list taller than its box scrolls: ↑ and ↓ bring the selected entry into view, at the nearest
 // edge, and a new list starts at its top.
-watch([selected, slash, picks], () => void nextTick(() => menu.value?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' })), { flush: 'post' })
+watch([selected, slash, picks], () => {
+  const list = menu.value
+  const item = list?.querySelector<HTMLElement>('[data-on]')
+  if (!list || !item || !active()) return
+  if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop
+  else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight
+}, { flush: 'post' })
 
 /** Put `insert` in place of the mention at the caret, all of it: the caret can be back inside one. */
 function replaceToken(insert: string, quoted: boolean): void {
@@ -161,7 +171,8 @@ function replaceToken(insert: string, quoted: boolean): void {
   const { tail, put, caret } = placeMention(insert, after, quoted)
   text.value = text.value.slice(0, start) + put + after.slice(tail)
   void nextTick(() => {
-    box.focus()
+    if (!active()) return
+    box.focus({ preventScroll: true })
     box.setSelectionRange(start + caret, start + caret)
     readCaret()
   })
@@ -193,8 +204,11 @@ function attached(token: string): boolean {
 
 const warning = shallowRef<Refusal>()
 const sending = ref(false)
+const held = ref(false)
+const blocked = computed(() => sending.value || props.session.admitting.value || props.session.controlBusy.value)
 watch([text, files, images, pastes, () => props.session.openAgent.value, () => props.session.handle.value], () => {
   warning.value = undefined
+  held.value = false
 }, { flush: 'sync' })
 
 function currentDraft() {
@@ -210,13 +224,6 @@ function currentDraft() {
     && (handle === undefined || handle === s.handle.value) && (!id || id === s.state.value?.sessionId)
     && raw === text.value && paths === files.value && imgs === images.value && folded === pastes.value
 }
-/** A message went: what it held goes with it. */
-function sent(): void {
-  text.value = ''
-  files.value = []
-  images.value = []
-  pastes.value = new Map()
-}
 
 /** Put `s` at the caret, in place of a selection. */
 function insertAtCaret(s: string): void {
@@ -226,7 +233,8 @@ function insertAtCaret(s: string): void {
   const a = box.selectionStart
   text.value = text.value.slice(0, a) + s + text.value.slice(box.selectionEnd)
   void nextTick(() => {
-    box.focus()
+    if (!active()) return
+    box.focus({ preventScroll: true })
     box.setSelectionRange(a + s.length, a + s.length)
   })
 }
@@ -316,11 +324,11 @@ const laterMenu = computed(() => [
 
 async function stop(deliver = false) {
   const s = props.session
-  if (s.controlBusy.value) return
+  if (!active() || s.controlBusy.value) return
   try {
     if (deliver) await s.deliverQueue()
     else await s.stopAndRecover()
-    if (active() && !s.openAgent.value) focusInput()
+    if (!s.openAgent.value) focusInput()
   }
   catch (e) { s.queueWarning.value ||= errorText(e) }
 }
@@ -330,7 +338,7 @@ const hist = ref<{ query: string, results: string[], at: number }>()
 const histInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('histInput')
 async function openHistory(): Promise<void> {
   hist.value = { query: '', results: [], at: 0 }
-  void nextTick(() => histInput.value?.inputRef?.focus())
+  void nextTick(() => active() && histInput.value?.inputRef?.focus({ preventScroll: true }))
   const results = await props.session.promptHistory().catch(() => [])
   if (hist.value && !hist.value.query) hist.value = { ...hist.value, results }
 }
@@ -386,8 +394,13 @@ const agentBusy = computed(() => !!agent.value?.busy)
 const agentWakes = computed(() => !!agent.value && !agent.value.busy && !agent.value.advisor && props.session.caps.value.agents)
 
 const commandBusy = computed(() => props.session.phase.value !== 'idle' || props.session.shellRunning.value || !!props.session.pendingPrompt.value || !!props.fused)
-async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
-  if (sending.value || !active() || props.session.controlBusy.value || pasteAsk.value !== undefined) return
+async function send(mode: 'send' | 'reload' | number | 'reset') {
+  if (!active() || pasteAsk.value !== undefined) return
+  if (blocked.value) {
+    held.value = props.session.drafting.value
+    return
+  }
+  held.value = false
   stopTyping()
   const s = props.session
   const attached = files.value.length > 0 || images.value.length > 0
@@ -422,7 +435,7 @@ async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
       const paths = files.value.map(f => mention(inside(s.target.cwd, f) || f))
       const message = [expanded.value, paths.join(' ')].filter(Boolean).join('\n\n')
       const bang = shellCommand(text.value, attached)
-      if (!message && !images.value.length) return
+      if (!message.trim() && !images.value.length) return
       if (when !== undefined) {
         if (images.value.length) throw new Error('Pictures can’t be sent later. omp keeps text only for a scheduled message.')
         await s.scheduleSend(message, when)
@@ -435,11 +448,20 @@ async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
         await (agentBusy.value ? s.steerAgent(id, message) : s.messageAgent(id, message))
       }
       else if (bang) await s.shell(bang.command, bang.exclude)
-      else if (mode === 'followUp' && s.streaming.value) await s.followUp(message, images.value)
-      else await s.prompt(message, images.value)
+      else if (message.startsWith('/')) await s.prompt(message, images.value)
+      else {
+        // Only ordinary main-composer messages use the safe follow-up policy.
+        const submitting = s.submitDraft(message, () => props.session === s && active())
+        tall.value = false
+        void nextTick(() => {
+          if (props.session === s && !s.openAgent.value) focusInput()
+        })
+        await submitting
+        return
+      }
     }
     if (current()) {
-      sent()
+      s.clearDraft()
       tall.value = false
       if (active() && s.atStart.value) focusInput()
     }
@@ -452,9 +474,20 @@ async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
   }
 }
 
+// The plain ChatPrompt has its own Ctrl/⌘Enter and Escape handler. Decide first, only in
+// the textarea: Enter on a footer button must activate that button, not submit a draft.
+function onPlainKeydown(e: KeyboardEvent) {
+  if (markdown.value || !(e.target instanceof HTMLTextAreaElement)) return
+  onKeydown(e)
+  if (e.defaultPrevented) e.stopPropagation()
+}
+
 function onKeydown(e: KeyboardEvent) {
-  if (e.defaultPrevented) return
-  if (e.isComposing) return
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !active()) return
+  if (e.repeat && !e.shiftKey && (e.key === 'Enter' || e.key === 'Escape')) {
+    e.preventDefault()
+    return
+  }
   // Earlier prompts by search (§3.4).
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
     e.preventDefault()
@@ -532,9 +565,9 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
-    void send(e.metaKey || e.ctrlKey ? 'followUp' : 'send')
+    void send('send')
   }
-  else if (e.key === 'Escape' && (props.session.streaming.value || props.session.shellRunning.value)) {
+  else if (e.key === 'Escape' && stopping.value) {
     e.preventDefault()
     void stop()
   }
@@ -637,17 +670,25 @@ watch(text, (t) => {
   if (recalled.value >= 0 && t !== prompts.value[recalled.value]) recalled.value = -1
 })
 function caretToEnd() {
+  if (!active()) return
   const box = prompt.value?.textareaRef
   if (!box) return focusInput()
-  box.focus()
-  box.selectionStart = box.selectionEnd = box.value.length
+  box.focus({ preventScroll: true })
+  box.setSelectionRange(box.value.length, box.value.length)
+  box.scrollTop = box.scrollHeight
+}
+
+function editQueued() {
+  void nextTick(() => {
+    if (!agent.value) caretToEnd()
+  })
 }
 
 /** omp's suggestion of the next message, as the placeholder while the composer waits on the
  *  user (plans/W35 §3.1). */
 const suggestion = computed(() => {
   const s = props.session
-  return agent.value || props.fused || s.planning.value || s.streaming.value || recalled.value >= 0 ? undefined : s.side.value.suggestion
+  return agent.value || props.fused || s.planning.value || s.streaming.value || s.admitting.value || waiting.value || recalled.value >= 0 ? undefined : s.side.value.suggestion
 })
 // Asked once for each of the model's answers, while this session is in front with an empty
 // composer and nothing waiting on the user (W35.D7); the answer lands in the session file.
@@ -656,17 +697,30 @@ watchEffect(() => {
   const s = props.session
   const side = s.side.value
   if (!s.caps.value.predict || !s.allowSideTurns.value || side.asked || !side.anchor || side.anchor === askedFor) return
-  if (tabs.activeSession.value !== s || text.value || props.fused || agent.value || s.planning.value) return
+  if (tabs.activeSession.value !== s || text.value || props.fused || agent.value || s.planning.value || s.admitting.value || s.pendingPrompt.value || waiting.value) return
   askedFor = side.anchor
   void s.predict().catch(() => undefined)
 })
 // omp's recap after a pause waits while a draft is being written or a request waits (W35 §3.3).
-const recapHeld = computed(() => !props.session.allowSideTurns.value || !!text.value.trim() || !!props.fused)
+const recapHeld = computed(() => !props.session.allowSideTurns.value || !!text.value.trim() || !!props.fused || props.session.admitting.value || !!props.session.pendingPrompt.value || waiting.value)
 watch([recapHeld, () => props.session.caps.value.recap, () => props.session.handle.value], ([held, on, h]) => {
   if (on && h !== undefined) void props.session.holdRecap(held).catch(() => undefined)
 }, { immediate: true })
 
-const stopping = computed(() => props.session.streaming.value || props.session.shellRunning.value)
+const stopping = computed(() => {
+  const s = props.session
+  const pending = s.pendingPrompt.value
+  return s.streaming.value || s.shellRunning.value || (s.admitting.value && !!pending && !pending.text.startsWith('/'))
+})
+const queueing = computed(() => !agent.value && !props.session.shellRunning.value && (stopping.value || waiting.value))
+const hasDraft = computed(() => !!text.value.trim() || !!files.value.length || !!images.value.length)
+const sendLabel = computed(() => {
+  if (agent.value) return `Message ${agent.value.id}`
+  const input = text.value.trimStart()
+  if (input.startsWith('/') || (input.startsWith('!') && shellCommand(input, !!files.value.length || !!images.value.length))) return 'Run command'
+  if (/^\?(?!\?)\s*\S/.test(input)) return 'Ask on the side'
+  return queueing.value ? 'Queue message' : 'Send message'
+})
 const stopLabel = computed(() => {
   const s = props.session
   if (s.shellRunning.value) return 'Stop command'
@@ -675,509 +729,532 @@ const stopLabel = computed(() => {
   if (!s.queueSupported.value) return 'Stop · queued input may start another turn'
   return waiting.value ? 'Stop and take back queued messages' : 'Stop'
 })
-const { getKbdKey, macOS } = useKbd()
 const placeholder = computed(() =>
   suggestion.value
   ?? (agent.value
     ? (agentBusy.value ? `Message ${agent.value.id}…` : agentWakes.value ? `Message ${agent.value.id}: it starts again…` : `${agent.value.id} isn't running. Esc goes back to the session.`)
-    : props.session.planning.value
-      ? 'Describe what to plan…'
-      : props.session.streaming.value
-        ? `Steer the current turn (${kbds('queue').map(getKbdKey).join(macOS.value ? '' : '+')} queues a follow-up)…`
+    : queueing.value
+      ? 'Queue a follow-up…'
+      : props.session.planning.value
+        ? 'Describe what to plan…'
         : props.session.atStart.value ? 'What are we working on?' : 'Ask omp to do something…'),
 )
 </script>
 
 <template>
-  <div
-    ref="root"
-    class="composer soft-edge"
-    :class="{ fused, tall }"
-  >
-    <!-- Above the transcript blur, below the writing surface. -->
-    <canvas
-      class="field-under matrix"
-      aria-hidden="true"
+  <div>
+    <QueuedMessages
+      v-if="!agent"
+      :session="session"
+      @edit="editQueued"
     />
-    <!-- The spectrum lives on the inside edge, clear of the controls and above the glass. -->
-    <canvas
-      v-show="settings.composer.living"
-      ref="lights"
-      class="lights-row"
-      aria-hidden="true"
-    />
-    <!-- Something dragged from the file manager: while it's anywhere in the window the composer
-         shows it takes files; over it, what a drop does. -->
     <div
-      v-if="drop.dragging.value"
-      class="drop-target"
-      :class="{ over: dropping }"
+      ref="root"
+      class="composer soft-edge"
+      :class="{ fused, tall }"
     >
-      <template v-if="dropping">
-        <UIcon
-          name="i-lucide-paperclip"
-          class="size-4"
-        />
-        <span>Drop to attach. A folder goes in as its path.</span>
-      </template>
-    </div>
-    <div
-      v-if="slash?.length"
-      ref="menu"
-      class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
-    >
-      <button
-        v-for="(c, i) in slash"
-        :key="`${c.source}:${c.name}`"
-        type="button"
-        class="flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left text-sm"
-        :class="i === selected ? 'bg-elevated' : ''"
-        :data-on="i === selected || undefined"
-        @mouseenter="selected = i"
-        @click="text = `/${c.name} `; focusInput()"
-      >
-        <span class="font-mono text-highlighted">/{{ c.name }}</span>
-        <span
-          v-if="c.input?.hint"
-          class="font-mono text-xs text-dimmed"
-        >{{ c.input.hint }}</span>
-        <span class="min-w-0 flex-1 truncate text-muted">{{ c.description }}</span>
-        <UBadge
-          :label="c.source"
-          size="sm"
-          variant="subtle"
-          color="neutral"
-        />
-      </button>
-    </div>
-    <div
-      v-else-if="picks.length || scopes.length > 1"
-      ref="menu"
-      class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
-      role="listbox"
-      aria-label="Mentions"
-    >
-      <!-- The kinds the list can show: one narrows it (plans/W42 §3.1). -->
+      <!-- Above the transcript blur, below the writing surface. -->
+      <canvas
+        class="field-under matrix"
+        aria-hidden="true"
+      />
+      <!-- The spectrum lives on the inside edge, clear of the controls and above the glass. -->
+      <canvas
+        v-show="settings.composer.living"
+        ref="lights"
+        class="lights-row"
+        aria-hidden="true"
+      />
+      <!-- Something dragged from the file manager: while it's anywhere in the window the composer
+           shows it takes files; over it, what a drop does. -->
       <div
-        v-if="scopes.length > 1"
-        class="flex flex-wrap gap-0.5 px-1 pt-0.5 pb-1"
+        v-if="drop.dragging.value"
+        class="drop-target"
+        :class="{ over: dropping }"
+      >
+        <template v-if="dropping">
+          <UIcon
+            name="i-lucide-paperclip"
+            class="size-4"
+          />
+          <span>Drop to attach. A folder goes in as its path.</span>
+        </template>
+      </div>
+      <div
+        v-if="slash?.length"
+        ref="menu"
+        class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
       >
         <button
-          v-for="sc in scopes"
-          :key="sc.value"
+          v-for="(c, i) in slash"
+          :key="`${c.source}:${c.name}`"
           type="button"
-          class="rounded px-1.5 py-0.5 text-xs"
-          :class="scope === sc.value ? 'bg-elevated text-highlighted' : 'text-dimmed hover:text-default'"
-          @mousedown.prevent
-          @click="scope = sc.value"
+          class="flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left text-sm"
+          :class="i === selected ? 'bg-elevated' : ''"
+          :data-on="i === selected || undefined"
+          @mouseenter="selected = i"
+          @click="text = `/${c.name} `; focusInput()"
         >
-          {{ sc.label }}
+          <span class="font-mono text-highlighted">/{{ c.name }}</span>
+          <span
+            v-if="c.input?.hint"
+            class="font-mono text-xs text-dimmed"
+          >{{ c.input.hint }}</span>
+          <span class="min-w-0 flex-1 truncate text-muted">{{ c.description }}</span>
+          <UBadge
+            :label="c.source"
+            size="sm"
+            variant="subtle"
+            color="neutral"
+          />
         </button>
       </div>
-      <p
-        v-if="!picks.length"
-        class="px-2 py-1 text-xs text-dimmed"
+      <div
+        v-else-if="picks.length || scopes.length > 1"
+        ref="menu"
+        class="nav-surface absolute inset-x-0 bottom-full z-10 mb-2 max-h-80 overflow-y-auto rounded-lg border border-default bg-default p-1 shadow-lg"
+        role="listbox"
+        aria-label="Mentions"
       >
-        {{ token?.query ? 'No matches.' : 'Nothing here yet: type to search.' }}
-      </p>
-      <button
-        v-for="(p, i) in picks"
-        :key="p.file ? `f:${p.file.path}` : `${p.row.kind}:${p.row.insert}`"
-        type="button"
-        role="option"
-        :aria-selected="i === selected"
-        class="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm"
-        :class="i === selected ? 'bg-elevated' : ''"
-        :data-on="i === selected || undefined"
-        @mouseenter="selected = i"
-        @mousedown.prevent
-        @click="pick(p)"
-      >
-        <template v-if="p.file">
-          <UIcon
-            :name="p.file.dir ? 'i-lucide-folder' : 'i-lucide-file'"
-            class="size-4 shrink-0 text-dimmed"
-          />
-          <span class="shrink-0 font-mono text-highlighted">{{ baseName(p.file.path) }}{{ p.file.dir ? '/' : '' }}</span>
-          <span class="min-w-0 flex-1 truncate font-mono text-xs text-dimmed">{{ whereIs(p.file.path) }}</span>
-          <span
-            v-if="p.file.dirty"
-            class="size-1.5 shrink-0 rounded-full bg-warning"
-            title="Uncommitted changes"
-          />
-        </template>
-        <template v-else>
-          <UIcon
-            :name="p.row.icon"
-            class="size-4 shrink-0 text-dimmed"
-          />
-          <span class="min-w-0 shrink truncate text-highlighted">{{ p.row.label }}</span>
-          <span class="min-w-0 flex-1 truncate text-xs text-dimmed">{{ p.row.detail }}</span>
-        </template>
-      </button>
-    </div>
-    <!-- Earlier prompts by search, Ctrl+R (plans/W42 §3.4). -->
-    <div
-      v-else-if="hist"
-      class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-1 shadow-lg"
-    >
-      <UInput
-        ref="histInput"
-        v-model="hist.query"
-        icon="i-lucide-history"
-        placeholder="Search earlier prompts"
-        size="sm"
-        variant="none"
-        class="w-full"
-        @keydown="histKey"
-        @blur="hist = undefined"
-      />
-      <div class="max-h-72 overflow-y-auto">
+        <!-- The kinds the list can show: one narrows it (plans/W42 §3.1). -->
+        <div
+          v-if="scopes.length > 1"
+          class="flex flex-wrap gap-0.5 px-1 pt-0.5 pb-1"
+        >
+          <button
+            v-for="sc in scopes"
+            :key="sc.value"
+            type="button"
+            class="rounded px-1.5 py-0.5 text-xs"
+            :class="scope === sc.value ? 'bg-elevated text-highlighted' : 'text-dimmed hover:text-default'"
+            @mousedown.prevent
+            @click="scope = sc.value"
+          >
+            {{ sc.label }}
+          </button>
+        </div>
         <p
-          v-if="!hist.results.length"
+          v-if="!picks.length"
           class="px-2 py-1 text-xs text-dimmed"
         >
-          No earlier prompt has these words.
+          {{ token?.query ? 'No matches.' : 'Nothing here yet: type to search.' }}
         </p>
         <button
-          v-for="(p, i) in hist.results"
-          :key="i"
+          v-for="(p, i) in picks"
+          :key="p.file ? `f:${p.file.path}` : `${p.row.kind}:${p.row.insert}`"
           type="button"
-          class="block w-full truncate rounded px-2 py-1 text-left text-sm"
-          :class="i === hist.at ? 'bg-elevated text-highlighted' : 'text-default'"
-          @mouseenter="hist.at = i"
-          @mousedown.prevent="takeHistory(p)"
+          role="option"
+          :aria-selected="i === selected"
+          class="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm"
+          :class="i === selected ? 'bg-elevated' : ''"
+          :data-on="i === selected || undefined"
+          @mouseenter="selected = i"
+          @mousedown.prevent
+          @click="pick(p)"
         >
-          {{ p }}
+          <template v-if="p.file">
+            <UIcon
+              :name="p.file.dir ? 'i-lucide-folder' : 'i-lucide-file'"
+              class="size-4 shrink-0 text-dimmed"
+            />
+            <span class="shrink-0 font-mono text-highlighted">{{ baseName(p.file.path) }}{{ p.file.dir ? '/' : '' }}</span>
+            <span class="min-w-0 flex-1 truncate font-mono text-xs text-dimmed">{{ whereIs(p.file.path) }}</span>
+            <span
+              v-if="p.file.dirty"
+              class="size-1.5 shrink-0 rounded-full bg-warning"
+              title="Uncommitted changes"
+            />
+          </template>
+          <template v-else>
+            <UIcon
+              :name="p.row.icon"
+              class="size-4 shrink-0 text-dimmed"
+            />
+            <span class="min-w-0 shrink truncate text-highlighted">{{ p.row.label }}</span>
+            <span class="min-w-0 flex-1 truncate text-xs text-dimmed">{{ p.row.detail }}</span>
+          </template>
         </button>
       </div>
-    </div>
-    <!-- A long paste: omp's choice of how to attach it (plans/W42 §3.2). -->
-    <div
-      v-else-if="pasteAsk !== undefined"
-      class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-2 shadow-lg"
-    >
-      <p class="mb-1.5 text-sm text-highlighted">
-        Pasted {{ pasteAsk.split('\n').length }} lines. Attach them as…
-      </p>
-      <div class="flex flex-wrap gap-1">
-        <UButton
-          label="A block"
-          title="Folded in the message; omp gets it wrapped as an attachment"
-          size="xs"
-          color="neutral"
-          @click="answerPaste('block')"
+      <!-- Earlier prompts by search, Ctrl+R (plans/W42 §3.4). -->
+      <div
+        v-else-if="hist"
+        class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-1 shadow-lg"
+      >
+        <UInput
+          ref="histInput"
+          v-model="hist.query"
+          icon="i-lucide-history"
+          placeholder="Search earlier prompts"
+          size="sm"
+          variant="none"
+          class="w-full"
+          @keydown="histKey"
+          @blur="hist = undefined"
+        />
+        <div class="max-h-72 overflow-y-auto">
+          <p
+            v-if="!hist.results.length"
+            class="px-2 py-1 text-xs text-dimmed"
+          >
+            No earlier prompt has these words.
+          </p>
+          <button
+            v-for="(p, i) in hist.results"
+            :key="i"
+            type="button"
+            class="block w-full truncate rounded px-2 py-1 text-left text-sm"
+            :class="i === hist.at ? 'bg-elevated text-highlighted' : 'text-default'"
+            @mouseenter="hist.at = i"
+            @mousedown.prevent="takeHistory(p)"
+          >
+            {{ p }}
+          </button>
+        </div>
+      </div>
+      <!-- A long paste: omp's choice of how to attach it (plans/W42 §3.2). -->
+      <div
+        v-else-if="pasteAsk !== undefined"
+        class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-2 shadow-lg"
+      >
+        <p class="mb-1.5 text-sm text-highlighted">
+          Pasted {{ pasteAsk.split('\n').length }} lines. Attach them as…
+        </p>
+        <div class="flex flex-wrap gap-1">
+          <UButton
+            label="A block"
+            title="Folded in the message; omp gets it wrapped as an attachment"
+            size="xs"
+            color="neutral"
+            @click="answerPaste('block')"
+          />
+          <UButton
+            label="A file in the session"
+            title="Saved as local://paste-N.md, which the message points to"
+            size="xs"
+            color="neutral"
+            variant="outline"
+            @click="answerPaste('file')"
+          />
+          <UButton
+            label="Inline"
+            title="Folded in the message; omp gets the text as it is"
+            size="xs"
+            color="neutral"
+            variant="outline"
+            @click="answerPaste('inline')"
+          />
+          <UButton
+            label="Editable text"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            @click="answerPaste('text')"
+          />
+          <UButton
+            label="Cancel"
+            size="xs"
+            color="neutral"
+            variant="link"
+            class="ms-auto"
+            @click="pasteAsk = undefined"
+          />
+        </div>
+      </div>
+      <!-- Send later at a time (plans/W42 §3.8). -->
+      <div
+        v-else-if="atTime !== undefined"
+        class="absolute inset-x-0 bottom-full z-10 mb-2 flex items-center gap-2 rounded-lg border border-default bg-default p-2 shadow-lg"
+      >
+        <span class="text-sm text-highlighted">Send at</span>
+        <UInput
+          v-model="atTime"
+          type="time"
+          size="sm"
+          autofocus
+          @keydown.enter.prevent="sendAt"
+          @keydown.esc.prevent="atTime = undefined; focusInput()"
         />
         <UButton
-          label="A file in the session"
-          title="Saved as local://paste-N.md, which the message points to"
+          label="Schedule"
           size="xs"
           color="neutral"
-          variant="outline"
-          @click="answerPaste('file')"
-        />
-        <UButton
-          label="Inline"
-          title="Folded in the message; omp gets the text as it is"
-          size="xs"
-          color="neutral"
-          variant="outline"
-          @click="answerPaste('inline')"
-        />
-        <UButton
-          label="Editable text"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          @click="answerPaste('text')"
+          @click="sendAt"
         />
         <UButton
           label="Cancel"
           size="xs"
           color="neutral"
           variant="link"
-          class="ms-auto"
-          @click="pasteAsk = undefined"
+          @click="atTime = undefined; focusInput()"
         />
       </div>
-    </div>
-    <!-- Send later at a time (plans/W42 §3.8). -->
-    <div
-      v-else-if="atTime !== undefined"
-      class="absolute inset-x-0 bottom-full z-10 mb-2 flex items-center gap-2 rounded-lg border border-default bg-default p-2 shadow-lg"
-    >
-      <span class="text-sm text-highlighted">Send at</span>
-      <UInput
-        v-model="atTime"
-        type="time"
-        size="sm"
-        autofocus
-        @keydown.enter.prevent="sendAt"
-        @keydown.esc.prevent="atTime = undefined; focusInput()"
+      <ModeForm
+        v-else-if="modeForm"
+        v-model:kind="modeForm"
+        :session="session"
+        :text="expanded.trim()"
+        @used="text = ''; pastes = new Map()"
       />
-      <UButton
-        label="Schedule"
-        size="xs"
-        color="neutral"
-        @click="sendAt"
-      />
-      <UButton
-        label="Cancel"
-        size="xs"
-        color="neutral"
-        variant="link"
-        @click="atTime = undefined; focusInput()"
-      />
-    </div>
-    <ModeForm
-      v-else-if="modeForm"
-      v-model:kind="modeForm"
-      :session="session"
-      :text="expanded.trim()"
-      @used="text = ''; pastes = new Map()"
-    />
 
-    <SideCard
-      v-model:earlier="sideEarlier"
-      :session="session"
-    />
-    <ModeDetails :session="session" />
-    <div
-      v-if="warning"
-      class="mb-2 flex flex-wrap items-center gap-1 pe-8 text-sm text-warning"
-      role="alert"
-    >
-      <span>{{ warning.reason }}</span>
-      <UButton
-        v-if="warning.reload && canReloadKeep(session.commands.value)"
-        label="Reload and keep cache"
-        :disabled="commandBusy"
-        size="xs"
-        variant="soft"
-        color="neutral"
-        :loading="sending"
-        @click="send('reload')"
+      <SideCard
+        v-model:earlier="sideEarlier"
+        :session="session"
       />
-      <UButton
-        label="Clear draft"
-        size="xs"
-        variant="link"
-        color="neutral"
-        :disabled="sending"
-        @click="sent(); focusInput()"
-      />
-    </div>
-
-    <!-- Messages waiting to go later, opened from the live line (plans/W42 §3.8). -->
-    <div
-      v-if="session.scheduledOpen.value && session.scheduled.value.length"
-      class="mb-2 flex flex-col gap-1"
-    >
+      <ModeDetails :session="session" />
       <div
-        v-for="p in session.scheduled.value"
-        :key="p.id"
-        class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
+        v-if="warning"
+        class="mb-2 flex flex-wrap items-center gap-1 pe-8 text-sm text-warning"
+        role="alert"
       >
-        <UIcon
-          name="i-lucide-clock"
-          class="size-4 text-muted"
-        />
-        <span class="min-w-0 flex-1 truncate">{{ p.text }}</span>
-        <span class="num text-xs text-dimmed">{{ new Date(p.dueAt).toLocaleString([], { weekday: new Date(p.dueAt).toDateString() === new Date().toDateString() ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }}</span>
+        <span>{{ warning.reason }}</span>
         <UButton
-          label="Cancel"
+          v-if="warning.reload && canReloadKeep(session.commands.value)"
+          label="Reload and keep cache"
+          :disabled="commandBusy"
           size="xs"
-          variant="ghost"
+          variant="soft"
           color="neutral"
-          @click="session.cancelScheduled(p.id)"
+          :loading="sending"
+          @click="send('reload')"
+        />
+        <UButton
+          label="Clear draft"
+          size="xs"
+          variant="link"
+          color="neutral"
+          :disabled="sending"
+          @click="session.clearDraft(); focusInput()"
         />
       </div>
-    </div>
 
-    <QueuedMessages
-      v-if="!agent && (waiting || session.takenBack.value.length || session.queueWarning.value)"
-      :session="session"
-      @edit="active() && focusInput()"
-    />
-
-    <div
-      v-if="files.length || images.length"
-      class="mb-2 flex flex-wrap items-center gap-2 ps-1.5 pe-8"
-    >
-      <UChatAttachment
-        v-for="f in files"
-        :key="f"
-        v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => (files = files.filter(x => x !== f)) }], [revealItem(f), copyItem('Copy path', f)]]"
-        :name="baseName(f)"
-        :title="f"
-        description=""
-        icon="i-lucide-paperclip"
-        size="xs"
-        removable
-        class="max-w-60 min-w-0"
-        @remove="files = files.filter(x => x !== f)"
-      />
+      <!-- Messages waiting to go later, opened from the live line (plans/W42 §3.8). -->
       <div
-        v-for="(img, i) in images"
-        :key="i"
-        v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => removeImage(i) }]"
-        class="flex items-center rounded-xl border border-default bg-default pe-1.5"
+        v-if="session.scheduledOpen.value && session.scheduled.value.length"
+        class="mb-2 flex flex-col gap-1"
+      >
+        <div
+          v-for="p in session.scheduled.value"
+          :key="p.id"
+          class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
+        >
+          <UIcon
+            name="i-lucide-clock"
+            class="size-4 text-muted"
+          />
+          <span class="min-w-0 flex-1 truncate">{{ p.text }}</span>
+          <span class="num text-xs text-dimmed">{{ new Date(p.dueAt).toLocaleString([], { weekday: new Date(p.dueAt).toDateString() === new Date().toDateString() ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }}</span>
+          <UButton
+            label="Cancel"
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            @click="session.cancelScheduled(p.id)"
+          />
+        </div>
+      </div>
+
+      <div
+        v-if="files.length || images.length"
+        class="mb-2 flex flex-wrap items-center gap-2 ps-1.5 pe-8"
       >
         <UChatAttachment
-          as="button"
-          :url="imageUrls[i]"
-          :type="img.mimeType"
-          :name="`Image #${i + 1}`"
-          :aria-label="`View image #${i + 1}`"
-          aria-haspopup="dialog"
-          size="sm"
-          class="min-w-0 cursor-zoom-in border-0 hover:bg-elevated"
-          :ui="{ image: 'object-contain' }"
-          @click="showPreview('image', i + 1)"
+          v-for="f in files"
+          :key="f"
+          v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => (files = files.filter(x => x !== f)) }], [revealItem(f), copyItem('Copy path', f)]]"
+          :name="baseName(f)"
+          :title="f"
+          description=""
+          icon="i-lucide-paperclip"
+          size="xs"
+          removable
+          class="max-w-60 min-w-0"
+          @remove="files = files.filter(x => x !== f)"
         />
+        <div
+          v-for="(img, i) in images"
+          :key="i"
+          v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => removeImage(i) }]"
+          class="flex items-center rounded-xl border border-default bg-default pe-1.5"
+        >
+          <UChatAttachment
+            as="button"
+            :url="imageUrls[i]"
+            :type="img.mimeType"
+            :name="`Image #${i + 1}`"
+            :aria-label="`View image #${i + 1}`"
+            aria-haspopup="dialog"
+            size="sm"
+            class="min-w-0 cursor-zoom-in border-0 hover:bg-elevated"
+            :ui="{ image: 'object-contain' }"
+            @click="showPreview('image', i + 1)"
+          />
+          <UButton
+            icon="i-lucide-x"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            class="rounded-full"
+            :aria-label="`Remove Image #${i + 1}`"
+            @click="removeImage(i)"
+          />
+        </div>
+      </div>
+
+      <!-- Position editor controls against the input, not the queue or attachments above it. -->
+      <div class="relative">
         <UButton
-          icon="i-lucide-x"
+          :icon="tall ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
           color="neutral"
           variant="ghost"
           size="xs"
-          class="rounded-full"
-          :aria-label="`Remove Image #${i + 1}`"
-          @click="removeImage(i)"
+          class="absolute -top-0.5 right-0 z-1 size-7 justify-center rounded-full p-0 text-muted"
+          :aria-label="tall ? 'Make the prompt box short' : 'Make the prompt box tall'"
+          :aria-pressed="tall"
+          @click="tall = !tall; focusInput()"
+        />
+        <span
+          v-if="recalled >= 0"
+          class="mark"
+        ><span class="num">{{ recalled + 1 }}</span> of <span class="num">{{ prompts.length }}</span> ↑ ↓</span>
+        <UKbd
+          v-else-if="suggestion && !text"
+          value="Tab"
+          size="sm"
+          class="mark"
+          title="Tab puts the suggestion in"
         />
       </div>
-    </div>
-
-    <!-- Position editor controls against the input, not the queue or attachments above it. -->
-    <div class="relative">
-      <UButton
-        :icon="tall ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
-        color="neutral"
-        variant="ghost"
-        size="xs"
-        class="absolute -top-0.5 right-0 z-1 size-7 justify-center rounded-full p-0 text-muted"
-        :aria-label="tall ? 'Make the prompt box short' : 'Make the prompt box tall'"
-        :aria-pressed="tall"
-        @click="tall = !tall; focusInput()"
-      />
-      <span
-        v-if="recalled >= 0"
-        class="mark"
-      ><span class="num">{{ recalled + 1 }}</span> of <span class="num">{{ prompts.length }}</span> ↑ ↓</span>
-      <UKbd
-        v-else-if="suggestion && !text"
-        value="Tab"
-        size="sm"
-        class="mark"
-        title="Tab puts the suggestion in"
-      />
-    </div>
-    <UChatPrompt
-      ref="prompt"
-      v-model="text"
-      :placeholder="placeholder"
-      :submit-on-enter="false"
-      variant="naked"
-      :ui="{
-        root: 'gap-2 rounded-none p-0 before:hidden',
-        body: 'min-h-12 ps-1.5 pe-8',
-        base: 'px-0 py-1 text-[15px] leading-6 text-highlighted placeholder:text-muted',
-        footer: '@container',
-      }"
-      @keydown="onKeydown"
-      @keyup="readCaret"
-      @mouseup="readCaret"
-      @paste="onPaste"
-    >
-      <template
-        v-if="markdown"
-        #body
+      <UChatPrompt
+        ref="prompt"
+        v-model="text"
+        :placeholder="placeholder"
+        :submit-on-enter="false"
+        :autofocus="false"
+        variant="naked"
+        :ui="{
+          root: 'gap-2 rounded-none p-0 before:hidden',
+          body: 'min-h-12 ps-1.5 pe-8',
+          base: 'px-0 py-1 text-[15px] leading-6 text-highlighted placeholder:text-muted',
+          footer: '@container',
+        }"
+        @keydown.capture="onPlainKeydown"
+        @keyup="readCaret"
+        @mouseup="readCaret"
+        @paste="onPaste"
       >
-        <ComposerEditor
-          ref="editor"
-          v-model="text"
-          :placeholder="placeholder"
-          :attached="attached"
-          :chip-name="chipName"
-          :on-key="onKeydown"
-          :on-paste="onPaste"
-          @caret="updateCaret"
-          @preview="showPreview"
-        />
-      </template>
-      <template #footer>
-        <div class="flex w-full min-w-0 flex-col gap-1">
-          <!-- omp's magic keywords in the text, and what each does (plans/W42 §3.9). -->
-          <p
-            v-if="keywordsHere.length"
-            class="truncate text-xs text-dimmed"
-          >
-            <template
-              v-for="(k, i) in keywordsHere"
-              :key="k.word"
+        <template
+          v-if="markdown"
+          #body
+        >
+          <ComposerEditor
+            ref="editor"
+            v-model="text"
+            :placeholder="placeholder"
+            :attached="attached"
+            :chip-name="chipName"
+            :on-key="onKeydown"
+            :on-paste="onPaste"
+            :active="active"
+            @caret="updateCaret"
+            @preview="showPreview"
+          />
+        </template>
+        <template #footer>
+          <div class="flex w-full min-w-0 flex-col gap-1">
+            <p
+              v-if="held || session.admitting.value"
+              role="status"
+              class="text-xs text-muted"
             >
-              {{ i ? ' · ' : '' }}<span class="kw">{{ k.word }}</span> {{ keywordNote(k) }}
-            </template>
-          </p>
-          <div class="flex w-full min-w-0 items-end gap-1">
-            <SessionControls
-              :session="session"
-              :later-menu="session.caps.value.schedule && text.trim() && !agent ? laterMenu : undefined"
-              class="min-w-0 flex-1"
-              @attach="attach"
-              @form="openMode"
-            />
-            <UButton
-              v-if="!agent && waiting && session.streaming.value && session.queueSupported.value && !session.shellRunning.value && !session.compacting.value && !session.retry.value"
-              icon="i-lucide-list-restart"
-              aria-label="Stop and use queued messages"
-              title="Stop and use queued messages · continues with the model"
-              variant="soft"
-              color="neutral"
-              :disabled="session.controlBusy.value || session.admitting.value"
-              @click="stop(true)"
-            />
-            <UButton
-              v-if="stopping"
-              icon="i-lucide-square"
-              :title="stopLabel"
-              :aria-label="stopLabel"
-              color="neutral"
-              class="ms-1 size-8 shrink-0 justify-center rounded-full"
-              :disabled="session.controlBusy.value"
-              @click="stop()"
-            />
-            <UChatPromptSubmit
-              v-else
-              color="neutral"
-              size="md"
-              class="ms-1 size-8 shrink-0 justify-center rounded-full p-0 disabled:bg-accented disabled:text-muted disabled:opacity-100 motion-safe:transition-[background-color,color,scale] motion-safe:enabled:active:scale-95"
-              :disabled="session.controlBusy.value || (!text.trim() && !files.length && !images.length)"
-              @click.prevent="send('send')"
-            />
+              {{ held ? 'Draft not sent. Press Send again when ready.' : 'Waiting for omp to accept your message…' }}
+            </p>
+            <!-- omp's magic keywords in the text, and what each does (plans/W42 §3.9). -->
+            <p
+              v-if="keywordsHere.length"
+              class="truncate text-xs text-dimmed"
+            >
+              <template
+                v-for="(k, i) in keywordsHere"
+                :key="k.word"
+              >
+                {{ i ? ' · ' : '' }}<span class="kw">{{ k.word }}</span> {{ keywordNote(k) }}
+              </template>
+            </p>
+            <div class="flex w-full min-w-0 items-end gap-1">
+              <SessionControls
+                :session="session"
+                :later-menu="session.caps.value.schedule && text.trim() && !agent ? laterMenu : undefined"
+                class="min-w-0 flex-1"
+                @attach="attach"
+                @form="openMode"
+              />
+              <UTooltip
+                v-if="!agent && waiting && session.streaming.value && session.queueSupported.value && !session.shellRunning.value && !session.compacting.value && !session.retry.value"
+                text="Stop and use queued messages · interrupts this turn and continues with the model"
+              >
+                <UButton
+                  type="button"
+                  icon="i-lucide-list-restart"
+                  aria-label="Stop and use queued messages"
+                  label="Stop and use queued messages"
+                  :ui="{ label: 'hidden @4xl:inline' }"
+                  variant="soft"
+                  color="neutral"
+                  size="xs"
+                  class="h-8 shrink-0"
+                  :disabled="session.controlBusy.value || session.admitting.value"
+                  @click="stop(true)"
+                />
+              </UTooltip>
+              <UButton
+                v-if="stopping"
+                type="button"
+                icon="i-lucide-square"
+                :title="`${stopLabel} · Esc`"
+                :aria-label="stopLabel"
+                color="neutral"
+                class="ms-1 size-8 shrink-0 justify-center rounded-full"
+                :disabled="session.controlBusy.value"
+                @click="stop()"
+              />
+              <UButton
+                v-if="!stopping || queueing"
+                type="button"
+                color="neutral"
+                size="md"
+                :icon="sendLabel === 'Queue message' ? 'i-lucide-list-end' : 'i-lucide-arrow-up'"
+                :title="`${sendLabel} · Enter`"
+                :aria-label="sendLabel"
+                class="ms-1 size-8 shrink-0 justify-center rounded-full p-0 disabled:bg-accented disabled:text-muted disabled:opacity-100 motion-safe:transition-[background-color,color,scale] motion-safe:enabled:active:scale-95"
+                :disabled="blocked || !hasDraft || pasteAsk !== undefined"
+                @mousedown.prevent
+                @click.prevent="send('send')"
+              />
+            </div>
           </div>
-        </div>
-      </template>
-    </UChatPrompt>
-    <UModal
-      v-if="preview"
-      default-open
-      :title="preview.title"
-      :ui="{ content: preview.kind === 'image' ? 'max-w-5xl' : 'max-w-3xl' }"
-      @after:leave="preview = undefined"
-    >
-      <template #body>
-        <LazyImageView
-          v-if="preview.kind === 'image'"
-          :src="preview.content"
-          :alt="preview.title"
-          class="h-[70dvh]"
-        />
-        <pre
-          v-else
-          class="text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
-        >{{ preview.content }}</pre>
-      </template>
-    </UModal>
+        </template>
+      </UChatPrompt>
+      <UModal
+        v-if="preview"
+        default-open
+        :title="preview.title"
+        :ui="{ content: preview.kind === 'image' ? 'max-w-5xl' : 'max-w-3xl' }"
+        @after:leave="preview = undefined"
+      >
+        <template #body>
+          <LazyImageView
+            v-if="preview.kind === 'image'"
+            :src="preview.content"
+            :alt="preview.title"
+            class="h-[70dvh]"
+          />
+          <pre
+            v-else
+            class="text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+          >{{ preview.content }}</pre>
+        </template>
+      </UModal>
+    </div>
   </div>
 </template>
 

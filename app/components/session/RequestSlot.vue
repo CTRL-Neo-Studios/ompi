@@ -19,7 +19,7 @@ import { host } from '~/utils/omp/host'
 import { OFFER_NOT_NOW, OFFER_PREFIX } from '~/utils/omp/plugins'
 import { errorText } from '~/utils/background'
 
-const props = defineProps<{ session: Session, rewind?: { text: string } }>()
+const props = defineProps<{ session: Session, active: boolean, rewind?: { text: string } }>()
 const emit = defineEmits<{ rewindConfirm: [], rewindCancel: [] }>()
 const ws = useWorkspaces()
 const toast = useToast()
@@ -203,15 +203,36 @@ function onKey(e: KeyboardEvent) {
 
 // A new card takes the keyboard, unless the user is in the middle of typing a message.
 const card = useTemplateRef<HTMLElement>('card')
+const filterInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('filterInput')
 const ping = ref(false)
+function focusControl(field?: HTMLElement) {
+  const el = card.value
+  if (!el || !props.active || !open.value || (field && !el.contains(field))) return
+  if (!field) el.scrollTop = 0
+  const target = field ?? el
+  target.focus({ preventScroll: true })
+  if (!field) return
+  // Reveal an overflowing input inside the card, never by scrolling its sticky ancestors.
+  const box = el.getBoundingClientRect()
+  const rect = field.getBoundingClientRect()
+  if (rect.bottom > box.bottom) el.scrollTop += rect.bottom - box.bottom + 12
+  else if (rect.top < box.top) el.scrollTop += rect.top - box.top - 12
+}
 watch(() => current.value?.key, async (k) => {
-  if (!k) return
+  const hadFocus = card.value?.contains(document.activeElement)
   ping.value = false
   await nextTick()
-  ping.value = true
+  if (!props.active || k !== current.value?.key) return
   const active = document.activeElement
-  const typing = active instanceof HTMLTextAreaElement && !!active.value.trim()
-  if (!typing && card.value && !card.value.contains(active)) card.value.focus({ preventScroll: true })
+  if (!k) {
+    if (hadFocus && (active === document.body || card.value?.contains(active))) {
+      card.value?.closest('.island')?.querySelector<HTMLElement>('.composer textarea, .composer [contenteditable="true"]')?.focus({ preventScroll: true })
+    }
+    return
+  }
+  ping.value = true
+  const typing = active instanceof HTMLTextAreaElement ? active.value.trim() : active instanceof HTMLElement && active.isContentEditable && active.textContent.trim()
+  if (!typing || hadFocus) focusControl(filterInput.value?.inputRef)
 })
 </script>
 
@@ -331,6 +352,7 @@ watch(() => current.value?.key, async (k) => {
           ref="questions"
           :key="shown.key"
           :form="questionsForm"
+          @focus-control="focusControl"
           @submit="(input, notes) => submitQuestions((shown as { dialog: Dialog }).dialog, input, notes)"
           @cancel="reply((shown as { dialog: Dialog }).dialog, cancelled())"
         />
@@ -345,13 +367,13 @@ watch(() => current.value?.key, async (k) => {
           <template v-if="view.kind === 'choice'">
             <UInput
               v-if="view.options.length > LONG"
+              ref="filterInput"
               v-model="filter"
               placeholder="Filter"
               aria-label="Filter the choices"
               size="sm"
               icon="i-lucide-search"
               class="mt-2.5 w-full"
-              autofocus
             />
             <div
               class="mt-2.5 flex flex-col gap-1"

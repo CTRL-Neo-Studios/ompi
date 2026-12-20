@@ -39,7 +39,7 @@ import type { GitFile } from '~/utils/omp/git'
 import { ConflictList, ConflictRead, ConflictSaved } from '~/utils/omp/conflicts'
 import type { ConflictTarget, ConflictWrite } from '~/utils/omp/conflicts'
 import type { Answer } from '~/utils/omp/requests'
-import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
+import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath, textOf } from '~/utils/omp/transcript'
 import { versionsAt } from '~/utils/omp/versions'
 import type { Item } from '~/utils/omp/transcript'
 import { browserActivity, changedFiles } from '~/utils/omp/insights'
@@ -536,6 +536,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           const { raw, at } = batch[i++]!
           const frame = parseFrame(raw)
           if (frame.type === 'queue_update') admission?.observe(frame)
+          else if (admission && frame.type === 'message_end' && frame.message.role === 'user') admission.delivered(textOf(frame.message.content))
           const r = reduce(s, { type: 'frame', frame, at })
           s = r.state
           effects = r.effects
@@ -848,85 +849,190 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Stop can overtake image preparation. An acknowledgement alone then doesn't mean admission. */
   let admission: {
     stopped?: Promise<void>
+    start: () => void
     observe: (snapshot: NonNullable<typeof queue.value>) => void
+    delivered: (text: string) => void
     interrupt: () => void
     returned: (rows: TakenBack[]) => boolean
     recovered?: boolean
   } | undefined
-  async function admit(message: string, followUp: boolean, send: () => Promise<void>) {
+  async function admit(message: string, followUp: boolean, send: () => Promise<void>, fromComposer = false) {
     checkControl()
-    const verify = streaming.value && queueSupported.value && !message.startsWith('/')
+    const verify = (streaming.value || fromComposer) && queueSupported.value && !message.startsWith('/')
     const name = followUp ? 'followUp' : 'steering'
-    const previous = queue.value?.[name].filter(text => text === message).length ?? 0
-    const accepted = Promise.withResolvers<boolean>()
+    const accepted = Promise.withResolvers<undefined>()
+    const priorPrompt = pendingPrompt.value
+    let submitted = false
+    let confirmed = false
+    let delivered = false
+    let previous = 0
+    let duplicate = false
+    let cursor: string | undefined
+    const h = need()
     const current: NonNullable<typeof admission> = {
-      observe(snapshot) {
-        if (snapshot[name].filter(text => text === message).length > previous) accepted.resolve(true)
+      start() {
+        submitted = true
+        cursor = entries.value.at(-1)?.id
+        const q = queue.value
+        previous = q?.[name].reduce((n, text) => n + Number(text === message), 0) ?? 0
+        duplicate = !!(previous || q?.[followUp ? 'steering' : 'followUp'].includes(message))
       },
-      interrupt: () => accepted.resolve(false),
-      returned: rows => rows.filter(row => row.queue === name && row.text === message).length > previous,
+      observe(snapshot) {
+        if (!submitted || confirmed || current.stopped) return
+        const count = snapshot[name].reduce((n, text) => n + Number(text === message), 0)
+        if (count > previous) {
+          confirmed = true
+          accepted.resolve(undefined)
+        }
+        else previous = count
+      },
+      delivered(text) {
+        // A matching older message may just have left the queue, with different pictures.
+        if (!submitted || duplicate || text !== message) return
+        delivered = confirmed = true
+        accepted.resolve(undefined)
+      },
+      interrupt: () => accepted.resolve(undefined),
+      returned: rows => submitted && rows.reduce((n, row) => n + Number(row.queue === name && row.text === message), 0) > previous,
     }
     admission = current
     admitting.value = true
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      await send()
-      if (verify) {
+      let failure: unknown
+      try {
+        await send()
+      }
+      catch (e) {
+        if (!verify || !submitted) throw e
+        failure = e
+      }
+      if (verify && !confirmed && !current.stopped && !failure) {
         timer = setTimeout(current.interrupt, 10_000)
-        if (!await accepted.promise && !current.stopped) throw new Error('omp did not confirm queueing. Check the conversation before sending again.')
+        await accepted.promise
+      }
+      if (verify && !confirmed && !current.stopped && handle.value === h) {
+        // A turn may have ended during preparation, or the acknowledgement may have been lost.
+        await Promise.all([refreshState().catch(markStale), syncEntries().catch(markStale)])
+        if (queue.value) current.observe(queue.value)
+        for (let i = entries.value.length - 1; i >= 0; i--) {
+          const entry = entries.value[i]!
+          if (entry.id === cursor) break
+          if (entry.type === 'message' && entry.message.role === 'user') current.delivered(textOf(entry.message.content))
+        }
       }
       if (current.stopped) {
         await current.stopped
-        if (!current.recovered) throw new Error('Stop interrupted submission. Check the conversation before sending again.')
+        if (!current.recovered && !delivered) throw new Error('Stop interrupted submission. Check the conversation before sending again.')
       }
+      else if (verify && !confirmed) throw failure ?? new Error('omp did not confirm this message. Check the queue and conversation before sending again.')
     }
     finally {
       clearTimeout(timer)
+      if (fromComposer && verify && !delivered && pendingPrompt.value && pendingPrompt.value !== priorPrompt) dispatch({ type: 'prompted' })
       admission = undefined
       admitting.value = false
     }
   }
 
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
-  async function prompt(message: string, images?: ImageBlock[], followUp = false): Promise<void> {
+  async function prompt(message: string, images?: ImageBlock[], followUp = false, current?: () => boolean): Promise<void> {
     if (!message.trim() && !images?.length) return
     checkMessage(message)
-    return admit(message, followUp, () => submit(message, images, followUp))
+    return admit(message, followUp, () => submit(message, images, followUp, current), !!current)
   }
 
-  async function submit(message: string, images: ImageBlock[] | undefined, followUp: boolean): Promise<void> {
+  async function submit(message: string, images: ImageBlock[] | undefined, followUp: boolean, current?: () => boolean): Promise<void> {
     const id = state.value?.sessionId
-    // Before the message shows: one that can't go must not stay in the conversation as sent.
     const h = need()
-    // From idle, show the message straight away; a steer is shown where omp injects it.
-    const steer = streaming.value
-    if (!steer) dispatch({ type: 'prompted', text: message, images })
-    const pending = !steer && pendingPrompt.value
+    if (artifactSaves.size) {
+      await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
+      sameRun(h, id)
+    }
+    // A failed note mustn't stop the message; the edits stay for the next one.
+    if (edited.size && caps.value.modes) {
+      const names = [...edited]
+      await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
+      sameRun(h, id)
+    }
+    if (admission?.stopped) return
+    if (current && !current()) throw new Error('The destination changed. Nothing was sent.')
+    const busy = streaming.value || (current && (!!pendingPrompt.value || queue.value?.followUp.length || queue.value?.steering.length))
+    if (busy && followUp && images?.length && !queueSupported.value) throw new Error('Queueing pictures requires a newer omp.')
+    // Only an idle prompt gets an optimistic bubble. A queue update isn't a new visible turn.
+    if (!busy) dispatch({ type: 'prompted', text: message, images })
+    const pending = !busy && pendingPrompt.value
     if (!message.startsWith('/')) promptedHere = true
     let waiting = false
     try {
-      if (artifactSaves.size) {
-        await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
-        sameRun(h, id)
-      }
-      // A failed note mustn't stop the message; the edits stay for the next one.
-      if (edited.size && caps.value.modes) {
-        const names = [...edited]
-        await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
-        sameRun(h, id)
-      }
-      if (admission?.stopped) return
+      admission?.start()
       const reply = await api.request(h, {
         type: 'prompt',
         message,
         ...(images?.length ? { images } : {}),
-        ...(steer ? { streamingBehavior: followUp ? 'followUp' : 'steer' } : {}),
+        // omp decides at admission whether to start or queue, even before the first agent_start.
+        ...(followUp ? { streamingBehavior: 'followUp' } : busy ? { streamingBehavior: 'steer' } : {}),
       })
       // Local builtins such as /reload keep acknowledge synchronously, without a prompt_result.
       waiting = !(reply && typeof reply === 'object' && 'agentInvoked' in reply && reply.agentInvoked === false)
     }
     finally {
       if (!waiting && pending && pendingPrompt.value === pending) dispatch({ type: 'prompted' })
+    }
+  }
+
+  /** Send a message. A session that isn't running starts again first, as Restart does. */
+  async function sendPrompt(message: string, images?: ImageBlock[], current?: () => boolean): Promise<void> {
+    if (readOnly.value) throw new Error(readOnly.value.message)
+    const first = atStart.value && !submitting.value
+    if (first) submitting.value = true
+    try {
+      if (handle.value === undefined || startPromise) {
+        // Protect the released draft from a second send or a close during cold startup.
+        if (current) admitting.value = true
+        try {
+          if (!startPromise) await start()
+          await ready()
+          if (current && !current()) throw new Error('The destination changed. Nothing was sent.')
+        }
+        finally {
+          if (current) admitting.value = false
+        }
+      }
+      await prompt(message, images, !!current, current)
+    }
+    finally {
+      if (first) submitting.value = false
+    }
+  }
+
+  function clearDraft() {
+    draft.text.value = ''
+    draft.files.value = []
+    draft.images.value = []
+    draft.pastes.value = new Map()
+  }
+
+  /** Release the editor immediately, retaining the exact input until omp confirms receipt. */
+  async function submitDraft(message: string, active: () => boolean) {
+    checkMessage(message)
+    const h = handle.value
+    const id = state.value?.sessionId
+    const current = () => active() && !openAgent.value && (h === undefined || h === handle.value) && (!id || id === state.value?.sessionId)
+    if (!current()) throw new Error('The destination changed. Nothing was sent.')
+    if (!streaming.value && pendingPrompt.value?.text.startsWith('/')) throw new Error('Wait for the command to finish.')
+    const unconfirmed = { text: draft.text.value, files: draft.files.value, pastes: draft.pastes.value }
+    const images = draft.images.value
+    clearDraft()
+    try {
+      await sendPrompt(message, images, current)
+    }
+    catch (e) {
+      const item: TakenBack = { text: message, images, queue: 'followUp', unconfirmed }
+      takenBack.value = [...takenBack.value, item]
+      const restored = !drafting.value && !openAgent.value && useRecovered(item, 'edit')
+      const warning = `${errorText(e)} ${restored ? 'Draft restored.' : 'Draft saved under Taken back.'} Check before resending.`
+      queueWarning.value = queueWarning.value ? `${queueWarning.value} ${warning}` : warning
     }
   }
 
@@ -970,27 +1076,31 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (!takenBack.value.includes(item)) return
     if (action !== 'discard') {
       if (openAgent.value || (drafting.value && action !== 'append')) return
-      const text = recoveredText(item, draft.images.value.length)
+      const source = item.unconfirmed
+      const text = source && action === 'edit' ? source.text : recoveredText(source ? { ...item, text: source.text } : item, draft.images.value.length)
       draft.text.value = draft.text.value ? `${draft.text.value}\n\n${text}` : text
       if (item.images?.length) draft.images.value = [...draft.images.value, ...item.images]
+      if (source?.files.length) draft.files.value = [...new Set([...draft.files.value, ...source.files])]
+      if (source?.pastes.size) draft.pastes.value = new Map([...draft.pastes.value, ...source.pastes])
       recoveredDraft.value = true
     }
     takenBack.value = takenBack.value.filter(row => row !== item)
+    return true
   }
 
-  function recover(rows: TakenBack[], complete: boolean) {
+  function recover(rows: TakenBack[], complete: boolean, editing = false) {
     if (!rows.length) return
     takenBack.value = [...takenBack.value, ...rows]
-    if (complete && visible && !admitting.value && takenBack.value.length === 1) useRecovered(rows[0]!, 'edit')
+    if (complete && visible && (!admitting.value || admission?.recovered) && (editing || takenBack.value.length === 1)) return useRecovered(rows[0]!, 'edit')
   }
 
   // Only a snapshot changes the chips. A successful withdrawal must survive even a failed refresh.
-  async function queueAction(run: (h: number) => Promise<void>, interrupt = false) {
+  async function queueAction<T>(run: (h: number) => Promise<T>, interrupt = false) {
     if (controlBusy.value || (!interrupt && admitting.value)) throw new Error('Another session action is in progress.')
     const h = need()
     controlBusy.value = true
     try {
-      await run(h)
+      return await run(h)
     }
     catch (e) {
       queueWarning.value = `Couldn't confirm the queue change. Check the conversation before trying again. ${errorText(e)}`
@@ -1019,7 +1129,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       if (!r.removed) queueWarning.value = 'That message is no longer pending. It may already have been delivered.'
       else if (action === 'edit') {
         if (r.imagesDropped) queueWarning.value = 'omp returned the text but the pictures were too large. Reattach them before sending.'
-        recover([{ text: message, queue: name, images: r.images }], !r.imagesDropped)
+        return recover([{ text: message, queue: name, images: r.images }], !r.imagesDropped, true)
       }
     })
   }
@@ -1623,20 +1733,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         dispatch({ type: 'exited', exit: s.exit === 'stopped while idle' ? undefined : (s.exit ?? undefined) })
       }
     },
-    /** Send a message. A session that isn't running starts again first, as Restart does. */
-    async prompt(message: string, images?: ImageBlock[]): Promise<void> {
-      if (readOnly.value) throw new Error(readOnly.value.message)
-      const first = atStart.value && !submitting.value
-      if (first) submitting.value = true
-      try {
-        if (handle.value === undefined && !startPromise) await start()
-        await ready()
-        await prompt(message, images)
-      }
-      finally {
-        if (first) submitting.value = false
-      }
-    },
+    prompt: (message: string, images?: ImageBlock[]) => sendPrompt(message, images),
+    submitDraft,
+    clearDraft,
     async followUp(message: string, images?: ImageBlock[]): Promise<void> {
       await ready()
       checkMessage(message)
@@ -1645,6 +1744,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         return prompt(message, images, true)
       }
       await admit(message, true, async () => {
+        admission?.start()
         await api.request(need(), { type: 'follow_up', message })
       })
     },

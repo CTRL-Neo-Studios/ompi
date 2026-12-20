@@ -12,7 +12,7 @@ import { baseName } from '~/utils/paths'
 import { placeMention } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
-const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void, chipName?: (path: string) => string }>()
+const props = defineProps<{ placeholder: string, active: () => boolean, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void, chipName?: (path: string) => string }>()
 const emit = defineEmits<{ caret: [before: string, canFinishFolder: boolean], preview: [kind: 'paste' | 'image', id: number] }>()
 const text = defineModel<string>({ required: true })
 
@@ -20,12 +20,26 @@ const initialDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] 
 // Only external changes (history, image removal, etc.) need to rebuild the document.
 let sent = ''
 const editorRef = useTemplateRef<{ editor?: Editor }>('editor')
-watch([text, () => editorRef.value?.editor], ([value, editor]) => {
-  if (!editor || value === sent) return
-  sent = value
-  editor.commands.setContent(promptDoc(value, editor.markdown!, props.attached), { emitUpdate: false })
-  editor.commands.focus('end')
-})
+// Tiptap's focus command defers focus and scrolls the selection's ancestors. Focus the
+// live view synchronously, scrolling only the editor itself.
+function focusEnd() {
+  const editor = editorRef.value?.editor
+  if (!editor || !props.active()) return
+  const { state, view } = editor
+  const end = TextSelection.atEnd(state.doc)
+  if (!end.eq(state.selection)) view.dispatch(state.tr.setSelection(end))
+  view.focus()
+  const box = view.dom.closest<HTMLElement>('.composer-editor')
+  if (box) box.scrollTop = box.scrollHeight
+}
+watch([text, () => editorRef.value?.editor], ([value, editor], [, previous]) => {
+  if (!editor || (value === sent && previous)) return
+  if (value !== sent) {
+    sent = value
+    editor.commands.setContent(promptDoc(value, editor.markdown!, props.attached), { emitUpdate: false })
+  }
+  if (!previous || editor.isFocused) focusEnd()
+}, { flush: 'post' })
 
 const toolbar = [[
   { kind: 'mark', mark: 'bold', icon: 'i-lucide-bold', tooltip: { text: 'Bold' } },
@@ -91,7 +105,7 @@ const Reference = Mark.create({
   renderHTML: () => ['span', { class: 'mention' }, 0],
 })
 
-// UEditor configures its placeholder once, so the composer's changing one (steering, an agent's
+// UEditor configures its placeholder once, so the composer's changing one (queueing, an agent's
 // name) stayed at the first. A function is read on every redraw; a change asks for one.
 const placeholderOption = { mode: 'firstLine' as const, placeholder: () => props.placeholder }
 watch(() => props.placeholder, () => {
@@ -160,7 +174,8 @@ const ComposerKeys = Extension.create({
 function insert(text: string) {
   const editor = editorRef.value?.editor
   if (!editor || !text) return
-  const chain = editor.chain().focus()
+  if (props.active()) editor.view.focus()
+  const chain = editor.chain()
   if (editor.isActive('codeBlock') || editor.isActive('code')) return chain.insertContent({ type: 'text', text }).run()
   const blocks = promptDoc(text, editor.markdown!, props.attached).content!
   const first = blocks[0]!
@@ -215,7 +230,7 @@ const editorProps = {
 }
 
 defineExpose({
-  focus: () => editorRef.value?.editor?.commands.focus('end'),
+  focus: focusEnd,
   withPaste: (content: string) => {
     const state = editorRef.value?.editor?.state
     return state ? promptText(state.tr.insertText(content).doc.toJSON()) : text.value + content
@@ -237,7 +252,8 @@ defineExpose({
     const content = put === word ? [mention] : [mention, { type: 'text', text: put.slice(word.length) }]
     const start = from - (folder ? 1 : length)
     const end = start + (chip ? content.length : caret)
-    editor.chain().focus().insertContentAt({ from: start, to: from + tail }, content).setTextSelection(end).run()
+    if (props.active()) editor.view.focus()
+    editor.chain().insertContentAt({ from: start, to: from + tail }, content).setTextSelection(end).run()
   },
   insert,
 })
@@ -259,7 +275,7 @@ defineExpose({
     :enable-input-rules="['heading', 'blockquote', 'bulletList', 'orderedList', 'codeBlock', 'horizontalRule', 'link', 'composerMarks']"
     :enable-paste-rules="false"
     :editor-props="editorProps"
-    autofocus="end"
+    :autofocus="false"
     class="composer-editor w-full"
     :ui="{
       base: [

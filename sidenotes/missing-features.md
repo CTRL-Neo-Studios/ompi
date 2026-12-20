@@ -111,6 +111,7 @@ Still missing: import from Claude Code, Codex or Antigravity CLI (`--from-claude
 `--from-codex`, `--from-agy`) and safe restoration of interrupted tools and subagents.
 [W72](../plans/W72-queue-and-session-control.md#8-findings-and-limits) covers ownership,
 main-turn continuation and separate **Clear context** and **Reconnect to provider** actions.
+[W73](../plans/W73-duplicate-session-and-better-queuing.md) adds **Duplicate session** in a separate tab for a saved conversation, not a project copy.
 
 ## 6. Composer
 
@@ -249,7 +250,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Edit a queued message | A key pulls the last queued message back into the prompt. | Edit, Remove, Steer now and both Stop paths. Recovered drafts stay separate with their pictures (W72). | — |
+| Edit a queued message | A key pulls the last queued message back into the prompt. | Send queues while working. Expand the queue to Edit, Remove or Send now. Both Stop paths and separate recovered drafts with pictures (W72, W73). | — |
 | Continue or retry | `.` or `c` continues after an interrupt; `/retry` (RPC) reruns a failed turn. | Built as W42: Continue on a stopped turn (RPC `resume`), Retry on a failed one (`/retry`). | — |
 | Pause everything | `/pause` freezes the main agent, subagents and advisor until resumed. | "TUI only". | A pause and resume control. |
 | Side questions | `/btw <question>`, or a leading `?`, asks against the current context without touching the transcript, even mid-turn; the answer can be copied, followed up, branched from, or sent in as steering. Bare `/btw` lists earlier ones. | Built as W42: `?q` and `/btw q` answered in a card over the composer, streaming; Ask more, Copy, Send as steering, and Earlier for the history. | Branching from an answer. |

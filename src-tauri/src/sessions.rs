@@ -162,6 +162,177 @@ pub(crate) fn session_id(path: &Path) -> Option<String> {
     header(&mut BufReader::new(File::open(path).ok()?).lines())?.id
 }
 
+/// A deliberate fork writes a timestamped file with this exact UUID, even when copying
+/// artifacts fails before rpc-ui becomes ready. Never use the newest file in a folder.
+pub(crate) fn copy_file(agent: &str, id: &str) -> Option<PathBuf> {
+    let suffix = format!("_{id}.jsonl");
+    std::fs::read_dir(root(agent)).ok()?.flatten()
+        .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|d| std::fs::read_dir(d.path()).ok())
+        .flatten().flatten()
+        .find(|f| f.file_name().to_string_lossy().ends_with(&suffix))
+        .map(|f| f.path())
+}
+
+const CHANGED: &str = "This session changed while it was being duplicated. Select its saved version again.";
+const INCOMPLETE: &str = "This session has incomplete saved history and can't be duplicated safely.";
+pub(crate) const WRONG_LEAF: &str = "omp can only duplicate the saved position. Return to the saved end or use Fork from here.";
+
+pub(crate) struct CopySnapshot {
+    path: PathBuf,
+    cwd: String,
+    revision: (u64, SystemTime),
+    entries: usize,
+    body: u64,
+    pub last: String,
+    pub leaf: String,
+    pub model: Option<String>,
+}
+
+fn revision(path: &Path) -> Result<(u64, SystemTime), String> {
+    let m = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    Ok((m.len(), m.modified().map_err(|e| e.to_string())?))
+}
+
+fn same_project(saved: Option<&str>, cwd: &str) -> bool {
+    saved.is_some_and(|s| s == cwd || Path::new(s).canonicalize().is_ok_and(|p| Path::new(cwd).canonicalize().is_ok_and(|other| p == other)))
+}
+
+// An absent activeLeafId selects the entry itself. An explicit null selects no leaf.
+fn active_leaf<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedEntry {
+    #[serde(rename = "type")]
+    kind: String,
+    id: String,
+    parent_id: Option<String>,
+    #[serde(default, deserialize_with = "active_leaf")]
+    active_leaf_id: Option<Option<String>>,
+    message: Option<Message>,
+    mode: Option<String>,
+    model: Option<String>,
+    role: Option<String>,
+    custom_type: Option<String>,
+}
+
+/// Follow the saved branch rather than a sibling's last goal or tool call. A late usage
+/// record can be physically last without selecting itself as the active leaf.
+pub(crate) fn copy_snapshot(path: PathBuf, id: &str, cwd: &str, modified_ms: Option<u64>) -> Result<CopySnapshot, String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    #[derive(Default, Clone, Copy)]
+    struct Branch {
+        goal: bool,
+        pending: Option<&'static str>,
+        model: Option<usize>,
+    }
+    let revision = revision(&path)?;
+    if modified_ms.is_some_and(|ms| revision.1.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) != ms) {
+        return Err(CHANGED.into());
+    }
+    let mut lines = BufReader::new(File::open(&path).map_err(|e| e.to_string())?).lines();
+    let rec = header(&mut lines).ok_or(INCOMPLETE)?;
+    if rec.id.as_deref() != Some(id) || !same_project(rec.cwd.as_deref(), cwd) {
+        return Err("The selected session or its project has changed.".into());
+    }
+    let mut branches = std::collections::HashMap::new();
+    let mut models = Vec::new();
+    let mut last = String::new();
+    let mut selected = None;
+    let mut body = DefaultHasher::new();
+    let mut conversation = false;
+    for line in lines {
+        let line = line.map_err(|e| e.to_string())?;
+        let entry: SavedEntry = serde_json::from_str(&line).map_err(|_| INCOMPLETE)?;
+        let mut branch = match &entry.parent_id {
+            Some(p) => *branches.get(p).ok_or(INCOMPLETE)?,
+            None => Branch::default(),
+        };
+        match entry.kind.as_str() {
+            "message" => {
+                let m = entry.message.ok_or(INCOMPLETE)?;
+                conversation = true;
+                // Side messages don't resolve the last assistant's tool calls.
+                branch.pending = match m.role.as_str() {
+                    "user" => Some("This session has an unanswered prompt. Finish it before duplicating."),
+                    "assistant" if !m.content.tool_call && m.stop_reason.as_deref() != Some("toolUse") && ended_by(&m) != Some("interrupted") => None,
+                    "assistant" | "toolResult" => Some("This session has an interrupted turn. Resolve it before duplicating."),
+                    _ => branch.pending,
+                };
+            }
+            "reset_boundary" => branch.pending = None,
+            "mode_change" => branch.goal = matches!(entry.mode.as_deref().ok_or(INCOMPLETE)?, "goal" | "goal_paused"),
+            "model_change" if entry.role.as_deref().is_none_or(|r| r == "default") => {
+                branch.model = Some(models.len());
+                models.push(entry.model.ok_or(INCOMPLETE)?);
+            }
+            "session" | "title" => return Err(INCOMPLETE.into()),
+            _ => {}
+        }
+        if entry.id.is_empty() || branches.insert(entry.id.clone(), branch).is_some() {
+            return Err(INCOMPLETE.into());
+        }
+        last = entry.id;
+        selected = entry.active_leaf_id;
+        line.hash(&mut body);
+    }
+    if !conversation {
+        return Err("There isn't a saved conversation to duplicate yet.".into());
+    }
+    let leaf = match selected {
+        Some(id) => id.ok_or(WRONG_LEAF)?,
+        None => last.clone(),
+    };
+    let branch = branches.get(&leaf).ok_or(WRONG_LEAF)?;
+    if branch.goal {
+        return Err("End the goal before duplicating this session.".into());
+    }
+    if let Some(reason) = branch.pending {
+        return Err(reason.into());
+    }
+    let model = branch.model.map(|i| models.swap_remove(i));
+    Ok(CopySnapshot { path, cwd: rec.cwd.ok_or(INCOMPLETE)?, revision, entries: branches.len(), body: body.finish(), last, leaf, model })
+}
+
+impl CopySnapshot {
+    pub fn unchanged(&self, file: &str, id: &str) -> Result<(), String> {
+        if !Path::new(file).canonicalize().is_ok_and(|p| p == self.path) || revision(&self.path)? != self.revision || session_id(&self.path).as_deref() != Some(id) {
+            return Err(CHANGED.into());
+        }
+        Ok(())
+    }
+
+    /// omp copies all branches, then records a new writer activation on the selected leaf.
+    /// Refuse a truncated, repaired or redirected history, even if the new id looks right.
+    pub fn verify_copy(&self, path: &Path, id: &str, parent: &str) -> Result<String, String> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut lines = BufReader::new(File::open(path).map_err(|e| e.to_string())?).lines();
+        let rec = header(&mut lines).ok_or(INCOMPLETE)?;
+        if path == self.path || rec.id.as_deref() != Some(id) || rec.parent_session.as_deref() != Some(parent)
+            || rec.fork_trigger.as_deref() != Some("fork") || rec.continuation_of.is_some() || !same_project(rec.cwd.as_deref(), &self.cwd)
+        {
+            return Err("omp didn't create a separate fork of the selected session in its project.".into());
+        }
+        let mut body = DefaultHasher::new();
+        for line in lines.by_ref().take(self.entries) {
+            line.map_err(|e| e.to_string())?.hash(&mut body);
+        }
+        if body.finish() != self.body {
+            return Err("omp didn't preserve the complete saved history.".into());
+        }
+        let activation: SavedEntry = serde_json::from_str(&lines.next().ok_or(INCOMPLETE)?.map_err(|e| e.to_string())?).map_err(|_| INCOMPLETE)?;
+        if activation.kind != "custom" || activation.custom_type.as_deref() != Some("session_activation")
+            || activation.parent_id.as_ref() != Some(&self.leaf) || lines.next().is_some()
+        {
+            return Err(WRONG_LEAF.into());
+        }
+        Ok(activation.id)
+    }
+}
+
 pub fn read_meta(path: &Path) -> Option<SessionMeta> {
     let mut lines = BufReader::new(File::open(path).ok()?).lines();
     let rec = header(&mut lines)?;
@@ -848,6 +1019,65 @@ mod tests {
         assert!(identity(&agent, file, None).is_err());
         std::fs::remove_file(&path).unwrap();
         assert!(identity(&agent, file, Some("actual")).is_err());
+    }
+
+    const SOURCE: &str = r#"{"type":"session","id":"s","cwd":"/p"}"#;
+    const ASK: &str = r#"{"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"start"}}"#;
+    const ANSWER: &str = r#"{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","stopReason":"stop"}}"#;
+
+    #[test]
+    fn copy_refuses_unsaved_interrupted_pending_and_stale_input() {
+        let (d, _agent) = store();
+        let path = d.path.join("sessions/-proj/a.jsonl");
+        let snapshot = || copy_snapshot(path.clone(), "s", "/p", None);
+        for records in [
+            vec![SOURCE],
+            vec![SOURCE, ASK],
+            vec![SOURCE, ASK, r#"{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"toolCall"}]}}"#,
+                 r#"{"type":"message","id":"b","parentId":"a","message":{"role":"bashExecution"}}"#],
+            vec![SOURCE, ASK, ANSWER, r#"{"type":"mode_change","id":"g","parentId":"a","mode":"goal"}"#],
+            vec![SOURCE, ASK, ANSWER, r#"{"type":"mode_change","id":"g","parentId":"a","mode":"goal_paused"}"#],
+            vec![SOURCE, ASK, ANSWER, r#"{"type":"custom","id":"bad","parentId":"missing"}"#],
+            vec![SOURCE, ASK, ANSWER, r#"{"type":"message","id":"partial"#],
+        ] {
+            write(&path, &records);
+            assert!(snapshot().is_err(), "{records:?}");
+        }
+        write(&path, &[SOURCE, ASK, ANSWER]);
+        assert!(copy_snapshot(path.clone(), "s", "/p", Some(0)).is_err());
+        assert!(copy_snapshot(path.clone(), "s", "/different", None).is_err());
+        let source = snapshot().unwrap();
+        write(&path, &[SOURCE, ASK, ANSWER, r#"{"type":"reset_boundary","id":"r","parentId":"a"}"#]);
+        assert!(source.unchanged(path.to_str().unwrap(), "s").is_err());
+    }
+
+    #[test]
+    fn copy_preserves_every_branch_and_activates_the_saved_position_only() {
+        let (d, agent) = store();
+        let source = d.path.join("sessions/-proj/source session.jsonl");
+        let copy = d.path.join("sessions/-proj/now_new.jsonl");
+        let fork = r#"{"type":"session","id":"new","cwd":"/p","parentSession":"s","forkTrigger":"fork"}"#;
+        let goal = r#"{"type":"mode_change","id":"g","parentId":"a","mode":"goal"}"#;
+        let clear = r#"{"type":"reset_boundary","id":"r","parentId":"a"}"#;
+        let usage = r#"{"type":"model_usage","id":"m","parentId":"g","activeLeafId":"r"}"#;
+        let activation = r#"{"type":"custom","customType":"session_activation","id":"new-leaf","parentId":"r"}"#;
+        write(&source, &[SOURCE, ASK, ANSWER, goal, clear, usage]);
+        let saved = copy_snapshot(source.canonicalize().unwrap(), "s", "/p", None).unwrap();
+        assert_eq!((&*saved.last, &*saved.leaf), ("m", "r"));
+        saved.unchanged(source.to_str().unwrap(), "s").unwrap();
+        write(&copy, &[fork, ASK, ANSWER, goal, clear, usage, activation]);
+        assert_eq!(saved.verify_copy(&copy, "new", "s").unwrap(), "new-leaf");
+        assert!(saved.verify_copy(&copy, "new", "other").is_err());
+        assert!(saved.verify_copy(&copy, "wrong", "s").is_err());
+        write(&copy, &[&fork.replace("\"fork\"", "\"rewind\""), ASK, ANSWER, goal, clear, usage, activation]);
+        assert!(saved.verify_copy(&copy, "new", "s").is_err());
+        write(&copy, &[fork, ASK, ANSWER, clear, usage, activation]);
+        assert!(saved.verify_copy(&copy, "new", "s").is_err());
+        write(&copy, &[fork, ASK, ANSWER, goal, clear, usage, &activation.replace("\"r\"", "\"m\"")]);
+        assert!(saved.verify_copy(&copy, "new", "s").is_err());
+        let error = crate::ownership::copy_error(&agent, "new", "artifact failure".into());
+        assert!(error.contains("incomplete") && error.contains(copy.to_str().unwrap()) && error.contains("artifact failure"));
+        assert!(!crate::ownership::copy_error(&agent, "missing", "failure".into()).contains(copy.to_str().unwrap()));
     }
 
     #[test]

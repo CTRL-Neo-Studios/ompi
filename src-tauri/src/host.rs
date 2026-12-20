@@ -70,6 +70,8 @@ pub struct SpawnArgs {
     pub key: String,
     pub cwd: String,
     pub resume: Option<String>,
+    /// Only on the one launch creating a copy; `key` is its new session id.
+    pub fork: Option<String>,
     pub model: Option<String>,
     /// `--api-key` for `model`'s provider (see `OpenArgs::api_key`).
     pub api_key: Option<String>,
@@ -86,6 +88,8 @@ struct Proc {
     session_id: Option<String>,
     stdin: mpsc::UnboundedSender<String>,
     pending: HashMap<String, oneshot::Sender<Box<RawValue>>>,
+    /// A duplicate reads this writer's saved revision without accepting mutations or closing it.
+    snapshot: Arc<tokio::sync::Mutex<()>>,
     dialogs: Vec<(String, String)>,
     /// The bridge's notes on approvals about to open, `(title, tag)`, oldest first. Each tags the
     /// next `select` with that title. Capped: a note whose dialog never opens must not pile up.
@@ -143,12 +147,26 @@ impl Host {
     /// Serialize session opens across tab keys, including aliases of a file. The process gate
     /// below still handles new sessions, which don't have a saved identity.
     pub async fn reserve(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        let gate = {
-            let mut gates = self.opening.lock();
-            gates.retain(|_, g| Arc::strong_count(g) > 1);
-            gates.entry(format!("session:{id}")).or_default().clone()
-        };
-        gate.lock_owned().await
+        self.session_gate(id).lock_owned().await
+    }
+
+    fn session_gate(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut gates = self.opening.lock();
+        gates.retain(|_, g| Arc::strong_count(g) > 1);
+        gates.entry(format!("session:{id}")).or_default().clone()
+    }
+
+    pub(crate) fn try_reserve(&self, id: &str) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+        self.session_gate(id).try_lock_owned().map_err(|_| "This session is already being opened or duplicated.".into())
+    }
+
+    pub(crate) fn hold_idle(&self, handle: u64) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+        let mut procs = self.procs.lock();
+        let p = live(&mut procs, handle)?;
+        if p.phase != Phase::Idle || !p.settled || !p.dialogs.is_empty() || !p.pending.is_empty() {
+            return Err("Wait for this session to finish its pending work before duplicating it.".into());
+        }
+        p.snapshot.clone().try_lock_owned().map_err(|_| "This session is closing or being duplicated.".into())
     }
 
     /// The running process opened under `key`, if any.
@@ -186,6 +204,9 @@ impl Host {
         cmd.args(["--mode", "rpc-ui"]);
         if let Some(f) = resume {
             cmd.args(["--resume", f]);
+        }
+        if let Some(f) = &args.fork {
+            cmd.args(["--fork", f, "--session-id", &args.key]);
         }
         // With `--resume`, an explicit model replaces the session's own: how a session whose
         // model omp can no longer restore is opened again.
@@ -229,6 +250,7 @@ impl Host {
                 session_id: None,
                 stdin: tx,
                 pending: HashMap::new(),
+                snapshot: Arc::default(),
                 dialogs: Vec::new(),
                 approval_tags: VecDeque::new(),
                 status_frames: HashMap::new(),
@@ -317,6 +339,9 @@ impl Host {
         {
             let mut procs = self.procs.lock();
             let p = live(&mut procs, handle)?;
+            if !kind.starts_with("get_") && p.snapshot.try_lock().is_err() {
+                return Err("Wait for this session to finish duplicating.".into());
+            }
             insert_id(&mut cmd, &id)?;
             p.pending.insert(id.clone(), tx);
             p.stdin.send(cmd).map_err(|_| "session process stdin is closed")?;
@@ -336,6 +361,9 @@ impl Host {
     pub fn send(&self, handle: u64, frame: String) -> Result<(), String> {
         let mut procs = self.procs.lock();
         let p = live(&mut procs, handle)?;
+        if p.snapshot.try_lock().is_err() {
+            return Err("Wait for this session to finish duplicating.".into());
+        }
         if let Some(id) = dialog_response_id(&frame) {
             p.dialogs.retain(|(d, _)| d != &id);
         }
@@ -401,6 +429,9 @@ impl Host {
     /// Close stdin: omp rejects pending dialogs, drains accepted commands and exits 0. Until it
     /// has, its session file is marked closing (`wait_closed`).
     pub async fn close(&self, handle: u64) {
+        let gate = self.procs.lock().get(&handle).map(|p| p.snapshot.clone());
+        let Some(gate) = gate else { return };
+        let _guard = gate.lock().await;
         // omp names a new session's file only once it has written one, after the first turn, so
         // the file may be unknown here: ask, briefly, so a reopen can wait for this process.
         let unknown = self.procs.lock().get(&handle).is_some_and(|p| p.session_file.is_none() && p.phase != Phase::Exited);
@@ -460,7 +491,7 @@ impl Host {
             .procs
             .lock()
             .iter()
-            .filter(|(_, p)| !p.visible && p.settled && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() >= after)
+            .filter(|(_, p)| !p.visible && p.settled && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() >= after && p.snapshot.try_lock().is_ok())
             .map(|(h, _)| *h)
             .collect();
         for h in stale {

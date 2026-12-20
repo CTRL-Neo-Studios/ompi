@@ -106,7 +106,7 @@ function menu(t: Tab): MenuItems {
           copyItem('Copy title', useTabTitle(t.id)),
           ...tools.items(meta, conversationOf(ws.sessions.value, meta.file)),
         ]]
-      : []),
+      : t.kind === 'session' ? [[tools.duplicateItem()]] : []),
   ]
 }
 

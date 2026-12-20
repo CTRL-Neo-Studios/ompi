@@ -1,11 +1,17 @@
 import { z } from 'zod'
 import type { ImageBlock, SessionState } from './schema'
-import { imageMarker } from './composer-extras'
+import { imageMarker, type Paste } from './composer-extras'
 
 export type Snapshot = NonNullable<SessionState['queuedMessages']>
 export type QueueName = keyof Snapshot
-export type Queued = { queue: QueueName, text: string, duplicate: boolean, snapshot: Snapshot }
-export type TakenBack = { queue: QueueName, text: string, images?: ImageBlock[] }
+export type Queued = { queue: QueueName, text: string, duplicate: boolean, key: string, snapshot: Snapshot }
+export type TakenBack = {
+  queue: QueueName
+  text: string
+  images?: ImageBlock[]
+  /** A submission not confirmed by omp. Keep the editable source, not just the wire text. */
+  unconfirmed?: { text: string, files: string[], pastes: Map<number, Paste> }
+}
 
 const attachments = z.object({
   images: z.array(z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })).optional(),
@@ -26,10 +32,11 @@ export function queueRows(snapshot?: Snapshot): Queued[] {
   if (!snapshot) return []
   const rows: Queued[] = []
   for (const queue of ['steering', 'followUp'] as const) {
-    const seen = new Set<string>()
+    const seen = new Map<string, number>()
     for (const text of snapshot[queue]) {
-      rows.push({ queue, text, duplicate: seen.has(text), snapshot })
-      seen.add(text)
+      const match = seen.get(text) ?? 0
+      rows.push({ queue, text, duplicate: match > 0, key: `${queue}:${match}:${text}`, snapshot })
+      seen.set(text, match + 1)
     }
   }
   return rows

@@ -4,16 +4,15 @@
 // to the next. The matrix is a strip of its 32 frames (`public/micrographics/strips/matrix4.svg`,
 // stepped by `mg-step` in main.css) that runs only while `active`; the scramble runs only when the
 // text changes, for SCRAMBLE frames. Settled, the line is plain and there is no matrix (a still
-// one read as a stalled spinner). Minimal shows the line alone. `bare` is the matrix alone,
-// where a row's own words follow it (a thought streaming, `ThoughtFold`). Digitization keeps
-// the words still; only the mark moves.
-const props = defineProps<{ text: string, active?: boolean, bare?: boolean }>()
+// one read as a stalled spinner). Minimal shows the line alone. Digitization keeps the words
+// still; only the mark moves.
+const props = defineProps<{ text: string, active?: boolean }>()
 
 const SCRAMBLE = 15
 const CHARS = 'abcdefghijklmnopqrstuvwxyz'
 const { settings } = useSettings()
 const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
-const animateText = computed(() => !reduced.value && settings.value.appearance.layout !== 'digitization' && !props.bare && props.active)
+const animateText = computed(() => !reduced.value && settings.value.appearance.layout !== 'digitization' && props.active)
 const shown = ref(props.text)
 let raf = 0
 watch([() => props.text, animateText], ([to, animate]) => {
@@ -48,19 +47,17 @@ onBeforeUnmount(() => cancelAnimationFrame(raf))
       aria-hidden="true"
     />
     <span class="sr-only">{{ text }}</span>
-    <template v-if="!bare">
-      <UChatShimmer
-        v-if="animateText"
-        :text="shown"
-        class="line"
-        aria-hidden="true"
-      />
-      <span
-        v-else
-        class="line"
-        aria-hidden="true"
-      >{{ shown }}</span>
-    </template>
+    <UChatShimmer
+      v-if="animateText"
+      :text="shown"
+      class="line"
+      aria-hidden="true"
+    />
+    <span
+      v-else
+      class="line"
+      aria-hidden="true"
+    >{{ shown }}</span>
   </span>
 </template>
 

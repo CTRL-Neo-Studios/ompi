@@ -214,6 +214,7 @@ export const SessionState = z.object({
   sessionId: z.string(),
   sessionFile: z.string().optional(),
   sessionName: z.string().optional(),
+  followUpMode: z.enum(['one-at-a-time', 'all']).optional().catch(undefined),
   queuedMessages: z.object({ steering: z.array(z.string()), followUp: z.array(z.string()) }).optional().catch(undefined),
   contextUsage: z.object({ tokens: z.number(), contextWindow: z.number(), percent: z.number() }).optional().catch(undefined),
   extendedContextEnabled: z.boolean().optional().catch(undefined),

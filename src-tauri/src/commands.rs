@@ -559,6 +559,7 @@ pub async fn storage_clean() -> Res<serde_json::Value> {
 pub struct OpenArgs {
     cwd: String,
     pub(crate) resume: Option<String>,
+    duplicate: Option<ownership::Duplicate>,
     session_id: Option<String>,
     /// omp can name a file before the first prompt writes it. Only such a tab may start new.
     #[serde(default)]
@@ -645,10 +646,16 @@ fn reattach(host: &Host, runs: &Runs, args: &OpenArgs) -> Option<OpenResult> {
 }
 
 pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: OpenArgs) -> Res<OpenResult> {
+    if args.duplicate.is_some() && (args.resume.is_some() || args.session_id.is_some() || args.provisional || args.open_for_chat || args.model.is_some() || args.api_key.is_some()) {
+        return Err("Duplicate the saved session without a resume or model override.".into());
+    }
     // A reload during startup must not see a process before its identity has been verified.
     let _tab = host.reserve(&format!("tab:{}", args.run_key)).await;
     // Reattach: leave the live process and its overlay alone, and report the scope it has.
     if let Some(open) = reattach(host, runs, &args) {
+        if args.duplicate.is_some() {
+            return Err("This copy is already open. No new copy was created.".into());
+        }
         return Ok(open);
     }
     let omp = omp::get().await?;
@@ -681,6 +688,11 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         }
         reservation = Some((guard, id));
     }
+    let copy = if let Some(source) = args.duplicate {
+        Some(source.prepare(host, &omp, &args.run_key, &args.cwd).await?)
+    } else {
+        None
+    };
     // A conversation without a project: its folder again if it went, and memory off for it (W23.D5).
     let mut configs = ctx.configs;
     if noproject::contains(&ctx.data, &args.cwd) {
@@ -712,6 +724,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         key: args.run_key.clone(),
         cwd: args.cwd,
         resume: resume.clone(),
+        fork: copy.as_ref().map(|c| c.file().to_owned()),
         model: args.model,
         api_key: args.api_key,
         extra_dirs: args.extra_dirs,
@@ -723,6 +736,9 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     let handle = match host.open(ctx.events, spawn).await {
         Ok(handle) => handle,
         Err(error) => {
+            if copy.is_some() {
+                return Err(ownership::copy_error(&omp.info.agent_dir, &args.run_key, error));
+            }
             if let Some((_, id)) = &reservation {
                 if let Err(block) = ownership::free(host, &omp, id).await {
                     return Ok(OpenResult::Blocked(block));
@@ -731,6 +747,12 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
             return Err(error);
         }
     };
+    if let Some(copy) = copy {
+        if let Err(error) = copy.finish(host, &omp, handle, &args.run_key).await {
+            host.close(handle).await;
+            return Err(ownership::copy_error(&omp.info.agent_dir, &args.run_key, error));
+        }
+    }
     if let (Some(file), Some((_, id))) = (&resume, &reservation) {
         if let Err(block) = ownership::verify(host, handle, file, id).await {
             host.close(handle).await;

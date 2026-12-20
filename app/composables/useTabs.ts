@@ -10,6 +10,7 @@ import { computed, defineAsyncComponent, defineComponent, effectScope, h, markRa
 import { errorText, logError } from '~/utils/background'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import { host } from '~/utils/omp/host'
+import { SessionState } from '~/utils/omp/schema'
 import { openStore } from '~/utils/store'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
 import { createSession } from './useSession'
@@ -93,6 +94,8 @@ export interface Tabs {
   liveStatus(file: string): { streaming: boolean, needsInput: boolean } | undefined
   /** Rename a session: through its process if one is running, else a short-lived one. */
   renameSession(meta: SessionMeta, name: string): Promise<void>
+  duplicateBlock(meta: SessionMeta): string | undefined
+  duplicateSession(meta: SessionMeta): Promise<void>
   /** Views, most recently shown first. */
   recent: ComputedRef<Tab[]>
   /** Tabs whose pane is out of the page and whose session was let go (`RECENT_VIEWS`). */
@@ -305,7 +308,7 @@ export function useTabs(): Tabs {
     }
   }
 
-  function open(params: TabParams, opts: { replace?: string, background?: boolean } = {}): string {
+  function open(params: TabParams, opts: { replace?: string, background?: boolean, id?: string, after?: string } = {}): string {
     if (params.kind !== 'session' && !opts.replace) {
       const existing = tabs.value.find(t => t.kind === params.kind)
       if (existing) {
@@ -315,7 +318,7 @@ export function useTabs(): Tabs {
     }
     // A replacing tab gets a new id too: the id is the session's process key, and the old
     // process may still be shutting down under the old one.
-    const id = crypto.randomUUID()
+    const id = opts.id ?? crypto.randomUUID()
     const tab: Tab = { id, ...params }
     if (opts.replace && quiet(opts.replace)) {
       void drop(opts.replace)?.stop().catch((e: unknown) => logError(`Couldn't stop a replaced view's session: ${errorText(e)}`))
@@ -323,12 +326,86 @@ export function useTabs(): Tabs {
       order.value = order.value.map(x => (x === opts.replace ? id : x))
     }
     else {
-      tabs.value = [...tabs.value, tab]
+      const after = opts.after ? tabs.value.findIndex(t => t.id === opts.after) : -1
+      tabs.value = after < 0 ? [...tabs.value, tab] : tabs.value.toSpliced(after + 1, 0, tab)
       order.value = [...order.value, id]
     }
     if (!opts.background) activate(id)
     else void persist()
     return id
+  }
+
+  const duplicating = shallowReactive(new Set<string>())
+  function sourceTab(meta: SessionMeta) {
+    return tabs.value.find(t => t.kind === 'session' && (sessions.get(t.id)?.sessionFile.value ?? t.target.file) === meta.file)
+  }
+
+  function duplicateBlock(meta: SessionMeta): string | undefined {
+    if (duplicating.has(meta.id)) return 'Already duplicating this session'
+    const tab = sourceTab(meta)
+    const s = tab && sessions.get(tab.id)
+    if (!s) return
+    if (s.readOnly.value) return s.readOnly.value.message
+    if (s.controlBusy.value || s.admitting.value || s.submitting.value || s.gitAction.value || s.artifactSaves.size
+      || s.phase.value === 'starting') return 'Wait for the current action to finish'
+    if (s.provisional.value) return 'Send a message to save this session first'
+    if (s.handle.value === undefined) {
+      // No live writer left to confirm a branch selection that differs from the last record.
+      if (s.entries.value.length && s.leafId.value !== s.entries.value.at(-1)?.id) return 'Reopen this session to check its saved position'
+      return
+    }
+    if (s.state.value?.sessionId !== meta.id || s.stale.value) return 'Refresh this conversation first'
+    if (s.goal.value) return 'End the goal first'
+    if (s.loop.value && !s.loop.value.paused) return 'Pause the loop first'
+    if (s.queue.value?.followUp.length || s.queue.value?.steering.length || s.scheduled.value.length) return 'Messages are still waiting'
+    if (!s.context.idle.value || !s.settled.value || s.shellRunning.value || s.jobs.value.running.length || s.activeAgents.value.length) return 'Wait for the session to finish working'
+  }
+
+  async function duplicateSession(meta: SessionMeta) {
+    const reason = duplicateBlock(meta)
+    if (reason) throw new Error(reason)
+    const tab = sourceTab(meta)
+    const source = tab && sessions.get(tab.id)
+    const previous = activeId.value
+    const projects = useWorkspaces()
+    const project = projects.byPath(meta.cwd, meta.file)
+    const target: SessionTarget = { cwd: meta.cwd, workspaceId: source?.target.workspaceId ?? project?.id ?? workspaceId(meta.cwd) }
+    const prefs = projects.byId(target.workspaceId)?.prefs
+    const id = crypto.randomUUID()
+    duplicating.add(meta.id)
+    if (source) source.controlBusy.value = true
+    try {
+      const handle = source?.handle.value
+      const opened = await host.open({
+        ...target, runKey: id, scope: prefs?.scope ?? 'write', rules: prefs?.rules,
+        extraDirs: projectFor(target)?.folders.slice(1).map(f => f.path),
+        duplicate: { file: meta.file, id: meta.id, handle, modifiedMs: handle === undefined ? meta.modifiedMs : undefined },
+      })
+      // Only the verified destination goes into tabs.json. Activation rejoins this process by id.
+      try {
+        const copy = await host.request(opened.handle, { type: 'get_state' }, SessionState)
+        if (copy.sessionId !== id || !copy.sessionFile || copy.sessionFile === meta.file) throw new Error('Unexpected duplicate identity.')
+        target.file = copy.sessionFile
+        target.sessionId = id
+        const name = `Copy of ${copy.sessionName || meta.title || 'Untitled session'}`
+        await host.request(opened.handle, { type: 'set_session_name', name })
+      }
+      catch (e) {
+        await host.close(opened.handle).catch((err: unknown) => logError(errorText(err)))
+        throw new Error(`Copy created (${target.file ?? id}) but not opened. ${errorText(e)}`, { cause: e })
+      }
+      const background = previous !== activeId.value
+      open({ kind: 'session', target }, { id, after: tab?.id ?? previous, background })
+      const session = ensureSession(tabs.value.find(t => t.id === id)!)!
+      await session.ensureRunning()
+      if (session.handle.value === undefined) throw new Error(`Copy created at ${target.file}. ${session.exit.value ?? 'Couldn’t open the copy.'}`)
+      await session.setVisible(activeId.value === id)
+      stopBeyondCap()
+    }
+    finally {
+      if (source) source.controlBusy.value = false
+      duplicating.delete(meta.id)
+    }
   }
 
   host.onStatus((s: HostStatus) => {
@@ -373,6 +450,8 @@ export function useTabs(): Tabs {
       const s = statusByFile.get(file)
       return s && { streaming: s.phase === 'streaming', needsInput: s.needsInput }
     },
+    duplicateBlock,
+    duplicateSession,
     async renameSession(meta, name) {
       const live = [...sessions.values()].find(s => s.sessionFile.value === meta.file && s.handle.value !== undefined)
       if (live) return live.rename(name)

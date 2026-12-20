@@ -15,6 +15,8 @@ export interface OpenArgs {
   cwd: string
   resume?: string
   sessionId?: string
+  /** One launch only: fork this saved source into a new session whose id is runKey. */
+  duplicate?: { file: string, id: string, handle?: number, modifiedMs?: number }
   provisional?: boolean
   openForChat?: boolean
   model?: string

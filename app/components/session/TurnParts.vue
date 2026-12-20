@@ -83,7 +83,7 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
       <OmpMarkdown
         :value="s.text"
         :streaming="live(i)"
-        class="text-[13px] text-inherit"
+        class="thought-prose text-[13px] text-inherit"
       />
     </ThoughtFold>
     <OmpMarkdown

@@ -155,11 +155,11 @@ export function useActions(scope: Ref<string>) {
           ...pluginViews.views.value.map(v => ({ label: `Show ${v.title}`, suffix: v.plugin, icon: v.icon, onSelect: () => openView('plugin-view', v.key) })),
           { label: 'Review changes…', icon: 'i-lucide-scan-search', disabled: s.streaming.value, onSelect: () => s.prompt('/review') },
           { label: 'Forget remembered approvals', icon: 'i-lucide-eraser', onSelect: () => s.prompt('/forget-approvals') },
-          { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
+          { label: 'Fork session', description: 'Continue in this tab', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(s) },
           { label: 'Move to another project…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
           // Pin, export, share, copy (plans/W50-sessions.md §3.2), once omp has written the file.
-          ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
+          ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : [tools.duplicateItem()]),
           { label: s.queueSupported.value ? 'Stop and take back queued messages' : 'Stop · queued input may start another turn', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value || s.controlBusy.value, onSelect: () => s.stopAndRecover() },
         ],
       })

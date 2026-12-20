@@ -6,8 +6,8 @@ import alert from '@comark/vue/plugins/alert'
 import security from '@comark/vue/plugins/security'
 import taskList from '@comark/vue/plugins/task-list'
 import { createMarkdownParser, type NodeTransform } from 'comark'
-import { caret, fade } from 'comark/effects'
 import { codePieces, openFence, paceArrived, paceStep, splitBlocks } from '~/utils/markdown-blocks'
+import { STREAM_MOTION, cometEffects, releaseEnd } from '~/utils/markdown-comet'
 import { perfTracer } from '~/utils/perf'
 import { codeThemes, shikiPlugin, startShiki } from '~/utils/shiki-worker'
 import type { Pace } from '~/utils/markdown-blocks'
@@ -50,17 +50,6 @@ const plainPlugins = [alert(), taskList(), security(), visualsPlugin()]
 const FENCE = /^ {0,3}(?:```|~~~)/m
 // The tracer is a no-op unless the perf probe is on (its long-frame trace).
 const options = { registerDefaultPlugins: false, tracer: perfTracer } as const
-// While a reply streams (QOL1-PATCH1 §3.9), its text is released at an even pace whatever rhythm
-// the model sends it in (`paceStep`: each arrival all shown 400 ms after it came, spread over that
-// time), before it is split into blocks, so blocks come in order with one caret. Each frame's
-// release fades in over FADE_MS as a whole (a slower fade staggered by word cost up to a fifth
-// of a frame in WebKit), and the streaming block's last line sits under a waterline
-// (`.stream-water`) that the text rises out of. A caret marks where text is landing
-// (UI-OVERHAUL §7). Code blocks never fade and appear whole (comark's default exclusions);
-// reduced motion turns the fade off in comark's own stylesheet. Fade state lives in each
-// Markdown, not in these objects.
-const FADE_MS = 160
-const streamEffects = [fade({ duration: FADE_MS, delay: 0, easing: 'ease-out' }), caret({ class: 'stream-caret' })]
 // Streaming blocks are parsed here, not by Markdown, so a block keeps showing its last document
 // until the next one is ready (Markdown would blank a new instance or a swapped-in block).
 const parse = createMarkdownParser({ ...options, plugins })
@@ -100,6 +89,8 @@ const props = defineProps<{
 // slightly differently: loose lists across a split, link definitions in a later block). Suspense
 // keeps the blocks on screen until that parse resolves, so the swap never shows an empty frame.
 const docs = shallowRef<Doc[]>([])
+const motion = inject(STREAM_MOTION, undefined)
+const revealing = ref(false)
 // Per block: the text and liveness last asked for, whether a parse is running, and for an open
 // fence the parsed document of its head (text before the body, plus a closing fence).
 interface Slot { text: string, live: boolean, busy: boolean, head?: string, template?: Doc }
@@ -163,28 +154,41 @@ function step(now: number) {
   const before = Math.floor(pace.shown)
   paceStep(pace, props.value.length, Math.max(now, last), dt)
   last = Math.max(now, last)
-  if (Math.floor(pace.shown) > before) renderTo(Math.floor(pace.shown))
+  const end = releaseEnd(props.value, pace.shown)
+  if (end > before) {
+    revealing.value = true
+    renderTo(end)
+  }
   frame = pace.shown < props.value.length ? requestAnimationFrame(step) : 0
 }
-function resetStream() {
+function stopPacing() {
   cancelAnimationFrame(frame)
-  frame = tailStart = 0
-  pace.due.length = slots.length = 0
+  frame = pace.due.length = 0
+  revealing.value = false
+}
+function resetStream() {
+  stopPacing()
+  tailStart = slots.length = 0
   if (docs.value.length) docs.value = []
 }
 onBeforeUnmount(resetStream)
-watch(() => props.streaming ? props.value : undefined, (text, previous) => {
+watch([() => props.streaming ? props.value : undefined, () => props.streaming && motion?.value], ([text, animate], [previous, wasAnimating]) => {
   if (text === undefined) return resetStream()
   // A tab opened mid-reply shows what has arrived at once. A replacement isn't a delta.
-  if (previous === undefined || !text.startsWith(previous)) {
-    resetStream()
+  const snapshot = previous === undefined || !text.startsWith(previous)
+  if (snapshot || !animate || !wasAnimating) {
+    if (snapshot) resetStream()
+    else stopPacing()
+    if (snapshot || pace.shown !== text.length) renderTo(text.length)
     pace.shown = text.length
-    renderTo(text.length)
     return
   }
-  paceArrived(pace, text.length, performance.now())
+  // Release once per frame, spreading bursts over at most 400 ms. Each batch gets one
+  // start time, so the soft edge travels with the text through wraps, without a word queue.
+  const now = performance.now()
+  paceArrived(pace, text.length, now)
   if (!frame) {
-    last = performance.now()
+    last = now
     frame = requestAnimationFrame(step)
   }
 }, { immediate: true })
@@ -232,19 +236,18 @@ onBeforeUnmount(() => {
       v-if="streaming"
       key="blocks"
       v-bind="$attrs"
-      class="stream-water max-w-none [&>:first-child>:first-child]:mt-0 [&>:last-child>:last-child]:mb-0"
+      class="stream-blocks max-w-none [&>:first-child>:first-child]:mt-0 [&>:last-child>:last-child]:mb-0"
     >
       <MarkdownDocument
         v-for="(doc, i) in docs"
         :key="i"
-        v-memo="[doc, i === docs.length - 1]"
+        v-memo="[doc, i === docs.length - 1 && revealing]"
         :value="doc"
-        :streaming="i === docs.length - 1"
-        :effects="streamEffects"
+        :streaming="i === docs.length - 1 && revealing"
+        :effects="i === docs.length - 1 ? cometEffects : undefined"
         :components="components"
         :transform-node="styleProse"
         class="contents"
-        :class="{ 'comark-stream': i === docs.length - 1 }"
       />
     </div>
     <Markdown
@@ -263,28 +266,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-/* Minimal keeps a still 2 px bar; the other layouts use a status mark (main.css). */
-.stream-caret {
-  display: inline-block;
-  width: 2px !important;
-  height: 1.05em;
-  margin: 0 0 0 2px !important;
-  vertical-align: -0.2em;
-  background-color: var(--ui-text-highlighted) !important;
-  animation: none !important;
+/* No width, mask or extra glyph. The tint lifts the first visible letters, then fades back
+   into their own prose, link or reasoning color. Comark sets the duration on each batch. */
+@media (prefers-reduced-motion: no-preference) {
+  .stream-blocks span.comark-fade { animation: comet-in ease-out; }
 }
-/* The waterline (QOL1-PATCH1 §3.9): the streaming text's last line sits under a fade, so paced
-   text comes up out of it, top to bottom, and is fully there once the next line pushes it up. A
-   mask on one element, where a slow fade per word cost a fifth of a frame in WebKit. */
-.stream-water {
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.75em), #0006);
-  mask-image: linear-gradient(#000 calc(100% - 1.75em), #0006);
-}
-/* The pixel caret carries the motion. Keep the newest line at full contrast. */
-html[data-preset="digitization"] {
-  & .stream-water { mask: none; }
-  /* A thought already has a leading matrix. An answer has the caret instead. */
-  & .thought-row .stream-caret { display: none !important; }
-  & .answer.stream-water + .thinking .matrix { display: none; }
+@keyframes comet-in {
+  from { opacity: 0; }
+  35% { color: color-mix(in oklab, currentColor 72%, var(--ui-primary)); }
 }
 </style>

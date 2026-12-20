@@ -122,7 +122,7 @@ function titleMenu(): MenuItems {
     copyItem('Copy title', title.value),
     ...(versions ? [{ label: 'Show versions', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') }] : []),
     // Pin, export, share, copy (plans/W50-sessions.md §3.2).
-    ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
+    ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : [tools.duplicateItem()]),
   ]
 }
 const tools = useSessionTools()

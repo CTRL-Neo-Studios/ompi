@@ -141,13 +141,13 @@ async function onTuiCommand(name: string, args: string, current: () => boolean) 
 // transcript's height, which lands behind the composer; UI-POLISH B4.)
 const island = useTemplateRef<HTMLElement>('island')
 const scroller = shallowRef<HTMLElement | null>(null)
-const awayFromEnd = ref(false)
+const transcript = useTemplateRef<{ toNewest: () => Promise<void>, away: boolean, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
+const pageAway = ref(false)
 onMounted(() => (scroller.value = island.value?.closest<HTMLElement>('.overflow-y-auto') ?? null))
 useEventListener(scroller, 'scroll', () => {
   const el = scroller.value
-  if (el) awayFromEnd.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
+  if (el && !transcript.value) pageAway.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
 }, { passive: true })
-const transcript = useTemplateRef<{ toNewest: () => Promise<void>, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
 // The transcript knows its window; another view (the empty session's) scrolls as a page does.
 const scrollToEnd = () => transcript.value ? void transcript.value.toNewest() : scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
 
@@ -372,7 +372,10 @@ watch(
 )
 watch(
   () => session.value.commandOutput.value.at(-1),
-  () => nextTick(() => document.getElementById(`cmd-out-${props.tab.id}`)?.scrollIntoView({ block: 'end' })),
+  () => {
+    if (active.value && !transcript.value) scrollToEnd()
+  },
+  { flush: 'post' },
 )
 </script>
 
@@ -483,7 +486,6 @@ watch(
 
         <div
           v-for="c in session.commandOutput.value.slice(-3)"
-          :id="`cmd-out-${tab.id}`"
           :key="c.id"
           class="rounded-lg border border-default bg-elevated/50 p-3"
         >
@@ -637,7 +639,7 @@ watch(
           >
             <Transition name="to-end">
               <UButton
-                v-show="awayFromEnd"
+                v-show="transcript?.away ?? pageAway"
                 icon="i-lucide-arrow-down"
                 color="neutral"
                 variant="outline"
@@ -656,6 +658,7 @@ watch(
             <SessionRecovery :session="session" />
             <RequestSlot
               ref="slot"
+              :active="active"
               :session="session"
               :rewind="rewinding ? { text: rewindText } : undefined"
               @rewind-confirm="confirmRewind"

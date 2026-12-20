@@ -165,6 +165,257 @@ describe('live queue and draft recovery', () => {
   const queuedMessages = { steering: [], followUp: ['repeat', 'repeat'] }
   const state = async () => ({ sessionId: 's1', queuedMessages })
 
+  const active = () => true
+
+  test('a cold start reserves the first submission without locking the editor or switching destinations', async () => {
+    const starting = Promise.withResolvers<unknown>()
+    const h = fakeHost({ opened, state: () => starting.promise })
+    const s = createSession(target, 'write', 'initial-draft', h.api)
+    let here = true
+    s.draft.text.value = 'first'
+    const first = s.submitDraft('first', () => here)
+    expect(s.admitting.value).toBe(true)
+    s.draft.text.value = 'second'
+    await expect(s.submitDraft('second', active)).rejects.toThrow('Wait')
+    here = false
+    starting.resolve({ sessionId: 's1' })
+    await first
+    expect(h.prompts).toEqual([])
+    expect(s.draft.text.value).toBe('second')
+    expect(s.takenBack.value.map(item => item.text)).toEqual(['first'])
+    expect(s.admitting.value).toBe(false)
+  })
+
+  test('before agent_start the composer waits for delivery, releases the editor and sends only once', async () => {
+    const h = fakeHost({ opened })
+    const s = createSession(target, 'write', 'first-input', h.api)
+    await s.ensureRunning()
+    s.draft.text.value = 'first [Image #1]'
+    s.draft.images.value = [image]
+    const first = s.submitDraft(s.draft.text.value, active)
+    expect(s.admitting.value).toBe(true)
+    expect(s.draft.text.value).toBe('')
+    expect(s.draft.images.value).toEqual([])
+    s.draft.text.value = 'new draft'
+    await expect(s.submitDraft('new draft', active)).rejects.toThrow('Wait')
+    expect(h.prompts).toEqual([{ type: 'prompt', message: 'first [Image #1]', images: [image], streamingBehavior: 'followUp' }])
+    h.frame({ type: 'agent_start' })
+    h.frame({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'first [Image #1]' }, { ...image, mimeType: 'image/webp' }] } })
+    await first
+    expect(s.draft.text.value).toBe('new draft')
+    expect(s.admitting.value).toBe(false)
+    expect(s.queueWarning.value).toBe('')
+  })
+
+  test('A/B/C: editing withdraws B with its pictures; Send now promotes only C after B is requeued', async () => {
+    const q = { steering: [] as string[], followUp: [] as string[] }
+    const h = fakeHost({ opened, status: 'streaming', state: async () => ({ sessionId: 's1', followUpMode: 'all', queuedMessages: q }), replies: {
+      remove_queued_message: ({ message }) => {
+        const i = q.followUp.indexOf(String(message))
+        if (i < 0) return { removed: false }
+        q.followUp.splice(i, 1)
+        return { removed: true, images: [image] }
+      },
+      promote_queued_message: ({ message }) => {
+        const i = q.followUp.indexOf(String(message))
+        if (i < 0) return { promoted: false }
+        q.steering.push(...q.followUp.splice(i, 1))
+        return { promoted: true }
+      },
+    } })
+    const s = createSession(target, 'write', 'stack', h.api)
+    await s.ensureRunning()
+    const queue = async (text: string) => {
+      s.draft.text.value = text
+      const submitting = s.submitDraft(text, active)
+      expect(s.pendingPrompt.value).toBeUndefined()
+      q.followUp.push(text)
+      h.frame({ type: 'queue_update', ...q })
+      await submitting
+    }
+    await queue('A')
+    s.draft.images.value = [image]
+    await queue('B [Image #1]')
+    await queue('C')
+    expect(s.state.value?.followUpMode).toBe('all')
+    await s.changeQueued(queueRows(s.queue.value)[1]!, 'edit')
+    expect(s.draft.text.value).toBe('B [Image #1]')
+    expect(s.draft.images.value).toEqual([image])
+    expect(s.queue.value?.followUp).toEqual(['A', 'C'])
+    await queue('edited B [Image #1]')
+    await s.changeQueued(queueRows(s.queue.value)[1]!, 'promote')
+    expect(queueRows(s.queue.value).map(r => [r.queue, r.text])).toEqual([['steering', 'C'], ['followUp', 'A'], ['followUp', 'edited B [Image #1]']])
+    expect(h.prompts.map(p => [p.message, p.streamingBehavior, p.images])).toEqual([
+      ['A', 'followUp', undefined], ['B [Image #1]', 'followUp', [image]], ['C', 'followUp', undefined], ['edited B [Image #1]', 'followUp', [image]],
+    ])
+    expect(h.count('promote_queued_message')).toBe(1)
+    expect(h.count('abort')).toBe(0)
+  })
+
+  test('a matching message delivered during image preparation cannot confirm its replacement', async () => {
+    const h = fakeHost({ opened, status: 'streaming', state })
+    const s = createSession(target, 'write', 'same-text', h.api)
+    await s.ensureRunning()
+    s.draft.text.value = 'repeat'
+    s.draft.images.value = [image]
+    const pending = s.submitDraft('repeat', active)
+    h.frame({ type: 'queue_update', steering: [], followUp: ['repeat'] })
+    h.frame({ type: 'message_end', message: { role: 'user', content: 'repeat' } })
+    await settle()
+    expect(s.admitting.value).toBe(true)
+    h.frame({ type: 'queue_update', ...queuedMessages })
+    await pending
+    expect(h.prompts).toEqual([{ type: 'prompt', message: 'repeat', images: [image], streamingBehavior: 'followUp' }])
+    expect(s.draft.text.value).toBe('')
+  })
+
+  test('a change of destination during preparation keeps both drafts, files, folded paste and pictures', async () => {
+    const h = fakeHost({ opened, status: 'streaming' })
+    const s = createSession(target, 'write', 'prepare', h.api)
+    await s.ensureRunning()
+    const prepared = Promise.withResolvers<undefined>()
+    s.artifactSaves.set('a', () => prepared.promise)
+    let here = true
+    const paste = { text: 'long input', wrapped: false }
+    s.draft.text.value = '[Pasted text #1] [Image #1]'
+    s.draft.images.value = [image]
+    s.draft.files.value = ['notes']
+    s.draft.pastes.value = new Map([[1, paste]])
+    const pending = s.submitDraft('long input [Image #1]\n\n@notes', () => here)
+    s.draft.text.value = 'a different thought'
+    here = false
+    prepared.resolve(undefined)
+    await pending
+    expect(h.prompts).toEqual([])
+    expect(s.queueWarning.value).toContain('destination changed')
+    expect(s.draft.text.value).toBe('a different thought')
+    expect(s.draft.images.value).toEqual([])
+    expect(s.draft.files.value).toEqual([])
+    expect(s.draft.pastes.value.size).toBe(0)
+    s.clearDraft()
+    s.useRecovered(s.takenBack.value[0]!, 'edit')
+    expect(s.draft.text.value).toBe('[Pasted text #1] [Image #1]')
+    expect(s.draft.images.value).toEqual([image])
+    expect(s.draft.files.value).toEqual(['notes'])
+    expect(s.draft.pastes.value.get(1)).toEqual(paste)
+  })
+
+  test('if the turn ends during preparation the same RPC starts one turn instead of losing the follow-up', async () => {
+    const h = fakeHost({ opened, status: 'streaming' })
+    const s = createSession(target, 'write', 'handoff', h.api)
+    await s.ensureRunning()
+    const prepared = Promise.withResolvers<undefined>()
+    s.artifactSaves.set('a', () => prepared.promise)
+    s.draft.text.value = 'next'
+    const pending = s.submitDraft('next', active)
+    h.frame({ type: 'agent_end' })
+    await settle()
+    prepared.resolve(undefined)
+    await settle()
+    expect(h.prompts).toEqual([{ type: 'prompt', message: 'next', streamingBehavior: 'followUp' }])
+    h.frame({ type: 'message_end', message: { role: 'user', content: 'next' } })
+    await pending
+    expect(s.takenBack.value).toEqual([])
+    expect(s.queueWarning.value).toBe('')
+  })
+
+  test('an uncertain send reconciles a lost acknowledgement and never retries or treats old history as delivery', async () => {
+    for (const result of ['queued', 'delivered', 'unknown']) {
+      const old = { type: 'message', id: 'old', parentId: null, message: { role: 'user', content: 'check' } }
+      const fail: string[] = []
+      const options: Options = { opened, status: 'streaming', fail, entries: async () => ({ entries: [old], leafId: 'old' }) }
+      const h = fakeHost(options)
+      const s = createSession(target, 'write', result, h.api)
+      await s.ensureRunning()
+      fail.push('prompt')
+      if (result === 'queued') options.state = async () => ({ sessionId: 's1', queuedMessages: { steering: [], followUp: ['check'] } })
+      if (result === 'delivered') options.entries = async () => ({ entries: [{ ...old, id: 'new', parentId: 'old' }], leafId: 'new' })
+      const before = h.count('prompt')
+      s.draft.text.value = 'check'
+      await s.submitDraft('check', active)
+      expect(h.count('prompt')).toBe(before + 1)
+      expect(s.draft.text.value).toBe(result === 'unknown' ? 'check' : '')
+      expect(!!s.queueWarning.value).toBe(result === 'unknown')
+    }
+  })
+
+  test('Stop before release of a prepared send keeps it out of the RPC and restores its source', async () => {
+    const h = fakeHost({ opened, status: 'streaming', replies: { abort_and_restore_queue: () => ({ steering: [], followUp: [] }) } })
+    const s = createSession(target, 'write', 'stop-preparation', h.api)
+    await s.ensureRunning()
+    const prepared = Promise.withResolvers<undefined>()
+    s.artifactSaves.set('a', () => prepared.promise)
+    s.draft.text.value = 'hold this'
+    const pending = s.submitDraft('hold this', active)
+    await s.stopAndRecover()
+    prepared.resolve(undefined)
+    await pending
+    expect(h.prompts).toEqual([])
+    expect(s.draft.text.value).toBe('hold this')
+    expect(s.queueWarning.value).toContain('Stop interrupted submission')
+  })
+
+  test('Edit with an occupied draft only takes back the first matching message, including its picture', async () => {
+    const opts: Options = { opened, state, replies: { remove_queued_message: () => ({ removed: true, images: [image] }) } }
+    const h = fakeHost(opts)
+    const s = createSession(target, 'write', 'edit-occupied', h.api)
+    await s.ensureRunning()
+    s.draft.text.value = 'keep writing'
+    const rows = queueRows(s.queue.value)
+    await s.changeQueued(rows[1]!, 'edit')
+    expect(h.count('remove_queued_message')).toBe(0)
+    opts.state = async () => ({ sessionId: 's1', queuedMessages: { steering: [], followUp: ['repeat'] } })
+    await s.changeQueued(rows[0]!, 'edit')
+    expect(s.draft.text.value).toBe('keep writing')
+    expect(s.takenBack.value).toEqual([{ text: 'repeat', queue: 'followUp', images: [image] }])
+    s.clearDraft()
+    opts.state = async () => ({ sessionId: 's1', queuedMessages: { steering: [], followUp: [] } })
+    await s.changeQueued(queueRows(s.queue.value)[0]!, 'edit')
+    expect(s.draft.text.value).toBe('repeat [Image #1]')
+    expect(s.takenBack.value).toHaveLength(1)
+    expect(h.prompts).toEqual([])
+  })
+
+  test('Stop returning the in-flight input restores it once instead of also keeping a failed copy', async () => {
+    const h = fakeHost({ opened, status: 'streaming', replies: {
+      abort_and_restore_queue: () => ({ steering: [], followUp: [{ text: 'returned', images: [image] }] }),
+    } })
+    const s = createSession(target, 'write', 'restored-once', h.api)
+    await s.ensureRunning()
+    s.draft.text.value = 'returned'
+    s.draft.images.value = [image]
+    const sending = s.submitDraft('returned', active)
+    await s.stopAndRecover()
+    await sending
+    expect(s.draft.text.value).toBe('returned [Image #1]')
+    expect(s.draft.images.value).toEqual([image])
+    expect(s.takenBack.value).toEqual([])
+    expect(s.queueWarning.value).toBe('')
+    expect(h.prompts).toHaveLength(1)
+  })
+
+  test('legacy pictures and a pending command keep their draft instead of becoming queued text', async () => {
+    const h = fakeHost({ status: 'streaming', opened: { ompVersion: '19.4.0' } })
+    const s = createSession(target, 'write', 'legacy-pictures', h.api)
+    await s.ensureRunning()
+    s.draft.text.value = 'picture [Image #1]'
+    s.draft.images.value = [image]
+    await s.submitDraft(s.draft.text.value, active)
+    expect(h.prompts).toEqual([])
+    expect(s.queueWarning.value).toContain('newer omp')
+    expect(s.draft.images.value).toEqual([image])
+
+    const other = fakeHost({ opened })
+    const pending = createSession(target, 'write', 'command', other.api)
+    await pending.ensureRunning()
+    await pending.prompt('/review')
+    pending.draft.text.value = 'not a command'
+    await expect(pending.submitDraft('not a command', active)).rejects.toThrow('command to finish')
+    expect(other.prompts).toEqual([{ type: 'prompt', message: '/review' }])
+    expect(pending.pendingPrompt.value?.text).toBe('/review')
+    expect(pending.draft.text.value).toBe('not a command')
+  })
+
   test('a live delivery beats an older state read and a stale menu cannot affect the next copy', async () => {
     const pending = Promise.withResolvers<unknown>()
     const opts: Options = { opened, state }
@@ -394,7 +645,7 @@ describe('command delivery', () => {
     const before = h.requests.length
     const text = '/queue: /plan ? [Image #1] <ATT id="3">/SeCreTs:add synthetic-marker</ATT>'
     for (const send of [
-      () => s.prompt(text), () => s.followUp(text), () => s.scheduleSend(text, 'reset'),
+      () => s.prompt(text), () => s.followUp(text), () => s.submitDraft(text, () => true), () => s.scheduleSend(text, 'reset'),
       () => s.askSide(text), () => s.steerAgent('a', text), () => s.messageAgent('a', text),
       () => s.savePaste(text), () => s.editUser('u', text), () => s.startGoal(text),
       () => s.refinePlan(text), () => s.steerFromSide(text),

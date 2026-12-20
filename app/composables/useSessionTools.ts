@@ -177,6 +177,19 @@ export function useSessionTools() {
     }
   }
 
+  function duplicateItem(meta?: SessionMeta) {
+    const reason = meta ? tabs.duplicateBlock(meta) : 'Send a message to save this session first'
+    return {
+      label: 'Duplicate session',
+      icon: 'i-lucide-copy-plus',
+      disabled: !!reason,
+      description: reason ?? 'New tab, same project files',
+      onSelect: () => {
+        if (meta) void tabs.duplicateSession(meta).catch(fail('duplicate the session'))
+      },
+    }
+  }
+
   /** Pin, export, share and copy, as menu items: the sidebar row, the header's title and the
    *  palette offer the same (§3.2). `node`: the conversation `meta` shows, pinned by any file. */
   function items(meta: SessionMeta, node?: SessionNode) {
@@ -186,11 +199,12 @@ export function useSessionTools() {
       pinned.length
         ? { label: 'Unpin', icon: 'i-lucide-pin-off', onSelect: () => void pin(pinned, false) }
         : { label: 'Pin', icon: 'i-lucide-pin', onSelect: () => void pin([meta], true) },
+      duplicateItem(meta),
       { label: 'Export as a page…', icon: 'i-lucide-file-output', onSelect: () => void exportPage(meta) },
       { label: 'Share a snapshot…', icon: 'i-lucide-share-2', onSelect: () => void share(meta) },
       { label: 'Copy as text', icon: 'i-lucide-clipboard-copy', onSelect: () => void copyText(meta) },
     ]
   }
 
-  return { move, items }
+  return { move, items, duplicateItem }
 }

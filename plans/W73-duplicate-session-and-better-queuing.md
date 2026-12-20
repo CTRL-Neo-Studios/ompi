@@ -1,6 +1,6 @@
 # W73 — Duplicate session & better queuing — plan
 
-Status: agreed as proposed, not built. Extends [W29 conversations](W29-conversations.md), [W42 composer](W42-composer.md) and [W72 queue and session control](W72-queue-and-session-control.md). Changes W72’s default **only for ordinary messages from the main composer**.
+Status: built. Extends [W29 conversations](W29-conversations.md), [W42 composer](W42-composer.md) and [W72 queue and session control](W72-queue-and-session-control.md). Changes W72’s default **only for ordinary messages from the main composer**.
 
 ## 1. What it should feel like
 
@@ -85,6 +85,7 @@ Reported: finishing a question regularly jumps far up the conversation; other ju
 Keep the waterfall. Lose the trailing micrographic. In live answers and visible reasoning, newly arriving text starts at zero opacity; a short, soft gradient of increasingly legible words settles into ordinary text behind the writing edge. The newest **visible** words carry a slight emphasis that dies away in place. No dot, bar, particles, flashing glow, or moving object past the last visible word. On a pause the tail resolves to full contrast and rests. A separate waiting indicator can still explain silence before text arrives or while a tool runs.
 
 - Use [OmpMarkdown](../app/components/OmpMarkdown.vue)’s paced release and open block. Remove the streaming caret and its [preset styling](../app/assets/css/main.css), not the shared loaders. Replace the bottom-of-block waterline where it fights the moving edge. Make [ThoughtFold](../app/components/session/ThoughtFold.vue) follow the same rule without a competing animated glyph while text is landing. Respect the existing reasoning visibility controls.
+- Show the latest visible reasoning at its natural height while it streams, with no inner scroller, clipping or faded cutoff. Respect manual folding, hidden reasoning and the selected preview length for completed thoughts.
 - Prototype on the existing release batches: start with a roughly 160–240 ms tail and the current 400 ms catch-up bound. Let the front travel along a line and through wraps, not across the entire paragraph. Tune with slow input and bursts. No reanimating settled words, extra inline width, reflow on completion, duplicated accessible text or change to selection/copy.
 - Keep code, tables and embedded visuals readable and stable. Settle immediately on completion, Stop or reduced motion. No animation on restored history, hidden tabs or idle views. Avoid per-word timers, remeasuring every glyph or reparsing the whole reply; [prior WebKit work](QOL1-PATCH1.md#39-streaming-text-item-8) makes this a performance requirement. Compare frames and input latency before and after on the same prose and reasoning streams.
 
@@ -108,7 +109,25 @@ Keep the waterfall. Lose the trailing micrographic. In live answers and visible 
 | W73.4 | Comet reveal | Compare slow, bursty, multiline, reasoning-to-answer, code and stopped output across presets. No trailing glyph, layout jump, hidden work or motion under reduced motion. |
 | W73.5 | Integrated walkthrough and guide | Answer a tall question with a queue and an unsent draft, then switch between source and duplicate. Repeat in a production webview. Update help and backlog and retain the performance baseline. |
 
-## 8. After W73 — separate proposals
+## 8. Native duplication boundary
+
+omp 19.8.6’s `--fork` retained saved branches, the reset boundary and local artifacts with the source open or closed. The new file inherited the source title until renamed; startup added its own activation. A tree position selected only in memory was **not** copied. Duplicate the saved position only; when the two differ, refuse instead of silently continuing from another turn. An intentional branch at an earlier message is **Fork from here**.
+
+## 9. Reading position and performance baseline
+
+A tall request closing can shorten the page enough for the browser to push a reader to the new end. That used to turn following back on. In the regression case, a reader 225 px above the end moved 883 px when output resumed. The transcript now distinguishes a gesture from a layout adjustment, retaining the reading point even while it’s outside the available scroll range.
+
+Production frontend in WKWebView, 40 turns, default preset. The question cases also cover a short history with CSS motion off. Both stayed at the end when following, with at most 1 px of reading drift and none once settled. Latest visible reasoning has no height limit; its 13 px text uses a 20 px line height and about 6 px between paragraphs.
+
+| Workload | Before W73 | W73 |
+|---|---:|---:|
+| Prose at 200 deltas/s, frame p95 | 18 ms | 18 ms |
+| Thinking at 200 deltas/s, frame p95 | 18 ms | 18 ms |
+| Typing during streaming, input p95 | 21.7 ms | 22.0 ms |
+
+Reproduce with `bun test/perf/run.ts --build prod --runs 'duplicate@t40,question-scroll@t40,question-scroll@t2+motion~md,prose-200@t40,thinking@t40,type-during-stream@t40'`. These are single runs, not regression thresholds.
+
+## 10. After W73 — separate proposals
 
 **Flavor pass, then performance.** [Inspira UI](https://inspira-ui.com/docs/en/getting-started) is a collection of Vue components to adopt individually. Its [installation guide](https://inspira-ui.com/docs/en/getting-started/installation) includes a Nuxt UI token mapping. Shortlist effects against real ompi screens, starting with empty states and restrained interaction feedback. Compare with the current presets; keep Nuxt UI controls, keyboard behavior, contrast and reduced motion. Check licenses, dependencies and WebKit cost per candidate before adopting anything. No global theme rewrite or package install in W73.
 

@@ -378,7 +378,7 @@ fn update_result(ran: Ran) -> Result<UpdateCheck, String> {
     }
 }
 
-fn parse_version(v: &str) -> Option<[u32; 3]> {
+pub(crate) fn parse_version(v: &str) -> Option<[u32; 3]> {
     let mut it = v.split(['.', '-']).map(|p| p.parse::<u32>().ok());
     Some([it.next()??, it.next()??, it.next()??])
 }
