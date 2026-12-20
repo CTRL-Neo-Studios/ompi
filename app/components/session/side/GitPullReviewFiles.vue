@@ -51,7 +51,9 @@ let revision = 0
 let page = 1
 let patchRead = 0
 watch(text, value => emit('dirty', !!value))
-watch(() => props.moving, () => { if (!text.value) cancel() })
+watch(() => props.moving, () => {
+  if (!text.value) cancel()
+})
 watch(() => [props.pull.headRefOid, props.pull.baseRefOid], ([head, base], [oldHead, oldBase]) => {
   if (head === oldHead && base === oldBase) return
   revision++
@@ -65,7 +67,9 @@ watch(() => [props.pull.headRefOid, props.pull.baseRefOid], ([head, base], [oldH
   patchRead++
   if (open.value && props.active) void nextPage()
 })
-watch(() => props.active, (active) => { if (active && open.value && !files.value.length) void nextPage() })
+watch(() => props.active, (active) => {
+  if (active && open.value && !files.value.length) void nextPage()
+})
 function show() {
   open.value = true
   if (!files.value.length && props.active) void nextPage()

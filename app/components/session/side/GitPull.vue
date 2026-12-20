@@ -95,7 +95,7 @@ async function retry() {
 watch(() => props.active, refresh, { immediate: true })
 watch(() => repo.tick.value, refresh)
 useEventListener(window, 'focus', refresh)
-onBeforeUnmount(() => { generation++ })
+onBeforeUnmount(() => generation++)
 
 async function act(what: string, fn: () => Promise<unknown>, options?: ActOptions): Promise<boolean> {
   if (busy.value) return false
@@ -138,9 +138,11 @@ async function saveDetail(field: Detail, before: string[], after: string[], mile
     if (!sameValues(a.values[field], before)) throw new Error(`The ${field} changed on GitHub. Check both versions in Details.`)
     const edits = detailEdits(number, field, before, after, milestones)
     for (const [i, args] of edits.entries()) {
-      try { await gh(args) }
+      try {
+        await gh(args)
+      }
       catch (e) {
-        if (i) throw new Error(`Added the review requests. Couldn’t remove the others: ${errorText(e)}`)
+        if (i) throw new Error(`Added the review requests. Couldn’t remove the others: ${errorText(e)}`, { cause: e })
         throw e
       }
     }
@@ -238,8 +240,12 @@ async function close() {
     await gh(['pr', 'close', N])
     closeOpen.value = false
     if (text) {
-      try { await post(text, true) }
-      catch (e) { throw new Error(`Closed #${N}. Couldn’t confirm the comment: ${errorText(e)}`) }
+      try {
+        await post(text, true)
+      }
+      catch (e) {
+        throw new Error(`Closed #${N}. Couldn’t confirm the comment: ${errorText(e)}`, { cause: e })
+      }
     }
   })
   if (ok) closeText.value = ''
@@ -268,7 +274,7 @@ async function remove(c: PullComment) {
 function commentMenu(c: PullComment): MenuItems {
   const items: ContextMenuItem[] = [copyItem('Copy', c.body)]
   if (can.value && !author.value?.isArchived && !timelineError.value) {
-    if (c.viewerCanUpdate) items.push({ label: 'Edit', icon: 'i-lucide-pencil', disabled: busy.value || !!edit.value, onSelect: () => { edit.value = { id: c.id, before: c.body, text: c.body } } })
+    if (c.viewerCanUpdate) items.push({ label: 'Edit', icon: 'i-lucide-pencil', disabled: busy.value || !!edit.value, onSelect: () => (edit.value = { id: c.id, before: c.body, text: c.body }) })
     if (c.viewerCanDelete) items.push({ label: 'Delete…', icon: 'i-lucide-trash', color: 'error', disabled: busy.value || edit.value?.id === c.id, onSelect: () => void remove(c) })
   }
   return [items]
@@ -280,7 +286,10 @@ const more = computed((): DropdownMenuItem[][] => {
       { label: 'Edit title', icon: 'i-lucide-pencil', disabled: !can.value?.edit || !!title.value, onSelect: () => { title.value = { before: p.value!.title, text: p.value!.title } } },
       { label: 'Change base…', disabled: !can.value?.base, onSelect: () => { baseOpen.value = true } },
       { label: p.value!.isDraft ? 'Mark ready' : 'Return to draft', disabled: !can.value?.ready, onSelect: () => void changeState('ready') },
-      { label: 'Close…', color: 'error', disabled: !can.value?.close, onSelect: () => { closeHead.value = p.value!.headRefOid; closeOpen.value = true } },
+      { label: 'Close…', color: 'error', disabled: !can.value?.close, onSelect: () => {
+        closeHead.value = p.value!.headRefOid
+        closeOpen.value = true
+      } },
     )
   }
   if (p.value?.state === 'CLOSED') actions.push({ label: 'Reopen', disabled: !can.value?.reopen, onSelect: () => void changeState('reopen') })
@@ -303,11 +312,24 @@ watch(dirty, on => emit('dirty', on), { immediate: true, flush: 'sync' })
 
 <template>
   <div class="tab-pane wrap-anywhere">
-    <div v-if="error" role="alert" class="mx-3.5 mb-1 max-h-24 overflow-y-auto text-xs text-error">
+    <div
+      v-if="error"
+      role="alert"
+      class="mx-3.5 mb-1 max-h-24 overflow-y-auto text-xs text-error"
+    >
       {{ error }}
-      <UButton label="Refresh" size="xs" variant="link" :disabled="busy || reading" @click="retry" />
+      <UButton
+        label="Refresh"
+        size="xs"
+        variant="link"
+        :disabled="busy || reading"
+        @click="retry"
+      />
     </div>
-    <USkeleton v-if="!p && !error" class="mx-3.5 h-24" />
+    <USkeleton
+      v-if="!p && !error"
+      class="mx-3.5 h-24"
+    />
     <template v-if="p">
       <div class="tab-top max-h-[45%] overflow-y-auto">
         <div>
@@ -321,14 +343,35 @@ watch(dirty, on => emit('dirty', on), { immediate: true, flush: 'sync' })
             >
               <span class="num font-normal text-muted">#{{ number }}</span> {{ p.title }}
             </button>
-            <UDropdownMenu :items="more" :content="{ align: 'end' }">
-              <UButton icon="i-lucide-ellipsis" size="xs" variant="ghost" color="neutral" aria-label="More" :disabled="busy" />
+            <UDropdownMenu
+              :items="more"
+              :content="{ align: 'end' }"
+            >
+              <UButton
+                icon="i-lucide-ellipsis"
+                size="xs"
+                variant="ghost"
+                color="neutral"
+                aria-label="More"
+                :disabled="busy"
+              />
             </UDropdownMenu>
           </div>
           <p class="text-xs text-muted">
-            <UBadge v-bind="BADGE[pullState(p)]" variant="subtle" size="sm" class="me-1" />
+            <UBadge
+              v-bind="BADGE[pullState(p)]"
+              variant="subtle"
+              size="sm"
+              class="me-1"
+            />
             {{ p.author?.login ?? 'Someone' }} · {{ p.isCrossRepository ? `${p.headRepositoryOwner?.login ?? 'deleted fork'}:` : '' }}{{ p.headRefName }} →
-            <button type="button" class="text-highlighted enabled:hover:underline" :disabled="busy || !can?.base" :title="can?.base ? 'Change base' : 'Base is read-only'" @click="baseOpen = true">
+            <button
+              type="button"
+              class="text-highlighted enabled:hover:underline"
+              :disabled="busy || !can?.base"
+              :title="can?.base ? 'Change base' : 'Base is read-only'"
+              @click="baseOpen = true"
+            >
               {{ target.slug }}:{{ p.baseRefName }}
             </button>
           </p>
@@ -339,22 +382,49 @@ watch(dirty, on => emit('dirty', on), { immediate: true, flush: 'sync' })
             <span v-else-if="p.state === 'CLOSED' && can && !can.reopen"> · No permission to reopen</span>
           </p>
         </div>
-        <div ref="toolbar" class="flex flex-wrap items-center gap-1" />
+        <div
+          ref="toolbar"
+          class="flex flex-wrap items-center gap-1"
+        />
       </div>
-      <div v-fade-edges class="tab-scroll">
+      <div
+        v-fade-edges
+        class="tab-scroll"
+      >
         <div class="flex min-w-0 flex-col gap-4">
-          <div v-if="missing?.length" class="tab-card text-xs text-warning">
+          <div
+            v-if="missing?.length"
+            class="tab-card text-xs text-warning"
+          >
             Created #{{ number }}. Still missing: {{ missing.map(a => a.at(-1)).join(', ') }}.
-            <UButton label="Retry missing details" size="xs" :disabled="busy || !can" @click="recover" />
+            <UButton
+              label="Retry missing details"
+              size="xs"
+              :disabled="busy || !can"
+              @click="recover"
+            />
           </div>
           <GitPullFinish
-            :session="session" :repo="repo" :target="target" :pull="p" :active="active" :act="act" :toolbar="toolbar"
-            @refresh="refresh" @dirty="finishDirty = $event"
+            :session="session"
+            :repo="repo"
+            :target="target"
+            :pull="p"
+            :active="active"
+            :act="act"
+            :toolbar="toolbar"
+            @refresh="refresh"
+            @dirty="finishDirty = $event"
           />
-          <details class="group" @toggle="detailsMounted = true">
+          <details
+            class="group"
+            @toggle="detailsMounted = true"
+          >
             <summary class="side-sec flex cursor-pointer items-center gap-2 text-[13px]">
               Details <span class="ms-auto max-w-[55%] truncate text-xs text-dimmed">{{ detailsDirty ? 'Unsaved' : detailsLine }}</span>
-              <UIcon name="i-lucide-chevron-right" class="size-3.5 group-open:rotate-90" />
+              <UIcon
+                name="i-lucide-chevron-right"
+                class="size-3.5 group-open:rotate-90"
+              />
             </summary>
             <div class="tab-card">
               <GitPullDetails
@@ -370,104 +440,336 @@ watch(dirty, on => emit('dirty', on), { immediate: true, flush: 'sync' })
               />
             </div>
           </details>
-          <SideSection title="Description" open>
+          <SideSection
+            title="Description"
+            open
+          >
             <div class="tab-card">
               <GitPullText
-                v-if="description" v-model="description.text" field="Description" :before="description.before" :current="p.body" :busy="busy" :allowed="!!can?.edit" :blocked="!!issueNumber"
-                @cancel="cancelBody" @save="saveText('body')" @reapply="description.before = p.body"
+                v-if="description"
+                v-model="description.text"
+                field="Description"
+                :before="description.before"
+                :current="p.body"
+                :busy="busy"
+                :allowed="!!can?.edit"
+                :blocked="!!issueNumber"
+                @cancel="cancelBody"
+                @save="saveText('body')"
+                @reapply="description.before = p.body"
               >
                 <div class="flex flex-wrap items-center gap-1">
-                  <UInput v-model="issueNumber" placeholder="#123" aria-label="Link issue number" class="w-20" size="xs" :disabled="busy" @keydown.enter.prevent="linkIssue" />
-                  <UCheckbox v-model="closes" label="Close on merge" size="xs" :disabled="busy" />
-                  <UButton :label="closes ? 'Add Closes' : 'Add reference'" variant="outline" size="xs" :disabled="busy || !issue" @click="linkIssue" />
+                  <UInput
+                    v-model="issueNumber"
+                    placeholder="#123"
+                    aria-label="Link issue number"
+                    class="w-20"
+                    size="xs"
+                    :disabled="busy"
+                    @keydown.enter.prevent="linkIssue"
+                  />
+                  <UCheckbox
+                    v-model="closes"
+                    label="Close on merge"
+                    size="xs"
+                    :disabled="busy"
+                  />
+                  <UButton
+                    :label="closes ? 'Add Closes' : 'Add reference'"
+                    variant="outline"
+                    size="xs"
+                    :disabled="busy || !issue"
+                    @click="linkIssue"
+                  />
                 </div>
-                <p v-if="issueNumber" class="side-note">{{ issue ? 'Add the reference or clear the number before saving.' : 'Enter a different issue number, for example #123.' }}</p>
+                <p
+                  v-if="issueNumber"
+                  class="side-note"
+                >
+                  {{ issue ? 'Add the reference or clear the number before saving.' : 'Enter a different issue number, for example #123.' }}
+                </p>
               </GitPullText>
               <template v-else>
-                <GitPullMarkdown v-if="p.body.trim()" :value="p.body" :target="target" />
-                <p v-else class="side-note">No description.</p>
-                <UButton v-if="can?.edit" label="Edit" icon="i-lucide-pencil" size="xs" variant="ghost" color="neutral" class="-ms-2 mt-1" :disabled="busy" @click="description = { before: p.body, text: p.body }" />
+                <GitPullMarkdown
+                  v-if="p.body.trim()"
+                  :value="p.body"
+                  :target="target"
+                />
+                <p
+                  v-else
+                  class="side-note"
+                >
+                  No description.
+                </p>
+                <UButton
+                  v-if="can?.edit"
+                  label="Edit"
+                  icon="i-lucide-pencil"
+                  size="xs"
+                  variant="ghost"
+                  color="neutral"
+                  class="-ms-2 mt-1"
+                  :disabled="busy"
+                  @click="description = { before: p.body, text: p.body }"
+                />
               </template>
             </div>
           </SideSection>
-          <SideSection title="Conversation" :summary="String(activity.length)" open>
+          <SideSection
+            title="Conversation"
+            :summary="String(activity.length)"
+            open
+          >
             <div class="tab-card">
-              <p v-if="timelineError" class="text-xs text-error">
+              <p
+                v-if="timelineError"
+                class="text-xs text-error"
+              >
                 Couldn’t refresh the conversation: {{ timelineError }}
-                <UButton label="Retry" variant="link" size="xs" :disabled="busy || reading" @click="load" />
+                <UButton
+                  label="Retry"
+                  variant="link"
+                  size="xs"
+                  :disabled="busy || reading"
+                  @click="load"
+                />
               </p>
-              <p v-else-if="!activity.length" class="side-note">{{ reading ? 'Reading conversation…' : 'No activity yet.' }}</p>
+              <p
+                v-else-if="!activity.length"
+                class="side-note"
+              >
+                {{ reading ? 'Reading conversation…' : 'No activity yet.' }}
+              </p>
               <div
-                v-for="t in activity" :key="t.id" v-menu="() => t.comment ? commentMenu(t.comment) : []"
+                v-for="t in activity"
+                :key="t.id"
+                v-menu="() => t.comment ? commentMenu(t.comment) : []"
                 class="talk flex flex-col gap-1"
               >
                 <p class="flex flex-wrap items-center gap-1 text-xs text-muted">
                   <span class="text-highlighted">{{ t.comment?.viewerDidAuthor ? 'You' : t.who }}</span>
-                  <button v-if="t.review" type="button" class="underline" title="Open review on GitHub" @click="openUrl(`${url}#pullrequestreview-${t.review}`)">{{ t.action }}</button>
+                  <button
+                    v-if="t.review"
+                    type="button"
+                    class="underline"
+                    title="Open review on GitHub"
+                    @click="openUrl(`${url}#pullrequestreview-${t.review}`)"
+                  >
+                    {{ t.action }}
+                  </button>
                   <span v-else>{{ t.action }}</span>
-                  <button v-if="t.source" type="button" class="underline" @click="showSource(t.source)">{{ t.source.slug }}#{{ t.source.number }}</button>
+                  <button
+                    v-if="t.source"
+                    type="button"
+                    class="underline"
+                    @click="showSource(t.source)"
+                  >
+                    {{ t.source.slug }}#{{ t.source.number }}
+                  </button>
                   <span :title="t.when">· {{ ago(t.when) }}</span>
-                  <UDropdownMenu v-if="t.comment" :items="commentMenu(t.comment)" :content="{ align: 'end' }">
-                    <UButton icon="i-lucide-ellipsis" size="xs" variant="ghost" color="neutral" class="ms-auto -my-1" aria-label="Comment actions" />
+                  <UDropdownMenu
+                    v-if="t.comment"
+                    :items="commentMenu(t.comment)"
+                    :content="{ align: 'end' }"
+                  >
+                    <UButton
+                      icon="i-lucide-ellipsis"
+                      size="xs"
+                      variant="ghost"
+                      color="neutral"
+                      class="ms-auto -my-1"
+                      aria-label="Comment actions"
+                    />
                   </UDropdownMenu>
                 </p>
-                <button v-if="t.commit" type="button" class="text-left text-xs hover:underline" @click="showCommit(t.commit.oid)">{{ t.commit.oid.slice(0, 7) }} · {{ t.commit.messageHeadline }}</button>
+                <button
+                  v-if="t.commit"
+                  type="button"
+                  class="text-left text-xs hover:underline"
+                  @click="showCommit(t.commit.oid)"
+                >
+                  {{ t.commit.oid.slice(0, 7) }} · {{ t.commit.messageHeadline }}
+                </button>
                 <GitPullText
-                  v-else-if="edit && edit.id === t.id" v-model="edit.text" field="Comment" :before="edit.before" :current="edited?.body" :busy="busy"
+                  v-else-if="edit && edit.id === t.id"
+                  v-model="edit.text"
+                  field="Comment"
+                  :before="edit.before"
+                  :current="edited?.body"
+                  :busy="busy"
                   :allowed="!!can && !author?.isArchived && !timelineError && !!edited?.viewerCanUpdate"
-                  @save="saveComment" @cancel="edit = undefined" @reapply="edit.before = edited!.body"
+                  @save="saveComment"
+                  @cancel="edit = undefined"
+                  @reapply="edit.before = edited!.body"
                 />
-                <GitPullMarkdown v-else-if="t.body?.trim()" :value="t.body" :target="target" />
+                <GitPullMarkdown
+                  v-else-if="t.body?.trim()"
+                  :value="t.body"
+                  :target="target"
+                />
               </div>
-              <GitPullText v-if="edit && !edited" v-model="edit.text" field="Comment" :before="edit.before" :busy="busy" :allowed="false" @cancel="edit = undefined" />
-              <div v-if="closeText && !closeOpen" class="mt-2 flex flex-col gap-2 text-xs">
+              <GitPullText
+                v-if="edit && !edited"
+                v-model="edit.text"
+                field="Comment"
+                :before="edit.before"
+                :busy="busy"
+                :allowed="false"
+                @cancel="edit = undefined"
+              />
+              <div
+                v-if="closeText && !closeOpen"
+                class="mt-2 flex flex-col gap-2 text-xs"
+              >
                 <p>Unsent closing comment. Posting it here won’t change the request’s state.</p>
-                <UTextarea v-model="closeText" aria-label="Closing comment" :disabled="busy" />
+                <UTextarea
+                  v-model="closeText"
+                  aria-label="Closing comment"
+                  :disabled="busy"
+                />
                 <div class="flex gap-2">
-                  <UButton label="Discard" size="xs" variant="ghost" :disabled="busy" @click="closeText = ''" />
-                  <UButton label="Post comment" size="xs" :disabled="!commentsAllowed || busy" @click="send(true)" />
+                  <UButton
+                    label="Discard"
+                    size="xs"
+                    variant="ghost"
+                    :disabled="busy"
+                    @click="closeText = ''"
+                  />
+                  <UButton
+                    label="Post comment"
+                    size="xs"
+                    :disabled="!commentsAllowed || busy"
+                    @click="send(true)"
+                  />
                 </div>
               </div>
             </div>
           </SideSection>
-          <SideSection title="Commits" :summary="String(author?.count ?? commits.length)">
+          <SideSection
+            title="Commits"
+            :summary="String(author?.count ?? commits.length)"
+          >
             <div class="tab-card list">
-              <p v-if="timelineError || (author && commits.length < author.count)" class="side-note">
+              <p
+                v-if="timelineError || (author && commits.length < author.count)"
+                class="side-note"
+              >
                 {{ reading ? 'Reading commits…' : `GitHub returned ${commits.length} of ${author?.count ?? 'unknown'} commits in the timeline.` }}
               </p>
-              <button v-for="t in commits" :key="t.id" type="button" class="flex w-full flex-col rounded-md p-1 text-left text-[13px] hover:bg-elevated" @click="showCommit(t.commit!.oid)">
+              <button
+                v-for="t in commits"
+                :key="t.id"
+                type="button"
+                class="flex w-full flex-col rounded-md p-1 text-left text-[13px] hover:bg-elevated"
+                @click="showCommit(t.commit!.oid)"
+              >
                 <span class="w-full truncate">{{ t.commit!.messageHeadline }}</span>
                 <span class="w-full truncate text-xs text-dimmed">{{ t.who }} · {{ ago(t.when) }} · {{ t.commit!.oid.slice(0, 7) }}</span>
               </button>
             </div>
           </SideSection>
           <GitPullReview
-            :session="session" :repo="repo" :target="target" :pull="p" :active="active" :act="act"
-            @refresh="refresh" @dirty="reviewDirty = $event"
+            :session="session"
+            :repo="repo"
+            :target="target"
+            :pull="p"
+            :active="active"
+            :act="act"
+            @refresh="refresh"
+            @dirty="reviewDirty = $event"
           />
         </div>
       </div>
-      <form class="dock-card" aria-label="Comment" @submit.prevent="send()">
-        <UTextarea v-model="comment" placeholder="Comment" aria-label="Comment" size="sm" variant="none" :ui="{ base: 'px-0' }" :rows="1" :maxrows="8" autoresize :disabled="busy || !can?.comment" @keydown.meta.enter.prevent="send()" />
+      <form
+        class="dock-card"
+        aria-label="Comment"
+        @submit.prevent="send()"
+      >
+        <UTextarea
+          v-model="comment"
+          placeholder="Comment"
+          aria-label="Comment"
+          size="sm"
+          variant="none"
+          :ui="{ base: 'px-0' }"
+          :rows="1"
+          :maxrows="8"
+          autoresize
+          :disabled="busy || !can?.comment"
+          @keydown.meta.enter.prevent="send()"
+        />
         <div class="flex items-center justify-end gap-1">
-          <span v-if="!can?.comment" class="me-auto text-xs text-muted">{{ author?.locked ? 'Conversation locked' : 'Commenting unavailable' }}</span>
-          <UButton type="submit" label="Comment" size="xs" :disabled="!commentsAllowed || busy || !comment.trim()" />
+          <span
+            v-if="!can?.comment"
+            class="me-auto text-xs text-muted"
+          >{{ author?.locked ? 'Conversation locked' : 'Commenting unavailable' }}</span>
+          <UButton
+            type="submit"
+            label="Comment"
+            size="xs"
+            :disabled="!commentsAllowed || busy || !comment.trim()"
+          />
         </div>
       </form>
-      <UModal :open="!!title && active" title="Edit title" :dismissible="false" :close="false">
+      <UModal
+        :open="!!title && active"
+        title="Edit title"
+        :dismissible="false"
+        :close="false"
+      >
         <template #body>
           <GitPullText
-            v-if="title" v-model="title.text" field="Title" :before="title.before" :current="p.title" :busy="busy" :allowed="!!can?.edit"
-            @cancel="title = undefined" @save="saveText('title')" @reapply="title.before = p.title"
+            v-if="title"
+            v-model="title.text"
+            field="Title"
+            :before="title.before"
+            :current="p.title"
+            :busy="busy"
+            :allowed="!!can?.edit"
+            @cancel="title = undefined"
+            @save="saveText('title')"
+            @reapply="title.before = p.title"
           />
         </template>
       </UModal>
-      <GitPullBase v-if="baseOpen" :repo="repo" :target="target" :pull="p" :busy="busy" :allowed="!!can?.base" :save="changeBase" @close="baseOpen = false" />
-      <UModal v-model:open="closeOpen" :title="`Close ${target.slug}#${N}?`" description="The branch stays. An optional comment will be published after closing.">
+      <GitPullBase
+        v-if="baseOpen"
+        :repo="repo"
+        :target="target"
+        :pull="p"
+        :busy="busy"
+        :allowed="!!can?.base"
+        :save="changeBase"
+        @close="baseOpen = false"
+      />
+      <UModal
+        v-model:open="closeOpen"
+        :title="`Close ${target.slug}#${N}?`"
+        description="The branch stays. An optional comment will be published after closing."
+      >
         <template #body>
-          <form class="flex flex-col gap-3" @submit.prevent="close">
-            <UTextarea v-model="closeText" placeholder="Optional comment" aria-label="Closing comment" :rows="3" autoresize :maxrows="10" autofocus class="w-full" :disabled="busy || !can?.comment" />
-            <UButton type="submit" label="Close pull request" color="error" class="self-end" :disabled="busy || !can?.close || (!!closeText && !commentsAllowed)" />
+          <form
+            class="flex flex-col gap-3"
+            @submit.prevent="close"
+          >
+            <UTextarea
+              v-model="closeText"
+              placeholder="Optional comment"
+              aria-label="Closing comment"
+              :rows="3"
+              autoresize
+              :maxrows="10"
+              autofocus
+              class="w-full"
+              :disabled="busy || !can?.comment"
+            />
+            <UButton
+              type="submit"
+              label="Close pull request"
+              color="error"
+              class="self-end"
+              :disabled="busy || !can?.close || (!!closeText && !commentsAllowed)"
+            />
           </form>
         </template>
       </UModal>

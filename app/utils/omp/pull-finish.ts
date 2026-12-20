@@ -1,7 +1,6 @@
 // W70.5. GitHub's merge policy, checks and conversations for one exact revision.
 import { z } from 'zod'
 import { webUrl } from '../links'
-import { sameFolder } from '../paths'
 import { checksOf, stopped, worktreeFolder } from './repo'
 import type { CheckState, Pull, Runner } from './repo'
 import { remoteRepo, sameRepo } from './pulls'
@@ -308,13 +307,10 @@ export async function deleteRemoteHead(run: Runner, target: PullTarget, expected
 }
 
 // Local operations use only remotes verified in the bound checkout. Never fall back to origin.
-async function verifyRoot(run: Runner, target: PullTarget) {
-  const root = (await run.git(['rev-parse', '--show-toplevel'])).trimEnd()
-  if (sameFolder(root) !== sameFolder(target.root)) throw new Error('The local checkout changed. Reopen this request from the right folder.')
-}
-
 export async function pullRemotes(run: Runner, target: PullTarget, f: Finish) {
-  await verifyRoot(run, target)
+  // Git canonicalizes --show-toplevel, but the session may use a symlink to the same root.
+  const prefix = await run.git(['rev-parse', '--show-prefix'], target.root)
+  if (prefix.trimEnd()) throw new Error('The local checkout changed. Reopen this request from the right folder.')
   const base: string[] = [], head: string[] = [], push: string[] = []
   const source = f.p.headRepository?.nameWithOwner
   const pushes = new Map<string, string[]>()

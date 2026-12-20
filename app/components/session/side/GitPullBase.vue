@@ -82,7 +82,12 @@ async function confirm() {
           :disabled="busy"
           :loading="loading"
         />
-        <p v-if="listError" class="text-error">{{ listError }}</p>
+        <p
+          v-if="listError"
+          class="text-error"
+        >
+          {{ listError }}
+        </p>
         <UButton
           v-if="next || listError"
           :label="listError ? 'Retry branches' : 'More branches'"
@@ -91,24 +96,50 @@ async function confirm() {
           :disabled="busy || loading"
           @click="branches"
         />
-        <p v-if="failure" class="text-error">
+        <p
+          v-if="failure"
+          class="text-error"
+        >
           {{ failure }}
-          <UButton label="Refresh comparison" size="xs" variant="link" @click="compare" />
+          <UButton
+            label="Refresh comparison"
+            size="xs"
+            variant="link"
+            @click="compare"
+          />
         </p>
         <template v-else-if="comparison">
           <p>
             {{ pull.headRefName }} @ {{ comparison.head.slice(0, 10) }} → {{ selected }} @ {{ comparison.base.slice(0, 10) }} ·
-            {{ comparison.ahead_by }} ahead, {{ comparison.behind_by }} behind · {{ comparison.files.length }} files
+            {{ comparison.ahead_by }} ahead, {{ comparison.behind_by }} behind · {{ comparison.files.length }} {{ comparison.files.length === 1 ? 'file' : 'files' }}
           </p>
-          <p v-if="comparison.files.length === 300" class="text-warning">GitHub shows only the first 300 files.</p>
+          <p
+            v-if="comparison.files.length === 300"
+            class="text-warning"
+          >
+            GitHub shows only the first 300 files.
+          </p>
           <ul class="max-h-64 overflow-y-auto text-xs">
-            <li v-for="f in comparison.files" :key="f.filename">
+            <li
+              v-for="f in comparison.files"
+              :key="f.filename"
+            >
               {{ f.filename }} <span class="text-success">+{{ f.additions }}</span> <span class="text-error">−{{ f.deletions }}</span>
             </li>
           </ul>
         </template>
-        <p v-else-if="selected" class="text-muted">Comparing branches…</p>
-        <UButton class="self-end" label="Change base" :disabled="busy || !allowed || !comparison" @click="confirm" />
+        <p
+          v-else-if="selected"
+          class="text-muted"
+        >
+          Comparing branches…
+        </p>
+        <UButton
+          class="self-end"
+          label="Change base"
+          :disabled="busy || !allowed || !comparison"
+          @click="confirm"
+        />
       </div>
     </template>
   </UModal>

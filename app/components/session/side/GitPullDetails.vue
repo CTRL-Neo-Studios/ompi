@@ -51,7 +51,8 @@ function values(field: Detail) {
 const reviewed = computed(() => (props.pull.latestReviews ?? []).flatMap(r => r.author ? [{ login: r.author.login, verdict: r.state.toLowerCase().replaceAll('_', ' ') }] : []))
 function options(field: Detail) {
   const c = choices.value
-  const items = field === 'reviewers' ? [...(c?.people ?? []), ...(c?.teams ?? []), ...reviewed.value.map(r => r.login)].filter(x => x !== props.pull.author?.login)
+  const items = field === 'reviewers'
+    ? [...(c?.people ?? []), ...(c?.teams ?? []), ...reviewed.value.map(r => r.login)].filter(x => x !== props.pull.author?.login)
     : field === 'labels' ? c?.labels.map(l => l.name) : field === 'milestone' ? c?.milestones.map(m => m.title) : c?.people
   return [...new Set([...(items ?? []), ...values(field), ...current.value[field]])]
 }
@@ -73,7 +74,8 @@ function toggle(field: Detail, open: boolean) {
   if (!changed.value) draft.value = undefined
   else if (props.kind === 'issue') {
     const n = String(props.pull.number)
-    const args = field === 'milestone' ? (d.after.length ? ['--milestone', d.after[0]!] : ['--remove-milestone'])
+    const args = field === 'milestone'
+      ? (d.after.length ? ['--milestone', d.after[0]!] : ['--remove-milestone'])
       : listEdit(field === 'labels' ? 'label' : 'assignee', d.before, d.after)
     draft.value = undefined
     void props.edit!(`change ${names[field].toLowerCase()} on #${n}`, ['issue', 'edit', n, ...args])
@@ -84,7 +86,7 @@ function selectMilestone(title: string) {
   choose('milestone', title === NONE ? [] : [title])
   toggle('milestone', false)
 }
-async function save() {
+async function saveDraft() {
   const d = draft.value
   if (!d || disabled(d.field) || conflict.value) return
   busy.value = true
@@ -198,7 +200,7 @@ async function save() {
         label="Save"
         size="xs"
         :disabled="disabled(draft.field) || conflict"
-        @click="save"
+        @click="saveDraft"
       />
     </div>
     <template v-if="author?.issues.length && target">

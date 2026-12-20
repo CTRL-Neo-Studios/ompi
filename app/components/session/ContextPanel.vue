@@ -225,8 +225,9 @@ const hasTabs = computed(() => entries.value.length > 0)
 const active = computed(() => tabs.activeSession.value === props.session)
 const folded = computed(() => !active.value || !ui.sidePanelOpen.value)
 const visibility = useDocumentVisibility()
+const gitVisible = props.session.gitVisible
 watchEffect(() => {
-  props.session.gitVisible.value = !folded.value && visibility.value === 'visible' ? shown.value : undefined
+  gitVisible.value = !folded.value && visibility.value === 'visible' ? shown.value : undefined
 })
 const pinLabel = computed(() => ui.pinDetails.value ? 'Start new conversations with details folded' : 'Keep details open in new conversations')
 const pick = ref<{ entryId: string, seq: number }>()

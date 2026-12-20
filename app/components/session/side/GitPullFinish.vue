@@ -30,7 +30,7 @@ const message = ref('')
 watch([visible, () => props.pull], async ([show, pull], _, cleanup) => {
   if (!show) return
   let stale = false
-  cleanup(() => { stale = true })
+  cleanup(() => (stale = true))
   loading.value = true
   try {
     const result = await readFinish(repo.run, target, pull)
@@ -81,10 +81,11 @@ const stale = computed(() => {
 const canSubmit = computed(() => ready.value && !stale.value && (!options.value.length || !!method.value) && (!commit.value || !!title.value.trim()))
 const reapply = computed(() => {
   const action = draft.value?.action, f = state.value
-  if (!action || !f) return
+  if (!action || !f) return undefined
   if (action === 'update' && f.updates.length) return action
   if (action === f.primary) return action
   if (!f.queue && (action === 'auto' || action === 'merge') && (f.primary === 'auto' || f.primary === 'merge')) return f.primary
+  return undefined
 })
 watch(draft, d => emit('dirty', !!d && (d.action === 'merge' || (d.action === 'auto' && !d.snapshot.queue))))
 function begin(action: FinishAction, keepText = false) {
@@ -244,7 +245,7 @@ const review = computed(() => state.value?.p.reviewDecision?.toLowerCase().repla
         v-if="state?.failed"
         class="text-warning"
       >
-        {{ state.failed }} failed checks. Review their details before continuing.
+        Failed checks: {{ state.failed }}. Review the details before continuing.
       </p>
       <p class="text-muted">
         {{ draft.snapshot.deleteOnMerge ? 'GitHub is set to delete eligible head branches after merge.' : 'No branch deletion requested.' }} Local branches stay.
@@ -300,23 +301,32 @@ const review = computed(() => state.value?.p.reviewDecision?.toLowerCase().repla
     :summary="error ? 'Unknown' : summary"
   >
     <div class="tab-card flex flex-col gap-1.5 wrap-anywhere text-xs">
-      <p v-if="error" class="text-warning">
+      <p
+        v-if="error"
+        class="text-warning"
+      >
         Last known results · refresh before relying on them.
       </p>
       <p>
         {{ state.p.baseRefName }} · {{ state.incomplete ? 'branch rules unknown' : state.protected ? 'protected' : 'no branch rules reported' }} · {{ state.p.mergeStateStatus.toLowerCase().replaceAll('_', ' ') }}
       </p>
-      <p v-if="state.ruleNames.length" class="text-muted">
+      <p
+        v-if="state.ruleNames.length"
+        class="text-muted"
+      >
         {{ state.ruleNames.join(' · ').toLowerCase().replaceAll('_', ' ') }}
       </p>
       <p>
-        Reviews: {{ review || 'no decision' }}<span v-if="state.approvals"> · {{ state.approvals }} approvals required</span><span v-if="state.owners"> · code owner review required</span>
+        Reviews: {{ review || 'no decision' }}<span v-if="state.approvals"> · approvals required: {{ state.approvals }}</span><span v-if="state.owners"> · code owner review required</span>
       </p>
       <p>{{ state.unresolved }} unresolved conversations{{ state.resolve ? ' · resolution required' : '' }}</p>
       <p v-if="!state.closed && state.p.mergeStateStatus === 'BEHIND' && !state.updates.length">
         GitHub does not allow this account to update the branch now.
       </p>
-      <p v-if="!state.checks.length" class="text-muted">
+      <p
+        v-if="!state.checks.length"
+        class="text-muted"
+      >
         No checks reported for {{ state.p.headRefOid.slice(0, 12) }}.
       </p>
       <div
@@ -325,7 +335,10 @@ const review = computed(() => state.value?.p.reviewDecision?.toLowerCase().repla
         class="flex items-baseline gap-2"
       >
         <span :class="colors[check.state]">{{ check.state }}</span>
-        <span class="min-w-0 grow">{{ check.name }}<span v-if="check.required" class="text-muted"> · required</span></span>
+        <span class="min-w-0 grow">{{ check.name }}<span
+          v-if="check.required"
+          class="text-muted"
+        > · required</span></span>
         <a
           v-if="check.url"
           :href="check.url"

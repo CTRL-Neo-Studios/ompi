@@ -1,6 +1,6 @@
 # W70 — GitHub pull requests from draft to merge — plan
 
-Written 19 December 2026. Status: agreed as proposed, not built. Extends [W47](W47-pull-requests.md),
+Written 19 December 2026. Status: built; [live verification and limits](#6-findings) below. Extends [W47](W47-pull-requests.md),
 [W49](W49-more-in-tabs.md) and [W66](W66-multi-folder.md). GitHub through the user's existing
 `gh` sign-in. No requirement to type commands, ask the model or switch to the website for the
 ordinary author and reviewer workflows.
@@ -148,5 +148,27 @@ merge. If cleanup fails, report the successful merge or close separately.
 | W70.6 | End-to-end proof with the actual app and authorized test repository. | One author creates and edits; a second identity requests changes; author pushes, replies and resolves; reviewer approves; author merges. Separately close and reopen. Verify on GitHub after each write. Report unverified paths explicitly. |
 
 Use focused `repo.test.ts`, tab and diff tests for the edge cases above. A green parser test or a
-successful read of a merged request does not prove creation or editing works. No GitHub actions
-were taken for this plan.
+successful read of a merged request does not prove creation or editing works.
+
+## 6. Findings
+
+**Read-only probe.** `gh` 2.103.0, one active github.com account. The repository reported admin
+access and all three merge methods. GraphQL reported auto-merge disabled and no queue entry.
+A merged request returned its node ID and both commit IDs, 12 files (a one-file page had a next
+page), no review threads, `UNKNOWN` merge status and no review decision. Those last two fields
+alone don't mean ready. `gh pr create --head` doesn't support organization-owned forks. GitHub's
+API accepts a head repository ID and exposes team requests, pending reviews, line threads,
+resolution, branch updates, merge, auto-merge and queue entry and cancellation.
+
+**Authorized disposable repository, one account.** In the app, published a branch and created a
+draft, edited the title and description, marked ready, changed labels, and posted and edited a
+comment. Submitted one comment review with notes on both sides of the diff. After a separate
+push and a concurrent description change, the app kept the unsent note and both descriptions
+and required a new revision check. Replied to an outdated thread, resolved, reopened and
+resolved it again. Merged the reviewed commit with a custom message; the source branch stayed.
+Created another request from an already published branch, read the last patch of 102 files,
+closed with a comment and reopened. Checked the writes against GitHub.
+
+**Not proved live:** a second reviewer requesting changes and approving (GitHub forbids both
+on one's own request), team and fork permissions, protected branch updates, auto-merge, merge
+queue and branch deletion. Conflicts use Changes until [W71](W71-conflict-resolution.md).

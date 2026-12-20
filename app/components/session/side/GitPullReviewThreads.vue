@@ -78,7 +78,7 @@ async function reply() {
   if (await props.act('reply to the review', () => props.api.reply(t, String(id), body)) && draft.value === body) draft.value = ''
 }
 function label(t: ReviewThread) {
-  return place({ path: t.path, side: t.diffSide, startLine: t.startLine ?? t.originalStartLine, line: t.line ?? t.originalLine })
+  return place({ ...t, side: t.diffSide })
 }
 </script>
 

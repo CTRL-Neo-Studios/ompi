@@ -171,11 +171,9 @@ function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: (
       return false
     }
     finally {
-      try { await refresh() }
-      finally {
-        busy.value = false
-        session.gitWork.value = session.gitAction.value = undefined
-      }
+      await refresh().catch((e: unknown) => report('refresh Git after the operation', e))
+      busy.value = false
+      session.gitWork.value = session.gitAction.value = undefined
     }
   }
   /** git refused over uncommitted changes: say so in its words, then, if asked, put them aside,

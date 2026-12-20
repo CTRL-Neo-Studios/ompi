@@ -68,7 +68,9 @@ export async function locateGit(run: Runner, cwd: string, kind: 'pull' | 'issue'
   }
   let root = known?.root
   if (!root) {
-    try { root = (await run.git(['rev-parse', '--show-toplevel'], cwd)).trimEnd() }
+    try {
+      root = (await run.git(['rev-parse', '--show-toplevel'], cwd)).trimEnd()
+    }
     catch (e) {
       if (!remote) throw e
       root = cwd

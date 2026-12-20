@@ -68,7 +68,9 @@ function submit() {
   if (term.value === input.value.trim()) void load()
   else term.value = input.value.trim()
 }
-watch(input, value => { if (!value) term.value = '' })
+watch(input, (value) => {
+  if (!value) term.value = ''
+})
 const DOT = { fail: 'bg-error', pending: 'bg-warning', pass: 'bg-success' }
 function checksDot(p: PullRow): keyof typeof DOT | undefined {
   const first = checksOf(p.statusCheckRollup)[0]
@@ -88,9 +90,12 @@ function menuOf(p: PullRow): MenuItems {
       size="xs"
       variant="soft"
       class="self-start"
-      @click="target ? openPull('new', target) : repo.loadGithub()"
+      @click="openPull('new', target)"
     />
-    <form class="flex flex-wrap items-center gap-1" @submit.prevent="submit">
+    <form
+      class="flex flex-wrap items-center gap-1"
+      @submit.prevent="submit"
+    >
       <USelect
         v-model="by"
         :items="fields"
@@ -116,15 +121,43 @@ function menuOf(p: PullRow): MenuItems {
         :disabled="invalid || (!direct && !target)"
       />
     </form>
-    <p v-if="invalid" class="text-xs text-error">Enter # followed by a number or a GitHub pull request URL.</p>
-    <p v-else-if="direct" class="side-note truncate">Open {{ direct.repo?.slug ?? target?.slug }} #{{ direct.number }}</p>
-    <div v-if="repo.github.value && 'trouble' in repo.github.value" class="space-y-2">
-      <p class="side-note">{{ repo.github.value.trouble }}</p>
-      <UButton label="Try again" size="xs" variant="outline" @click="repo.loadGithub()" />
+    <p
+      v-if="invalid"
+      class="text-xs text-error"
+    >
+      Enter # followed by a number or a GitHub pull request URL.
+    </p>
+    <p
+      v-else-if="direct"
+      class="side-note truncate"
+    >
+      Open {{ direct.repo?.slug ?? target?.slug }} #{{ direct.number }}
+    </p>
+    <div
+      v-if="repo.github.value && 'trouble' in repo.github.value"
+      class="space-y-2"
+    >
+      <p class="side-note">
+        {{ repo.github.value.trouble }}
+      </p>
+      <UButton
+        label="Try again"
+        size="xs"
+        variant="outline"
+        @click="repo.loadGithub()"
+      />
     </div>
-    <USkeleton v-else-if="!info" class="h-24 w-full" />
+    <USkeleton
+      v-else-if="!info"
+      class="h-24 w-full"
+    />
     <template v-else>
-      <p class="side-note truncate" :title="info.url">{{ info.nameWithOwner }}</p>
+      <p
+        class="side-note truncate"
+        :title="info.url"
+      >
+        {{ info.nameWithOwner }}
+      </p>
       <UTabs
         v-model="filter"
         :items="PULL_FILTERS"
@@ -133,10 +166,26 @@ function menuOf(p: PullRow): MenuItems {
         size="xs"
         class="min-w-0"
       />
-      <p v-if="error" class="text-xs text-error">{{ error }}</p>
-      <USkeleton v-else-if="loading && !rows.length" class="h-24 w-full" />
-      <p v-else-if="!rows.length" class="side-note">{{ !term && filter === 'open' ? 'No open pull requests.' : 'Nothing matches.' }}</p>
-      <div v-if="rows.length" class="flex flex-col">
+      <p
+        v-if="error"
+        class="text-xs text-error"
+      >
+        {{ error }}
+      </p>
+      <USkeleton
+        v-else-if="loading && !rows.length"
+        class="h-24 w-full"
+      />
+      <p
+        v-else-if="!rows.length"
+        class="side-note"
+      >
+        {{ !term && filter === 'open' ? 'No open pull requests.' : 'Nothing matches.' }}
+      </p>
+      <div
+        v-if="rows.length"
+        class="flex flex-col"
+      >
         <button
           v-for="p in rows"
           :key="p.number"
@@ -147,13 +196,30 @@ function menuOf(p: PullRow): MenuItems {
         >
           <span class="w-full truncate"><span class="num text-muted">#{{ p.number }}</span> {{ p.title }}</span>
           <span class="flex w-full items-center gap-1.5 text-xs text-dimmed">
-            <span v-if="checksDot(p)" class="size-1.5 shrink-0 rounded-full" :class="DOT[checksDot(p)!]" aria-hidden="true" />
+            <span
+              v-if="checksDot(p)"
+              class="size-1.5 shrink-0 rounded-full"
+              :class="DOT[checksDot(p)!]"
+              aria-hidden="true"
+            />
             <span class="truncate">{{ pullLine(p) }}</span>
           </span>
         </button>
       </div>
-      <UButton v-if="cursor" label="Show more" variant="ghost" size="xs" :loading="loading" @click="load(true)" />
-      <p v-if="term || filter === 'mine' || filter === 'review'" class="side-note">GitHub search returns up to 1,000 matches.</p>
+      <UButton
+        v-if="cursor"
+        label="Show more"
+        variant="ghost"
+        size="xs"
+        :loading="loading"
+        @click="load(true)"
+      />
+      <p
+        v-if="term || filter === 'mine' || filter === 'review'"
+        class="side-note"
+      >
+        GitHub search returns up to 1,000 matches.
+      </p>
     </template>
   </div>
 </template>

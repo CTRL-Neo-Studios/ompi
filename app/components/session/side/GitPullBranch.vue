@@ -89,7 +89,12 @@ function selectBranch(value: string) {
       Compare {{ item }}
     </template>
   </USelectMenu>
-  <p v-if="error" class="text-xs text-error">{{ error }}</p>
+  <p
+    v-if="error"
+    class="text-xs text-error"
+  >
+    {{ error }}
+  </p>
   <UButton
     v-if="next || error"
     size="xs"

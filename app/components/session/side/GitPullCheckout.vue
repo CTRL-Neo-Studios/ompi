@@ -179,10 +179,17 @@ async function remove(remote: boolean) {
       @click="begin('cleanup')"
     />
   </Teleport>
-  <p v-if="notice" role="status" class="side-note wrap-anywhere">
+  <p
+    v-if="notice"
+    role="status"
+    class="side-note wrap-anywhere"
+  >
     {{ notice }}
   </p>
-  <div v-if="local" class="tab-card flex flex-col gap-1 wrap-anywhere text-xs">
+  <div
+    v-if="local"
+    class="tab-card flex flex-col gap-1 wrap-anywhere text-xs"
+  >
     <p>{{ local.plan.branch }} · {{ local.plan.cwd }}</p>
     <p v-if="local.result === 'conflict'">
       Git stopped on conflicts. Resolve and Continue in Changes, or Abort. Return here to review and push separately.
@@ -213,10 +220,16 @@ async function remove(remote: boolean) {
         @click="emit('refresh')"
       />
       <template v-else-if="local.result !== 'checked out'">
-        <p v-if="!matching" class="text-warning">
+        <p
+          v-if="!matching"
+          class="text-warning"
+        >
           The head or base changed. Review the new revision instead of pushing this merge.
         </p>
-        <p v-else-if="!state.canPush" class="text-warning">
+        <p
+          v-else-if="!state.canPush"
+          class="text-warning"
+        >
           No permission to push this merge to {{ source }}. Ask the author to update the head.
         </p>
         <UButton
@@ -234,10 +247,23 @@ async function remove(remote: boolean) {
     ref="panel"
     class="tab-card flex flex-col gap-2 wrap-anywhere text-xs"
   >
-    <p v-if="loading">Reading local branches and remotes…</p>
-    <p v-else-if="stale" class="text-warning">The request changed. Refresh and choose the action again.</p>
+    <p v-if="loading">
+      Reading local branches and remotes…
+    </p>
+    <p
+      v-else-if="stale"
+      class="text-warning"
+    >
+      The request changed. Refresh and choose the action again.
+    </p>
     <template v-else>
-      <p v-if="error" role="alert" class="text-error">{{ error }}</p>
+      <p
+        v-if="error"
+        role="alert"
+        class="text-error"
+      >
+        {{ error }}
+      </p>
       <p>@{{ state.viewer }} · {{ source }} · <code>{{ p.headRefOid.slice(0, 12) }}</code></p>
       <USelect
         v-if="choices.length > 1"
@@ -250,7 +276,10 @@ async function remove(remote: boolean) {
       />
       <template v-if="mode === 'cleanup'">
         <p>{{ state.reason }}. Branches stay unless you delete them separately.</p>
-        <p v-if="!error && !choices.length" class="text-muted">
+        <p
+          v-if="!error && !choices.length"
+          class="text-muted"
+        >
           No unused local branch at this head with a verified upstream or checkout name. Switch away from it in every worktree before cleanup.
         </p>
         <template v-if="selected">
@@ -275,7 +304,12 @@ async function remove(remote: boolean) {
           :disabled="busy"
           @click="remove(true)"
         />
-        <p v-else class="text-muted">{{ remoteReason }}</p>
+        <p
+          v-else
+          class="text-muted"
+        >
+          {{ remoteReason }}
+        </p>
       </template>
       <template v-else-if="!error && mode === 'push' && preview && local">
         <p>Push {{ local.plan.branch }} at <code>{{ preview.sha }}</code> to {{ source }} via {{ selected || 'a matching remote' }}. No force push.</p>
@@ -288,7 +322,12 @@ async function remove(remote: boolean) {
           @click="openCommit(preview.sha, target)"
         />
         <pre class="max-h-48 overflow-auto text-xs">{{ preview.stat }}</pre>
-        <p v-if="!choices.length" class="text-warning">Configure a single-destination push remote for {{ source }} first.</p>
+        <p
+          v-if="!choices.length"
+          class="text-warning"
+        >
+          Configure a single-destination push remote for {{ source }} first.
+        </p>
         <UButton
           label="Push to head branch"
           size="xs"
@@ -298,7 +337,10 @@ async function remove(remote: boolean) {
         />
       </template>
       <template v-else-if="!error">
-        <p v-if="!choices.length" class="text-warning">
+        <p
+          v-if="!choices.length"
+          class="text-warning"
+        >
           No matching fetch remote in {{ target.root }}. Add a remote for {{ target.host }}/{{ target.slug }} first.
         </p>
         <template v-else>

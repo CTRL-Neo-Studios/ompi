@@ -29,8 +29,16 @@ const disabled = computed(() => !props.allowed || props.busy || props.blocked ||
       {{ current === undefined ? 'This comment is no longer available.' : `You can’t save this ${field.toLowerCase()} now.` }} Your draft is still here.
     </p>
     <template v-if="preview">
-      <p v-if="field === 'Title'" class="font-semibold">{{ text }}</p>
-      <GitPullMarkdown v-else :value="text" />
+      <p
+        v-if="field === 'Title'"
+        class="font-semibold"
+      >
+        {{ text }}
+      </p>
+      <GitPullMarkdown
+        v-else
+        :value="text"
+      />
     </template>
     <UInput
       v-else-if="field === 'Title'"

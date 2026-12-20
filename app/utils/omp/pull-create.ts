@@ -125,7 +125,9 @@ async function revision(run: Runner, s: PullSource, { viewer, from, into }: Stat
     if (!roots[0]?.trim() || roots[0] !== roots[1]) throw new Error('Choose repositories in the same fork network.')
   }
   if (into.pullRequestCreationPolicy === 'COLLABORATORS_ONLY' && into.viewerPermission === 'READ') {
-    await run.gh(['api', `repos/{owner}/{repo}/collaborators/${viewer}`]).catch(() => { throw new Error('Only collaborators can create requests here. Check your access.') })
+    await run.gh(['api', `repos/{owner}/{repo}/collaborators/${viewer}`]).catch((cause) => {
+      throw new Error('Only collaborators can create requests here. Check your access.', { cause })
+    })
   }
   const published = from.ref?.target.oid
   let head = published
@@ -155,7 +157,7 @@ export interface Comparison {
 export interface FetchTip { slug: string, sha: string }
 // A fetch is always explicit: just the missing objects, no checkout, tracking ref or FETCH_HEAD.
 export async function fetchTips(run: Runner, host: string, tips: FetchTip[]): Promise<void> {
-  const fetchUrls = (await run.git(['remote', '-v'])).split('\n').flatMap(line => {
+  const fetchUrls = (await run.git(['remote', '-v'])).split('\n').flatMap((line) => {
     const url = /\t(\S+) \(fetch\)$/.exec(line)?.[1]
     const repo = url && remoteRepo(url)
     return url && repo ? [{ url, repo }] : []
@@ -184,7 +186,9 @@ export async function comparePull(run: Runner, s: PullSource): Promise<{ existin
   if (r.published && r.published !== r.base) tips.push({ slug: s.from, sha: r.published })
   const missing: FetchTip[] = []
   await Promise.all(tips.map(async (t) => {
-    try { await run.git(['cat-file', '-e', `${t.sha}^{commit}`]) }
+    try {
+      await run.git(['cat-file', '-e', `${t.sha}^{commit}`])
+    }
     catch (e) {
       if (!(e instanceof GitError)) throw e
       missing.push(t)
@@ -192,10 +196,12 @@ export async function comparePull(run: Runner, s: PullSource): Promise<{ existin
   }))
   if (missing.length) return { missing }
   if (r.push && r.published) {
-    try { await run.git(['merge-base', '--is-ancestor', r.published, r.head]) }
+    try {
+      await run.git(['merge-base', '--is-ancestor', r.published, r.head])
+    }
     catch (e) {
       if (!(e instanceof GitError) || e.result.code !== 1) throw e
-      throw new Error(`The published ${s.head} is ahead or has diverged. Pull its commits first, or choose a new branch.`)
+      throw new Error(`The published ${s.head} is ahead or has diverged. Pull its commits first, or choose a new branch.`, { cause: e })
     }
   }
   const [log, stats] = await Promise.all([
@@ -260,7 +266,9 @@ export async function applyPullMetadata(run: Runner, target: PullTarget, n: numb
     if (!current.can[field] || (field === 'milestone' && current.milestoneNumber)) continue
     attempted = true
     // A dropped response can still mean success. Read the actual request afterwards.
-    try { await run.gh(a) }
+    try {
+      await run.gh(a)
+    }
     catch { continue }
   }
   return attempted ? applyPullMetadata(run, target, n, missing, true) : missing
@@ -301,7 +309,9 @@ function createArgs(r: Revision, d: PullDraft) {
 export async function submitPull(run: Runner, a: CreateAttempt): Promise<{ number: number, missing: string[][] }> {
   if (a.running) throw new Error('Creation already in progress.')
   a.running = true
-  try { return await publish(run, a) }
+  try {
+    return await publish(run, a)
+  }
   finally { a.running = false }
 }
 
@@ -318,7 +328,9 @@ async function publish(run: Runner, a: CreateAttempt) {
       await recheck(run, r, true)
     }
     a.sent = true
-    try { a.number = Created.parse(JSON.parse(await run.gh(createArgs(r, d)))).data.createPullRequest.pullRequest.number }
+    try {
+      a.number = Created.parse(JSON.parse(await run.gh(createArgs(r, d)))).data.createPullRequest.pullRequest.number
+    }
     catch (e) { failure = e instanceof Error ? e.message : String(e) }
   }
   if (!a.number) {

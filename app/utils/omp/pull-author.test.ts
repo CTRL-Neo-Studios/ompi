@@ -62,7 +62,7 @@ describe('pull author', () => {
   })
 
   test('failed team lookup is not mistaken for an empty picker or an empty label list', async () => {
-    const choices = await pullChoices(run(args => {
+    const choices = await pullChoices(run((args) => {
       if (args[1]?.includes('/teams?')) throw new Error('Forbidden')
       return args[1]?.includes('/labels?') ? [[{ name: 'one' }], [{ name: 'two' }]] : [[]]
     }), target.slug)

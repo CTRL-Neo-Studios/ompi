@@ -6,7 +6,9 @@ import { MAX_OPEN, openArtifact } from '../side-tabs'
 
 const first = { host: 'github.com', slug: 'Alpha/One', root: '/one' }
 const second = { host: 'github.com', slug: 'Beta/Two', root: '/two' }
-const unexpected = async () => { throw new Error('unexpected lookup') }
+const unexpected = async () => {
+  throw new Error('unexpected lookup')
+}
 const run = { git: unexpected, gh: unexpected }
 
 describe('GitHub navigation', () => {
@@ -27,7 +29,10 @@ describe('GitHub navigation', () => {
     let cwd = first.root
     const calls: [string[], string | undefined][] = []
     const record: Runner = {
-      git: async (args, root) => { calls.push([args, root]); return root! },
+      git: async (args, root) => {
+        calls.push([args, root])
+        return root!
+      },
       gh: async (args, root) => {
         calls.push([args, root])
         const slug = root === '/one' ? first.slug : second.slug
@@ -50,7 +55,10 @@ describe('GitHub navigation', () => {
 
   test('no fallback to a local number or authenticated call on an arbitrary host', async () => {
     const calls: string[][] = []
-    const hosts = { ...run, gh: async (args: string[]) => { calls.push(args); return 'github.com\ngit.example\n' } }
+    const hosts = { ...run, gh: async (args: string[]) => {
+      calls.push(args)
+      return 'github.com\ngit.example\n'
+    } }
     for (const invalid of ['#0', '1.1', 'https://github.com@evil.example/a/b/pull/42', 'https://github.com/a/../pull/42', 'pr://a/b/1/42', 'https://evil.example/a/b/pull/42']) {
       await expect(locateGit(hosts, '/one', 'pull', invalid, first)).rejects.toThrow()
     }

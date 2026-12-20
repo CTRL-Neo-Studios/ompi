@@ -33,7 +33,9 @@ const busy = computed(() => props.repo.busy.value || sending.value || writing.va
 async function change(what: string, fn: () => Promise<unknown>, options?: ActOptions) {
   if (busy.value) return false
   writing.value = true
-  try { return await props.act(what, fn, options) }
+  try {
+    return await props.act(what, fn, options)
+  }
   finally { writing.value = false }
 }
 const moving = ref<number>()
@@ -56,7 +58,10 @@ const summary = computed({
 })
 const summaryConflict = computed(() => !!draft.value && draft.value.before !== (pending.value?.body ?? ''))
 const dirty = computed(() => !!(notes.value.length || filesDirty.value || replyDirty.value || editing.value || draft.value || sending.value || sent.value))
-watch(dirty, on => emit('dirty', on), { flush: 'sync' })
+watch(dirty, (on) => {
+  if (on) notice.value = ''
+  emit('dirty', on)
+}, { flush: 'sync' })
 const blocked = computed(() => {
   if (error.value) return 'Refresh GitHub before publishing.'
   if (loading.value || !state.value) return 'Checking GitHub…'
@@ -128,18 +133,18 @@ function reattach(to?: Anchor) {
   moving.value = undefined
 }
 async function discardLocal() {
-  if (!await props.repo.ask({ title: 'Discard this tab’s review?', description: `Remove ${notes.value.length} local notes and your local summary changes. Nothing on GitHub changes.`, action: 'Discard local review' })) return
+  if (!await props.repo.ask({ title: 'Discard this tab’s review?', description: 'Remove your local notes and summary changes. Nothing on GitHub changes.', action: 'Discard local review' })) return
   notes.value = []
   draft.value = undefined
   moving.value = undefined
   verdict.value = 'COMMENT'
 }
 async function discardRemote(p: PendingReview, keep: boolean) {
-  if (!await props.repo.ask({ title: 'Delete the pending review on GitHub?', description: `${who.value} · ${p.comments.totalCount} notes. ${keep ? 'Keep the text in this tab. Select lines again for each copied note.' : 'All notes and the summary on GitHub will be lost.'}`, action: keep ? 'Keep locally and delete' : 'Delete on GitHub' })) return
+  if (!await props.repo.ask({ title: 'Delete the pending review on GitHub?', description: `${who.value} · Notes: ${p.comments.totalCount}. ${keep ? 'Keep the text in this tab. Select lines again for each copied note.' : 'All notes and the summary on GitHub will be lost.'}`, action: keep ? 'Keep locally and delete' : 'Delete on GitHub' })) return
   await change('discard the pending review', async () => {
     await api.value.discard(p)
     const body = keep ? summary.value : draft.value?.text
-    if (keep) for (const c of p.comments.nodes) notes.value.push({ previous: place({ path: c.path, line: c.line ?? c.originalLine, startLine: c.startLine ?? c.originalStartLine }), body: c.body })
+    if (keep) for (const c of p.comments.nodes) notes.value.push({ previous: place(c), body: c.body })
     draft.value = body ? { before: '', text: body } : undefined
   })
 }
@@ -152,7 +157,9 @@ async function save() {
   const d = editing.value
   if (!d || blocked.value || !d.text.trim()) return
   const ok = await change('edit your review comment', async () => {
-    try { await api.value.changeComment(d.comment, d.text) }
+    try {
+      await api.value.changeComment(d.comment, d.text)
+    }
     catch (e) {
       if (e instanceof ReviewConflict) d.conflict = e.current
       throw e
@@ -315,7 +322,7 @@ function include(text: string) {
           class="space-y-1"
         >
           <p class="text-muted">
-            {{ place({ path: c.path, line: c.line ?? c.originalLine, startLine: c.startLine ?? c.originalStartLine }) }}{{ c.replyTo ? ' · Reply' : '' }}{{ c.outdated ? ' · Outdated' : '' }}
+            {{ place(c) }}{{ c.replyTo ? ' · Reply' : '' }}{{ c.outdated ? ' · Outdated' : '' }}
           </p>
           <p class="whitespace-pre-wrap text-[13px]">
             {{ c.body }}
@@ -440,7 +447,9 @@ function include(text: string) {
           v-for="(text, i) in findings"
           :key="i"
         >
-          <p class="whitespace-pre-wrap">{{ text }}</p>
+          <p class="whitespace-pre-wrap">
+            {{ text }}
+          </p>
           <UButton
             label="Add to summary"
             size="xs"
@@ -465,7 +474,9 @@ function include(text: string) {
         v-if="summaryConflict && draft"
         class="text-warning"
       >
-        <p class="whitespace-pre-wrap">GitHub’s summary changed: {{ pending?.body || '(empty)' }}</p>
+        <p class="whitespace-pre-wrap">
+          GitHub’s summary changed: {{ pending?.body || '(empty)' }}
+        </p>
         <UButton
           label="Use GitHub’s"
           size="xs"
@@ -519,7 +530,9 @@ function include(text: string) {
           class="w-full"
         />
         <div v-if="editing.conflict">
-          <p class="whitespace-pre-wrap text-sm text-warning">Changed on GitHub: {{ editing.conflict.body }}</p>
+          <p class="whitespace-pre-wrap text-sm text-warning">
+            Changed on GitHub: {{ editing.conflict.body }}
+          </p>
           <UButton
             label="Reload from GitHub"
             variant="ghost"
@@ -556,24 +569,36 @@ function include(text: string) {
   >
     <template #body>
       <div class="space-y-3 text-sm wrap-anywhere">
-        <p>{{ count }} unpublished notes. On submission, local notes are saved to a GitHub pending review first.</p>
+        <p>Unpublished notes: {{ count }}. Submitting saves local notes to a pending review on GitHub before publishing.</p>
         <article
           v-for="c in pending?.comments.nodes"
           :key="c.id"
         >
-          <p class="text-xs text-muted">{{ place(c) }} · GitHub pending{{ c.replyTo ? ' reply' : '' }}</p>
-          <p class="whitespace-pre-wrap">{{ c.body }}</p>
+          <p class="text-xs text-muted">
+            {{ place(c) }} · GitHub pending{{ c.replyTo ? ' reply' : '' }}
+          </p>
+          <p class="whitespace-pre-wrap">
+            {{ c.body }}
+          </p>
         </article>
         <article
           v-for="(n, i) in notes"
           :key="i"
         >
-          <p class="text-xs text-muted">{{ 'side' in n ? place(n) : n.previous }} · Local</p>
-          <p class="whitespace-pre-wrap">{{ n.body }}</p>
+          <p class="text-xs text-muted">
+            {{ 'side' in n ? place(n) : n.previous }} · Local
+          </p>
+          <p class="whitespace-pre-wrap">
+            {{ n.body }}
+          </p>
         </article>
         <div>
-          <p class="text-xs text-muted">Summary</p>
-          <p class="whitespace-pre-wrap">{{ summary || 'No summary' }}</p>
+          <p class="text-xs text-muted">
+            Summary
+          </p>
+          <p class="whitespace-pre-wrap">
+            {{ summary || 'No summary' }}
+          </p>
         </div>
         <URadioGroup
           v-model="verdict"

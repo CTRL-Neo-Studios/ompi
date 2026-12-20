@@ -72,8 +72,11 @@ export function suggestion(code: string): string {
   return `${fence}suggestion\n${code}\n${fence}`
 }
 
-export function place(c: { path: string, side?: string, startLine?: number | null, line: number | null }): string {
-  return `${c.path}${c.line ? `:${c.startLine ? `${c.startLine}–` : ''}${c.line}` : ''}${c.side ? ` · ${c.side === 'LEFT' ? 'before' : 'after'}` : ''}`
+export function place(c: { path: string, side?: string, startLine?: number | null, line: number | null, originalStartLine?: number | null, originalLine?: number | null }): string {
+  const line = c.line ?? c.originalLine
+  const start = c.line ? c.startLine : c.originalStartLine
+  const range = start && start !== line ? `${start}–` : ''
+  return `${c.path}${line ? `:${range}${line}` : ''}${c.side ? ` · ${c.side === 'LEFT' ? 'before' : 'after'}` : ''}`
 }
 
 /** Ask only for the canonical address, never interpolating a PR's text, branch or paths. */
@@ -210,8 +213,8 @@ export function pullReview(run: Runner, target: PullTarget, pull: Revision & Pic
     return result.parse(JSON.parse(raw).data)
   }
   async function scoped<T extends z.ZodType>(extra: string, schema: T, declarations = '', vars: Fields = {}) {
-    const data = await graph(`query($id:ID!${declarations}) { viewer { login } node(id:$id) { ... on PullRequest { ${SCOPE} ${extra} } } }`, { id, ...vars }, z.object({ viewer: z.object({ login: Id }), node: Scope.and(schema) }))
-    const p = data.node
+    const data = await graph(`query($id:ID!${declarations}) { viewer { login } node(id:$id) { ... on PullRequest { ${SCOPE} ${extra} } } }`, { id, ...vars }, z.object({ viewer: z.object({ login: Id }), node: z.unknown() }))
+    const p = Scope.and(schema).parse(data.node)
     if (p.id !== id || p.number !== number || p.repository.nameWithOwner.toLowerCase() !== target.slug.toLowerCase()) throw new Error('GitHub returned a different pull request.')
     if (login && data.viewer.login.toLowerCase() !== login.toLowerCase()) throw new Error('The signed-in GitHub account changed. Refresh before reviewing.')
     if (!sameRevision(p, pull)) throw moved()
@@ -236,8 +239,8 @@ export function pullReview(run: Runner, target: PullTarget, pull: Revision & Pic
     return schema.parse(result)
   }
   const lookup = async <T extends z.ZodType>(node: string, type: string, selection: string, schema: T, after?: string) => {
-    const data = await graph(`query($id:ID!${after ? ',$after:String!' : ''}) { node(id:$id) { ... on ${type} { pullRequest { id } ${selection} } } }`, { id: node, after }, z.object({ node: z.object({ pullRequest: z.object({ id: z.literal(id) }) }).and(schema) }))
-    return data.node
+    const data = await graph(`query($id:ID!${after ? ',$after:String!' : ''}) { node(id:$id) { ... on ${type} { pullRequest { id } ${selection} } } }`, { id: node, after }, z.object({ node: z.unknown() }))
+    return z.object({ pullRequest: z.object({ id: z.literal(id) }) }).and(schema).parse(data.node)
   }
   const filesUrl = (page: number) => `${endpoint}/files?per_page=${PAGE}&page=${page}`
   async function files(page: number) {

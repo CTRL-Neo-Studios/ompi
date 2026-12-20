@@ -128,7 +128,7 @@ describe('pull finish', () => {
 const remotes = 'origin\tgit@github.com:person/app.git (fetch)\norigin\tgit@github.com:person/app.git (push)\nupstream\thttps://github.com/project/app.git (fetch)\nupstream\thttps://github.com/project/app.git (push)\n'
 const gitOutput = (args: string[]) => {
   if (args[0] === 'remote') return remotes
-  if (args[0] === 'rev-parse') return target.root
+  if (args[1] === '--show-prefix') return '\n'
   throw new Error(`Unexpected ${args.join(' ')}`)
 }
 
@@ -178,6 +178,12 @@ describe('checkout and cleanup', () => {
     await pushResolution(run, target, f, plan, result.sha, 'origin')
     expect(pushes[0]?.slice(-2)).toEqual(['origin', `${merged}:refs/heads/topic/new`])
     expect(pushes[0]?.join(' ')).not.toContain('--force')
+  })
+
+  test('refuses to use a parent repository if the bound checkout disappeared', async () => {
+    const { run } = github([page()], async args => args[1] === '--show-prefix' ? 'app/\n' : gitOutput(args))
+    const f = await readFinish(run, target, revision)
+    await expect(pullRemotes(run, target, f)).rejects.toThrow('checkout changed')
   })
 
   test('multiple push URLs or a different host never identify a safe destination', async () => {

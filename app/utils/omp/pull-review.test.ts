@@ -1,6 +1,6 @@
 // bun test app/utils/omp/pull-review.test.ts
 import { describe, expect, test } from 'bun:test'
-import { immediateCommentArgs, privateFindings, pullReview, ReviewConflict, reviewPatch, reviewProblem, reviewPrompt, samePending, selectLines, suggestion } from './pull-review'
+import { immediateCommentArgs, place, privateFindings, pullReview, ReviewConflict, reviewPatch, reviewProblem, reviewPrompt, samePending, selectLines, suggestion } from './pull-review'
 import type { PendingReview, ReviewComment, ReviewNote, ReviewState, ReviewThread, Submission } from './pull-review'
 import type { Item } from './transcript'
 
@@ -37,11 +37,19 @@ function fixture(...responses: unknown[]) {
     if (result === undefined) throw new Error('Unexpected write')
     return JSON.stringify(result)
   }
-  const api = pullReview({ gh, git: async () => { throw new Error('Unexpected git call') } }, target, pull, 'me')
+  const api = pullReview({ gh, git: async () => {
+    throw new Error('Unexpected git call')
+  } }, target, pull, 'me')
   return { api, calls }
 }
 
 describe('PR file review', () => {
+  test('a relocated single line does not form a range with its old position', () => {
+    expect(place({ ...comment, line: 21, startLine: null })).toBe('@file:21')
+    expect(place({ ...thread, originalStartLine: 15 })).toBe('@file:15')
+    expect(place(thread)).toBe('@file:14–15')
+  })
+
   test('pages after 100, keeps a rename, and checks the selected page before showing its patch', async () => {
     const row = { filename: 'new', previous_filename: 'old', sha: 'abc', status: 'renamed', additions: 1, deletions: 0 }
     const { api, calls } = fixture([row], read(), { ...row, patch: '@@ -0,0 +1 @@\n+x' }, read(), { ...row, filename: 'other', patch: '+wrong' })
@@ -149,7 +157,9 @@ describe('pending reviews and revisions', () => {
     const p = pending(comment)
     const { api, calls } = fixture(reviews(p), new Error('lost reply'), lookup({ state: 'COMMENTED', viewerDidAuthor: true, body: 'done' }))
     const sent: Submission[] = []
-    await expect(api.submit({ ...self, pending: p }, [], 'COMMENT', 'done', () => { throw new Error('already staged') }, s => sent.push(s))).rejects.toThrow('lost reply')
+    await expect(api.submit({ ...self, pending: p }, [], 'COMMENT', 'done', () => {
+      throw new Error('already staged')
+    }, s => sent.push(s))).rejects.toThrow('lost reply')
     expect(await api.submitted(sent[0]!)).toBe(true)
     expect(calls[2]).toContain('id=R1')
     expect(p.comments.nodes[0]?.body).toBe(note.body)

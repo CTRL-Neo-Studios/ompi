@@ -54,12 +54,12 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W67 | Collab: Home and the palette open browser invites and list rooms hosted by local omp terminals. Copy a view link, or confirm a control link. Share a snapshot… shares a copy. Agreed and built 19 December | [plans/W67-collab.md](plans/W67-collab.md) |
 | W68 | omp parity pass, 19 December: checked 19.8.4 against ompi through W67. Corrected the backlog and command routes; identified prompts sent in place of controls and interfaces still missing. Audit only | [sidenotes/missing-features.md §24](sidenotes/missing-features.md#24-omp-parity-pass) |
 | W69 | Command safety, omp’s Extended context default with the active input limit, and Favorited above All in the session and resume pickers. Built | [plans/W69-command-safety-and-models.md](plans/W69-command-safety-and-models.md) |
+| W70 | GitHub pull requests from draft to merge in repository-bound tabs. Built; author workflow verified on GitHub, second-account review unverified | [plans/W70-pull-request-workflow.md](plans/W70-pull-request-workflow.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W70 | GitHub pull requests from draft to merge in ompi: create and edit, review on lines, follow checks and finish safely in the right repository. Agreed as proposed | [plans/W70-pull-request-workflow.md](plans/W70-pull-request-workflow.md) |
 | W71 | Resolve Git conflicts after a pull or other local operation: take a whole file or combine lines in a full-width Local / Result / Incoming editor. Agreed as proposed | [plans/W71-conflict-resolution.md](plans/W71-conflict-resolution.md) |
 
 ## Later
