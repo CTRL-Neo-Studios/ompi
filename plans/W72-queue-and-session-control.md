@@ -182,6 +182,9 @@ Installed omp 19.8.6, with disposable sessions and a local streaming provider.
   `reset_boundary` in the same file. Older history is not erased.
 - A lease query includes the current writer. A second opener can get a new ID and file instead
   of a refusal. Check the actual writer before enabling chat.
+  Lease visibility depends on omp's home directory. Don't share a session store across
+  different homes: even with the same agent folder one home can report free while another
+  holds the file.
 
 **Why no terminal handoff:** the separate startup probe found that `--resume` opens history,
 whereas interactive `--restore` can start the model, complete a tool or launch a subagent.

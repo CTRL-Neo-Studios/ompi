@@ -21,6 +21,12 @@ const message = (id: string, parentId: string | null, role: 'user' | 'assistant'
 const usage = (id: string, parentId: string, purpose: string, reply: string, stopReason = 'stop') => entry(id, parentId, { type: 'model_usage', purpose, stopReason, completion: { reply } })
 
 describe('sideReplies', () => {
+  test('an interrupted response is not a completed answer to predict from', () => {
+    for (const stopReason of ['aborted', 'error', 'toolUse', 'length']) {
+      const last = entry('a', null, { type: 'message', message: { role: 'assistant', stopReason, content: [{ type: 'text', text: 'Partial' }] } })
+      expect(sideReplies(parseEntries([last])).waiting).toBe(false)
+    }
+  })
   test('the newest suggestion and recap after the model\'s last answer stand', () => {
     const path = parseEntries([
       message('u1', null, 'user'),

@@ -959,16 +959,23 @@ describe('session lifecycle', () => {
 
   test('a session is titled once after a prompt sent here settles, never just for being opened', async () => {
     const userEntry = { type: 'message', id: 'u1', parentId: null, timestamp: 't', message: { role: 'user', content: [{ type: 'text', text: 'Add caching to the API client' }] } }
-    const h = fakeHost({ entries: async () => ({ entries: [userEntry], leafId: 'u1' }) })
+    const answer = { type: 'message', id: 'a1', parentId: 'u1', timestamp: 't', message: { role: 'assistant', content: [{ type: 'text', text: 'Done' }], stopReason: 'stop' } }
+    const opts: Options = { entries: async () => ({ entries: [userEntry, answer], leafId: 'a1' }) }
+    const h = fakeHost(opts)
     const s = createSession({ ...target, file: '/sessions/old.jsonl' }, 'write', 'k-title', h.api)
     await s.ensureRunning()
     h.frame({ type: 'session_settled' })
     await settle()
     expect(h.prompts.map(p => p.message)).toEqual([])
 
+    expect(s.allowSideTurns.value).toBe(false)
     await s.prompt('Add caching to the API client')
+    opts.entries = async cmd => cmd.since === 'a1'
+      ? { entries: [{ ...userEntry, id: 'u2', parentId: 'a1' }, { ...answer, id: 'a2', parentId: 'u2' }], leafId: 'a2' }
+      : { entries: [], leafId: 'a2' }
     for (const f of [{ type: 'agent_start' }, { type: 'turn_end' }, { type: 'agent_end' }, { type: 'session_settled' }]) h.frame(f)
     await settle()
+    expect(s.allowSideTurns.value).toBe(true)
     h.frame({ type: 'session_settled' })
     await settle()
     expect(h.prompts.map(p => p.message)).toEqual(['Add caching to the API client', '/rename'])
@@ -1226,7 +1233,9 @@ describe('saved history and explicit interruption recovery', () => {
     const review = { ...interruptedTurn(s.tree.value, s.leafId.value)!, file, id: 's1', handle: s.handle.value }
     let owned = false
     let active = true
-    const api = { ...h.api, checkOwner: async () => { if (!owned) throw new Error('Lease lost') } }
+    const api = { ...h.api, checkOwner: async () => {
+      if (!owned) throw new Error('Lease lost')
+    } }
     const resume = () => continueInterrupted(s, review, () => active, api)
     await expect(resume()).rejects.toThrow('Lease lost')
     owned = true

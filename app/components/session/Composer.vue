@@ -655,13 +655,13 @@ let askedFor: string | undefined
 watchEffect(() => {
   const s = props.session
   const side = s.side.value
-  if (!s.caps.value.predict || s.streaming.value || !side.waiting || side.asked || !side.anchor || side.anchor === askedFor) return
+  if (!s.caps.value.predict || !s.allowSideTurns.value || side.asked || !side.anchor || side.anchor === askedFor) return
   if (tabs.activeSession.value !== s || text.value || props.fused || agent.value || s.planning.value) return
   askedFor = side.anchor
   void s.predict().catch(() => undefined)
 })
 // omp's recap after a pause waits while a draft is being written or a request waits (W35 §3.3).
-const recapHeld = computed(() => !!text.value.trim() || !!props.fused)
+const recapHeld = computed(() => !props.session.allowSideTurns.value || !!text.value.trim() || !!props.fused)
 watch([recapHeld, () => props.session.caps.value.recap, () => props.session.handle.value], ([held, on, h]) => {
   if (on && h !== undefined) void props.session.holdRecap(held).catch(() => undefined)
 }, { immediate: true })
@@ -721,28 +721,6 @@ const placeholder = computed(() =>
         <span>Drop to attach. A folder goes in as its path.</span>
       </template>
     </div>
-    <UButton
-      :icon="tall ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
-      color="neutral"
-      variant="ghost"
-      size="xs"
-      class="absolute top-2.5 right-3 z-1 size-7 justify-center rounded-full p-0 text-muted"
-      :aria-label="tall ? 'Make the prompt box short' : 'Make the prompt box tall'"
-      :aria-pressed="tall"
-      @click="tall = !tall; focusInput()"
-    />
-    <!-- Where ↑ and ↓ are in the earlier prompts, or the key that takes the suggestion (W35). -->
-    <span
-      v-if="recalled >= 0"
-      class="mark"
-    ><span class="num">{{ recalled + 1 }}</span> of <span class="num">{{ prompts.length }}</span> ↑ ↓</span>
-    <UKbd
-      v-else-if="suggestion && !text"
-      value="Tab"
-      size="sm"
-      class="mark"
-      title="Tab puts the suggestion in"
-    />
     <div
       v-if="slash?.length"
       ref="menu"
@@ -1069,6 +1047,30 @@ const placeholder = computed(() =>
       </div>
     </div>
 
+    <!-- Position editor controls against the input, not the queue or attachments above it. -->
+    <div class="relative">
+      <UButton
+        :icon="tall ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
+        color="neutral"
+        variant="ghost"
+        size="xs"
+        class="absolute -top-0.5 right-0 z-1 size-7 justify-center rounded-full p-0 text-muted"
+        :aria-label="tall ? 'Make the prompt box short' : 'Make the prompt box tall'"
+        :aria-pressed="tall"
+        @click="tall = !tall; focusInput()"
+      />
+      <span
+        v-if="recalled >= 0"
+        class="mark"
+      ><span class="num">{{ recalled + 1 }}</span> of <span class="num">{{ prompts.length }}</span> ↑ ↓</span>
+      <UKbd
+        v-else-if="suggestion && !text"
+        value="Tab"
+        size="sm"
+        class="mark"
+        title="Tab puts the suggestion in"
+      />
+    </div>
     <UChatPrompt
       ref="prompt"
       v-model="text"
@@ -1234,7 +1236,7 @@ const placeholder = computed(() =>
 .lights-row { position: absolute; bottom: 0; left: 0; display: none; width: 100%; height: 12px; pointer-events: none; transform: translateZ(0); }
 :root:is([data-preset="clean"], [data-preset="digitization"]) .lights-row { display: block; }
 :root[data-preset="digitization"] .lights-row { image-rendering: pixelated; }
-.mark { position: absolute; top: 15px; right: 46px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
+.mark { position: absolute; top: 3px; right: 34px; z-index: 1; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 /* omp's own tint for its keywords: a warm gradient on the word. */
 .kw { background: linear-gradient(90deg, var(--ui-primary), var(--ui-warning)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }
 </style>

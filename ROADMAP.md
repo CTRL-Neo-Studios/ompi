@@ -62,13 +62,14 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing waiting | — |
+| W73 | Duplicate session in a new tab, queue by default with Edit and Send now, keep the reading position through questions and layout changes, and reveal live text like a comet. Agreed as proposed | [plans/W73-duplicate-session-and-better-queuing.md](plans/W73-duplicate-session-and-better-queuing.md) |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| — | Nothing waiting |
+| — | Plan a visual flavor pass with selected [Inspira UI](https://inspira-ui.com/docs/en/getting-started) components after W73. Measure the baseline first. |
+| — | Plan a performance pass after the visual changes, comparing against that baseline. |
 
 ## Done
 

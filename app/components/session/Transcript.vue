@@ -54,9 +54,6 @@ const boundary = computed(() => {
   return entry?.type === 'reset_boundary' ? entry : undefined
 })
 const historyOpen = ref(false)
-watch(() => boundary.value?.id, () => {
-  historyOpen.value = false
-}, { flush: 'sync' })
 const history = computed(() => historyOpen.value && boundary.value ? earlierItems(props.session.tree.value, boundary.value) : [])
 const visibleItems = computed(() => history.value.length ? history.value.concat(props.session.items.value) : props.session.items.value)
 const historical = computed(() => new Set(groupItems(history.value)))
@@ -225,6 +222,7 @@ function keepAnchor() {
   if (Math.abs(moved) >= 0.5) scrolledTo(el, el.scrollTop + moved)
 }
 const sizes = new ResizeObserver(() => {
+  if (props.active && promptSpace !== undefined) fitReply()
   keepAnchor()
   schedule()
 })
@@ -404,11 +402,22 @@ watch(groups, (g) => {
   schedule()
 })
 
-// A new prompt moves to the top of the view with room under it for the reply: the last block is
-// at least the view's height less the prompt, the header over the list's top (its top padding)
-// and the island (UChatMessages' `spacing-offset`).
-const ISLAND = 188
+// Leave room under a new prompt for the reply. Queue rows and recovered drafts can grow the
+// sticky composer mid-turn; a fixed spacer would scroll both prompt and reply out of view.
+let promptSpace: number | undefined
 const room = ref(0)
+function fitReply() {
+  const list = root.value
+  const height = scroller.value?.clientHeight
+  if (!height || !list?.parentElement || promptSpace === undefined) return
+  const footer = list.parentElement.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom
+  room.value = Math.max(height - promptSpace - Math.max(188, Math.ceil(footer) + 24), 0)
+}
+watch(() => boundary.value?.id, () => {
+  historyOpen.value = false
+  promptSpace = undefined
+  room.value = 0
+}, { flush: 'sync' })
 watch(thinking, async (on) => {
   const el = scroller.value
   const list = root.value
@@ -420,7 +429,8 @@ watch(thinking, async (on) => {
   }
   // The prompt is the block before "Thinking…".
   const prompt = list.lastElementChild?.previousElementSibling?.getBoundingClientRect().height ?? 0
-  room.value = Math.max(el.clientHeight - prompt - Number.parseFloat(getComputedStyle(list).paddingTop) - ISLAND, 0)
+  promptSpace = prompt + Number.parseFloat(getComputedStyle(list).paddingTop)
+  fitReply()
   await nextTick()
   stuck = true
   el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
@@ -705,7 +715,7 @@ function toPrompt(dir: 1 | -1) {
       :class="{ 'mt-4': b.role === 'user' }"
     >
       <p
-        v-if="'steps' in b && historical.has(b)"
+        v-if="b === blocks[0] && 'steps' in b && historical.has(b)"
         class="mb-1 text-xs text-dimmed"
       >
         Earlier history · outside the active context

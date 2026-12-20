@@ -32,7 +32,7 @@ export function parseSuggestion(reply: string): string | undefined {
 export interface SideReplies {
   /** The conversation's last message, which the replies answer; undefined before any. */
   anchor?: string
-  /** Whether that message is the model's: the conversation waits on the user. */
+  /** A completed answer, not an interrupt, failure or unfinished tool batch. */
   waiting: boolean
   /** A suggestion was asked for since that message (offered or not), so it isn't asked again. */
   asked: boolean
@@ -48,7 +48,8 @@ export function sideReplies(path: readonly Entry[]): SideReplies {
     const e = path[i]!
     if (e.type === 'message') {
       out.anchor = e.id
-      out.waiting = e.message.role === 'assistant'
+      out.waiting = e.message.role === 'assistant' && (!e.message.stopReason || e.message.stopReason === 'stop')
+        && !e.message.content.some(b => b.type === 'toolCall')
       return out
     }
     if (e.type === 'compaction' || e.type === 'branch_summary') return out

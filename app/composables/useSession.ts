@@ -264,6 +264,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   })
   const entryLabels = computed(() => labels(entries.value))
   const path = computed(() => activePath(tree.value, leafId.value, true))
+  const side = computed(() => sideReplies(path.value))
+  // Reading history can show a saved suggestion, but must never buy a new one.
+  const liveAnswer = ref<string>()
+  const allowSideTurns = computed(() => !!liveAnswer.value && liveAnswer.value === side.value.anchor && !streaming.value)
   /** The conversation's other files, as versions (plans/W29 §3.2); `useVersions` keeps them. */
   const versions = shallowRef<Version[]>([])
   /** Files the agent changed on the current branch. */
@@ -477,8 +481,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** omp titles sessions only in its TUI. Once a settled session has a user message and no
    *  name, ask it for one; the new name arrives as `session_info_update`. */
   function maybeTitle(info: SessionState): void {
-    if (!promptedHere || titleAsked || info.sessionName || !core.value.settled || streaming.value) return
-    if (!entries.value.some(e => e.type === 'message' && e.message.role === 'user')) return
+    if (!promptedHere || titleAsked || info.sessionName || !core.value.settled || !allowSideTurns.value) return
     const h = handle.value
     if (h === undefined) return
     titleAsked = true
@@ -588,6 +591,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           break
         case 'then':
           await runEffects(dispatch(eff.event))
+          if (eff.event.type === 'synced' && !streaming.value) liveAnswer.value = side.value.waiting ? side.value.anchor : undefined
           break
       }
     }
@@ -1314,6 +1318,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   async function runStart(): Promise<void> {
     dispatch({ type: 'starting' })
+    liveAnswer.value = undefined
     stale.value = undefined
     titleAsked = false
     const file = sessionFile.value
@@ -1526,7 +1531,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     turnChanges,
     browser,
     /** omp's suggestion and recap standing since the conversation's last message (plans/W35). */
-    side: computed(() => sideReplies(path.value)),
+    side,
+    allowSideTurns,
     live,
     streaming,
     status,
