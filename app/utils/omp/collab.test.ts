@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { browserInvite, collabDraft } from './collab'
+import { browserInvite } from './collab'
+import { routeSlash } from './slash'
 import { expandPastes } from './composer-extras'
 
 const room = 'example-room'
@@ -32,12 +33,17 @@ test('terminal codes, direct relays and unsafe or malformed URLs are not browser
 test('expanded invites stay local on Send and Follow up; agent, attached and scheduled messages are refused', () => {
   const command = `/join ${link}`
   const expanded = expandPastes('[Pasted 1 lines #1]', new Map([[1, { text: command, wrapped: false }]]))
-  expect(collabDraft(expanded, false)).toEqual({ name: 'join', args: link })
-  for (const text of [expanded, '/collab view', '/leave', '/JOIN secret']) expect(collabDraft(text, true)).toBe('refuse')
-  for (const prefix of ['[Image #1] ', '/queue ', '/plan ', '? ', '/btw ', '<ATT id="1">\n']) {
-    expect(collabDraft(`${prefix}/join private`, false)).toBe('refuse')
+  expect(routeSlash(expanded, false)).toEqual({ kind: 'local', name: 'join', args: link })
+  expect(routeSlash(`  /JoIn:${link}`, false)).toEqual({ kind: 'local', name: 'join', args: link })
+  for (const text of [expanded, '/collab view', '/leave', '/JOIN secret', '/collab:list']) expect(routeSlash(text, true).kind).toBe('refuse')
+  for (const prefix of ['[Image #1] ', '/queue ', '/plan ', '? ', '/btw ', '<ATT id="1">\n', '/queue:/plan\t? /btw:']) {
+    for (const name of ['join', 'CoLlAb', 'LEAVE']) {
+      const route = routeSlash(`${prefix}/${name}:private`, false)
+      expect(route.kind).toBe('refuse')
+      expect(JSON.stringify(route)).not.toContain('private')
+    }
   }
-  expect(collabDraft(`open ${link}`, false)).toBe('refuse')
-  expect(collabDraft('/joined this group', false)).toBeUndefined()
-  expect(collabDraft('explain /collab and https://example.org/#topic', true)).toBeUndefined()
+  expect(routeSlash(`open ${link}`, false).kind).toBe('refuse')
+  expect(routeSlash('/joined this group', false).kind).toBe('send')
+  expect(routeSlash('explain /collab and https://example.org/#topic', true).kind).toBe('send')
 })

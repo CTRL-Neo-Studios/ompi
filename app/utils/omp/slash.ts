@@ -1,11 +1,11 @@
 // Slash commands typed in the composer: which ones omp runs over RPC, which ompi handles
 // itself, and which only exist in omp's terminal UI.
 import type { SlashCommand } from './schema'
-import { isCollabCommand } from './collab'
+import { hasCollabInvite, isCollabCommand } from './collab'
 
 /** Handled by ompi (the session tab), not sent to omp. */
 export const OMPI_COMMANDS: readonly SlashCommand[] = [
-  { name: 'plan', source: 'ompi', description: 'Toggle plan mode' },
+  { name: 'plan', source: 'ompi', description: 'Toggle Plan, set it on or off, or plan a task' },
   { name: 'new', source: 'ompi', description: 'New session in this workspace' },
   { name: 'fork', source: 'ompi', description: 'Fork this session' },
   { name: 'tree', source: 'ompi', description: 'Show the outline: each turn, its versions, and going to one' },
@@ -37,19 +37,80 @@ const TUI_ONLY = new Set([
   'record', 'restart', 'schedule', 'setup', 'providers', 'skills', 'tan', 'vibe',
 ])
 
-export type Routed = { kind: 'local', name: string, args: string } | { kind: 'send' }
+export type Refusal = { kind: 'refuse', reason: string, reload?: boolean }
+export type Routed = { kind: 'local', name: string, args: string } | { kind: 'send' } | Refusal
 
-/** Attachments go to omp except for Collab commands, which can carry an invite. */
-export function routeSlash(text: string, hasAttachments: boolean, fromOmp: readonly SlashCommand[] = []): Routed {
-  const m = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim())
-  if (!m) return { kind: 'send' }
-  const name = m[1]!
-  const local = { kind: 'local' as const, name, args: m[2]!.trim() }
-  if (isCollabCommand(name)) return local
-  if (hasAttachments) return { kind: 'send' }
-  if (OMPI_HANDLED.has(name) || (BARE_LOCAL.has(name) && !local.args)) return local
-  if (fromOmp.some(c => c.name === name || c.aliases?.includes(name))) return { kind: 'send' }
-  return TUI_ONLY.has(name) ? local : { kind: 'send' }
+const refuse = (reason: string): Refusal => ({ kind: 'refuse', reason })
+const secrets = refuse('Secrets aren\'t entered here. Use omp\'s protected input in the terminal.')
+const collab = refuse('Not sent. Use Collab… from Home or the palette. Invites and Collab commands can’t go to an agent, be scheduled or include attachments.')
+const restrictedCommand = refuse('Not sent. Run this command directly in the session, without attachments.')
+const reserved = (name: string) => /^(?:secrets|ompi|join|collab|leave|plan)(?=[:\s]|$)/i.test(name)
+
+/** Both menus must exclude extensions that claim a private name, including via an alias. */
+export function visibleCommand(c: SlashCommand): boolean {
+  return !reserved(c.name) && !c.aliases?.some(reserved) && !OMPI_HANDLED.has(c.name.toLowerCase())
+}
+
+export const canReloadKeep = (commands: readonly SlashCommand[]) =>
+  commands.some(c => c.name === 'reload' && c.subcommands?.some(sc => sc.name === 'keep'))
+
+/** Route expanded text, before adding file paths. Restricted destinations cannot run local
+ *  commands. Inspect forwarded input without ever dispatching the stripped text on its own. */
+export function routeSlash(text: string, restricted: boolean, fromOmp: readonly SlashCommand[] = [], busy = false): Routed {
+  let input = text.trim()
+  let local: Routed = { kind: 'send' }
+  let nested = false
+  while (input) {
+    const marker = /^(?:<ATT id="\d+">|\[Image #\d+\]|\?{2,})\s*/i.exec(input)
+    if (marker) {
+      input = input.slice(marker[0].length)
+      nested = true
+      continue
+    }
+    const slash = /^\/([^\s:]+?)(?=[:\s]|<\/ATT>|$):?\s*/i.exec(input)
+    if (!slash && !/^\?(?!\?)\s*\S/.test(input)) break
+    const token = slash?.[1] ?? 'btw'
+    const name = token.toLowerCase()
+    const args = input.slice(slash ? slash[0].length : 1).trimStart()
+    if (name === 'secrets') return secrets
+    if (isCollabCommand(name)) return restricted || nested ? collab : { kind: 'local', name, args }
+    const forward = name === 'queue' || name === 'plan' || name === 'btw'
+    if (!forward && !OMPI_HANDLED.has(name) && !(BARE_LOCAL.has(name) && !args)) {
+      if (busy && name === 'reload') return refuse('Wait for the session to be idle before reloading.')
+      if (!TUI_ONLY.has(name) && name !== 'precise' && name !== 'reload-plugins') break
+      if (fromOmp.some(c => c.name === token || c.aliases?.includes(token))) {
+        if (busy && (name === 'precise' || name === 'reload-plugins')) return refuse('Wait for the session to be idle before running this command.')
+        break
+      }
+      if (name === 'precise') return refuse('Precise requires the omp terminal.')
+      if (name === 'reload-plugins') {
+        return {
+          kind: 'refuse',
+          reason: '/reload-plugins was replaced by /reload. Use /reload keep to defer context changes and keep the cache.',
+          reload: !nested && !restricted && !args && canReloadKeep(fromOmp),
+        }
+      }
+    }
+    if (nested || restricted) local = restrictedCommand
+    else local = { kind: 'local', name, args }
+    if (!forward) break
+    nested = true
+    input = args
+  }
+  return hasCollabInvite(text) ? collab : local
+}
+
+/** Enter Plan before sending a task. Re-check the live target after the bridge responds. */
+export async function runPlan(args: string, session: {
+  planning: { readonly value: boolean }
+  setPlanning: (on: boolean) => Promise<void>
+  prompt: (task: string) => Promise<void>
+}, current: () => boolean): Promise<void> {
+  const task = args && !/^(?:on|off)$/i.test(args)
+  const on = args ? args.toLowerCase() !== 'off' : !session.planning.value
+  if (on !== session.planning.value) await session.setPlanning(on)
+  if (!current() || session.planning.value !== on) throw new Error('Plan mode could not be confirmed. Nothing was sent.')
+  if (task) await session.prompt(args)
 }
 
 /** omp's `!cmd` (plans/W41-terminal.md §3.2): a shell command run through omp, its output in the
@@ -65,8 +126,11 @@ export function slashSuggestions(text: string, fromOmp: readonly SlashCommand[],
   const m = /^\/(\S*)$/.exec(text)
   if (!m) return undefined
   const q = m[1]!.toLowerCase()
-  return [...OMPI_COMMANDS, ...fromOmp.filter(c => c.name !== 'ompi' && !isCollabCommand(c.name))]
-    .filter(c => c.name.toLowerCase().startsWith(q) || c.aliases?.some(a => a.startsWith(q)))
+  if (q === 'secrets' || q === 'ompi' || /^(?:secrets|ompi|join|collab|leave|plan|precise|reload-plugins):/.test(q)) return []
+  const exact = isCollabCommand(q) || q === 'plan' || q === 'precise' || q === 'reload-plugins'
+  const matches = (name: string) => exact ? name.toLowerCase() === q : name.toLowerCase().startsWith(q)
+  return [...OMPI_COMMANDS, ...fromOmp.filter(visibleCommand)]
+    .filter(c => matches(c.name) || c.aliases?.some(matches))
     .slice(0, limit)
 }
 

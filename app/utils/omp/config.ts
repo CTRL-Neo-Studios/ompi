@@ -2,6 +2,22 @@
 // (`provider/id` or `provider/id:level`), how an MCP server's command line and KEY=value lines
 // are typed and stored, and how a config value becomes the one argument `omp config set` takes.
 import type { McpServer, OmpConfigType } from './types'
+import type { SessionState } from './schema'
+
+/** The saved policy alone doesn't say what a running session can use. */
+export function contextStatus(saved?: boolean, live?: SessionState, before?: SessionState): string {
+  if (!live?.model) return ''
+  const { model, extendedContextEnabled: active } = live
+  const limit = live.contextUsage?.contextWindow ?? model.contextWindow
+  const here = `${model.provider}/${model.id} · ${limit ? `${limit.toLocaleString()} input tokens` : 'input limit unknown'}.`
+  if (active === undefined) return `${here} This session doesn’t report its context policy.`
+  if (active !== saved) return `${here} This session still reports ${active ? 'On' : 'Off'}. Refresh to check again.`
+  if (active && limit && before?.sessionId === live.sessionId && before.model?.id === model.id && before.model.provider === model.provider
+    && limit <= (before.contextUsage?.contextWindow ?? before.model.contextWindow ?? 0)) {
+    return `${here} This route hasn’t reported a larger window. A model override can pin it.`
+  }
+  return here
+}
 
 /** `defaultThinkingLevel` accepts these. */
 export const DEFAULT_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto'] as const

@@ -7,6 +7,7 @@ import type { z } from 'zod'
 import type { HostApi, Opened } from '~/utils/omp/host'
 import type { Phase } from '~/utils/omp/types'
 import { createSession } from './useSession'
+import { runPlan } from '~/utils/omp/slash'
 
 interface Options {
   opened?: Partial<Opened>
@@ -14,6 +15,7 @@ interface Options {
   hello?: { plan?: { enabled: boolean, planFilePath?: string } } | Error
   entries?: (cmd: Record<string, unknown>) => Promise<unknown>
   state?: () => Promise<unknown>
+  promptReply?: { agentInvoked: boolean }
   /** The session file's entries, one line each, oldest first. */
   file?: unknown[]
   /** How many bytes each line of `file` counts as (pages are cut by bytes). */
@@ -56,7 +58,7 @@ function fakeHost(o: Options = {}) {
       const message = String(cmd.message)
       if (!message.startsWith('/ompi ')) {
         prompts.push(cmd)
-        return undefined
+        return o.promptReply
       }
       const req = JSON.parse(Buffer.from(message.slice(6), 'base64url').toString('utf8')) as { req: string, op: string }
       ops.push(req.op)
@@ -150,6 +152,113 @@ const target = { cwd: '/work/project', workspaceId: 'ws' }
 const settle = () => new Promise(r => setTimeout(r, 5))
 const delta = (messageId: string, text: string) => ({
   type: 'message_update', messageId, assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text },
+})
+
+describe('command delivery', () => {
+  test('an acknowledged local builtin needs no later result; a real turn stays pending', async () => {
+    const options = { promptReply: { agentInvoked: false } }
+    const h = fakeHost(options)
+    const s = createSession(target, 'write', 'reload', h.api)
+    await s.ensureRunning()
+    await s.prompt('/reload keep')
+    expect(s.pendingPrompt.value).toBeUndefined()
+    options.promptReply.agentInvoked = true
+    await s.prompt('/review')
+    expect(s.pendingPrompt.value?.text).toBe('/review')
+  })
+
+  test('private text never reaches a transport, history, a file or an edit rewind', async () => {
+    const u = { type: 'message', id: 'u', parentId: null, timestamp: 't', message: { role: 'user', content: 'original' } }
+    const h = fakeHost({ entries: async () => ({ entries: [u], leafId: 'u' }) })
+    const s = createSession(target, 'write', 'private', h.api)
+    await s.ensureRunning()
+    const before = h.requests.length
+    const text = '/queue: /plan ? [Image #1] <ATT id="3">/SeCreTs:add synthetic-marker</ATT>'
+    for (const send of [
+      () => s.prompt(text), () => s.followUp(text), () => s.scheduleSend(text, 'reset'),
+      () => s.askSide(text), () => s.steerAgent('a', text), () => s.messageAgent('a', text),
+      () => s.savePaste(text), () => s.editUser('u', text), () => s.startGoal(text),
+      () => s.refinePlan(text), () => s.steerFromSide(text),
+    ]) {
+      await expect(send()).rejects.toThrow('Secrets aren\'t entered here. Use omp\'s protected input in the terminal.')
+    }
+    expect(h.requests.slice(before)).toEqual([])
+    expect(s.pendingPrompt.value).toBeUndefined()
+    expect(s.scheduled.value).toEqual([])
+  })
+
+  test('Plan switches once per transition; failed restrictions block the task and retry installs them', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'yolo', 'plan', h.api)
+    await s.ensureRunning()
+    const plan = (args: string) => runPlan(args, s, () => true)
+    const setScope = h.api.setScope
+    h.api.setScope = async () => {
+      throw new Error('access denied')
+    }
+    await plan('off')
+    await expect(plan('check the change')).rejects.toThrow('access denied')
+    expect(s.planning.value).toBe(false)
+    expect(h.prompts).toEqual([])
+    h.api.setScope = setScope
+    for (const arg of ['on', 'on', 'off by one', 'off', 'off']) await plan(arg)
+    expect(h.scopes.map(r => r.planning)).toEqual([true, false])
+    expect(h.ops.filter(op => op.startsWith('plan.'))).toEqual(['plan.enter', 'plan.exit'])
+    expect(h.prompts.map(p => p.message)).toEqual(['off by one'])
+  })
+
+  test('failed release keeps Plan in effect and can be retried', async () => {
+    const h = fakeHost({ hello: { plan: { enabled: true } } })
+    const s = createSession(target, 'write', 'plan-exit', h.api)
+    await s.ensureRunning()
+    const setScope = h.api.setScope
+    h.api.setScope = async () => {
+      throw new Error('access denied')
+    }
+    await expect(s.setPlanning(false)).rejects.toThrow('access denied')
+    expect(s.planning.value).toBe(true)
+    expect(h.ops.slice(-2)).toEqual(['plan.exit', 'plan.enter'])
+    h.api.setScope = setScope
+    await s.setPlanning(false)
+    expect(s.planning.value).toBe(false)
+    expect(h.prompts).toEqual([])
+  })
+})
+
+describe('live context', () => {
+  test('an old session without a tier flag is not reported as standard', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'old', h.api)
+    await s.ensureRunning()
+    await s.refreshContext(true)
+    expect(s.state.value?.extendedContextEnabled).toBeUndefined()
+  })
+
+  test('a late read from the previous model cannot replace the new limit', async () => {
+    const info = (id: string, tokens: number) => ({
+      sessionId: 's', model: { provider: 'p', id, contextWindow: tokens }, extendedContextEnabled: true,
+      contextUsage: { tokens: 100, contextWindow: tokens, percent: 10000 / tokens },
+    })
+    let current = info('old', 20000)
+    const late = Promise.withResolvers<typeof current>()
+    let defer = false
+    const h = fakeHost({ state: async () => defer ? late.promise : current })
+    const s = createSession(target, 'write', 'context', h.api)
+    await s.ensureRunning()
+    const seen: number[] = []
+    watch(s.state, st => seen.push(st!.contextUsage!.contextWindow), { flush: 'sync' })
+    defer = true
+    const refresh = s.refreshContext(true)
+    const change = s.setModel('p', 'new')
+    await settle()
+    current = info('new', 50000)
+    defer = false
+    late.resolve(info('old', 80000))
+    await Promise.all([refresh, change])
+    expect(seen).toEqual([50000])
+    expect(s.state.value?.extendedContextEnabled).toBe(true)
+    expect(s.state.value?.model?.id).toBe('new')
+  })
 })
 
 describe('session lifecycle', () => {

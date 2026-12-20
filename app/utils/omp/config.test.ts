@@ -1,5 +1,19 @@
 import { describe, expect, test } from 'bun:test'
-import { configArg, configGroup, joinArgs, joinSelector, mcpForm, mcpFromForm, mcpKind, mcpSummary, parseKeyValues, presetsOf, roleRows, splitArgs, splitSelector, withRole } from './config'
+import { configArg, configGroup, contextStatus, joinArgs, joinSelector, mcpForm, mcpFromForm, mcpKind, mcpSummary, parseKeyValues, presetsOf, roleRows, splitArgs, splitSelector, withRole } from './config'
+import { SessionState } from './schema'
+
+test('context reports actual usage, distinguishes pending and fixed limits, and never compares different routes', () => {
+  const before = SessionState.parse({
+    sessionId: 's', model: { provider: 'a', id: 'fixed', contextWindow: 999 }, extendedContextEnabled: false,
+    contextUsage: { tokens: 80, contextWindow: 100, percent: 80 },
+  })
+  const on = { ...before, extendedContextEnabled: true }
+  expect(contextStatus(true, before)).toContain('still reports Off')
+  expect(contextStatus(true, on, before)).toContain('100 input tokens')
+  expect(contextStatus(true, on, before)).toContain('override')
+  expect(contextStatus(true, { ...on, model: { ...on.model!, provider: 'b' } }, before)).not.toContain('override')
+  expect(contextStatus(false, { ...on, extendedContextEnabled: undefined })).toContain('doesn’t report')
+})
 
 describe('role selectors', () => {
   test('a trailing known level is thinking', () => {

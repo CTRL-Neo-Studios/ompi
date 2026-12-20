@@ -1,6 +1,6 @@
 # W69 — Command safety and the model picker — plan
 
-Written 19 December 2026. Status: agreed as proposed, not built. Start with command safety.
+Written 19 December 2026. Status: built.
 From the [W68 parity pass](../sidenotes/missing-features.md#24-omp-parity-pass) and the user's
 report that GPT-6.3 Astra shows 272k. Keep the [W64 picker](W64-design-language-aesthetic-v2.md#model-picker-and-thinking).
 
@@ -125,4 +125,20 @@ models. The headings scroll with the list; pinning means order, not a fixed bloc
 | W69.3 | Context control, scope, read-back and refreshed limits. | Check unsupported versions, overrides, a failed save, switching models during refresh and shrinking below use. Verify picker, meter and overview agree in the app. |
 | W69.4 | Group existing picker rows, including resume. | Extend `model-picker.test.ts`; check zero, some and all starred, unavailable stars, duplicate names across providers, beyond page one, late results, query, provider, Recent and quick roles. Exercise keyboard, pointer, reopen and narrow widths in the app. |
 
-No implementation, setting change or runtime probe in this plan.
+### 6.1 Installed omp 19.8.4 · isolated context probe
+
+Two open offline sessions shared a disposable profile. One used Codex Astra, the other a
+fixed-window test model. A fresh Astra session opened at each step. Repeated with a
+`contextWindow` override for Astra. No provider request or change to the user's profile.
+
+| Route | Off: input / compact at | On: input / compact at | Off again: input / compact at |
+|---|---:|---:|---:|
+| Codex Astra | 272,000 / 231,200 | 922,000 / 690,000 | 272,000 / 231,200 |
+| Fixed | 64,000 / 47,616 | 64,000 / 47,616 | 64,000 / 47,616 |
+| Astra with override | 140,000 / 119,000 | 140,000 / 119,000 | 140,000 / 119,000 |
+
+`omp config get` and newly opened sessions reflected each write immediately. Both running
+sessions still reported the previous policy on early reads; within a second in the timed
+probe, `extendedContextEnabled`, active model, `contextUsage`, the available models and the
+bridge breakdown agreed. The ranked picker supplies warnings, not an alternate capacity.
+Compact at is the reported window less the automatic compaction buffer, not a forced turn.

@@ -216,6 +216,10 @@ const editorProps = {
 
 defineExpose({
   focus: () => editorRef.value?.editor?.commands.focus('end'),
+  withPaste: (content: string) => {
+    const state = editorRef.value?.editor?.state
+    return state ? promptText(state.tr.insertText(content).doc.toJSON()) : text.value + content
+  },
   /** Put `insert` (a picked `@` mention) in place of the mention at the caret: the `length`
    *  characters before it and the rest of the word after it. */
   replaceMention: (length: number, quoted: boolean, insert: string) => {

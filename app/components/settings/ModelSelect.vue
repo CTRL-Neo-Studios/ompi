@@ -15,12 +15,15 @@ const DEFAULT = '·default'
 
 // Shared with the resume picker (useModelList): ~170 kB, fetched once per app run.
 const catalog = useState<Model[] | undefined>('omp-models-offline', () => undefined)
+const revision = useState('omp-model-revision', () => 0)
 const loading = ref(false)
-async function load(): Promise<void> {
-  if (catalog.value || loading.value) return
+watch(revision, async (version) => {
+  if (catalog.value) return
   loading.value = true
   try {
-    catalog.value = (await host.ompModels()).flatMap((m) => {
+    const rows = await host.ompModels()
+    if (version !== revision.value) return
+    catalog.value = rows.flatMap((m) => {
       const p = Model.safeParse(m)
       return p.success ? [p.data] : []
     })
@@ -29,10 +32,9 @@ async function load(): Promise<void> {
     toast.add({ title: 'Couldn\'t load models', description: errorText(e), color: 'error' })
   }
   finally {
-    loading.value = false
+    if (version === revision.value) loading.value = false
   }
-}
-onMounted(load)
+}, { immediate: true })
 
 const items = computed(() => {
   const list = (catalog.value ?? []).map(m => ({ label: m.name || m.id, value: `${m.provider}/${m.id}`, description: m.provider }))

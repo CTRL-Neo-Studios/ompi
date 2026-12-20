@@ -30,14 +30,7 @@ export function browserInvite(input: string): { url: URL, access: CollabAccess }
 
 export const isCollabCommand = (name: string) => /^(?:join|collab|leave)$/i.test(name)
 
-/** Check the expanded draft before agent, queue, attachment or scheduled delivery. */
-export function collabDraft(text: string, restricted: boolean) {
-  const m = /^\s*\/(\S+)(?:\s+([\s\S]*))?$/.exec(text)
-  if (m && isCollabCommand(m[1]!)) {
-    if (restricted) return 'refuse'
-    return { name: m[1]!.toLowerCase(), args: m[2]?.trim() ?? '' }
-  }
-  // Forwarding commands, wrapped pastes and picture markers can hide the leading slash.
-  if (/^\s*(?:(?:\/(?:queue|plan|btw)\b|\?|<ATT id="\d+">|\[Image #\d+\])\s*)+\/(?:join|collab|leave)(?:\s|$)/i.test(text)) return 'refuse'
-  if (text.includes('#') && /(?:#|\/r\/)[\w-]{10,64}(?:\.|#|%23)[\w-]{43}/.test(text)) return 'refuse'
+/** Even an invite embedded in prose belongs in the local Join dialog. */
+export function hasCollabInvite(text: string): boolean {
+  return text.includes('#') && /(?:#|\/r\/)[\w-]{10,64}(?:\.|#|%23)[\w-]{43}/.test(text)
 }

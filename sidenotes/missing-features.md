@@ -639,7 +639,10 @@ both reported **19.8.4**. Compared the [changes since 19.4.7](https://github.com
 [command handlers](https://github.com/can1357/oh-my-pi/tree/v19.8.4/packages/coding-agent/src/slash-commands)
 with ompi through W67. §§3, 5, 7 and 8 above include the corrections. No app behavior changed.
 
-### Where a control can become a prompt
+### Where a control could become a prompt through W67
+
+[W69](../plans/W69-command-safety-and-models.md) fixed the routes below, added Extended context
+and pinned favorites. Protected secret entry and Precise itself still require the terminal.
 
 - **Secrets and Precise.** `/secrets add` should open hidden input. `/precise` should turn
   on a mode that checks the agent's work. Both handlers are terminal-only; neither name was
@@ -666,7 +669,7 @@ with ompi through W67. §§3, 5, 7 and 8 above include the corrections. No app b
 | Session › To-do | Edit the list, not just watch it. | `set_todos` replaces the branch's whole list. No stable task IDs; notes and details don't round-trip. Don't overwrite concurrent agent changes silently. |
 | Session › Context | Save a brief for another session without buying another turn. Clear context without deleting the file. Reconnect without clearing anything. | `handoff` with `local: true` returns `savedPath`. `clear_context` keeps the ID and file but drops queued input; warn first. `/fresh` resets provider stream state only. |
 | Open or resume | Say when another omp owns a session; distinguish reopening history from resuming interrupted work. | `get_session_lease` includes this process and can return `unknown`. `--restore` can restart work, unlike simply opening the file. Offer it explicitly. |
-| Model picker | Show available speeds, actual speed and larger context, with the possible price change. | `get_state` distinguishes `fastModeSupported`, `fastModeEnabled` and `fastModeActive` (even always-fast), plus Slow support and state and `extendedContextEnabled`. [SessionState](../app/utils/omp/schema.ts) keeps only the two older Fast flags among these. |
+| Model picker | Show available speeds and actual speed. | `get_state` distinguishes `fastModeSupported`, `fastModeEnabled` and `fastModeActive` (even always-fast), plus Slow support and state. |
 | Composer | Dictate into a draft. A live voice conversation is a separate action. | `dictationAvailable`, capture IDs and a final transcription event for dictation. With `live_connect` the client owns audio and must actually mute its microphone track. No microphone or account was tested. |
 | Composer and questions | Respect large-paste preferences; edit a folded paste; paste a picture into an ask answer or note. | 19.8.4 adds `paste.autoFileThreshold` (2,000 lines by default, 0 disables). [ompi](../app/utils/omp/composer-extras.ts) uses a fixed 100-line menu threshold. Check the form response format before promising image answers. |
 | Loaded and Settings | Switch or reconnect an MCP server, see its source and sign-in state; manage registry and learned skills. | `/mcp` advertises these operations. Loaded points to a switch that Settings › MCP servers doesn't have; that editor manages only the user file. Loaded already switches individual skills. |

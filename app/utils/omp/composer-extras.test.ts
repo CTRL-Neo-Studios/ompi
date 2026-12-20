@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { collapses, dropImageMarker, expandPastes, keywordsIn, nextAt, pasteToken, sideQuestion } from './composer-extras'
+import { collapses, dropImageMarker, expandPastes, keywordsIn, nextAt, pasteToken } from './composer-extras'
 import type { Paste } from './composer-extras'
 
 describe('long pastes', () => {
@@ -22,16 +22,6 @@ describe('picture markers', () => {
   test('removing a picture takes its marker and moves the later ones down', () => {
     expect(dropImageMarker('a [Image #1] b [Image #2] c [Image #3]', 1)).toBe('a [Image #1] b c [Image #2]')
     expect(dropImageMarker('[Image #1] first', 0)).toBe(' first')
-  })
-})
-
-describe('side questions', () => {
-  test('?question and /btw question ask on the side; bare /btw shows the earlier ones; ?? and a bare ? are messages', () => {
-    expect(sideQuestion('? why is this slow')).toEqual({ question: 'why is this slow' })
-    expect(sideQuestion('?why')).toEqual({ question: 'why' })
-    expect(sideQuestion('/btw what changed')).toEqual({ question: 'what changed' })
-    expect(sideQuestion('/btw')).toEqual({ earlier: true })
-    for (const t of ['?', '??', 'why?', '/btwx']) expect(sideQuestion(t)).toBeUndefined()
   })
 })
 

@@ -143,6 +143,7 @@ const index = computed<Entry[]>(() => [
   { section: 'storage', row: 'storage-archive', label: 'Archived sessions', words: 'storage archive old hidden compressed' },
   { section: 'storage', row: 'storage-clean', label: 'Clean up now', words: 'storage gc garbage clean delete free space blobs' },
   { section: 'storage', row: 'storage-archive-old', label: 'Archive old sessions', words: 'storage gc archive after days unused retain keep newest each project' },
+  { section: 'omp', row: 'extended-context', label: 'Extended context', words: 'omp extendedContext input window limit tokens models' },
   { section: 'omp', row: 'compaction-enabled', label: 'Compact automatically', words: 'omp compaction context summarise summarize auto' },
   { section: 'omp', row: 'compaction-threshold', label: 'Compact at', words: 'omp compaction threshold percent context window summarise summarize' },
   { section: 'omp', row: 'compaction-idle', label: 'Compact while idle', words: 'omp compaction context idle' },
@@ -210,6 +211,12 @@ function choose(i: number) {
 }
 
 let pending: MutationObserver | undefined
+const contextRequest = useState('omp-context-request', () => false)
+watch(contextRequest, (requested) => {
+  if (!requested) return
+  contextRequest.value = false
+  void go('omp', 'extended-context')
+}, { immediate: true, flush: 'post' })
 function cancelJump() {
   pending?.disconnect()
   pending = undefined

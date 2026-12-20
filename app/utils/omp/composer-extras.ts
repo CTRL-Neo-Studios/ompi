@@ -1,5 +1,5 @@
 // The composer's text work for plans/W42-composer.md: long pastes as tokens, picture markers,
-// side questions, sending later, omp's magic keywords. Pure; the composer feeds them.
+// sending later, omp's magic keywords. Pure; the composer feeds them.
 
 // ── Long pastes (§3.2): omp's thresholds, `ui/composer/attachments.ts` and `paste.largeMenuThreshold` ──
 
@@ -38,15 +38,6 @@ export function dropImageMarker(text: string, index: number): string {
     if (k === index) return ''
     return k > index ? m.replace(`#${n}`, `#${k}`) : m
   })
-}
-
-// ── Side questions (§3.7): `?question`, `/btw question`, bare `/btw` for the earlier ones ──
-
-export function sideQuestion(text: string): { question: string } | { earlier: true } | undefined {
-  const t = text.trim()
-  if (t === '/btw') return { earlier: true }
-  const m = /^(?:\?(?!\?)\s*|\/btw\s+)(\S[\s\S]*)$/.exec(t)
-  return m ? { question: m[1]!.trim() } : undefined
 }
 
 // ── Send later (§3.8) ──

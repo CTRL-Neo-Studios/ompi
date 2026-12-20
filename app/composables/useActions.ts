@@ -7,7 +7,7 @@ import { openGit, openView, revealEntry, useUi } from './useUi'
 import { SCOPES, useWorkspaces } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
 import { useOpenCollab, useSessionTools } from './useSessionTools'
-import { isCollabCommand } from '~/utils/omp/collab'
+import { routeSlash, visibleCommand } from '~/utils/omp/slash'
 import { background } from '~/utils/background'
 import { firstLine } from '~/utils/omp/outline'
 import type { Item } from '~/utils/omp/transcript'
@@ -116,7 +116,7 @@ export function useActions(scope: Ref<string>) {
         id: 'session',
         label: 'This session',
         items: [
-          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: kbds('plan'), disabled: !s.caps.value.plan, onSelect: () => s.setPlanning(!s.planning.value) },
+          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: kbds('plan'), disabled: !s.caps.value.plan || s.phase.value !== 'idle' || s.shellRunning.value || !!s.pendingPrompt.value || !!s.pendingPlan.value || !!s.dialogs.value.length, onSelect: () => s.setPlanning(!s.planning.value) },
           { label: 'Change model…', icon: 'i-lucide-cpu', kbds: kbds('model'), onSelect: () => u.modelPickerRequest.value++ },
           { label: 'Go to message…', icon: 'i-lucide-text-search', kbds: kbds('goToMessage'), children: promptItems(s.items.value) },
           { label: 'Show the outline', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') },
@@ -160,15 +160,25 @@ export function useActions(scope: Ref<string>) {
         ],
       })
       const bySource = new Map<string, CommandPaletteItem[]>()
+      const choose = (command: string, more?: string) => {
+        if (tabs.activeSession.value !== s) return
+        const route = routeSlash(command, false, s.commands.value, s.phase.value !== 'idle' || s.shellRunning.value || !!s.pendingPrompt.value)
+        if (route.kind === 'refuse') throw new Error(route.reason)
+        if (more || route.kind === 'local') {
+          if (s.draft.text.value.trim()) throw new Error('Finish or clear the current draft before inserting a command.')
+          return insert(`${command} `)
+        }
+        return s.prompt(command)
+      }
       for (const c of s.commands.value) {
-        if (c.name === 'ompi' || isCollabCommand(c.name)) continue
+        if (!visibleCommand(c)) continue
         const item: CommandPaletteItem = {
           label: `/${c.name}`,
           description: c.description,
           icon: 'i-lucide-terminal',
           ...(c.subcommands?.length
-            ? { children: c.subcommands.map(sc => ({ label: `/${c.name} ${sc.name}`, description: sc.description, onSelect: () => (sc.usage ? insert(`/${c.name} ${sc.name} `) : s.prompt(`/${c.name} ${sc.name}`)) })) }
-            : { onSelect: () => (c.input?.hint ? insert(`/${c.name} `) : s.prompt(`/${c.name}`)) }),
+            ? { children: c.subcommands.map(sc => ({ label: `/${c.name} ${sc.name}`, description: sc.description, onSelect: () => choose(`/${c.name} ${sc.name}`, sc.usage) })) }
+            : { onSelect: () => choose(`/${c.name}`, c.input?.hint) }),
         }
         const list = bySource.get(c.source) ?? []
         list.push(item)

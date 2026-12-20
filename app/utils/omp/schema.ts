@@ -194,6 +194,7 @@ export const PickerRow = z.object({
   provider: z.string(),
   id: z.string(),
   name: z.string().catch(''),
+  role: z.string().optional().catch(undefined),
   roles: z.array(z.object({ role: z.string(), label: z.string(), auto: z.boolean().optional() })).optional().catch(undefined),
   thinkingLevel: z.string().optional().catch(undefined),
   overContext: z.boolean().optional().catch(undefined),
@@ -212,6 +213,7 @@ export const SessionState = z.object({
   sessionName: z.string().optional(),
   queuedMessages: z.object({ steering: z.array(z.string()), followUp: z.array(z.string()) }).optional().catch(undefined),
   contextUsage: z.object({ tokens: z.number(), contextWindow: z.number(), percent: z.number() }).optional().catch(undefined),
+  extendedContextEnabled: z.boolean().optional().catch(undefined),
   fastModeEnabled: z.boolean().optional(),
   /** Fast mode is on and the active model honours it. */
   fastModeActive: z.boolean().optional(),

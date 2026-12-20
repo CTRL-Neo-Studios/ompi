@@ -9,7 +9,7 @@ import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 import { textOf } from '~/utils/omp/transcript'
 import type { Version } from '~/utils/omp/types'
-import { typedCommand } from '~/utils/omp/slash'
+import { routeSlash, typedCommand } from '~/utils/omp/slash'
 import { mentionChip } from '~/utils/omp/mentions'
 import { MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
 import { editHandled } from '~/composables/useUi'
@@ -45,6 +45,7 @@ const moved = computed(() => {
 })
 
 const editing = ref(false)
+const resending = ref(false)
 const draft = ref<string[]>([])
 const editor = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }[]>('editor')
 /** An event with memories (omp recalled them into the session's first turn) opens to them, each
@@ -103,14 +104,22 @@ async function run(what: string, fn: () => Promise<void>) {
 }
 
 async function saveEdit() {
+  if (resending.value) return
   const item = props.item
-  editing.value = false
   if (item.kind === 'user') {
     const files = item.files.map(f => (/\s/.test(f) ? `@"${f}"` : `@${f}`)).join(' ')
     const text = [draft.value[0] ?? '', files].filter(Boolean).join('\n\n')
-    await run('resend the message', () => props.session.editUser(item.entryId, text, item.images))
+    const route = routeSlash(text, true, props.session.commands.value)
+    if (route.kind === 'refuse') return void toast.add({ title: route.reason, color: 'warning' })
+    resending.value = true
+    await run('resend the message', async () => {
+      await props.session.editUser(item.entryId, text, item.images)
+      editing.value = false
+    })
+    resending.value = false
   }
   else if (item.kind === 'assistant') {
+    editing.value = false
     await run('edit the message', () => props.session.editAssistant(item.entryId, draft.value))
   }
 }
@@ -413,6 +422,7 @@ async function arm(e: Event) {
         :key="i"
         ref="editor"
         v-model="draft[i]"
+        :disabled="resending"
         autoresize
         :rows="2"
         variant="none"
@@ -425,10 +435,12 @@ async function arm(e: Event) {
           label="Cancel"
           size="sm"
           variant="ghost"
+          :disabled="resending"
           @click="editing = false"
         />
         <UButton
           :label="item.kind === 'user' ? (session.streaming.value ? 'Stop and resend' : 'Resend') : 'Save'"
+          :loading="resending"
           size="sm"
           @click="saveEdit"
         />

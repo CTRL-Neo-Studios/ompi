@@ -13,14 +13,14 @@ import type { Session } from '~/composables/useSession'
 import { bytesToBase64 } from '~/utils/base64'
 import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
-import { collabDraft } from '~/utils/omp/collab'
+import type { Refusal } from '~/utils/omp/slash'
 import { recallStep } from '~/utils/omp/composer-side'
-import { needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from '~/utils/omp/slash'
+import { canReloadKeep, needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from '~/utils/omp/slash'
 import { mentionText, placeMention, rankFiles } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
 import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
 import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
-import { PASTE_MENU_LINES, collapses, dropImageMarker, expandPastes, holdsFiles, imageMarker, keywordNote, keywordsIn, laterChoices, nextAt, pasteToken, sideQuestion } from '~/utils/omp/composer-extras'
+import { PASTE_MENU_LINES, collapses, dropImageMarker, expandPastes, holdsFiles, imageMarker, keywordNote, keywordsIn, laterChoices, nextAt, pasteToken } from '~/utils/omp/composer-extras'
 import type { Paste } from '~/utils/omp/composer-extras'
 import { baseName, inside, parentOf, sameFolder } from '~/utils/paths'
 import { imageBlock } from '~/utils/omp/schema'
@@ -30,8 +30,12 @@ import type { ImageBlock } from '~/utils/omp/schema'
 
 const ComposerEditor = defineAsyncComponent(() => import('./ComposerEditor.vue'))
 
-const props = defineProps<{ session: Session, fused?: boolean, requests?: { primary: () => boolean, dismiss: () => boolean } }>()
-const emit = defineEmits<{ tuiCommand: [name: string, args: string] }>()
+const props = defineProps<{
+  session: Session
+  fused?: boolean
+  requests?: { primary: () => boolean, dismiss: () => boolean }
+  runCommand: (name: string, args: string, current: () => boolean) => Promise<unknown>
+}>()
 const ui = useUi()
 const drop = useDropRouter()
 /** A drag from the file manager is over this composer. */
@@ -42,11 +46,12 @@ const markdown = computed(() => settings.value.composer.markdown)
 const tall = ref(false)
 const { draft } = props.session
 const { text, files, images, pastes, pasteAsk } = draft
+const expanded = computed(() => expandPastes(text.value.trim(), pastes.value))
 const imageUrls = computed(() => images.value.map(img => `data:${img.mimeType};base64,${img.data}`))
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
-const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void, insert: (text: string) => void }>('editor')
+const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void, insert: (text: string) => void, withPaste: (text: string) => string }>('editor')
 const focusInput = () => (markdown.value ? editor.value?.focus() : prompt.value?.textareaRef?.focus())
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
@@ -56,7 +61,7 @@ useLightsRow(useTemplateRef<HTMLCanvasElement>('lights'), active)
 
 /** The text the `/` menu was dismissed at (Esc); editing the text brings the menu back. */
 const dismissed = ref<string>()
-const slash = computed(() => (props.session.openAgent.value || text.value === dismissed.value ? undefined : slashSuggestions(text.value, props.session.commands.value)))
+const slash = computed(() => (pasteAsk.value !== undefined || props.session.openAgent.value || text.value === dismissed.value ? undefined : slashSuggestions(text.value, props.session.commands.value)))
 watch(slash, () => (selected.value = 0))
 /** The `/` or `@` list showing; ↑ and ↓ keep its selected entry in view. */
 const menu = useTemplateRef<HTMLElement>('menu')
@@ -74,7 +79,11 @@ function updateCaret(before: string, finish: boolean): void {
 /** Escape dismisses this occurrence, not future searches for the same text. */
 const atDismissed = ref(false)
 watch(caret, () => (atDismissed.value = false))
-const token = computed(() => (!slash.value?.length && !atDismissed.value ? mentionToken(caret.value) : undefined))
+const token = computed(() => {
+  if (slash.value?.length || atDismissed.value) return undefined
+  const mention = mentionToken(caret.value)
+  return mention && routeSlash(expanded.value, false, props.session.commands.value).kind !== 'refuse' ? mention : undefined
+})
 /** The kind the row above the list narrows it to; back to All when the mention is done. */
 const scope = ref<MentionScope>('all')
 watch(() => !!token.value, on => on || (scope.value = 'all'))
@@ -182,23 +191,24 @@ function attached(token: string): boolean {
   return !!paste && pasteToken(paste, n) === token
 }
 
-function compose(): string {
-  const paths = files.value.map(f => inside(props.session.target.cwd, f) || f)
-  return [expandPastes(text.value.trim(), pastes.value), paths.map(mention).join(' ')].filter(Boolean).join('\n\n')
-}
+const warning = shallowRef<Refusal>()
+const sending = ref(false)
+watch([text, files, images, pastes, () => props.session.openAgent.value, () => props.session.handle.value], () => {
+  warning.value = undefined
+}, { flush: 'sync' })
 
-// An invite must never become a prompt, including when queued or addressed to an agent.
-const collabWarning = ref(false)
-watch([text, files, images, () => props.session.openAgent.value], () => (collabWarning.value = false))
-function handleCollab(message: string, restricted: boolean): boolean {
-  const action = collabDraft(message, restricted)
-  if (!action) return false
-  if (action === 'refuse') collabWarning.value = true
-  else {
-    emit('tuiCommand', action.name, action.args)
-    sent()
-  }
-  return true
+function currentDraft() {
+  const s = props.session
+  const raw = text.value
+  const paths = files.value
+  const imgs = images.value
+  const folded = pastes.value
+  const target = s.openAgent.value
+  const handle = s.handle.value
+  const id = s.state.value?.sessionId
+  return () => props.session === s && s.openAgent.value === target
+    && (handle === undefined || handle === s.handle.value) && (!id || id === s.state.value?.sessionId)
+    && raw === text.value && paths === files.value && imgs === images.value && folded === pastes.value
 }
 /** A message went: what it held goes with it. */
 function sent(): void {
@@ -244,14 +254,31 @@ async function answerPaste(how: 'block' | 'file' | 'inline' | 'text'): Promise<v
   if (content === undefined) return
   if (how === 'text') return insertAtCaret(content)
   if (how !== 'file') return attachPaste(content, how)
-  if (collabDraft(content, true) || collabDraft(text.value, true)) {
-    insertAtCaret(content)
-    return
+  // The selection can split a command token. Inspect the proposed insertion as well as
+  // the two halves before giving any of the clipboard text to the file writer.
+  const box = prompt.value?.textareaRef
+  const combined = editor.value?.withPaste(content) ?? (box
+    ? text.value.slice(0, box.selectionStart) + content + text.value.slice(box.selectionEnd)
+    : text.value + content)
+  for (const part of [content, expanded.value, expandPastes(combined, pastes.value)]) {
+    const route = routeSlash(part, true, props.session.commands.value)
+    if (route.kind === 'refuse') {
+      attachPaste(content, 'inline')
+      warning.value = route
+      return
+    }
   }
+  const current = currentDraft()
   try {
-    insertAtCaret(`${await props.session.savePaste(content)} `)
+    const path = await props.session.savePaste(content)
+    if (active() && current()) insertAtCaret(`${path} `)
+    else pasteAsk.value ??= content
   }
   catch (e) {
+    if (!active() || !current()) {
+      pasteAsk.value ??= content
+      return
+    }
     // As omp does when it can't write the file: a token instead.
     attachPaste(content, 'inline')
     toast.add({ title: 'Couldn\'t save the paste as a file; it is attached instead', description: errorText(e), color: 'warning' })
@@ -264,38 +291,26 @@ const sideEarlier = ref(false)
 // Goal… and Loop… from the Mode menu (plans/W43-modes.md §3.2, §3.3); a loop's round waits
 // while a draft is being written.
 const modeForm = ref<'goal' | 'loop'>()
+function openMode(kind: 'goal' | 'loop') {
+  const route = routeSlash(expanded.value, true, props.session.commands.value)
+  if (route.kind === 'refuse') warning.value = route
+  else modeForm.value = kind
+}
 
 // Send later (§3.8).
 const atTime = ref<string>()
-async function sendLater(when: number | 'reset'): Promise<void> {
-  const s = props.session
-  const message = compose()
-  if (handleCollab(message, true)) return
-  if (images.value.length) return void toast.add({ title: 'Pictures can\'t be sent later', description: 'omp keeps text only for a message it sends later.', color: 'warning' })
-  if (!message) return
-  const raw = text.value
-  sent()
-  try {
-    await s.scheduleSend(message, when)
-    toast.add({ title: when === 'reset' ? 'It goes when the usage limit resets' : `It goes at ${new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` })
-  }
-  catch (e) {
-    text.value = raw
-    toast.add({ title: 'Couldn\'t schedule it', description: errorText(e), color: 'error' })
-  }
-}
 function sendAt(): void {
   const at = atTime.value === undefined ? undefined : nextAt(atTime.value, Date.now())
   if (at === undefined) return void toast.add({ title: 'A time like 14:05', color: 'warning' })
   atTime.value = undefined
-  void sendLater(at)
+  void send(at)
 }
 const laterMenu = computed(() => [
   // A draft can outlive the menu's initial render. Count from the click.
-  laterChoices(Date.now()).map((c, i) => ({ label: c.label, icon: 'i-lucide-clock', onSelect: () => void sendLater(laterChoices(Date.now())[i]!.at) })),
+  laterChoices(Date.now()).map((c, i) => ({ label: c.label, icon: 'i-lucide-clock', onSelect: () => void send(laterChoices(Date.now())[i]!.at) })),
   [
     { label: 'At a time…', icon: 'i-lucide-alarm-clock', onSelect: () => (atTime.value = '') },
-    { label: 'When the usage limit resets', icon: 'i-lucide-rotate-ccw', onSelect: () => void sendLater('reset') },
+    { label: 'When the usage limit resets', icon: 'i-lucide-rotate-ccw', onSelect: () => void send('reset') },
   ],
 ])
 
@@ -372,80 +387,78 @@ const agentBusy = computed(() => !!agent.value?.busy)
  *  watches (W39.D5). */
 const agentWakes = computed(() => !!agent.value && !agent.value.busy && !agent.value.advisor && props.session.caps.value.agents)
 
-async function send(mode: 'send' | 'followUp') {
+const commandBusy = computed(() => props.session.phase.value !== 'idle' || props.session.shellRunning.value || !!props.session.pendingPrompt.value || !!props.fused)
+async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
+  if (sending.value || !active() || pasteAsk.value !== undefined) return
   stopTyping()
   const s = props.session
-  const raw = text.value.trim()
-  tall.value = false
   const attached = files.value.length > 0 || images.value.length > 0
-  const message = compose()
-  if (handleCollab(message, attached || !!agent.value)) return
-  if (agent.value) {
-    const { id } = agent.value
-    if (!message || !(agentBusy.value || agentWakes.value)) return
-    text.value = ''
-    files.value = []
-    try {
-      await (agentBusy.value ? s.steerAgent(id, message) : s.messageAgent(id, message))
+  const when = typeof mode === 'number' || mode === 'reset' ? mode : undefined
+  const route = routeSlash(expanded.value, attached || !!agent.value || when !== undefined, s.commands.value, commandBusy.value)
+  if (mode === 'reload') {
+    if (route.kind !== 'refuse' || !route.reload || commandBusy.value) {
+      warning.value = { kind: 'refuse', reason: 'Reload and keep cache is unavailable. Check the running session and try again.' }
+      return
     }
-    catch (e) {
-      text.value = raw
-      toast.add({ title: `Couldn't message ${id}`, description: errorText(e), color: 'error' })
-    }
+  }
+  else if (route.kind === 'refuse') {
+    warning.value = route
     return
   }
-  // A side question (§3.7): a follow-up on the topic while its card is open.
-  const aside = sideQuestion(raw)
-  if (aside && !attached) {
-    text.value = ''
-    if ('earlier' in aside) return void (sideEarlier.value = true)
-    const open = s.btw.value && !s.btw.value.closed && s.btw.value.status !== 'running' ? s.btw.value.id : undefined
-    sideEarlier.value = false
-    try {
-      await s.askSide(aside.question, open)
-    }
-    catch (e) {
-      text.value = raw
-      toast.add({ title: 'Couldn\'t ask on the side', description: errorText(e), color: 'error' })
-    }
-    return
-  }
-  const bang = shellCommand(raw, attached)
-  if (bang) {
-    text.value = ''
-    try {
-      await s.shell(bang.command, bang.exclude)
-    }
-    catch (e) {
-      toast.add({ title: 'Couldn\'t run the command', description: errorText(e), color: 'error' })
-    }
-    return
-  }
-  const route = routeSlash(raw, attached, s.commands.value)
-  if (route.kind === 'local') {
-    emit('tuiCommand', route.name, route.args)
-    text.value = ''
-    return
-  }
-  if (!message && !images.value.length) return
-  const imgs = images.value
-  const kept = { text: text.value, files: files.value, pastes: pastes.value }
-  sent()
-  if (s.atStart.value) focusInput()
+  const current = currentDraft()
+  sending.value = true
   try {
-    if (mode === 'followUp' && s.streaming.value) await s.followUp(message)
-    else await s.prompt(message, imgs)
+    if (mode === 'reload') await s.prompt('/reload keep')
+    else if (route.kind === 'local') {
+      if (route.name === 'btw') {
+        if (!route.args) sideEarlier.value = true
+        else {
+          const open = s.btw.value && !s.btw.value.closed && s.btw.value.status !== 'running' ? s.btw.value.id : undefined
+          await s.askSide(route.args, open)
+          sideEarlier.value = false
+        }
+      }
+      else await props.runCommand(route.name, route.args, () => active() && current())
+    }
+    else {
+      const paths = files.value.map(f => mention(inside(s.target.cwd, f) || f))
+      const message = [expanded.value, paths.join(' ')].filter(Boolean).join('\n\n')
+      const bang = shellCommand(text.value, attached)
+      if (!message && !images.value.length) return
+      if (when !== undefined) {
+        if (images.value.length) throw new Error('Pictures can’t be sent later. omp keeps text only for a scheduled message.')
+        await s.scheduleSend(message, when)
+        toast.add({ title: when === 'reset' ? 'It goes when the usage limit resets' : `It goes at ${new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` })
+      }
+      else if (agent.value) {
+        const { id } = agent.value
+        if (images.value.length) throw new Error('Pictures can’t be sent to a subagent.')
+        if (!agentBusy.value && !agentWakes.value) throw new Error('This agent isn’t running.')
+        await (agentBusy.value ? s.steerAgent(id, message) : s.messageAgent(id, message))
+      }
+      else if (bang) await s.shell(bang.command, bang.exclude)
+      else if (mode === 'followUp' && s.streaming.value) {
+        if (images.value.length) throw new Error('Pictures can’t be queued as a follow-up.')
+        await s.followUp(message)
+      }
+      else await s.prompt(message, images.value)
+    }
+    if (current()) {
+      sent()
+      tall.value = false
+      if (active() && s.atStart.value) focusInput()
+    }
   }
   catch (e) {
-    text.value = kept.text
-    files.value = kept.files
-    images.value = imgs
-    pastes.value = kept.pastes
-    toast.add({ title: 'Couldn\'t send', description: errorText(e), color: 'error' })
+    if (current()) warning.value = { kind: 'refuse', reason: `Not sent. ${errorText(e)}`, reload: mode === 'reload' }
+  }
+  finally {
+    sending.value = false
   }
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.defaultPrevented) return
   if (e.isComposing) return
   // Earlier prompts by search (§3.4).
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
@@ -740,7 +753,7 @@ const placeholder = computed(() =>
         :class="i === selected ? 'bg-elevated' : ''"
         :data-on="i === selected || undefined"
         @mouseenter="selected = i"
-        @click="text = `/${c.name} `; prompt?.textareaRef?.focus()"
+        @click="text = `/${c.name} `; focusInput()"
       >
         <span class="font-mono text-highlighted">/{{ c.name }}</span>
         <span
@@ -939,8 +952,8 @@ const placeholder = computed(() =>
       v-else-if="modeForm"
       v-model:kind="modeForm"
       :session="session"
-      :text="text.trim()"
-      @used="text = ''"
+      :text="expanded.trim()"
+      @used="text = ''; pastes = new Map()"
     />
 
     <SideCard
@@ -948,13 +961,31 @@ const placeholder = computed(() =>
       :session="session"
     />
     <ModeDetails :session="session" />
-    <p
-      v-if="collabWarning"
-      class="mb-2 text-sm text-warning"
+    <div
+      v-if="warning"
+      class="mb-2 flex flex-wrap items-center gap-1 pe-8 text-sm text-warning"
       role="alert"
     >
-      Not sent. Use Collab… from Home or the palette. Invites and Collab commands can’t go to an agent, be scheduled or include attachments.
-    </p>
+      <span>{{ warning.reason }}</span>
+      <UButton
+        v-if="warning.reload && canReloadKeep(session.commands.value)"
+        label="Reload and keep cache"
+        :disabled="commandBusy"
+        size="xs"
+        variant="soft"
+        color="neutral"
+        :loading="sending"
+        @click="send('reload')"
+      />
+      <UButton
+        label="Clear draft"
+        size="xs"
+        variant="link"
+        color="neutral"
+        :disabled="sending"
+        @click="sent(); focusInput()"
+      />
+    </div>
 
     <!-- Messages waiting to go later, opened from the live line (plans/W42 §3.8). -->
     <div
@@ -1117,7 +1148,7 @@ const placeholder = computed(() =>
               :later-menu="session.caps.value.schedule && text.trim() && !agent ? laterMenu : undefined"
               class="min-w-0 flex-1"
               @attach="attach"
-              @form="modeForm = $event"
+              @form="openMode"
             />
             <UChatPromptSubmit
               :status="status"

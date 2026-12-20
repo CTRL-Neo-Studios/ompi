@@ -5,7 +5,7 @@
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import { parseTokens } from '~/utils/omp/modes'
-import { collabDraft } from '~/utils/omp/collab'
+import { routeSlash } from '~/utils/omp/slash'
 import type { LoopStop } from '~/utils/omp/modes'
 
 const props = defineProps<{ session: Session, text: string }>()
@@ -35,7 +35,8 @@ const ready = computed(() => !!what.value.trim()
 
 async function start(): Promise<void> {
   if (!ready.value || working.value) return
-  if (collabDraft(what.value, true)) return void toast.add({ title: 'Use Collab… instead of sending an invite to the model.', color: 'warning' })
+  const route = routeSlash(what.value, true, props.session.commands.value)
+  if (route.kind === 'refuse') return void toast.add({ title: route.reason, color: 'warning' })
   working.value = true
   try {
     const text = what.value.trim()

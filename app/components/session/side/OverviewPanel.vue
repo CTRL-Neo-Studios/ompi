@@ -26,25 +26,28 @@ const workspace = computed(() => ws.byId(props.session.target.workspaceId))
 const folders = useProjectFolders()
 
 const breakdown = ref<ContextBreakdown>()
-async function load() {
-  const s = props.session
-  if (!s.caps.value.context || s.handle.value === undefined || s.phase.value !== 'idle') return
-  try {
-    breakdown.value = await s.contextBreakdown()
-  }
-  catch {
-    breakdown.value = undefined
-  }
-}
-// After every turn, and when the session settles after starting.
-watch(() => [props.session.phase.value, props.session.items.value.length] as const, () => void load(), { immediate: true })
-
 const usage = computed(() => props.session.state.value?.contextUsage)
+const model = computed(() => props.session.state.value?.model)
+const capacityHere = computed(() => usage.value?.contextWindow ?? model.value?.contextWindow)
+const revision = useState('omp-model-revision', () => 0)
+watch([revision, () => props.session.handle.value, () => props.session.phase.value, () => props.session.items.value.length,
+  () => model.value?.provider, () => model.value?.id, capacityHere], async (_, __, cleanup) => {
+  const s = props.session
+  breakdown.value = undefined
+  if (!s.caps.value.context || s.handle.value === undefined || s.phase.value !== 'idle') return
+  let stale = false
+  cleanup(() => {
+    stale = true
+  })
+  const result = await s.contextBreakdown().catch(() => undefined)
+  if (!stale && (!capacityHere.value || capacityHere.value === result?.contextWindow)) breakdown.value = result
+}, { immediate: true })
 const detailed = computed(() => (breakdown.value && !breakdown.value.unavailable ? breakdown.value : undefined))
-const capacity = computed(() => detailed.value?.contextWindow ?? usage.value?.contextWindow ?? 0)
+const capacity = computed(() => capacityHere.value ?? detailed.value?.contextWindow ?? 0)
 const parts = computed(() => (detailed.value ? contextParts(detailed.value) : []))
 const used = computed(() => (detailed.value ? parts.value.reduce((n, p) => n + p.tokens, 0) : usage.value?.tokens ?? 0))
-const percent = computed(() => (capacity.value ? Math.min(100, Math.round((used.value / capacity.value) * 100)) : 0))
+// Returning to standard context can put the conversation over the limit. Cap the bar, not the number.
+const percent = computed(() => (capacity.value ? Math.round((used.value / capacity.value) * 100) : 0))
 /** Where omp compacts on its own: the window less the room it keeps for that. */
 const compactAt = computed(() => {
   const keep = detailed.value?.autoCompactBufferTokens
@@ -226,7 +229,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           <span class="num text-dimmed">{{ k(used) }} of {{ k(capacity) }}</span>
         </div>
         <div class="meter">
-          <i :style="{ width: `${percent}%` }" />
+          <i :style="{ width: `${Math.min(100, percent)}%` }" />
           <s
             v-if="compactAt"
             :style="{ left: `${compactAt.percent}%` }"
