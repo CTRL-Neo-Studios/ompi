@@ -22,7 +22,7 @@ import { fileManager } from '~/utils/platform'
 /** `work` done in a closed session: omp started on it in the background, then closed again.
  *  `heard(answer)` waits for omp's command output that `answer` matches. */
 async function inBackground<T>(meta: SessionMeta, workspaceId: string, work: (handle: number, heard: (answer: RegExp) => Promise<string>) => Promise<T>): Promise<T> {
-  const opened = await host.open({ cwd: meta.cwd, resume: meta.file, workspaceId, runKey: `background-${meta.id}`, scope: 'always-ask', planning: false })
+  const opened = await host.open({ cwd: meta.cwd, resume: meta.file, sessionId: meta.id, workspaceId, runKey: `background-${crypto.randomUUID()}`, scope: 'always-ask', planning: false })
   const said: string[] = []
   let wake = () => {}
   const heard = (answer: RegExp) => {

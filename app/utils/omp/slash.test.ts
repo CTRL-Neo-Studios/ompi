@@ -64,6 +64,36 @@ describe('slash commands', () => {
     }
   })
 
+  test('context commands are never sent as text, through aliases or on other destinations', () => {
+    const builtin = { name: 'fresh', source: 'builtin' }
+    for (const name of ['clear', 'fresh']) {
+      const c = `/${name.toUpperCase()}`
+      expect(routeSlash(c, false, [builtin])).toEqual({ kind: 'local', name, args: '' })
+      expect(routeSlash(c, true, [builtin]).kind).toBe('refuse')
+      expect(routeSlash(c, false, [builtin], true).kind).toBe('refuse')
+      for (const text of [`${c} now`, `${c}:`, `${c}:now`, `?${c}`, `/queue: ${c}`, `/btw ${c}`, `/plan ${c}`, `[Image #1] ${c}`, `<ATT id="2">${c}</ATT>`]) {
+        expect(routeSlash(text, false, [builtin]).kind).toBe('refuse')
+      }
+      expect(routeSlash(`${c}-example`, false).kind).toBe('send')
+      expect(routeSlash(`Discuss ${c}`, false).kind).toBe('send')
+      expect(slashSuggestions(c, [builtin])?.map(x => x.source)).toEqual(['ompi'])
+    }
+    const plugin = { name: 'fresh', source: 'extension', aliases: ['reconnect'] }
+    const alias = { name: 'other', source: 'extension', aliases: ['FRESH'] }
+    for (const list of [[], [plugin], [alias], [builtin, plugin], [builtin, alias]]) {
+      expect(routeSlash('/fresh', false, list).kind).toBe('refuse')
+      expect(slashSuggestions('/fresh', list)).toEqual([])
+      expect(list.filter(visibleCommand)).toEqual([])
+    }
+    expect(routeSlash('/reconnect', false, [plugin]).kind).toBe('refuse')
+    expect(routeSlash('/other', false, [alias]).kind).toBe('refuse')
+    expect(routeSlash('/clear', false, [{ name: 'clear', source: 'extension' }]).kind).toBe('local')
+    expect(routeSlash('/resume', false)).toMatchObject({ kind: 'local', name: 'resume' })
+    expect(routeSlash('/handoff', false).kind).toBe('refuse')
+    expect(routeSlash('/handoff', false, [{ name: 'handoff', source: 'extension' }]).kind).toBe('refuse')
+    expect(routeSlash('/handoff describe next steps', false, [{ name: 'handoff', source: 'builtin' }]).kind).toBe('send')
+  })
+
   test('private names and aliases never reach either command menu or become a forwarded message', () => {
     const collisions = [
       { name: 'secrets', source: 'extension' },

@@ -56,12 +56,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W69 | Command safety, omp’s Extended context default with the active input limit, and Favorited above All in the session and resume pickers. Built | [plans/W69-command-safety-and-models.md](plans/W69-command-safety-and-models.md) |
 | W70 | GitHub pull requests from draft to merge in repository-bound tabs. Built; author workflow verified on GitHub, second-account review unverified | [plans/W70-pull-request-workflow.md](plans/W70-pull-request-workflow.md) |
 | W71 | Resolve Git conflicts after a pull or other local operation: take a whole file or combine lines in a full-width Local / Result / Incoming editor. Built | [plans/W71-conflict-resolution.md](plans/W71-conflict-resolution.md) |
+| W72 | Queue and session control: steer or recover queued messages, edit to-dos, save a handoff, reconnect or clear context, and review interrupted work before continuing. Built | [plans/W72-queue-and-session-control.md](plans/W72-queue-and-session-control.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W72 | Queue and session control: steer or recover queued messages, edit to-dos, save a handoff, reconnect or clear context, and resume interrupted work explicitly. Agreed as proposed | [plans/W72-queue-and-session-control.md](plans/W72-queue-and-session-control.md) |
+| — | Nothing waiting | — |
 
 ## Later
 

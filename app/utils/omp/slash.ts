@@ -8,6 +8,7 @@ export const OMPI_COMMANDS: readonly SlashCommand[] = [
   { name: 'plan', source: 'ompi', description: 'Toggle Plan, set it on or off, or plan a task' },
   { name: 'new', source: 'ompi', description: 'New session in this workspace' },
   { name: 'fork', source: 'ompi', description: 'Fork this session' },
+  { name: 'clear', source: 'ompi', description: 'Clear context… Earlier messages stay on disk' },
   { name: 'tree', source: 'ompi', description: 'Show the outline: each turn, its versions, and going to one' },
   { name: 'extensions', source: 'ompi', description: 'Show what this session loads' },
   { name: 'login', source: 'ompi', description: 'Sign in to a provider or add an API key (Settings › Accounts)' },
@@ -32,7 +33,7 @@ const BARE_LOCAL = new Set(['wt', 'worktree', 'move', 'cd', 'plugins', 'plugin',
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
  *  newer omp that adds one over RPC gets it sent. */
 const TUI_ONLY = new Set([
-  'agents', 'btw', 'cleanse', 'clear', 'copy', 'debug', 'delete', 'goal',
+  'agents', 'btw', 'cleanse', 'copy', 'debug', 'delete', 'goal',
   'guided-goal', 'live', 'local', 'loop', 'omfg', 'open', 'pause', 'plan-review',
   'record', 'restart', 'schedule', 'setup', 'providers', 'skills', 'tan', 'vibe',
 ])
@@ -44,10 +45,26 @@ const refuse = (reason: string): Refusal => ({ kind: 'refuse', reason })
 const secrets = refuse('Secrets aren\'t entered here. Use omp\'s protected input in the terminal.')
 const collab = refuse('Not sent. Use Collab… from Home or the palette. Invites and Collab commands can’t go to an agent, be scheduled or include attachments.')
 const restrictedCommand = refuse('Not sent. Run this command directly in the session, without attachments.')
-const reserved = (name: string) => /^(?:secrets|ompi|join|collab|leave|plan)(?=[:\s]|$)/i.test(name)
+const contextCommand = (name: string) => /^(?:clear|fresh)(?=[:\s]|$)/i.test(name)
+const reserved = (name: string) => contextCommand(name) || /^(?:secrets|ompi|join|collab|leave|plan)(?=[:\s]|$)/i.test(name)
+const fresh: SlashCommand = { name: 'fresh', source: 'ompi', description: 'Reconnect to provider without clearing context' }
+export const noFresh = 'Reconnect unavailable. This omp session does not advertise an unambiguous built-in /fresh.'
+
+/** Do not trust a same-named plugin or an alias, even alongside the built-in. */
+export function canReconnect(commands: readonly SlashCommand[]): boolean {
+  let found = false
+  for (const c of commands) {
+    if (c.aliases?.some(a => a.toLowerCase() === 'fresh')) return false
+    if (c.name.toLowerCase() !== 'fresh') continue
+    if (found || c.name !== 'fresh' || c.source !== 'builtin') return false
+    found = true
+  }
+  return found
+}
 
 /** Both menus must exclude extensions that claim a private name, including via an alias. */
 export function visibleCommand(c: SlashCommand): boolean {
+  if (c.source !== 'builtin' && (c.name.toLowerCase() === 'handoff' || c.aliases?.some(a => a.toLowerCase() === 'handoff'))) return false
   return !reserved(c.name) && !c.aliases?.some(reserved) && !OMPI_HANDLED.has(c.name.toLowerCase())
 }
 
@@ -73,9 +90,21 @@ export function routeSlash(text: string, restricted: boolean, fromOmp: readonly 
     const name = token.toLowerCase()
     const args = input.slice(slash ? slash[0].length : 1).trimStart()
     if (name === 'secrets') return secrets
+    if (contextCommand(name)) {
+      if (nested || restricted) return restrictedCommand
+      if (args || input.includes(':')) return refuse(`Run /${name} on its own, without arguments.`)
+      if (busy) return refuse(`Wait for the session to be idle before running /${name}.`)
+      if (name === 'fresh' && !canReconnect(fromOmp)) return refuse(noFresh)
+      return { kind: 'local', name, args }
+    }
     if (isCollabCommand(name)) return restricted || nested ? collab : { kind: 'local', name, args }
     const forward = name === 'queue' || name === 'plan' || name === 'btw'
     if (!forward && !OMPI_HANDLED.has(name) && !(BARE_LOCAL.has(name) && !args)) {
+      if (fromOmp.some(c => (contextCommand(c.name) || c.aliases?.some(contextCommand))
+        && (c.name.toLowerCase() === name || c.aliases?.some(a => a.toLowerCase() === name)))) return restrictedCommand
+      if (name === 'handoff' && !fromOmp.some(c => c.name === token && c.source === 'builtin')) {
+        return refuse('This session does not offer /handoff. To save a local brief, use Save handoff in Session › Context.')
+      }
       if (busy && name === 'reload') return refuse('Wait for the session to be idle before reloading.')
       if (!TUI_ONLY.has(name) && name !== 'precise' && name !== 'reload-plugins') break
       if (fromOmp.some(c => c.name === token || c.aliases?.includes(token))) {
@@ -126,10 +155,10 @@ export function slashSuggestions(text: string, fromOmp: readonly SlashCommand[],
   const m = /^\/(\S*)$/.exec(text)
   if (!m) return undefined
   const q = m[1]!.toLowerCase()
-  if (q === 'secrets' || q === 'ompi' || /^(?:secrets|ompi|join|collab|leave|plan|precise|reload-plugins):/.test(q)) return []
-  const exact = isCollabCommand(q) || q === 'plan' || q === 'precise' || q === 'reload-plugins'
+  if (q === 'secrets' || q === 'ompi' || /^(?:secrets|ompi|join|collab|leave|plan|precise|reload-plugins|clear|fresh):/.test(q)) return []
+  const exact = isCollabCommand(q) || contextCommand(q) || q === 'plan' || q === 'precise' || q === 'reload-plugins'
   const matches = (name: string) => exact ? name.toLowerCase() === q : name.toLowerCase().startsWith(q)
-  return [...OMPI_COMMANDS, ...fromOmp.filter(visibleCommand)]
+  return [...OMPI_COMMANDS, ...(canReconnect(fromOmp) ? [fresh] : []), ...fromOmp.filter(visibleCommand)]
     .filter(c => matches(c.name) || c.aliases?.some(matches))
     .slice(0, limit)
 }

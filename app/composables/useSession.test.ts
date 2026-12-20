@@ -6,8 +6,11 @@ import { watch } from 'vue'
 import type { z } from 'zod'
 import type { HostApi, Opened } from '~/utils/omp/host'
 import type { Phase } from '~/utils/omp/types'
+import { OwnershipError } from '~/utils/omp/ownership'
+import { continueInterrupted, interruptedTurn } from '~/utils/omp/recovery'
 import { createSession } from './useSession'
 import { runPlan } from '~/utils/omp/slash'
+import { queueRows } from '~/utils/omp/queue'
 
 interface Options {
   opened?: Partial<Opened>
@@ -15,6 +18,7 @@ interface Options {
   hello?: { plan?: { enabled: boolean, planFilePath?: string } } | Error
   entries?: (cmd: Record<string, unknown>) => Promise<unknown>
   state?: () => Promise<unknown>
+  replies?: Record<string, (cmd: Record<string, unknown>) => unknown>
   promptReply?: { agentInvoked: boolean }
   /** The session file's entries, one line each, oldest first. */
   file?: unknown[]
@@ -106,7 +110,8 @@ function fakeHost(o: Options = {}) {
       requests.push(command)
       log.push(`>${String(command.type)}`)
       if (o.fail?.includes(String(command.type))) throw new Error(`${String(command.type)} failed`)
-      const data = await (answer[String(command.type)]?.(command) ?? {})
+      const respond = o.replies?.[String(command.type)] ?? answer[String(command.type)]
+      const data = await (respond?.(command) ?? {})
       log.push(`<${String(command.type)}`)
       return schema ? schema.parse(data) : data
     }) as HostApi['request'],
@@ -154,7 +159,221 @@ const delta = (messageId: string, text: string) => ({
   type: 'message_update', messageId, assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text },
 })
 
+describe('live queue and draft recovery', () => {
+  const opened = { ompVersion: '19.8.6' }
+  const image = { type: 'image' as const, mimeType: 'image/png', data: 'AA==' }
+  const queuedMessages = { steering: [], followUp: ['repeat', 'repeat'] }
+  const state = async () => ({ sessionId: 's1', queuedMessages })
+
+  test('a live delivery beats an older state read and a stale menu cannot affect the next copy', async () => {
+    const pending = Promise.withResolvers<unknown>()
+    const opts: Options = { opened, state }
+    const h = fakeHost(opts)
+    const s = createSession(target, 'write', 'race', h.api)
+    await s.ensureRunning()
+    const rows = queueRows(s.queue.value)
+    await s.changeQueued(rows[1]!, 'remove')
+    expect(h.count('remove_queued_message')).toBe(0)
+    opts.state = () => pending.promise
+    const refresh = s.refresh()
+    await settle()
+    h.frame({ type: 'queue_update', steering: [], followUp: ['repeat'] })
+    await settle()
+    pending.resolve(await state())
+    await refresh
+    expect(s.state.value?.queuedMessages?.followUp).toEqual(['repeat'])
+    await s.changeQueued(rows[0]!, 'promote')
+    expect(h.count('promote_queued_message')).toBe(0)
+  })
+
+  test('promotion never sends a new prompt, and a delivered row cannot turn back into a draft', async () => {
+    const h = fakeHost({ opened, state, replies: {
+      promote_queued_message: () => ({ promoted: false }),
+      remove_queued_message: () => ({ removed: false }),
+    } })
+    const s = createSession(target, 'write', 'delivered', h.api)
+    await s.ensureRunning()
+    await s.changeQueued(queueRows(s.queue.value)[0]!, 'promote')
+    expect(s.queueWarning.value).toContain('no longer pending')
+    await s.changeQueued(queueRows(s.queue.value)[0]!, 'edit')
+    expect(s.takenBack.value).toEqual([])
+    expect(s.draft.text.value).toBe('')
+    expect(h.prompts).toEqual([])
+    expect(h.count('steer')).toBe(0)
+  })
+
+  test('recovered items stay separate; appending one preserves the draft and renumbers pictures', async () => {
+    const h = fakeHost({ opened, replies: { abort_and_restore_queue: () => ({
+      steering: [{ text: 'first' }, { text: 'second' }],
+      followUp: [{ text: 'check [Image #1]', images: [image] }],
+    }) } })
+    const s = createSession(target, 'write', 'recover', h.api)
+    await s.ensureRunning()
+    s.draft.text.value = 'mine [Image #1]'
+    s.draft.images.value = [{ ...image, data: 'AQ==' }]
+    s.draft.files.value = ['notes']
+    await s.stopAndRecover()
+    expect(s.takenBack.value.map(r => r.text)).toEqual(['first', 'second', 'check [Image #1]'])
+    const item = s.takenBack.value[2]!
+    s.useRecovered(item, 'edit')
+    expect(s.draft.text.value).toBe('mine [Image #1]')
+    s.useRecovered(item, 'append')
+    expect(s.draft.text.value).toBe('mine [Image #1]\n\ncheck [Image #2]')
+    expect(s.draft.files.value).toEqual(['notes'])
+    expect(s.draft.images.value.map(img => img.data)).toEqual(['AQ==', 'AA=='])
+    expect(h.prompts).toEqual([])
+    expect(s.hasControlDrafts.value).toBe(true)
+  })
+
+  test('a single withdrawal survives a failed refresh; partial recovery never claims the whole draft', async () => {
+    const fail: string[] = []
+    const h = fakeHost({ opened, state, fail, replies: {
+      remove_queued_message: () => ({ removed: true, images: [image] }),
+      abort_and_restore_queue: () => ({ steering: [{ text: 'only this' }], followUp: [], imagesDropped: true, truncated: true }),
+    } })
+    const s = createSession(target, 'write', 'partial', h.api)
+    await s.ensureRunning()
+    fail.push('get_state')
+    await s.changeQueued(queueRows(s.queue.value)[0]!, 'edit')
+    expect(s.draft.text.value).toBe('repeat [Image #1]')
+    expect(s.draft.images.value).toEqual([image])
+    expect(s.stale.value).toContain('get_state')
+    await s.stopAndRecover()
+    expect(s.queueWarning.value).toContain('Later messages were lost')
+    expect(s.queueWarning.value).toContain('Pictures')
+    expect(s.takenBack.value.map(r => r.text)).toEqual(['only this'])
+  })
+
+  test('Stop overtaking admission does not authorize clearing an unreturned submission', async () => {
+    const sent = Promise.withResolvers<undefined>()
+    const admitted = Promise.withResolvers<undefined>()
+    const h = fakeHost({ opened, status: 'streaming', replies: {
+      follow_up: () => {
+        sent.resolve(undefined)
+        return admitted.promise
+      },
+      abort_and_restore_queue: () => ({ steering: [], followUp: [] }),
+    } })
+    const s = createSession(target, 'write', 'admit', h.api)
+    await s.ensureRunning()
+    const input = s.followUp('still typing')
+    await sent.promise
+    await s.stopAndRecover()
+    admitted.resolve(undefined)
+    await expect(input).rejects.toThrow('Stop interrupted submission')
+    expect(s.takenBack.value).toEqual([])
+    expect(h.count('follow_up')).toBe(1)
+  })
+
+  test('an acknowledgment before queue_update cannot discard a newer identical follow-up on Stop', async () => {
+    const h = fakeHost({ opened, status: 'streaming', state, replies: {
+      abort_and_restore_queue: () => ({ steering: [], followUp: [
+        { text: 'repeat', images: [image] }, { text: 'repeat', images: [{ ...image, data: 'AQ==' }] },
+      ] }),
+    } })
+    const s = createSession(target, 'write', 'early', h.api)
+    await s.ensureRunning()
+    const pending = s.followUp('repeat', [{ ...image, data: 'Ag==' }])
+    await settle()
+    expect(s.admitting.value).toBe(true)
+    const stopped = s.stopAndRecover()
+    await expect(pending).rejects.toThrow('Stop interrupted submission')
+    await stopped
+    expect(s.takenBack.value.map(r => r.images?.[0]?.data)).toEqual(['AA==', 'AQ=='])
+    expect(h.prompts).toMatchObject([{ message: 'repeat', streamingBehavior: 'followUp' }])
+  })
+
+  test('an admitted send clears once; a delayed withdrawal after switching tabs remains separate', async () => {
+    const removed = Promise.withResolvers<unknown>()
+    const h = fakeHost({ opened, status: 'streaming', replies: { remove_queued_message: () => removed.promise } })
+    const s = createSession(target, 'write', 'background', h.api)
+    await s.ensureRunning()
+    const sent = s.followUp('background')
+    await settle()
+    h.frame({ type: 'queue_update', steering: [], followUp: ['background'] })
+    await sent
+    const edit = s.changeQueued(queueRows(s.queue.value)[0]!, 'edit')
+    await s.setVisible(false)
+    removed.resolve({ removed: true, images: [image] })
+    await edit
+    expect(s.draft.text.value).toBe('')
+    expect(s.takenBack.value).toEqual([{ text: 'background', queue: 'followUp', images: [image] }])
+    expect(h.count('follow_up')).toBe(1)
+  })
+
+  test('ordinary Stop pauses a loop even without visible chips; explicit delivery does not', async () => {
+    const h = fakeHost({ opened, state, replies: {
+      abort_and_deliver_queue: () => ({ aborted: true }),
+      abort_and_restore_queue: () => ({ steering: [], followUp: [] }),
+    } })
+    const s = createSession(target, 'write', 'loop-stop', h.api)
+    await s.ensureRunning()
+    await s.startLoop({ prompt: 'work', stop: { kind: 'never' }, compact: false })
+    h.frame({ type: 'agent_start' })
+    await settle()
+    await s.deliverQueue()
+    expect(s.loop.value?.paused).toBe(false)
+    h.frame({ type: 'queue_update', steering: [], followUp: [] })
+    await settle()
+    await s.stopAndRecover()
+    expect(s.loop.value?.paused).toBe(true)
+    expect(h.count('abort_and_restore_queue')).toBe(1)
+    expect(h.prompts.map(p => p.message)).toEqual(['work'])
+  })
+
+  test('an uncertain mutation refreshes once without repeating it or falling back to plain abort', async () => {
+    const h = fakeHost({ opened, state, fail: ['abort_and_restore_queue'] })
+    const s = createSession(target, 'write', 'failure', h.api)
+    await s.ensureRunning()
+    const before = h.count('get_state')
+    await expect(s.stopAndRecover()).rejects.toThrow()
+    expect(h.count('get_state')).toBe(before + 1)
+    expect(h.count('abort_and_restore_queue')).toBe(1)
+    expect(h.count('abort')).toBe(0)
+    expect(s.queueWarning.value).toContain('Couldn\'t confirm')
+    expect(s.takenBack.value).toEqual([])
+  })
+
+  test('delivery no-op, older Stop and shell interruption do not fall through to Continue', async () => {
+    const h = fakeHost({ opened, status: 'streaming', state, replies: { abort_and_deliver_queue: () => ({ aborted: false }) } })
+    const s = createSession(target, 'write', 'deliver', h.api)
+    await s.ensureRunning()
+    await s.deliverQueue()
+    expect(s.queueWarning.value).toContain('Nothing was sent again')
+    expect(h.count('resume')).toBe(0)
+    expect(h.count('abort')).toBe(0)
+    const legacy = fakeHost({ opened: { ompVersion: '19.4.0' } })
+    const old = createSession(target, 'write', 'legacy', legacy.api)
+    await old.ensureRunning()
+    await old.stopAndRecover()
+    expect(legacy.count('abort')).toBe(1)
+    expect(legacy.count('abort_and_restore_queue')).toBe(0)
+    const running = Promise.withResolvers<undefined>()
+    const shell = fakeHost({ opened, replies: { bash: () => running.promise } })
+    const command = createSession(target, 'write', 'shell', shell.api)
+    await command.ensureRunning()
+    const call = command.shell('pwd', false)
+    await settle()
+    await command.stopAndRecover()
+    running.resolve(undefined)
+    await call
+    expect(shell.count('abort_bash')).toBe(1)
+    expect(shell.count('abort_and_restore_queue')).toBe(0)
+  })
+})
+
 describe('command delivery', () => {
+  test('context controls never become prompts through a forwarded destination', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'context-commands', h.api)
+    await s.ensureRunning()
+    const before = h.requests.length
+    for (const command of ['/clear', '/fresh', '/queue: /clear', '/plan ?/Fresh']) {
+      await expect(s.prompt(command)).rejects.toThrow()
+      await expect(s.scheduleSend(command, 'reset')).rejects.toThrow()
+    }
+    expect(h.requests.slice(before)).toEqual([])
+  })
   test('an acknowledged local builtin needs no later result; a real turn stays pending', async () => {
     const options = { promptReply: { agentInvoked: false } }
     const h = fakeHost(options)
@@ -940,4 +1159,99 @@ describe('failure sweep (plans/W26 §3.4)', () => {
       expect(runs.filter(r => !r.endsWith('| '))).toEqual([])
     }, 60_000)
   }
+})
+
+describe('saved history and explicit interruption recovery', () => {
+  const file = '/work/sessions/a.jsonl'
+  const source = { ...target, file, sessionId: 's1' }
+  const model = { provider: 'local', id: 'original' }
+  const history = [
+    { type: 'model_change', id: 'm', parentId: null, model: 'local/original' },
+    { type: 'message', id: 'u', parentId: 'm', message: { role: 'user', content: 'pick up here' } },
+    { type: 'custom', customType: 'session_activation', id: 'tip', parentId: 'u' },
+  ]
+  const idle = {
+    model, sessionId: 's1', sessionFile: file, isStreaming: false, isCompacting: false, isSettled: true, hasPendingAsyncWork: false,
+    queuedMessages: { steering: [], followUp: [] }, queuedMessageCount: 0,
+  }
+
+  test('a blocked open shows paged history, refuses input and never opens a writer on activation', async () => {
+    const h = fakeHost({ file: history, lineBytes: 1024 * 1024 })
+    const attempts: boolean[] = []
+    h.api.open = async (args) => {
+      attempts.push(!!args.openForChat)
+      throw new OwnershipError({ reason: 'elsewhere', message: 'Held by another process.' })
+    }
+    const s = createSession(source, 'write', 'blocked', h.api)
+    await s.ensureRunning()
+    await settle()
+    expect(s.items.value.map(i => i.entryId)).toContain('u')
+    expect(s.handle.value).toBeUndefined()
+    await expect(s.prompt('do not send')).rejects.toThrow('Held by another process')
+    await s.ensureRunning()
+    expect(attempts).toEqual([false])
+    expect(h.requests).toEqual([])
+    await s.checkAgain()
+    expect(attempts).toEqual([false, false])
+  })
+
+  test('opening for chat after interrupted tools is separate from recovery', async () => {
+    const h = fakeHost({ file: history, entries: async () => ({ entries: [], leafId: 'tip' }), state: async () => idle })
+    const open = h.api.open
+    h.api.open = async (args) => {
+      if (!args.openForChat) throw new OwnershipError({ reason: 'interrupted', message: 'Interrupted tools' })
+      return open(args)
+    }
+    const s = createSession(source, 'write', 'cut-off', h.api)
+    await s.ensureRunning()
+    await s.checkAgain()
+    expect(s.handle.value).toBeUndefined()
+    await s.openForChat()
+    expect(s.phase.value).toBe('idle')
+    expect(s.readOnly.value).toBeUndefined()
+    expect(h.count('resume')).toBe(0)
+    expect(h.prompts).toEqual([])
+  })
+
+  test('history alone does no work; only a confirmed, unchanged, idle turn resumes once', async () => {
+    const options: Options = {
+      file: [...history],
+      entries: async cmd => ({ entries: cmd.since ? [] : history, leafId: 'tip' }),
+      state: async () => idle,
+      replies: { get_available_models: () => ({ models: [model] }) },
+    }
+    const h = fakeHost(options)
+    const s = createSession(source, 'write', 'interrupted', h.api)
+    await s.ensureRunning()
+    const review = { ...interruptedTurn(s.tree.value, s.leafId.value)!, file, id: 's1', handle: s.handle.value }
+    let owned = false
+    let active = true
+    const api = { ...h.api, checkOwner: async () => { if (!owned) throw new Error('Lease lost') } }
+    const resume = () => continueInterrupted(s, review, () => active, api)
+    await expect(resume()).rejects.toThrow('Lease lost')
+    owned = true
+    for (const change of [{ isStreaming: true }, { queuedMessageCount: 1 }, { isCompacting: true }, { model: { ...model, provider: 'other' } }, { sessionId: 'copy' }]) {
+      options.state = async () => ({ ...idle, ...change })
+      await expect(resume()).rejects.toThrow()
+    }
+    options.state = async () => idle
+    options.file!.push({ id: 'new' })
+    await expect(resume()).rejects.toThrow('changed')
+    options.file!.pop()
+    options.entries = async () => ({ entries: [], leafId: 'other' })
+    await expect(resume()).rejects.toThrow('changed')
+    options.entries = async () => ({ entries: [], leafId: 'tip' })
+    options.replies = { get_available_models: () => ({ models: [] }) }
+    await expect(resume()).rejects.toThrow('available')
+    options.replies = { get_available_models: () => ({ models: [model] }) }
+    active = false
+    await expect(resume()).rejects.toThrow('changed')
+    active = true
+    expect(h.count('resume')).toBe(0)
+    expect(h.prompts).toEqual([])
+    await resume()
+    expect(h.count('resume')).toBe(1)
+    expect(h.prompts).toEqual([])
+    expect(s.controlBusy.value).toBe(false)
+  })
 })

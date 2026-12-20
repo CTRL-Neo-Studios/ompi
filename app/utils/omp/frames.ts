@@ -37,6 +37,7 @@ const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool_execution_end'), toolCallId: z.string(), toolName: z.string(), result: ToolResult, isError: z.boolean().optional() }),
   z.object({ type: z.literal('prompt_result'), id: z.string().optional(), agentInvoked: z.boolean() }),
   z.object({ type: z.literal('session_settled') }),
+  z.object({ type: z.literal('queue_update'), steering: z.array(z.string()), followUp: z.array(z.string()) }),
   z.object({ type: z.literal('command_output'), text: z.string() }),
   z.object({ type: z.literal('available_commands_update'), commands: z.array(SlashCommand) }),
   z.object({ type: z.literal('session_info_update'), title: z.string().optional(), sessionId: z.string() }),

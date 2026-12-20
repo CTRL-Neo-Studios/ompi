@@ -1,6 +1,6 @@
 # W72 — Queue and session control — plan
 
-Status: agreed as proposed, not built. From the [W68 parity pass](../sidenotes/missing-features.md#24-omp-parity-pass).
+Status: built, with the [recovery limit below](#8-findings-and-limits). From the [W68 parity pass](../sidenotes/missing-features.md#24-omp-parity-pass).
 Extends [W42's composer](W42-composer.md#35-queued-messages), [W50's sessions](W50-sessions.md)
 and [W69's command safety](W69-command-safety-and-models.md#2-command-safety).
 
@@ -164,6 +164,32 @@ confirmation text must distinguish them from Compact, New session and Delete.
 | W72.3 | Local handoff, reconnect and clear. | Empty and mid-turn handoffs, unavailable reconnect, busy and cancelled clear, waiting input, background work, partial history and reopen. Check file identity, retained draft, reset boundary and zero new model turns. |
 | W72.4 | Ownership, read-only opening and explicit interruption recovery. | Own/other/unknown lease, race at launch, moved or missing file, unavailable model, interrupted tool with subagents, pending user message, stopped/failed/completed sessions and app restart. Verify no launch of work merely by opening; verify each offered recovery path actually does what it says. |
 | W72.5 | Walk all four flows in the app with real omp; update the backlog and user guide. | Keyboard and pointer, narrow window, session switch and close with drafts. Check that only explicit steering, delivery or continuation can start work. Record any platform or runtime limits. |
+
+## 8. Findings and limits
+
+Installed omp 19.8.6, with disposable sessions and a local streaming provider.
+[Repeatable RPC checks](../test/w72-contract.test.ts) cover these contracts:
+
+- `queue_update` carries both lists. Equal text selects the first match; promoting it keeps its
+  pictures. The RPC acknowledgement can precede admission: Stop can beat both the queue event
+  and the model request. Keep unconfirmed input. Large replies can omit pictures or truncate
+  the list; protocol v2 chunking raises but doesn't remove the size limit. Queue recovery and
+  promotion require a known omp 19.8.4 or newer.
+- `set_todos` drops fields beyond phase name and task content/status. Before the first user
+  message the list lives in memory. There is no atomic check-and-replace.
+- Local handoff returns `null` for no task. `/fresh` reports success through `command_output`,
+  even when `prompt_result` says aborted. Clear refuses a busy session and persists
+  `reset_boundary` in the same file. Older history is not erased.
+- A lease query includes the current writer. A second opener can get a new ID and file instead
+  of a refusal. Check the actual writer before enabling chat.
+
+**Why no terminal handoff:** the separate startup probe found that `--resume` opens history,
+whereas interactive `--restore` can start the model, complete a tool or launch a subagent.
+`rpc-ui` rejects `--restore`. Even an exact absolute path in the terminal can start work on a
+copy when another writer wins the lease. There is no fail-if-held launch option. Merely starting
+a normal writer also records an activation, which can make interrupted subagents ineligible.
+Keep such history read-only until the user chooses to open it for chat. Continuing a pending
+user turn with `resume` is a different action, never a substitute for restoring a tool batch.
 
 ### Evidence used for planning
 

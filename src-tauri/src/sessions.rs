@@ -148,25 +148,31 @@ pub fn list(agent_dir: &str) -> Vec<SessionMeta> {
     out
 }
 
-pub fn read_meta(path: &Path) -> Option<SessionMeta> {
-    let mut lines = BufReader::new(File::open(path).ok()?).lines();
-    let mut title = None;
+fn header(lines: &mut std::io::Lines<BufReader<File>>) -> Option<Record> {
     let mut rec: Record = serde_json::from_str(&lines.next()?.ok()?).ok()?;
     if rec.kind == "title" && rec.v == Some(1) {
-        title = rec.title.filter(|t| !t.trim().is_empty());
+        let title = rec.title.filter(|t| !t.trim().is_empty());
         rec = serde_json::from_str(&lines.next()?.ok()?).ok()?;
+        rec.title = title.or(rec.title);
     }
-    if rec.kind != "session" {
-        return None;
-    }
+    (rec.kind == "session").then_some(rec)
+}
+
+pub(crate) fn session_id(path: &Path) -> Option<String> {
+    header(&mut BufReader::new(File::open(path).ok()?).lines())?.id
+}
+
+pub fn read_meta(path: &Path) -> Option<SessionMeta> {
+    let mut lines = BufReader::new(File::open(path).ok()?).lines();
+    let rec = header(&mut lines)?;
     let stat = std::fs::metadata(path).ok();
     let modified_ms = stat
         .as_ref()
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as u64);
-    let title = title.or(rec.title.filter(|t| !t.trim().is_empty())).or_else(|| first_prompt(lines));
-    let tail = read_end(path);
+    let title = rec.title.filter(|t| !t.trim().is_empty()).or_else(|| first_prompt(lines));
+    let tail = read_end(path, STATUS_TAIL);
     let cwd = rec.cwd?;
     // ponytail: read with the file, so a branch switched in the worktree shows once the
     // session writes again.
@@ -317,6 +323,15 @@ pub fn moved(agent_dir: &str, file: &str) -> Option<String> {
     std::fs::read_dir(root(agent_dir)).ok()?.flatten().map(|d| d.path().join(name)).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// A file omp named before the first message may never have existed. Otherwise keep a
+/// missing path for the ownership check to report, rather than starting a blank session.
+pub(crate) fn resume_path(agent: &str, file: &str, provisional: bool) -> Option<String> {
+    if Path::new(file).exists() {
+        return Some(file.to_owned());
+    }
+    moved(agent, file).or_else(|| (!provisional).then(|| file.to_owned()))
+}
+
 /// How much of a file's end is read for its last message, growing while none is found whole.
 /// One tool result can be megabytes, so the last step is large; past it the file's mtime stands in.
 const END_WINDOWS: [u64; 3] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024];
@@ -329,12 +344,19 @@ struct End {
     activity_ms: Option<u64>,
     prompt: Option<String>,
     ended: Option<&'static str>,
+    tools: bool,
+}
+
+/// Activating a new writer resets the window in which omp can recover interrupted subagents.
+/// Check the last tool batch even if its payload is larger than the picker's status window.
+pub(crate) fn interrupted_tools(path: &Path) -> bool {
+    read_end(path, u64::MAX).tools
 }
 
 /// The last message's timestamp and the last user prompt, from the end of the file. Lines are
 /// matched by their start (`{"type":"message"`) so huge tool results are never parsed. The
 /// prompt is looked for only as far as the window that found the last message.
-fn read_end(path: &Path) -> End {
+fn read_end(path: &Path, status_window: u64) -> End {
     let Ok(mut f) = File::open(path) else { return End::default() };
     let Ok(len) = f.metadata().map(|m| m.len()) else { return End::default() };
     for window in END_WINDOWS {
@@ -348,6 +370,7 @@ fn read_end(path: &Path) -> End {
         if start > 0 && !lines.is_empty() {
             lines.remove(0);
         }
+        let reset = lines.iter().rposition(|l| l.starts_with(br#"{"type":"reset_boundary""#)).map(|i| lines[i].as_ptr());
         let messages: Vec<&[u8]> = lines.into_iter().filter(|l| l.starts_with(br#"{"type":"message""#)).collect();
         let Some(last) = messages.last() else {
             if start == 0 {
@@ -357,17 +380,19 @@ fn read_end(path: &Path) -> End {
         };
         // Only messages starting in the last 32 KiB, as omp's picker reads them: a session whose
         // last message is further back reads as finished there, so it does here too.
-        let tail_from = len.saturating_sub(STATUS_TAIL);
-        let ended = messages
+        let tail_from = len.saturating_sub(status_window);
+        let tail = messages
             .iter()
             .rev()
+            .take_while(|l| reset.is_none_or(|at| l.as_ptr() > at))
             .take_while(|l| tail_from == 0 || start + (l.as_ptr() as usize - buf.as_ptr() as usize) as u64 > tail_from)
-            .find_map(|l| serde_json::from_slice::<Entry>(l).ok())
-            .and_then(|e| ended_by(&e.message));
+            .find_map(|l| serde_json::from_slice::<Entry>(l).ok());
+        let ended = tail.as_ref().and_then(|e| ended_by(&e.message));
         return End {
             activity_ms: field(last, br#""timestamp":""#).and_then(iso_ms),
             prompt: messages.iter().rev().find_map(|l| user_prompt(l)),
             ended,
+            tools: ended == Some("interrupted") && tail.is_some_and(|e| e.message.role == "toolResult" || e.message.content.tool_call || e.message.stop_reason.as_deref() == Some("aborted")),
         };
     }
     End::default()
@@ -395,6 +420,7 @@ pub(crate) struct Entry {
 pub(crate) struct Message {
     pub role: String,
     pub stop_reason: Option<String>,
+    error_message: Option<String>,
     #[serde(default)]
     pub content: Content,
 }
@@ -455,6 +481,7 @@ impl<'de> Deserialize<'de> for Content {
 fn ended_by(m: &Message) -> Option<&'static str> {
     match (m.role.as_str(), m.stop_reason.as_deref()) {
         ("assistant", Some("error")) => Some("error"),
+        ("assistant", Some("aborted")) if m.error_message.as_deref() == Some("Previous OMP process exited before completing the turn.") => Some("interrupted"),
         ("assistant", Some("aborted")) => Some("aborted"),
         ("assistant", Some("length")) => Some("interrupted"),
         ("assistant", _) if m.content.tool_call => Some("interrupted"),
@@ -798,6 +825,32 @@ mod tests {
     }
 
     #[test]
+    fn only_an_unwritten_session_may_start_blank() {
+        let (_d, agent) = store();
+        let file = format!("{agent}/sessions/-old/a.jsonl");
+        assert_eq!(resume_path(&agent, &file, true), None);
+        assert_eq!(resume_path(&agent, &file, false).as_deref(), Some(file.as_str()));
+        let moved = format!("{agent}/sessions/-proj/a.jsonl");
+        std::fs::write(&moved, r#"{"type":"session","id":"a"}"#).unwrap();
+        assert_eq!(resume_path(&agent, &file, false), Some(moved));
+    }
+
+    #[test]
+    fn file_identity_beats_stale_metadata_or_name() {
+        use crate::ownership::identity;
+        let (d, agent) = store();
+        let path = d.path.join("sessions/-proj/other.jsonl");
+        let file = path.to_str().unwrap();
+        std::fs::write(&path, "{\"type\":\"title\",\"v\":1,\"id\":\"other\"}\n{\"type\":\"session\",\"id\":\"actual\"}\n").unwrap();
+        assert_eq!(identity(&agent, file, None).unwrap(), "actual");
+        assert!(identity(&agent, file, Some("other")).is_err());
+        std::fs::write(&path, r#"{"type":"session","id":"s & whoami"}"#).unwrap();
+        assert!(identity(&agent, file, None).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(identity(&agent, file, Some("actual")).is_err());
+    }
+
+    #[test]
     fn a_session_ends_as_omp_picker_says() {
         let (d, _agent) = store();
         let path = d.path.join("sessions/-proj/e.jsonl");
@@ -816,9 +869,15 @@ mod tests {
         assert_eq!(ended(&[&answer("stop", text)]), None);
         assert_eq!(ended(&[&answer("error", text)]), Some("error"));
         assert_eq!(ended(&[&answer("aborted", text)]), Some("aborted"));
+        assert_eq!(ended(&[&msg(r#"{"role":"assistant","stopReason":"aborted","errorMessage":"Previous OMP process exited before completing the turn."}"#)]), Some("interrupted"));
+        assert!(interrupted_tools(&path));
         assert_eq!(ended(&[&answer("length", text)]), Some("interrupted"));
+        assert!(!interrupted_tools(&path));
         assert_eq!(ended(&[&answer("toolUse", r#"[{"type":"text","text":"reading"},{"type":"toolCall","id":"t","name":"read","arguments":{"path":"a"}}]"#)]), Some("interrupted"));
         assert_eq!(ended(&[&msg(r#"{"role":"toolResult","toolCallId":"t","content":[{"type":"text","text":"x"}]}"#)]), Some("interrupted"));
+        assert!(interrupted_tools(&path));
+        assert_eq!(ended(&[&msg(r#"{"role":"toolResult"}"#), r#"{"type":"reset_boundary","id":"r"}"#]), None);
+        assert!(!interrupted_tools(&path));
         assert_eq!(ended(&[&msg(r#"{"role":"user","content":"hi"}"#)]), Some("pending"));
         // Entries that aren't messages, and a last line still being written, don't count.
         let half = &msg(r#"{"role":"user","content":"hi"}"#)[..60];

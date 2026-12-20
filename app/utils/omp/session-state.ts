@@ -78,6 +78,8 @@ export interface SessionCore {
   commands: SlashCommand[]
   /** Last `get_state`, with `session_info_update` titles applied. */
   info?: SessionState
+  /** A snapshot can arrive before the initial get_state response. */
+  queue?: SessionState['queuedMessages']
   retry?: string
   compacting: boolean
   planning: boolean
@@ -119,6 +121,7 @@ export type SessionEvent
     | { type: 'exited', exit?: string }
     /** The turn's entries are persisted: the live overlay can go. */
     | { type: 'synced' }
+    | { type: 'context-cleared' }
     | { type: 'answered', dialogId: string }
     | { type: 'state', info: SessionState }
     /** The bridge's `jobs` answer, on attach. */
@@ -255,6 +258,14 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
       return step({ ...ended(s), exit: e.exit })
     case 'synced':
       return step({ ...s, live: emptyLive(), pendingPrompt: undefined })
+    case 'context-cleared': {
+      const queue = { steering: [], followUp: [] }
+      return step({
+        ...s, queue, live: emptyLive(), agents: emptyAgents(), jobs: { running: [], recent: [] }, jobLines: {}, todos: [],
+        pendingPrompt: undefined, pendingPlan: undefined, btw: undefined, commandOutput: [], settled: true,
+        info: s.info && { ...s.info, queuedMessages: queue, contextUsage: undefined, todoPhases: [] },
+      })
+    }
     case 'titling':
       return step({ ...s, titling: e.on })
     case 'computer':
@@ -272,7 +283,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'answered':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== e.dialogId) })
     case 'state':
-      return step({ ...s, info: e.info, todos: e.info.todoPhases ?? s.todos, ...(e.info.goal !== undefined && { goal: e.info.goal ?? undefined }) })
+      return step({ ...s, info: e.info, queue: e.info.queuedMessages, todos: e.info.todoPhases ?? s.todos, ...(e.info.goal !== undefined && { goal: e.info.goal ?? undefined }) })
     case 'jobs':
       return step({ ...s, jobs: e.jobs })
     case 'commands':
@@ -290,7 +301,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
 
 /** Process gone: nothing live, nothing pending, no stale flags. Its jobs ended with it. */
 function ended(s: SessionCore): SessionCore {
-  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, bridgeResults: 0, jobs: { running: [], recent: s.jobs.recent } }
+  return { ...s, activity: 'exited', queue: undefined, live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, bridgeResults: 0, jobs: { running: [], recent: s.jobs.recent } }
 }
 
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
@@ -328,6 +339,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
     case 'prompt_result':
       if (s.bridgeResults > 0 && !f.agentInvoked) return step({ ...s, bridgeResults: s.bridgeResults - 1 })
       return step(s.pendingPrompt ? { ...s, pendingPrompt: undefined } : s)
+    case 'queue_update': {
+      const queue = { steering: f.steering, followUp: f.followUp }
+      return step({ ...s, queue, info: s.info && { ...s.info, queuedMessages: queue } })
+    }
     case 'session_settled':
       return step({ ...s, settled: true }, { type: 'refresh-state' })
     case 'dialog':

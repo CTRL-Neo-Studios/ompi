@@ -4,7 +4,7 @@ import { applyFrame, approvalsByCall, draftField, draftTail, emptyLive } from '.
 import { parseFrame } from './frames'
 import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
-import { activePath, buildItems, buildTree, continueTarget, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, stepPlace } from './transcript'
+import { activePath, buildItems, buildTree, continueTarget, earlierItems, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, stepPlace } from './transcript'
 import { splitAttachments } from './mentions'
 import type { Item, ToolView, Tree } from './transcript'
 
@@ -36,6 +36,34 @@ describe('transcript', () => {
     expect(edited.kind === 'user' && [edited.text, edited.siblings.index, edited.siblings.count]).toEqual(['edited', 1, 2])
     expect(newestLeaf(tree, 'u2')).toBe('u2')
     expect(newestLeaf(tree, 'r1')).toBe('a3')
+  })
+
+  test('a reset is a durable, branch-local boundary even when older pages arrive later', () => {
+    const rows = [
+      msg('old', null, 'user', 'first'),
+      msg('a', 'old', 'assistant', [{ type: 'toolCall', id: 'c', name: 'read', arguments: {} }]),
+      { type: 'reset_boundary', id: 'clear', parentId: 'a', timestamp: 't', runtime: {} },
+      msg('second', 'clear', 'user', 'second'),
+      { type: 'reset_boundary', id: 'again', parentId: 'second', timestamp: 't' },
+      msg('new', 'again', 'user', 'new'),
+      msg('branch', 'a', 'user', 'before clear'),
+    ]
+    for (const from of [5, 4, 2, 0]) {
+      const tree = buildTree(parseEntries(rows.slice(from)))
+      const current = buildItems(tree, 'new')
+      expect(current.map(i => i.entryId)).toEqual(from === 5 ? ['new'] : ['again', 'new'])
+      expect(pendingCalls(current)).toEqual([])
+      if (from <= 4) {
+        const reset = tree.byId.get('again')!
+        expect(earlierItems(tree, reset).map(i => i.entryId)).toEqual(['old', 'a', 'clear', 'second'].slice(from))
+      }
+    }
+    const reopened = buildTree(parseEntries(rows))
+    expect(buildItems(reopened, 'clear')).toMatchObject([{ kind: 'event', entryId: 'clear' }])
+    expect(buildItems(reopened, 'branch').map(i => i.entryId)).toEqual(['old', 'a', 'branch'])
+    expect(continueTarget(reopened, 'old')).toBe('a')
+    expect(continueTarget(reopened, 'second')).toBeUndefined()
+    expect(activePath(reopened, 'new', true).map(e => e.id)).toEqual(['again', 'new'])
   })
 
   test('resends behind per-turn hidden entries are still siblings', () => {

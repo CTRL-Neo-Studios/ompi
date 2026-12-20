@@ -5,7 +5,8 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
-import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
+import { OwnershipError } from './ownership'
+import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, OwnershipBlock, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
 import type { CollabAccess, CollabRoom } from './collab'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
@@ -13,6 +14,9 @@ import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo,
 export interface OpenArgs {
   cwd: string
   resume?: string
+  sessionId?: string
+  provisional?: boolean
+  openForChat?: boolean
   model?: string
   apiKey?: string
   extraDirs?: string[]
@@ -48,6 +52,8 @@ export type Policy = 'allow' | 'prompt' | 'deny'
 
 export interface Opened {
   handle: number
+  /** The executable that started this process, including after a webview reload. */
+  ompVersion?: string
   /** The key already had a live process (webview reload); `scope` and `planning` are what it runs with. */
   reattached: boolean
   scope: Scope
@@ -203,7 +209,28 @@ export const host = {
    *  from `hosts`; the URL the frame may load, once. */
   artifactPage: (file: string, name: string, index: number, hosts: string[]) => invoke<string>('artifact_page', { file, name, index, hosts }),
   /** Opens a session; omp's pages show in ompi unless Settings say not (W34.D7). */
-  open: (args: OpenArgs) => invoke<Opened>('session_open', { args: { liveBrowser: useSettings().settings.value.browser.live, ...args } }),
+  async open(args: OpenArgs): Promise<Opened> {
+    const result = await invoke<Opened | OwnershipBlock>('session_open', { args: { liveBrowser: useSettings().settings.value.browser.live, ...args } })
+    if ('reason' in result) throw new OwnershipError(result)
+    return result
+  },
+  async checkSession(file: string): Promise<void> {
+    const block = await invoke<OwnershipBlock | null>('session_access', { file, handle: null })
+    if (block) throw new OwnershipError(block, ' Open this version separately to read its history.')
+  },
+  async checkOwner(handle: number, file: string): Promise<void> {
+    const block = await invoke<OwnershipBlock | null>('session_access', { file, handle })
+    if (block) throw new OwnershipError(block)
+  },
+  async verifySession(handle: number, file: string): Promise<void> {
+    try {
+      await host.checkOwner(handle, file)
+    }
+    catch (e) {
+      await host.close(handle)
+      throw e
+    }
+  },
   close: (handle: number) => {
     release(handle)
     return invoke('session_close', { handle })
@@ -266,4 +293,4 @@ export const host = {
 }
 
 /** What a session needs from the host; tests pass a fake. */
-export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'>
+export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession'>>

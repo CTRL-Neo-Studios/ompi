@@ -167,7 +167,14 @@ export function useTabs(): Tabs {
       const scope = effectScope(true)
       scopes.set(tab.id, scope)
       s = scope.run(() => {
-        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make, project: () => projectFor(sess.target) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        const sess = createSession({
+          ...tab.target,
+          sessionId: tab.target.sessionId ?? (tab.target.file ? projects.sessionByFile(tab.target.file)?.id : undefined),
+          rules: ws?.prefs.rules,
+          mode: modes.modeFor(tab.target.file),
+          artifacts: () => settings.value.artifacts.make,
+          project: () => projectFor(sess.target),
+        }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
         watch(() => sess.target.cwd, (cwd) => {
           const choice = sess.target.moveTo
           sess.target.moveTo = undefined
@@ -194,8 +201,9 @@ export function useTabs(): Tabs {
         })
         watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch((e: unknown) => logError(`Couldn't tell a session the artifacts setting: ${errorText(e)}`)))
         // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
-        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId, sess.gitFolder], ([file, cwd, workspaceId, gitFolder]) => {
-          tab.target = { ...tab.target, file, cwd, workspaceId, gitFolder }
+        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId, sess.gitFolder, sess.provisional, () => sess.state.value?.sessionId], ([file, cwd, workspaceId, gitFolder, provisional, id]) => {
+          const sessionId = id ?? (file === tab.target.file ? tab.target.sessionId : undefined)
+          tab.target = { ...tab.target, file, cwd, workspaceId, gitFolder, sessionId, provisional }
           void persist()
         })
         return sess
@@ -219,7 +227,9 @@ export function useTabs(): Tabs {
       if (t.kind !== 'session') return t
       const s = sessions.get(t.id)
       const file = s?.sessionFile.value ?? t.target.file
-      return file ? { ...t, target: { ...t.target, file, cwd: s?.target.cwd ?? t.target.cwd } } : { id: t.id, kind: 'empty' as const }
+      if (!file) return { id: t.id, kind: 'empty' as const }
+      const sessionId = s?.state.value?.sessionId ?? t.target.sessionId
+      return { ...t, target: { ...t.target, file, sessionId, provisional: s?.provisional.value ?? t.target.provisional, cwd: s?.target.cwd ?? t.target.cwd } }
     })
     await store.set('tabs', saved)
     for (const sess of sessions.values()) {
@@ -273,13 +283,16 @@ export function useTabs(): Tabs {
     running.sort(([a], [b]) => (lastShown.get(b) ?? 0) - (lastShown.get(a) ?? 0))
     for (const [tid, s] of running.slice(LIVE_SESSIONS)) {
       const quiet = tid !== activeId.value && s.settled.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value
-      if (quiet && !s.gitAction.value) void s.stop().catch((e: unknown) => logError(`Couldn't stop a hidden session: ${errorText(e)}`))
+      if (quiet && !s.gitAction.value && !s.hasControlDrafts.value && !s.controlBusy.value && !s.admitting.value) void s.stop().catch((e: unknown) => logError(`Couldn't stop a hidden session: ${errorText(e)}`))
     }
   }
 
   const quiet = (id: string): boolean => {
     const s = sessions.get(id)
-    return !s || (!s.gitDrafts.size && !s.gitAction.value && !s.gitFailures.size && !s.artifactSaves.size && !s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
+    return !s || (!s.gitDrafts.size && !s.gitAction.value && !s.gitFailures.size && !s.artifactSaves.size
+      && !s.hasControlDrafts.value && !s.controlBusy.value && !s.admitting.value && !s.drafting.value
+      && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value
+      && !useTerminals().of(s).some(t => t.busy))
   }
 
   /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
@@ -364,7 +377,7 @@ export function useTabs(): Tabs {
       const live = [...sessions.values()].find(s => s.sessionFile.value === meta.file && s.handle.value !== undefined)
       if (live) return live.rename(name)
       const w = useWorkspaces().byPath(meta.cwd, meta.file)
-      const temp = createSession({ cwd: meta.cwd, workspaceId: w?.id ?? workspaceId(meta.cwd), file: meta.file }, 'always-ask', `rename-${crypto.randomUUID()}`)
+      const temp = createSession({ cwd: meta.cwd, workspaceId: w?.id ?? workspaceId(meta.cwd), file: meta.file, sessionId: meta.id }, 'always-ask', `rename-${crypto.randomUUID()}`)
       try {
         await temp.ensureRunning()
         if (temp.handle.value === undefined) throw new Error(temp.exit.value ?? 'omp did not start')
@@ -377,7 +390,13 @@ export function useTabs(): Tabs {
     open,
     openSession(target, { inActiveIfEmpty = true } = {}) {
       if (target.file) {
-        const existing = tabs.value.find(t => t.kind === 'session' && (sessions.get(t.id)?.sessionFile.value ?? t.target.file) === target.file)
+        target.sessionId ??= useWorkspaces().sessionByFile(target.file)?.id
+        const existing = tabs.value.find((t) => {
+          if (t.kind !== 'session') return false
+          const s = sessions.get(t.id)
+          return (s?.sessionFile.value ?? t.target.file) === target.file
+            || (!!target.sessionId && (s?.state.value?.sessionId ?? t.target.sessionId) === target.sessionId)
+        })
         if (existing) {
           activate(existing.id)
           return existing.id
@@ -391,6 +410,15 @@ export function useTabs(): Tabs {
       if (i < 0) return
       const tab = tabs.value[i]!
       const s = sessions.get(id)
+      if (s?.controlBusy.value || s?.admitting.value) {
+        useToast().add({ title: 'Wait for the session action to finish before closing.', color: 'warning' })
+        return
+      }
+      if (s?.hasControlDrafts.value && !await useOverlay().create(ConfirmModal, { destroyOnClose: true }).open({
+        title: 'Discard unsaved session work?',
+        description: 'Taken-back messages and unsaved to-do edits in this tab will be lost.',
+        action: 'Discard and close',
+      }).result) return
       if (s?.gitAction.value) {
         useToast().add({ title: 'Wait for the Git operation to finish before closing.', color: 'warning' })
         return
@@ -406,7 +434,7 @@ export function useTabs(): Tabs {
       }
       // Its terminals end with it, after asking if a command still runs (plans/W41 §3.1).
       if (s && !(await useTerminals().closeAll(s))) return
-      if (s?.gitAction.value || s?.artifactSaves.size || !tabs.value.includes(tab)) return
+      if (s?.controlBusy.value || s?.admitting.value || s?.gitAction.value || s?.artifactSaves.size || !tabs.value.includes(tab)) return
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
@@ -434,7 +462,8 @@ export function useTabs(): Tabs {
           return
         }
       }
-      open(p)
+      if (p.kind === 'session') shared.tabs!.openSession(p.target, { inActiveIfEmpty: false })
+      else open(p)
     },
     activate,
     cycle(step) {
@@ -491,6 +520,7 @@ export async function newSessionIn(ws: Workspace, source?: Session): Promise<voi
   const tabs = useTabs()
   // Recheck after the folder dialog or one-off allocation. Never retarget a running process.
   if (source && source === tabs.activeSession.value && source.atStart.value && !source.drafting.value
+    && !source.controlBusy.value && !source.hasControlDrafts.value && !source.admitting.value
     && !source.submitting.value && !source.target.file && !source.state.value?.sessionName
     && !source.dialogs.value.length && !source.pendingPlan.value && !source.scheduled.value.length
     && !useTerminals().of(source).length) {

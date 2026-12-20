@@ -100,14 +100,15 @@ export function buildTree(entries: Entry[]): Tree {
   return { byId, children, order }
 }
 
-/** Root-to-leaf chain. Stops on missing parents and cycles instead of looping. */
-export function activePath(tree: Tree, leafId: string | null): Entry[] {
+/** Root-to-leaf chain. For live context, stop at the branch's latest persisted reset. */
+export function activePath(tree: Tree, leafId: string | null, contextOnly = false): Entry[] {
   const out: Entry[] = []
   const seen = new Set<string>()
   let cur = leafId ? tree.byId.get(leafId) : undefined
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id)
     out.push(cur)
+    if (contextOnly && cur.type === 'reset_boundary') break
     cur = cur.parentId ? tree.byId.get(cur.parentId) : undefined
   }
   return out.reverse()
@@ -140,7 +141,7 @@ export function continueTarget(tree: Tree, entryId: string): string | undefined 
   const e = tree.byId.get(entryId)
   if (!e || messageRole(e) !== 'user') return e?.id
   let cur = e
-  for (let next = tree.children.get(cur.id)?.[0]; next && messageRole(next) !== 'user'; next = tree.children.get(cur.id)?.[0]) cur = next
+  for (let next = tree.children.get(cur.id)?.[0]; next && next.type !== 'reset_boundary' && messageRole(next) !== 'user'; next = tree.children.get(cur.id)?.[0]) cur = next
   return cur === e ? undefined : cur.id
 }
 
@@ -238,6 +239,8 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
         ...(e.summary.trim() && { more: { label: 'Read the summary', text: e.summary, markdown: true } }),
       }
     }
+    case 'reset_boundary':
+      return { icon: 'i-lucide-history', text: 'Context cleared · earlier messages are outside the model’s context' }
     case 'branch_summary':
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch', ...(e.summary.trim() && { more: { label: 'Read it', text: e.summary, markdown: true } }) }
     case 'ttsr_injection':
@@ -253,7 +256,7 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
 }
 
 /** Equal as JSON data. Shared objects (an entry's arguments, a result's content) match at once. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
   const ka = Object.keys(a)
@@ -267,7 +270,7 @@ function same(a: unknown, b: unknown): boolean {
  * itself: a sync or a branch switch re-renders only what it changed.
  */
 export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): Item[] {
-  const path = activePath(tree, leafId)
+  const path = activePath(tree, leafId, true)
   const results = new Map<string, ToolResult>()
   /** Background `task` calls whose agents have ended, by call id, and each agent's answer. */
   const jobs = new Map<string, unknown[]>()
@@ -390,6 +393,20 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
   return reused === items.length && items.length === prev.length ? prev : items
 }
 
+/** Render prior contexts only on request, pairing tools separately across each reset. */
+export function earlierItems(tree: Tree, boundary: Entry): Item[] {
+  const segments: Item[][] = []
+  const seen = new Set<string>()
+  let reset: Entry | undefined = boundary
+  while (reset?.type === 'reset_boundary' && reset.parentId && !seen.has(reset.id)) {
+    seen.add(reset.id)
+    const items = buildItems(tree, reset.parentId)
+    segments.push(items)
+    reset = items[0] && tree.byId.get(items[0].entryId)
+  }
+  return segments.length === 1 ? segments[0]! : segments.reverse().flat()
+}
+
 /** A saved conversation's `wait` that is still waiting has no report: omp writes one when it
  *  returns. It waits on the jobs the agent started and hasn't seen end, so those are named on it
  *  (its row then reads "Running sleep 150"): calls that went to the background, less the jobs a
@@ -490,7 +507,7 @@ export function planModeOnPath(tree: Tree, leafId: string | null): { enabled: bo
 
 /** The plan proposed since the last user message on the active path: the newest `propose` result. */
 export function proposedPlanOnPath(tree: Tree, leafId: string | null): ProposedPlan | undefined {
-  const path = activePath(tree, leafId)
+  const path = activePath(tree, leafId, true)
   for (let i = path.length - 1; i >= 0; i--) {
     const e = path[i]!
     if (e.type !== 'message') continue

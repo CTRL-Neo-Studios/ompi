@@ -31,6 +31,7 @@ const model = computed(() => props.session.state.value?.model)
 const capacityHere = computed(() => usage.value?.contextWindow ?? model.value?.contextWindow)
 const revision = useState('omp-model-revision', () => 0)
 watch([revision, () => props.session.handle.value, () => props.session.phase.value, () => props.session.items.value.length,
+  () => props.session.items.value[0]?.entryId,
   () => model.value?.provider, () => model.value?.id, capacityHere], async (_, __, cleanup) => {
   const s = props.session
   breakdown.value = undefined
@@ -208,22 +209,24 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
     </SideSection>
 
     <SideSection
-      v-if="todo.total"
+      v-if="session.handle.value !== undefined || session.todos.value.length || session.todoEditor.draft.value"
       id="side-todo"
       title="To-do"
-      :summary="`${todo.done} of ${todo.total} done`"
-      :open="todo.open"
+      :summary="session.todoEditor.draft.value ? 'Editing' : todo.total ? `${todo.done} of ${todo.total} done` : undefined"
+      :open="!!session.todoEditor.draft.value || todo.open || !session.todos.value.length"
     >
-      <TodoList :phases="session.todos.value" />
+      <TodoEditor :session="session" />
     </SideSection>
 
     <SideSection
-      v-if="capacity"
       id="side-context"
       title="Context"
       open
     >
-      <div class="plain">
+      <div
+        v-if="capacity"
+        class="plain"
+      >
         <div class="kv">
           <span class="text-highlighted"><span class="num">{{ percent }}%</span> used</span>
           <span class="num text-dimmed">{{ k(used) }} of {{ k(capacity) }}</span>
@@ -236,7 +239,10 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           />
         </div>
       </div>
-      <div class="micro">
+      <div
+        v-if="capacity"
+        class="micro"
+      >
         <div class="big">
           <b>{{ percent }}</b><span>% used<br><span class="num">{{ k(used) }} of {{ k(capacity) }}</span></span>
         </div>
@@ -302,6 +308,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
       >
         No breakdown: {{ breakdown.unavailable }}
       </p>
+      <ContextActions :session="session" />
     </SideSection>
 
     <!-- The agents have a view of their own (plans/W39-agent-hub.md); this is the way there. -->

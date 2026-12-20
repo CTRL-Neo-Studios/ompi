@@ -15,7 +15,7 @@ import { errorText } from '~/utils/background'
 import { isActive } from '~/utils/omp/agents'
 import type { Refusal } from '~/utils/omp/slash'
 import { recallStep } from '~/utils/omp/composer-side'
-import { canReloadKeep, needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from '~/utils/omp/slash'
+import { canReloadKeep, needsArgs, routeSlash, shellCommand, slashSuggestions } from '~/utils/omp/slash'
 import { mentionText, placeMention, rankFiles } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
 import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
@@ -171,9 +171,9 @@ function pick(p: Pick): void {
   else replaceToken(`${p.row.insert} `, false)
 }
 
-const queued = computed(() => {
-  const q = props.session.state.value?.queuedMessages
-  return [...(q?.steering ?? []).map(m => ({ m, queue: 'steering' as const })), ...(q?.followUp ?? []).map(m => ({ m, queue: 'followUp' as const }))]
+const waiting = computed(() => {
+  const q = props.session.queue.value
+  return !!(q?.steering.length || q?.followUp.length)
 })
 
 const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"` : `@${p}`)
@@ -314,17 +314,15 @@ const laterMenu = computed(() => [
   ],
 ])
 
-/** A queued message back into the composer, pictures too (§3.5). */
-async function editQueued(q: { m: string, queue: 'steering' | 'followUp' }): Promise<void> {
+async function stop(deliver = false) {
+  const s = props.session
+  if (s.controlBusy.value) return
   try {
-    const imgs = await props.session.removeQueued(q.m, q.queue)
-    text.value = text.value.trim() ? `${text.value.trimEnd()}\n\n${q.m}` : q.m
-    images.value = [...images.value, ...imgs]
-    focusInput()
+    if (deliver) await s.deliverQueue()
+    else await s.stopAndRecover()
+    if (active() && !s.openAgent.value) focusInput()
   }
-  catch (e) {
-    toast.add({ title: 'Couldn\'t take it back', description: errorText(e), color: 'error' })
-  }
+  catch (e) { s.queueWarning.value ||= errorText(e) }
 }
 
 // Earlier prompts by search (§3.4), Ctrl+R.
@@ -389,7 +387,7 @@ const agentWakes = computed(() => !!agent.value && !agent.value.busy && !agent.v
 
 const commandBusy = computed(() => props.session.phase.value !== 'idle' || props.session.shellRunning.value || !!props.session.pendingPrompt.value || !!props.fused)
 async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
-  if (sending.value || !active() || pasteAsk.value !== undefined) return
+  if (sending.value || !active() || props.session.controlBusy.value || pasteAsk.value !== undefined) return
   stopTyping()
   const s = props.session
   const attached = files.value.length > 0 || images.value.length > 0
@@ -418,7 +416,7 @@ async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
           sideEarlier.value = false
         }
       }
-      else await props.runCommand(route.name, route.args, () => active() && current())
+      else if (await props.runCommand(route.name, route.args, () => active() && current()) === false) return
     }
     else {
       const paths = files.value.map(f => mention(inside(s.target.cwd, f) || f))
@@ -437,10 +435,7 @@ async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
         await (agentBusy.value ? s.steerAgent(id, message) : s.messageAgent(id, message))
       }
       else if (bang) await s.shell(bang.command, bang.exclude)
-      else if (mode === 'followUp' && s.streaming.value) {
-        if (images.value.length) throw new Error('Pictures can’t be queued as a follow-up.')
-        await s.followUp(message)
-      }
+      else if (mode === 'followUp' && s.streaming.value) await s.followUp(message, images.value)
       else await s.prompt(message, images.value)
     }
     if (current()) {
@@ -450,7 +445,7 @@ async function send(mode: 'send' | 'followUp' | 'reload' | number | 'reset') {
     }
   }
   catch (e) {
-    if (current()) warning.value = { kind: 'refuse', reason: `Not sent. ${errorText(e)}`, reload: mode === 'reload' }
+    if (current()) warning.value = { kind: 'refuse', reason: errorText(e), reload: mode === 'reload' }
   }
   finally {
     sending.value = false
@@ -541,7 +536,7 @@ function onKeydown(e: KeyboardEvent) {
   }
   else if (e.key === 'Escape' && (props.session.streaming.value || props.session.shellRunning.value)) {
     e.preventDefault()
-    props.session.abort().catch((err: unknown) => toast.add({ title: 'Couldn\'t stop the turn', description: errorText(err), color: 'error' }))
+    void stop()
   }
 }
 
@@ -671,7 +666,15 @@ watch([recapHeld, () => props.session.caps.value.recap, () => props.session.hand
   if (on && h !== undefined) void props.session.holdRecap(held).catch(() => undefined)
 }, { immediate: true })
 
-const status = computed(() => (props.session.streaming.value || props.session.shellRunning.value ? 'streaming' : 'ready'))
+const stopping = computed(() => props.session.streaming.value || props.session.shellRunning.value)
+const stopLabel = computed(() => {
+  const s = props.session
+  if (s.shellRunning.value) return 'Stop command'
+  if (s.compacting.value) return 'Stop compacting'
+  if (s.retry.value) return 'Stop retrying'
+  if (!s.queueSupported.value) return 'Stop · queued input may start another turn'
+  return waiting.value ? 'Stop and take back queued messages' : 'Stop'
+})
 const { getKbdKey, macOS } = useKbd()
 const placeholder = computed(() =>
   suggestion.value
@@ -1013,40 +1016,11 @@ const placeholder = computed(() =>
       </div>
     </div>
 
-    <div
-      v-if="queued.length"
-      class="mb-2 flex flex-col gap-1"
-    >
-      <div
-        v-for="q in queued"
-        :key="q.queue + q.m"
-        v-menu="() => [[{ label: 'Edit', icon: 'i-lucide-pencil', onSelect: () => editQueued(q) }, { label: 'Remove', icon: 'i-lucide-x', onSelect: () => session.removeQueued(q.m, q.queue) }], [copyItem('Copy text', q.m)]]"
-        class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
-      >
-        <UIcon
-          :name="q.queue === 'steering' ? 'i-lucide-corner-down-right' : 'i-lucide-list-end'"
-          class="size-4 text-muted"
-        />
-        <span class="min-w-0 flex-1 truncate">{{ typedCommand(q.m) ?? q.m }}</span>
-        <span class="text-xs text-dimmed">{{ q.queue === "steering" ? "steering" : "after this turn" }}</span>
-        <!-- Taken back into the composer to change it (plans/W42 §3.5). -->
-        <UButton
-          icon="i-lucide-pencil"
-          size="xs"
-          variant="ghost"
-          aria-label="Edit"
-          title="Edit: back into the composer"
-          @click="editQueued(q)"
-        />
-        <UButton
-          icon="i-lucide-x"
-          size="xs"
-          variant="ghost"
-          aria-label="Remove"
-          @click="session.removeQueued(q.m, q.queue)"
-        />
-      </div>
-    </div>
+    <QueuedMessages
+      v-if="!agent && (waiting || session.takenBack.value.length || session.queueWarning.value)"
+      :session="session"
+      @edit="active() && focusInput()"
+    />
 
     <div
       v-if="files.length || images.length"
@@ -1150,13 +1124,32 @@ const placeholder = computed(() =>
               @attach="attach"
               @form="openMode"
             />
+            <UButton
+              v-if="!agent && waiting && session.streaming.value && session.queueSupported.value && !session.shellRunning.value && !session.compacting.value && !session.retry.value"
+              icon="i-lucide-list-restart"
+              aria-label="Stop and use queued messages"
+              title="Stop and use queued messages · continues with the model"
+              variant="soft"
+              color="neutral"
+              :disabled="session.controlBusy.value || session.admitting.value"
+              @click="stop(true)"
+            />
+            <UButton
+              v-if="stopping"
+              icon="i-lucide-square"
+              :title="stopLabel"
+              :aria-label="stopLabel"
+              color="neutral"
+              class="ms-1 size-8 shrink-0 justify-center rounded-full"
+              :disabled="session.controlBusy.value"
+              @click="stop()"
+            />
             <UChatPromptSubmit
-              :status="status"
+              v-else
               color="neutral"
               size="md"
               class="ms-1 size-8 shrink-0 justify-center rounded-full p-0 disabled:bg-accented disabled:text-muted disabled:opacity-100 motion-safe:transition-[background-color,color,scale] motion-safe:enabled:active:scale-95"
-              :disabled="!text.trim() && !files.length && !images.length && !session.streaming.value"
-              @stop="session.abort()"
+              :disabled="session.controlBusy.value || (!text.trim() && !files.length && !images.length)"
               @click.prevent="send('send')"
             />
           </div>

@@ -18,17 +18,20 @@ export interface OmpProcess {
 
 export const BRIDGE = join(import.meta.dir, '../src-tauri/resources/ompi-bridge.ts')
 
-export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[], args?: string[], cwd?: string, env?: Record<string, string> } = {}): Promise<OmpProcess> {
+export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[], args?: string[], cwd?: string, env?: Record<string, string>, isolatedHome?: string } = {}): Promise<OmpProcess> {
   const work = opts.cwd ?? realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-cwd-')))
-  const sessions = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-sessions-')))
-  // Bun.spawn reads the environment the process started with: extra variables go in `env`.
+  // With a disposable home, keep the default session root so `omp session lease` sees the same writers.
+  const sessions = opts.isolatedHome ? null : realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-sessions-')))
+  const env = opts.isolatedHome
+    ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: opts.isolatedHome, USERPROFILE: opts.isolatedHome, PI_CODING_AGENT_DIR: join(opts.isolatedHome, 'agent') }
+    : process.env
   const proc = Bun.spawn([
-    opts.omp ?? 'omp', '--mode', 'rpc-ui', '--session-dir', sessions,
+    opts.omp ?? 'omp', '--mode', 'rpc-ui', ...(sessions ? ['--session-dir', sessions] : []),
     ...(opts.model ? ['--model', opts.model] : []),
     '--no-extensions', '--no-skills', '--no-rules', '--no-context-files', '--no-title', '--no-lsp', '--offline',
     ...(opts.extensions ?? []).flatMap(e => ['-e', e]),
     ...(opts.args ?? []),
-  ], { cwd: work, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}) })
+  ], { cwd: work, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', env: opts.env ? { ...env, ...opts.env } : env })
 
   const frames: Frame[] = []
   const listeners = new Set<(f: Frame) => void>()
@@ -42,7 +45,7 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
   void (async () => {
     const decoder = new TextDecoder()
     let buf = ''
-    let parts: string[] = []
+    const parts: Buffer[] = []
     for await (const chunk of proc.stdout) {
       buf += decoder.decode(chunk, { stream: true })
       let nl: number
@@ -55,10 +58,11 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
           receive(f)
           continue
         }
-        parts.push(f.data as string)
+        // Each chunk has its own base64 padding and can end mid-codepoint.
+        parts.push(Buffer.from(f.data as string, 'base64'))
         if (parts.length === f.count) {
-          receive(JSON.parse(Buffer.from(parts.join(''), 'base64').toString('utf8')) as Frame)
-          parts = []
+          receive(JSON.parse(Buffer.concat(parts).toString('utf8')) as Frame)
+          parts.length = 0
         }
       }
     }
@@ -114,7 +118,7 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
         return -1
       })])
       if (!opts.cwd) rmSync(work, { recursive: true, force: true })
-      rmSync(sessions, { recursive: true, force: true })
+      if (sessions) rmSync(sessions, { recursive: true, force: true })
       return code
     },
   }

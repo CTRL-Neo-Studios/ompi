@@ -397,6 +397,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             let all = commands::session_list(false).await?;
             to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace) || crate::noproject::contains(&s.data, &m.cwd)).collect::<Vec<_>>())
         }
+        "session_access" => to_value(commands::access(host, &arg::<String>(&args, "file")?, arg(&args, "handle")?).await?),
         "session_open" => {
             let open: OpenArgs = arg(&args, "args")?;
             // A page restored from an earlier run may name a session in another store, such as

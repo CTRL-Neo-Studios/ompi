@@ -18,6 +18,7 @@ mod omp;
 mod ompcfg;
 mod open_in;
 mod overlays;
+mod ownership;
 mod pages;
 mod perf;
 mod plugins;
@@ -157,6 +158,7 @@ pub fn run() {
             commands::storage_report,
             commands::storage_clean,
             commands::session_open,
+            commands::session_access,
             commands::session_attach,
             commands::session_detach,
             commands::session_status,

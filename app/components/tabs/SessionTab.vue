@@ -46,13 +46,18 @@ defineShortcuts(chordMap('Session', {
 
 const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>('slot')
 const requests = { primary: () => slot.value?.primary() ?? false, dismiss: () => slot.value?.dismiss() ?? false }
-const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
+const blocked = computed(() => !!session.value.readOnly.value || !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
 const move = useMoveSession()
 const collab = useOpenCollab()
+const clearContext = useClearContext()
 async function onTuiCommand(name: string, args: string, current: () => boolean) {
   const s = session.value
   const w = ws.byId(s.target.workspaceId)
   switch (name) {
+    case 'clear':
+      return clearContext(s, current)
+    case 'fresh':
+      return s.context.reconnect(current)
     case 'join':
       return collab(args)
     case 'collab':
@@ -303,7 +308,7 @@ const empty = computed(() => !session.value.items.value.length && !session.value
 
 /** This tab is the one shown: the transcript stays mounted while hidden and notes its place. */
 const active = computed(() => tabs.activeId.value === props.tab.id)
-const atStart = resolved.atStart
+const atStart = computed(() => !resolved.readOnly.value && resolved.atStart.value)
 // Measure only on the first send. The same editor, canvas and request slot stay mounted.
 watch(atStart, async (start) => {
   const el = island.value
@@ -380,7 +385,7 @@ watch(
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
         <UAlert
-          v-if="session.phase.value === 'exited' && session.exit.value"
+          v-if="!session.readOnly.value && session.phase.value === 'exited' && session.exit.value"
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
@@ -621,7 +626,7 @@ watch(
                 color="neutral"
                 variant="outline"
                 class="shrink-0"
-                @click="session.abort()"
+                @click="background(() => session.stopAndRecover(), m => toast.add({ title: 'Couldn’t stop', description: m, color: 'error' }))"
               />
             </template>
             <small v-if="lead?.time"><span class="num">{{ lead.time }}</span></small>
@@ -648,6 +653,7 @@ watch(
               :session="session"
               :active="visible"
             />
+            <SessionRecovery :session="session" />
             <RequestSlot
               ref="slot"
               :session="session"
@@ -656,6 +662,7 @@ watch(
               @rewind-cancel="rewinding = undefined"
             />
             <Composer
+              v-show="!session.readOnly.value"
               :session="session"
               :fused="blocked"
               :requests="requests"

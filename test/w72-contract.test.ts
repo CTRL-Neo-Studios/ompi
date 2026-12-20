@@ -1,0 +1,148 @@
+// OMPI_CONTRACT=1 bun test test/w72-contract.test.ts
+// Only a loopback provider sees these prompts. Never inherit the user's model config or API keys.
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Restored, supportsQueue, Withdrawn } from '../app/utils/omp/queue'
+import { type OmpProcess, startOmp } from './omp-rpc'
+import type { Frame } from './recording'
+
+const bin = process.env.OMPI_OMP ?? 'omp'
+const home = process.env.OMPI_CONTRACT ? realpathSync(mkdtempSync(join(tmpdir(), 'ompi-w72-'))) : ''
+function cli(...args: string[]) {
+  const result = Bun.spawnSync([bin, ...args], {
+    cwd: home,
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: join(home, 'agent') },
+  })
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString())
+  return result.stdout.toString().trim()
+}
+if (home) afterAll(() => rmSync(home, { recursive: true, force: true }))
+
+describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session control with installed omp', () => {
+  let server: Bun.Server<unknown>
+  let omp: OmpProcess
+  let requests: string[]
+  const start = (...args: string[]) => startOmp({ omp: bin, model: 'fixture/controlled', isolatedHome: home, cwd: home, args })
+  const data = async (type: string, fields?: Frame) => {
+    const reply = await omp.request({ type, ...fields })
+    expect(reply).toMatchObject({ success: true, command: type })
+    return reply.data as Frame
+  }
+  const begin = async () => {
+    await data('prompt', { message: 'original task' })
+    await omp.waitFor(f => f.type === 'message_update')
+  }
+  const queue = (message: string, images?: Frame[]) => data('prompt', { message, images, streamingBehavior: 'followUp' })
+
+  beforeAll(async () => {
+    const delta = { choices: [{ index: 0, delta: { role: 'assistant', content: 'Working' }, finish_reason: null }] }
+    const chunk = new TextEncoder().encode(`data: ${JSON.stringify(delta)}\n\n`)
+    server = Bun.serve({
+      hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+      async fetch(req) {
+        if (new URL(req.url).pathname !== '/v1/chat/completions' || req.method !== 'POST') return new Response(null, { status: 404 })
+        const body = await req.json() as { messages: Frame[] }
+        requests.push(JSON.stringify(body.messages.at(-1)))
+        // Hold the response until omp aborts, without relying on a sleep to hit a streaming turn.
+        const stream = new ReadableStream({ start: controller => controller.enqueue(chunk) })
+        return new Response(stream, { headers: { 'content-type': 'text/event-stream' } })
+      },
+    })
+    const model = { id: 'controlled', name: 'controlled', reasoning: false, input: ['text', 'image'], contextWindow: 65536, maxTokens: 2048 }
+    const fixture = { api: 'openai-completions', baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: 'fixture', models: [model] }
+    await Bun.write(join(home, 'agent/models.yml'), JSON.stringify({ providers: { fixture } }))
+  })
+  beforeEach(async () => {
+    requests = []
+    omp = await start()
+  }, 60_000)
+  afterEach(async () => {
+    await omp.close()
+  }, 20_000)
+  afterAll(() => server.stop(true))
+
+  test('promotion and withdrawal match the first duplicate, retaining the right images', async () => {
+    await data('negotiate_protocol', { protocolVersion: 2 })
+    await begin()
+    const image = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }
+    await queue('same', [image])
+    await queue('same')
+    await queue('last')
+    expect(await data('promote_queued_message', { message: 'same' })).toMatchObject({ promoted: true })
+    const snapshot = { steering: ['same'], followUp: ['same', 'last'] }
+    expect(omp.frames.findLast(f => f.type === 'queue_update')).toMatchObject(snapshot)
+    expect((await data('get_state')).queuedMessages).toMatchObject(snapshot)
+    const remove = () => data('remove_queued_message', { queue: 'followUp', message: 'same' }).then(r => Withdrawn.parse(r))
+    expect(await remove()).toEqual({ removed: true })
+    expect(await remove()).toMatchObject({ removed: false })
+    expect(await data('promote_queued_message', { message: 'same' })).toMatchObject({ promoted: false })
+    const returned = Restored.parse(await data('abort_and_restore_queue'))
+    expect(returned.steering).toMatchObject([{ text: 'same', images: [{ type: 'image', data: expect.any(String) }] }])
+    expect(returned.followUp).toEqual([{ text: 'last' }])
+    expect((await data('get_state')).queuedMessages).toMatchObject({ steering: [], followUp: [] })
+    expect(requests).toHaveLength(1)
+  }, 10_000)
+
+  test('only explicit delivery starts another turn; a delivered message cannot be retrieved', async () => {
+    expect(await data('abort_and_deliver_queue')).toMatchObject({ aborted: false })
+    await begin()
+    await queue('second task')
+    expect(await data('abort_and_deliver_queue')).toMatchObject({ aborted: true })
+    await omp.waitFor(f => f.type === 'message_update' && requests.length === 2)
+    expect(requests[1]).toContain('second task')
+    expect(await data('remove_queued_message', { queue: 'followUp', message: 'second task' })).toMatchObject({ removed: false })
+    expect(await data('abort_and_restore_queue')).toMatchObject({ steering: [], followUp: [] })
+  }, 10_000)
+
+  test('v1 reports truncation; v2 chunking retains the full drafts', async () => {
+    const text = 'a'.repeat(Number(omp.ready.maxFrameBytes) / 2 + 1)
+    for (const protocolVersion of [1, 2]) {
+      if (protocolVersion === 2) await data('negotiate_protocol', { protocolVersion })
+      omp.frames.length = 0
+      await begin()
+      await queue(text)
+      await queue(`${text}b`)
+      const restored = Restored.parse(await data('abort_and_restore_queue'))
+      expect(restored.followUp[0]?.text === text).toBe(true)
+      if (protocolVersion === 1) expect(restored.truncated).toBe(true)
+      else expect(restored.followUp[1]?.text === `${text}b`).toBe(true)
+      await omp.waitFor(f => f.type === 'agent_end')
+    }
+  }, 10_000)
+
+  test('local controls do not prompt; clear persists a boundary, not a replacement session', async () => {
+    const { sessionId, sessionFile } = await data('get_state') as { sessionId: string, sessionFile: string }
+    expect(await data('handoff', { local: true })).toBeNull()
+    const phases = [{ name: 'Plan', tasks: [{ content: 'test', status: 'pending', notes: 'not representable' }] }]
+    const expected = [{ name: 'Plan', tasks: [{ content: 'test', status: 'pending' }] }]
+    expect((await data('set_todos', { phases })).todoPhases).toEqual(expected)
+    expect((await data('get_state')).todoPhases).toEqual(expected)
+    expect((await data('get_available_commands')).commands).toContainEqual(expect.objectContaining({ source: 'builtin', name: 'fresh' }))
+    const fresh = await omp.request({ type: 'prompt', message: '/fresh' })
+    await omp.waitFor(f => f.type === 'prompt_result' && f.id === fresh.id)
+    expect(omp.frames).toContainEqual(expect.objectContaining({ type: 'command_output', text: expect.stringContaining('Fresh provider session started') }))
+    expect(requests).toHaveLength(0)
+    await begin()
+    expect(await omp.request({ type: 'clear_context' })).toMatchObject({ success: false, code: 'session_busy' })
+    const { savedPath } = await data('handoff', { local: true })
+    expect(await Bun.file(String(savedPath)).text()).toContain('original task')
+    const held = { held: [sessionId], unknown: [] }
+    expect(await data('get_session_lease', { sessionIds: [sessionId] })).toEqual(held)
+    const lease = () => JSON.parse(cli('session', 'lease', '--json', '--', sessionId))
+    expect(lease()).toEqual(held)
+    await data('abort_and_restore_queue')
+    await omp.waitFor(f => f.type === 'agent_end')
+    expect(await data('clear_context')).toMatchObject({ droppedCount: 2 })
+    await omp.close()
+    expect(lease()).toEqual({ held: [], unknown: [] })
+    omp = await start('--resume', sessionFile)
+    expect(await data('get_state')).toMatchObject({ sessionId, sessionFile, messageCount: 0, isStreaming: false })
+    const entries = (await data('get_entries')).entries as Frame[]
+    const first = entries.findIndex(e => e.type === 'message')
+    expect(first).toBeGreaterThanOrEqual(0)
+    expect(entries.findIndex(e => e.type === 'reset_boundary')).toBeGreaterThan(first)
+    expect(requests).toHaveLength(1)
+  }, 20_000)
+})

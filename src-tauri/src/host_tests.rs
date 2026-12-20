@@ -60,6 +60,7 @@ fn fake(scenario: &str) -> SpawnArgs {
     SpawnArgs {
         // Windows can't run a `#!` script: `fake-omp.cmd` hands it to bun.
         program: root().join(if cfg!(windows) { "test/fake-omp.cmd" } else { "test/fake-omp.ts" }),
+        omp_version: "19.8.6".into(),
         env,
         key: format!("test-{}", KEY.fetch_add(1, Ordering::Relaxed)),
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
@@ -98,6 +99,21 @@ async fn opens_and_negotiates() {
     host.close(h).await;
     assert!(host.status(h).is_none());
     assert!(host.live().is_empty());
+}
+
+#[tokio::test]
+async fn owner_follows_the_running_id_not_the_requested_file() {
+    let host = Arc::new(Host::default());
+    let mut args = fake("recordings/omp-19.4.4-turn.jsonl");
+    args.resume = Some("/work/sessions/other.jsonl".into());
+    let key = args.key.clone();
+    let h = host.open(Arc::new(Seen::default()), args).await.unwrap();
+    let id = "01a24446-fd4d-75e6-a168-5f6c882482e8";
+    assert_eq!(host.owner(id), Some(key));
+    assert!(host.owner("other").is_none());
+    assert_eq!(host.omp_version(h).as_deref(), Some("19.8.6"));
+    host.close(h).await;
+    assert!(host.owner(id).is_none());
 }
 
 #[tokio::test]
@@ -236,9 +252,7 @@ async fn reopening_a_file_waits_for_its_closing_process() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_session_file_never_written_starts_a_new_session() {
-    // omp writes the file with the first message: a session reopened before one was sent has
-    // a file name and no file, and `--resume` on it would fail.
+async fn a_missing_saved_target_never_silently_starts_a_new_session() {
     let host = Arc::new(Host::default());
     let log = std::env::temp_dir().join(format!("ompi-host-argv-{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -247,7 +261,7 @@ async fn a_session_file_never_written_starts_a_new_session() {
     args.resume = Some("/work/sessions/never-written.jsonl".into());
     let h = host.open(Arc::new(Seen::default()), args).await.unwrap();
     let logged = std::fs::read_to_string(&log).unwrap();
-    assert!(!logged.contains("--resume"), "omp was asked to resume a missing file: {logged}");
+    assert!(logged.contains("--resume") && logged.contains("never-written.jsonl"), "lost the selected file: {logged}");
     host.close(h).await;
     let _ = std::fs::remove_file(&log);
 }
@@ -374,6 +388,7 @@ async fn a_real_omp_starts_a_session_with_the_bridge() {
     std::fs::create_dir_all(&cwd).unwrap();
     let args = SpawnArgs {
         program: omp.info.path.clone().into(),
+        omp_version: omp.info.version.clone(),
         env: omp.env.clone(),
         key: "real".into(),
         cwd: cwd.to_string_lossy().into_owned(),

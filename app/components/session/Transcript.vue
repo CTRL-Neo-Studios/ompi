@@ -15,7 +15,7 @@
 // ~150 ms per tab switch in WKWebView. While hidden it renders only the live turn, if any.
 import type { Session } from '~/composables/useSession'
 import type { ItemGroup } from '~/utils/omp/transcript'
-import { groupItems, rewindable } from '~/utils/omp/transcript'
+import { activePath, earlierItems, groupItems, rewindable } from '~/utils/omp/transcript'
 import { reviewSteps } from '~/utils/omp/insights'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { findMatches, firstFrom, occurrences, promptNear, stepMatch } from '~/utils/find'
@@ -46,7 +46,22 @@ const FAR = 6000
 const BUDGET = 8
 
 // Groups keep their identity across a sync, so the blocks that didn't change don't re-render.
-const groups = computed<ItemGroup[]>(prev => groupItems(props.session.items.value, prev))
+const currentGroups = computed<ItemGroup[]>(prev => groupItems(props.session.items.value, prev))
+// Keep history out of session.items: opening it must not revive prompts, work or Continue.
+const boundary = computed(() => {
+  const first = props.session.items.value[0]
+  const entry = first && props.session.tree.value.byId.get(first.entryId)
+  return entry?.type === 'reset_boundary' ? entry : undefined
+})
+const historyOpen = ref(false)
+watch(() => boundary.value?.id, () => {
+  historyOpen.value = false
+}, { flush: 'sync' })
+const history = computed(() => historyOpen.value && boundary.value ? earlierItems(props.session.tree.value, boundary.value) : [])
+const visibleItems = computed(() => history.value.length ? history.value.concat(props.session.items.value) : props.session.items.value)
+const historical = computed(() => new Set(groupItems(history.value)))
+const noRewind = new Set<number>()
+const groups = computed(() => historical.value.size ? [...historical.value, ...currentGroups.value] : currentGroups.value)
 const canRewind = computed(() => rewindable(props.session.tree.value, props.session.items.value))
 /** The turn goes on and continues the reply above it, unless a prompt came in between. Between
  *  two steps nothing is live, and it still does: the reply's work stays "Working" and the
@@ -434,10 +449,27 @@ watch(() => props.active, (on) => {
   noteAnchor(el)
 }, { flush: 'post' })
 
+async function toggleHistory() {
+  historyOpen.value = !historyOpen.value
+  if (!historyOpen.value) return
+  const last = history.value.at(-1)
+  if (last) await jumpTo({ entryId: last.entryId })
+}
+
+// A hit in the saved file is itself a request to see earlier history.
+function revealHistory(entryId: string) {
+  const b = boundary.value
+  if (!b || historyOpen.value || groupOf(entryId) >= 0) return
+  const tree = props.session.tree.value
+  if (tree.byId.has(entryId) && activePath(tree, b.parentId).some(e => e.id === entryId)) historyOpen.value = true
+}
+
 // A deep result may arrive before the tab mounts or before its older pages have loaded.
 watchPostEffect(() => {
   const hit = ui.searchTarget.value
-  if (!hit || !props.active || !scroller.value || groupOf(hit.entryId) < 0) return
+  if (!hit || !props.active || !scroller.value) return
+  revealHistory(hit.entryId)
+  if (groupOf(hit.entryId) < 0) return
   ui.searchTarget.value = undefined
   void jumpTo(hit, hit.query)
 })
@@ -478,9 +510,10 @@ watch(ui.revealRequest, r => r && jumpTo(r))
 async function jumpTo(r: { entryId: string, action?: string }, search?: string) {
   const el = scroller.value
   if (!props.active || !el) return
+  revealHistory(r.entryId)
   const i = groupOf(r.entryId)
   if (i < 0) return
-  if (r.action === 'rewind') emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
+  if (r.action === 'rewind' && !historical.value.has(groups.value[i]!)) emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
   await extendTo(i)
   await nextTick()
   const target = entryEl(r.entryId)
@@ -520,7 +553,7 @@ const findBar = useTemplateRef<{ focus: () => void }>('findBar')
 const finding = ref(false)
 const query = ref('')
 const current = ref(0)
-const matches = computed(() => (finding.value ? findMatches(props.session.items.value, query.value) : []))
+const matches = computed(() => (finding.value ? findMatches(visibleItems.value, query.value) : []))
 watch(() => matches.value.length, (n) => {
   if (current.value >= n) current.value = 0
 })
@@ -557,7 +590,7 @@ function stepFind(dir: 1 | -1) {
 }
 // A new search starts at the view.
 watchDebounced(query, () => {
-  void goTo(firstFrom(matches.value, props.session.items.value.findIndex(x => x.entryId === ui.inView.value)))
+  void goTo(firstFrom(matches.value, visibleItems.value.findIndex(x => x.entryId === ui.inView.value)))
 }, { debounce: 200 })
 
 /** This transcript's marks: the registry is the document's, shared with hidden tabs. */
@@ -621,7 +654,7 @@ onBeforeUnmount(() => {
 
 /** ⌥⌘↑ and ⌥⌘↓: to the prompt before or after the entry at the top of the view. */
 function toPrompt(dir: 1 | -1) {
-  const id = promptNear(props.session.items.value, ui.inView.value, dir)
+  const id = promptNear(visibleItems.value, ui.inView.value, dir)
   if (id) revealEntry(id)
 }
 </script>
@@ -671,6 +704,25 @@ function toPrompt(dir: 1 | -1) {
       class="relative w-full px-[13px]"
       :class="{ 'mt-4': b.role === 'user' }"
     >
+      <p
+        v-if="'steps' in b && historical.has(b)"
+        class="mb-1 text-xs text-dimmed"
+      >
+        Earlier history · outside the active context
+      </p>
+      <div
+        v-if="boundary?.parentId && b === currentGroups[0] && session.tree.value.byId.has(boundary.parentId)"
+        class="mb-1 text-center"
+      >
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          :label="historyOpen ? 'Hide earlier history' : 'Show earlier history'"
+          :aria-expanded="historyOpen"
+          @click="toggleHistory"
+        />
+      </div>
       <div
         data-slot="container"
         class="relative flex items-start pb-7"
@@ -682,11 +734,12 @@ function toPrompt(dir: 1 | -1) {
             v-if="'steps' in b"
             :session="session"
             :group="b"
-            :review-steps="reviewSteps(session.items.value, b)"
+            :historical="historical.has(b)"
+            :review-steps="reviewSteps(historical.has(b) ? history : session.items.value, b)"
             :live="joins && b === groups.at(-1)"
             :going="continues && b === groups.at(-1)"
-            :cut-from="cutFrom"
-            :rewindable="canRewind"
+            :cut-from="historical.has(b) ? Infinity : cutFrom"
+            :rewindable="historical.has(b) ? noRewind : canRewind"
             @rewind="emit('rewind', $event)"
           />
           <OmpMarkdown

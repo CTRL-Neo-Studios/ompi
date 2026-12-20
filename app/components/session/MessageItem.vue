@@ -8,6 +8,7 @@ import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 import { textOf } from '~/utils/omp/transcript'
+import { isInterruptedAbort } from '~/utils/omp/recovery'
 import type { Version } from '~/utils/omp/types'
 import { routeSlash, typedCommand } from '~/utils/omp/slash'
 import { mentionChip } from '~/utils/omp/mentions'
@@ -23,6 +24,7 @@ const props = defineProps<{
   session: Session
   item: Item
   canRewind?: boolean
+  historical?: boolean
   dropped?: boolean
   /** Where this step sits in its reply: the header goes on the first, the actions on the last. */
   place?: StepPlace
@@ -75,7 +77,8 @@ async function forgetMemory(id: string): Promise<void> {
 
 const textParts = computed(() => (props.item.kind === 'assistant' ? props.item.parts.filter((p): p is Extract<Part, { kind: 'text' }> => p.kind === 'text') : []))
 const label = computed(() => (props.item.kind !== 'event' ? props.session.entryLabels.value.get(props.item.entryId) : undefined))
-const canEdit = computed(() => props.item.kind === 'user' ? !props.item.audio : props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant)
+const readOnly = computed(() => props.historical || props.session.readOnly.value)
+const canEdit = computed(() => !readOnly.value && (props.item.kind === 'user' ? !props.item.audio : props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant))
 
 async function startEdit() {
   if (props.item.kind === 'user') draft.value = [typed.value ?? props.item.text]
@@ -141,6 +144,7 @@ const menu = computed<DropdownMenuItem[][]>(() => {
   const item = props.item
   if (item.kind === 'event') return []
   const s = props.session
+  if (readOnly.value) return []
   return [
     [
       ...(item.kind === 'user' && canEdit.value ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images)) }] : []),
@@ -169,8 +173,8 @@ const contextMenu = (): DropdownMenuItem[][] => {
     [
       { label: 'Copy', icon: 'i-lucide-copy', onSelect: copy },
       ...(canEdit.value ? [{ label: item.kind === 'user' ? 'Edit and resend' : 'Edit', icon: 'i-lucide-pencil', onSelect: startEdit }] : []),
-      ...(props.canRewind && !props.session.streaming.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
-      { label: 'Show in outline', icon: 'i-lucide-git-branch', onSelect: () => openView('outline', item.entryId) },
+      ...(props.canRewind && !props.session.streaming.value && !readOnly.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
+      ...(!props.historical ? [{ label: 'Show in outline', icon: 'i-lucide-git-branch', onSelect: () => openView('outline', item.entryId) }] : []),
     ],
     ...menu.value,
   ]
@@ -193,9 +197,10 @@ const goTo = (i: number) => {
 }
 const step = (d: -1 | 1) => goTo((siblings.value?.index ?? 0) + d)
 const firstLine = (text: string) => text.trim().split('\n')[0] || '(no text)'
+const cutOff = computed(() => props.item.kind === 'assistant' && props.item.aborted && isInterruptedAbort(props.session.tree.value.byId.get(props.item.entryId)))
 /** Continue and Retry only make sense on the conversation's newest reply, when nothing runs. */
 const isNewest = computed(() => {
-  if (props.item.kind !== 'assistant' || props.session.streaming.value) return false
+  if (props.item.kind !== 'assistant' || props.session.streaming.value || readOnly.value || cutOff.value) return false
   const last = props.session.items.value.findLast(i => i.kind !== 'event')
   return last?.kind === 'assistant' && last.entryId === props.item.entryId
 })
@@ -357,7 +362,7 @@ async function arm(e: Event) {
           :title="m.text"
         >{{ m.text }}</span>
         <UButton
-          v-if="session.caps.value.memory && !forgotten.has(m.id)"
+          v-if="!readOnly && session.caps.value.memory && !forgotten.has(m.id)"
           label="Forget"
           size="xs"
           variant="ghost"
@@ -545,7 +550,7 @@ async function arm(e: Event) {
         class="flex items-center gap-2"
       >
         <p class="text-xs text-dimmed">
-          Stopped.
+          {{ cutOff ? 'Cut off.' : 'Stopped.' }}
         </p>
         <!-- A plan's turn ends when it is proposed: its review, closed unanswered, opens again
              here (plans/W43 §3.6), and while it is open nothing is to be continued. -->
@@ -577,7 +582,7 @@ async function arm(e: Event) {
       class="acts"
       :class="{ shown: pages > 1 }"
     >
-      <template v-if="siblings && pages > 1">
+      <template v-if="siblings && pages > 1 && !readOnly">
         <component
           :is="armed ? UTooltip : Bare"
           text="Previous version"
@@ -641,7 +646,7 @@ async function arm(e: Event) {
       </component>
       <component
         :is="armed ? UTooltip : Bare"
-        v-if="canRewind"
+        v-if="canRewind && !readOnly"
         text="Rewind to here"
         :content="{ side: 'bottom' }"
       >
@@ -656,6 +661,7 @@ async function arm(e: Event) {
       </component>
       <component
         :is="armed ? UTooltip : Bare"
+        v-if="!historical"
         text="Show in outline"
         :content="{ side: 'bottom' }"
       >
@@ -670,6 +676,7 @@ async function arm(e: Event) {
       </component>
       <component
         :is="armed ? UDropdownMenu : Bare"
+        v-if="!readOnly"
         :items="armed ? menu : undefined"
       >
         <button

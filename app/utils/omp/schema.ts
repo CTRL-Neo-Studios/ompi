@@ -100,6 +100,7 @@ const base = { id: z.string(), parentId: z.string().nullable(), timestamp: z.str
 
 export const Entry = z.union([
   z.object({ ...base, type: z.literal('message'), message: Message }),
+  z.object({ ...base, type: z.literal('reset_boundary') }),
   // `role: 'prewalk'`: Prewalk's handoff to its model at the first edit (plans/W43 §3.5).
   // `role: 'fallback'`: omp's switch to a fallback model (with `fallback`) or back (without, plans/W44 §3.9).
   z.object({ ...base, type: z.literal('model_change'), model: z.string(), role: z.string().optional().catch(undefined), fallback: z.object({ from: z.string().optional(), trigger: z.string().optional(), reason: z.string().optional() }).optional().catch(undefined) }),
@@ -128,6 +129,8 @@ export const Entry = z.union([
   // §3.1); it may ride on another of the bridge's messages, so it gets a type of its own.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.string().startsWith('ompi-'), details: z.object({ edited: z.array(z.string()).min(1) }) })
     .transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'artifacts_edited' as const, names: e.details.edited })),
+  // Keep the raw edit: get_state can hide fields a replacement would discard.
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('user_todo_edit'), data: z.object({ phases: z.unknown() }) }),
   // The memories omp recalled into a session's first turn (plans/W9-memory.md §6); written just
   // before that turn's user message. Empty when nothing matched or recall failed.
   z.object({ ...base, type: z.literal('custom'), customType: z.literal('memory_recall'), data: z.object({ memories: z.array(z.object({ id: z.string(), text: z.string() })).catch([]) }) }),

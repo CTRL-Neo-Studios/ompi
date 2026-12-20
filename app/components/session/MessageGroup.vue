@@ -15,6 +15,7 @@ import { reviewFiles } from '~/utils/omp/insights'
 const props = defineProps<{
   session: Session
   group: ItemGroup
+  historical?: boolean
   reviewSteps?: Item[]
   /** The live turn continues this reply. */
   live?: boolean
@@ -149,6 +150,7 @@ const changes = computed(() => !unfinished.value && props.reviewSteps ? reviewFi
             <MessageItem
               :session="session"
               :item="group.steps[r.step]!"
+              :historical="historical"
               :place="placeOf(r.step)"
               :reply-text="replyText"
               :can-rewind="rewindable.has(group.start + r.step)"
