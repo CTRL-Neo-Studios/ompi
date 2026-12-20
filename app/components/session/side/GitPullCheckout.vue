@@ -90,7 +90,7 @@ async function showChanges(cwd: string) {
     tabs.openSession({ cwd, workspaceId, model: w?.prefs.model })
   }
   await nextTick()
-  openGit('changes')
+  openGit(local.value?.result === 'conflict' ? 'conflicts' : 'changes')
 }
 
 async function checkout() {
@@ -192,7 +192,7 @@ async function remove(remote: boolean) {
   >
     <p>{{ local.plan.branch }} · {{ local.plan.cwd }}</p>
     <p v-if="local.result === 'conflict'">
-      Git stopped on conflicts. Resolve and Continue in Changes, or Abort. Return here to review and push separately.
+      Git stopped in the new worktree. Resolve the files and continue the merge there, then return here to review and push separately.
     </p>
     <p v-else-if="local.result === 'merged'">
       Merged locally. Nothing pushed.

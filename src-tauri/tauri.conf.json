@@ -55,7 +55,7 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": "all",
-    "resources": ["resources/ompi-bridge.ts"],
+    "resources": ["resources/ompi-bridge.ts", "resources/git-conflicts.ts", "resources/merge-input.ts"],
     "macOS": {
       "signingIdentity": "-"
     },

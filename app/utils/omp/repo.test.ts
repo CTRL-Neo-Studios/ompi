@@ -1,6 +1,6 @@
 // bun test app/utils/omp/repo.test.ts
 import { describe, expect, test } from 'bun:test'
-import { Issue, Pull, branchRows, checksLine, checksOf, conversation, defaultFavourites, deleteBranchQuestion, diverged, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, issueState, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, recentBranches, takeSide, tracking, updateArgs, waitsOn, worktreeFolder } from './repo'
+import { Issue, Pull, branchRows, checksLine, checksOf, conversation, defaultFavourites, deleteBranchQuestion, diverged, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, issueState, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, recentBranches, tracking, updateArgs, waitsOn, worktreeFolder } from './repo'
 import type { Branch, Commit } from './repo'
 
 const R = (code: number, err: string, out = '') => ({ code, out, err, cut: false })
@@ -133,13 +133,6 @@ describe('repo', () => {
       { path: 'new.ts', origPath: 'old.ts', additions: 2, deletions: 0 },
     ])
     expect(parseStashes('stash@{0}\0On dev: ompi: put aside before switching to main\x001700000000\n')).toEqual([{ ref: 'stash@{0}', message: 'ompi: put aside before switching to main', date: 1700000000000 }])
-  })
-
-  test('mine and theirs swap during a rebase', () => {
-    expect(takeSide('merge', 'mine')).toBe('--ours')
-    expect(takeSide('rebase', 'mine')).toBe('--theirs')
-    expect(takeSide('rebase', 'theirs')).toBe('--ours')
-    expect(takeSide('unmerged-index', 'mine')).toBe('--theirs')
   })
 
   test('pull requests: checks, trouble in words, the remote, a draft', () => {

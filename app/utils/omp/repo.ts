@@ -39,8 +39,6 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export const inTheWay = (e: unknown): boolean => /commit your changes or stash them|would be overwritten by|You have unstaged changes|contains uncommitted changes|Your index contains uncommitted/i.test(message(e))
 /** `git branch -d` refused: the branch holds commits no other has. */
 export const notMerged = (e: unknown): boolean => /not fully merged/.test(message(e))
-/** A merge, rebase, cherry-pick, revert or pull stopped on conflicts. */
-export const stopped = (e: unknown): boolean => /CONFLICT|Could not apply|fix conflicts|after resolving the conflicts/.test(message(e))
 /** `git fetch <remote> <branch>:<branch>` refused: the branch and the remote's have both moved. */
 export const diverged = (e: unknown): boolean => /non-fast-forward/.test(message(e))
 
@@ -409,15 +407,10 @@ export const parseStashes = (out: string): Stash[] => out.split('\n').filter(Boo
 export const ASIDE = 'ompi: put aside before '
 
 /** A merge, rebase, cherry-pick or revert that stopped: what Abort and Continue run. */
-export function operationArgs(op: string, step: 'abort' | 'continue'): string[] {
-  if (op === 'merge' || op === 'unmerged-index') return step === 'abort' ? ['merge', '--abort'] : ['commit', '--no-edit']
+export function operationArgs(op: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'am', step: 'abort' | 'continue'): string[] {
+  if (op === 'merge' && step === 'continue') return ['commit', '--no-edit']
   return [op, `--${step}`]
 }
-/** Which side `git checkout` takes for "mine". During a rebase git's "ours" is the branch being
- *  rebased onto, and when changes put aside come back (`unmerged-index`) "theirs" is those
- *  changes: in both, mine is "theirs". */
-export const takeSide = (op: string | null, side: 'mine' | 'theirs'): '--ours' | '--theirs' =>
-  (op === 'rebase' || op === 'unmerged-index') === (side === 'mine') ? '--theirs' : '--ours'
 
 // Questions asked first (plans/W33 §3.2 "Questions").
 

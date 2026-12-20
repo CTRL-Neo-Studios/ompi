@@ -396,7 +396,7 @@ export function useTabs(): Tabs {
         return
       }
       if (s?.gitDrafts.size && !await useOverlay().create(ConfirmModal, { destroyOnClose: true }).open({
-        title: 'Discard unsent GitHub edits?',
+        title: 'Discard unsaved Git edits?',
         description: [...s.gitDrafts].map(key => key.slice(1).replaceAll('/', ' / ')).join('\n'),
         action: 'Discard and close',
       }).result) return

@@ -15,6 +15,7 @@ import { homedir } from 'node:os'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
 const VERSION = 27
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
@@ -676,6 +677,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
     if (!vcs.requireGit) throw new Error('this omp version has no git engine ompi can use')
     return vcs.requireGit(gitCwd(ctx))
   }
+  // GitModel can implicitly add every file, including the unresolved ones.
+  const requireResolved = async (ctx: CommandContext) => {
+    if (await hasUnmerged((await requireRepo(ctx)).info().repoRoot)) throw new Error('Resolve conflicts first.')
+  }
   const gitModel = async (ctx: CommandContext): Promise<GitModelLike> => {
     const { GitModel } = await loadGit()
     if (!GitModel) throw new Error('this omp version has no git engine ompi can use')
@@ -1193,6 +1198,24 @@ export default function ompiBridge(pi: ExtensionApi): void {
       }
     },
 
+    async 'git.conflicts'(a, ctx) {
+      if (a.probe === true) {
+        if (!(await loadVcs()).gitInfo?.(gitCwd(ctx))) return { empty: true }
+        const repo = await requireRepo(ctx)
+        const { repoRoot } = repo.info()
+        if (!await repo.operationKind() && !await hasUnmerged(repoRoot)) return { empty: true }
+        const list = await listConflicts(repoRoot)
+        return list.operation === 'unmerged-index' && !list.files.length ? { empty: true } : list
+      }
+      return listConflicts(a.root === undefined ? (await requireRepo(ctx)).info().repoRoot : str(a.root, 'root'))
+    },
+    async 'git.conflictRead'(a, ctx) {
+      return readConflict((await requireRepo(ctx)).info().repoRoot, a)
+    },
+    async 'git.conflictSave'(a, ctx) {
+      return saveConflict((await requireRepo(ctx)).info().repoRoot, a)
+    },
+
     /** One file's change: git's unified diff (`text`), a picture's two versions (`image`),
      *  `binary`, a conflicted file with its markers (`conflict`), or `tooLarge`, since a reply
      *  past omp's 1 MiB frame limit never arrives (§6). Untracked files read as all added. */
@@ -1201,10 +1224,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const path = str(a.path, 'path')
       const abs = pathResolve(repo.info().repoRoot, path)
       const staged = a.staged === true
-      if (a.kind === 'conflicted') {
-        const text = await readFile(abs, 'utf8')
-        return text.length > DIFF_MAX ? { kind: 'tooLarge', bytes: text.length } : { kind: 'conflict', text }
-      }
+      if (a.kind === 'conflicted') return conflictDiff(repo.info().repoRoot, path)
       if (a.kind === 'untracked') {
         const data = await readFile(abs)
         if (data.includes(0)) return IMAGE.test(path) && data.length <= IMAGE_MAX ? { kind: 'image', new: dataUrl(path, data) } : { kind: 'binary' }
@@ -1304,16 +1324,19 @@ export default function ompiBridge(pi: ExtensionApi): void {
 
     /** Stage the files `paths` names, or everything without it (plans/W10 §3.2). */
     async 'git.stage'(a, ctx) {
+      await requireResolved(ctx)
       await (await gitModel(ctx)).stage(a.paths === undefined ? undefined : gitPaths(a.paths))
       return {}
     },
     async 'git.unstage'(a, ctx) {
+      await requireResolved(ctx)
       await (await gitModel(ctx)).unstage(a.paths === undefined ? undefined : gitPaths(a.paths))
       return {}
     },
     /** Throw away the unstaged changes of the files `paths` names; an untracked one is deleted.
      *  Staged changes are left: unstage them first. */
     async 'git.discard'(a, ctx) {
+      await requireResolved(ctx)
       const want = new Set(gitPaths(a.paths).map(f => f.path))
       const m = await gitModel(ctx)
       await m.refresh()
@@ -1325,12 +1348,14 @@ export default function ompiBridge(pi: ExtensionApi): void {
     /** Apply one hunk's patch: to the index (`cached`), to the working tree, or undo it
      *  (`reverse`). How the view stages, unstages and throws away a hunk. */
     async 'git.apply'(a, ctx) {
+      await requireResolved(ctx)
       await (await gitModel(ctx)).applyPatch(str(a.patch, 'patch'), { cached: a.cached === true, reverse: a.reverse === true })
       return {}
     },
     /** Commit what is staged, or everything when nothing is; `amend` replaces the last commit
      *  with what is staged and this message. Hooks run; a refusal comes back as the error. */
     async 'git.commit'(a, ctx) {
+      await requireResolved(ctx)
       const message = str(a.message, 'message')
       const amend = a.amend === true
       const m = await gitModel(ctx)
@@ -1345,6 +1370,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     /** A commit message for what is staged (everything gets staged when nothing is, as in
      *  omp's `/git`), written by the model omp picks for commits. */
     async 'git.message'(_a, ctx) {
+      await requireResolved(ctx)
       const { generateGitCommit } = await loadCommit()
       if (!generateGitCommit) throw new Error('this omp version can\'t write commit messages for ompi')
       const { commit: c, validationError } = await generateGitCommit({ cwd: gitCwd(ctx), stageIfEmpty: true })

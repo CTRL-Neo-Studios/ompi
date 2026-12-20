@@ -1,6 +1,6 @@
 # W71 — Resolve Git conflicts file by file — plan
 
-Written 19 December 2026. Status: agreed as proposed, not built. Supersedes the “no three-way editor” part
+Written 19 December 2026. Status: built. Supersedes the “no three-way editor” part
 of [W33.D12](W33-git-window.md). Reference: [JetBrains' conflict workflow](https://www.jetbrains.com/help/idea/resolve-conflicts.html).
 This is a local Git feature, not a GitHub-only action. [W70](W70-pull-request-workflow.md) is one way in.
 
@@ -139,3 +139,17 @@ with the correct target and permissions, then refresh the PR. Never merge the PR
 | W71.2 | Full editor and draft lifecycle. | In one file take a local line, an incoming line, delete a third and type a fourth. Verify both clean edits survive; test both orders, base, undo/redo, next conflict, narrow layout and keyboard. Include changes beyond line 2,000, CRLF, no final newline and marker-like content. |
 | W71.3 | Apply, stale-state checks, recovery and finish. | Change the file or index externally, fail staging, dismiss and reopen, switch repositories, abort and continue. Compare saved bytes, staged diff, unresolved index and final commit tree with the intended result. |
 | W71.4 | Walk the three-file example in the app, then the W70 handoff. | Resolve after a real local pull, preserve the chat draft, inspect the result before continuing. Check no implicit push, remote update or model request. GitHub writes follow W70.D4. |
+
+## 8. Findings and limits
+
+In disposable repositories with Git 2.56.0, merge and cherry-pick put the current version in
+stage 2. Rebase put the updated base there and the replayed commit in stage 3; a second stop on
+the same path had new inputs. Revert used the reverted commit as base and its parent as the
+incoming side. A conflicted stash pop left the stash intact and no operation head. Linked
+worktrees had separate indexes. An external edit changed the working file but not the stages.
+
+A resolution needs the whole file. The ordinary diff viewer stops at 2,000 lines and the bridge
+has a 1 MiB frame limit. The editor accepts complete UTF-8 inputs up to 300,000 bytes each when
+the whole comparison fits the reply. Oversized files and unsupported conversions keep safe
+whole-file choices or external editing. Symlinks, submodules and conflicts spanning multiple
+index paths require Git outside ompi. Drafts are local to the open session.

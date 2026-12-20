@@ -171,4 +171,4 @@ closed with a comment and reopened. Checked the writes against GitHub.
 
 **Not proved live:** a second reviewer requesting changes and approving (GitHub forbids both
 on one's own request), team and fork permissions, protected branch updates, auto-merge, merge
-queue and branch deletion. Conflicts use Changes until [W71](W71-conflict-resolution.md).
+queue and branch deletion. Local conflicts open the [W71 resolver](W71-conflict-resolution.md).

@@ -157,8 +157,9 @@ describe('checkout and cleanup', () => {
       if (args[0] === 'status') return `# branch.oid ${tip}\n# branch.head pr-42-aaaaaaaa\n`
       if (args[0] === 'merge') {
         expect(cwd).toBe('/work/app-pr-42-aaaaaaaa')
-        throw new Error('CONFLICT (content)')
+        throw new Error('Git stopped')
       }
+      if (args[0] === 'ls-files') return `100644 ${head} 2\tf.txt\0`
       if (args[0] === 'show') return `${head} ${base}`
       if (args[0] === 'diff') return 'f.txt | 1 +'
       if (args[1] === 'get-url') return 'git@github.com:person/app.git'

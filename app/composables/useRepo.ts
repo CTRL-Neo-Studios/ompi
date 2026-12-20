@@ -10,7 +10,8 @@ import ConfirmModal from '~/components/ConfirmModal.vue'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import type { GitStatus } from '~/utils/omp/git'
-import { ALL_BRANCHES, ASIDE, GitError, PullRow, REPO_FIELDS, RepoInfo, gitWords, ghTrouble, inTheWay, parseRefs, refsArgs, runner, stopped } from '~/utils/omp/repo'
+import { ALL_BRANCHES, ASIDE, GitError, PullRow, REPO_FIELDS, RepoInfo, gitWords, ghTrouble, inTheWay, parseRefs, refsArgs, runner } from '~/utils/omp/repo'
+import { useConflicts } from './useConflicts'
 import type { LogFilter, Question, Refs } from '~/utils/omp/repo'
 import { inside } from '~/utils/paths'
 import { pullRunner, repoTarget, sameRepo } from '~/utils/omp/pulls'
@@ -22,6 +23,9 @@ export interface ActOptions {
   /** It changes files in the working tree: it waits while omp works there, and offers to put
    *  changes aside when git refuses over them. */
   files?: boolean
+  /** The resolver handles its own index, retries and failures. Never offer a stash there. */
+  resolving?: boolean
+  restoring?: boolean
   /** What the live line says while it runs ("Pushing dev"). */
   live?: string
 }
@@ -54,10 +58,11 @@ export function sessionRepo(session: Session) {
 /** Tabs keep their own checkout and remote, but serialize writes with the session's Git view. */
 export function useBoundRepo(session: Session, location: GitLocation, key: string) {
   const { repo, status } = sessionRepo(session)
-  return useRepo(session, status, repo.refresh, { ...location, key, busy: repo.busy, tick: repo.tick, branch: repo.loadBranchPull })
+  return useRepo(session, status, repo.refresh, { ...location, key, busy: repo.busy, tick: repo.tick, conflicts: repo.conflicts, branch: repo.loadBranchPull })
 }
 
-function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: () => Promise<void>, bound?: GitLocation & { key: string, busy: Ref<boolean>, tick: Ref<number>, branch: () => Promise<void> }) {
+function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: () => Promise<void>, bound?: GitLocation & { key: string, busy: Ref<boolean>, tick: Ref<number>, conflicts: ReturnType<typeof useConflicts>, branch: () => Promise<void> }) {
+  const conflicts = bound?.conflicts ?? useConflicts(session)
   const toast = useToast()
   const overlay = useOverlay()
   const tabs = useTabs()
@@ -141,10 +146,14 @@ function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: (
   }
 
   /** A session ompi has open in this repository runs a turn (D4). */
-  const ompWorking = computed(() => !!root.value && tabs.tabs.value.some((t) => {
-    const s = t.kind === 'session' ? tabs.sessionOf(t.id) : undefined
-    return !!s?.streaming.value && inside(root.value!, s.target.cwd) !== undefined
-  }))
+  const ompWorking = computed(() => {
+    const stop = conflicts.showing.value?.stop
+    const cwd = bound?.root ?? stop?.folder ?? root.value
+    return !!cwd && tabs.tabs.value.some((t) => {
+      const s = t.kind === 'session' ? tabs.sessionOf(t.id) : undefined
+      return !!s?.streaming.value && (inside(cwd, s.target.cwd) !== undefined || (!!stop && inside(stop.list.root, s.target.cwd) !== undefined))
+    })
+  })
 
   const ask = (q: Question & { safe?: boolean }): Promise<boolean> => overlay.create(ConfirmModal, { destroyOnClose: true }).open(q).result as Promise<boolean>
   const busy = bound?.busy ?? ref(false)
@@ -156,17 +165,34 @@ function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: (
       return false
     }
     busy.value = true
-    if (bound) {
-      session.gitAction.value = bound.key
-      session.gitFailures.delete(bound.key)
-    }
+    const cwd = root.value
+    const foreground = tabs.activeSession.value === session && (!bound || session.gitVisible.value === bound.key)
+    if (bound) session.gitFailures.delete(bound.key)
+    if (bound || o.files) session.gitAction.value = bound?.key ?? '/git'
     if (o.live) session.gitWork.value = o.live
-    try {
-      await fn()
+    async function unmerged(restoring = false, open = foreground) {
+      if (!cwd || !await run.git(['ls-files', '-u', '-z'], cwd)) return false
+      const list = await session.gitConflicts(cwd)
+      if (!list.files.length) return false
+      conflicts.stopped(list, bound?.root, restoring, open && (!bound || session.gitVisible.value === bound.key))
       return true
     }
+    try {
+      if (o.files && !o.resolving && await unmerged(false, false)) throw new Error('Resolve the conflicts in Changes before starting another operation.')
+      try {
+        await fn()
+      }
+      catch (e) {
+        if (o.files && !o.resolving) {
+          if (await unmerged(o.restoring)) return false
+          if (!o.restoring && inTheWay(e) && cwd) return await aside(what, fn, e, cwd, unmerged)
+        }
+        throw e
+      }
+      return !o.files || o.resolving || !await unmerged(o.restoring)
+    }
     catch (e) {
-      if (o.files && inTheWay(e)) return await aside(what, fn, e)
+      if (o.resolving) throw e
       report(what, e)
       return false
     }
@@ -178,47 +204,46 @@ function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: (
   }
   /** git refused over uncommitted changes: say so in its words, then, if asked, put them aside,
    *  do it, and bring them back. Changes that don't go back cleanly stay under Stashed. */
-  async function aside(what: string, fn: () => Promise<unknown>, e: unknown): Promise<boolean> {
-    const ok = await ask({ title: `Uncommitted changes are in the way`, description: `git won't ${what} over them:\n${errorText(e)}`, action: 'Put my changes aside, then bring them back', safe: true })
+  async function aside(what: string, fn: () => Promise<unknown>, e: unknown, cwd: string, unmerged: (restoring?: boolean) => Promise<boolean>): Promise<boolean> {
+    const before = await session.gitConflicts(cwd)
+    if (before.files.length || before.operation !== 'unmerged-index') throw e
+    session.gitWork.value = undefined
+    const ok = await ask({ title: 'Uncommitted changes are in the way', description: `git won't ${what} over them:\n${errorText(e)}\nIf Git stops, restore your changes later from Stashed.`, action: 'Put my changes aside, then bring them back', safe: true })
     if (!ok) return false
-    try {
-      await run.git(['stash', 'push', '--include-untracked', '-m', `${ASIDE}${what}`])
-    }
-    catch (e2) {
-      report('put the changes aside', e2)
-      return false
-    }
-    let done = true
+    session.gitWork.value = 'Putting changes aside'
+    const now = await session.gitConflicts(cwd)
+    if (now.files.length || now.step !== before.step || now.index !== before.index || cwd !== root.value) throw new Error('The repository changed. Try again.')
+    const top = () => run.git(['stash', 'list', '-1', '--format=%H'], cwd)
+    const previous = await top()
+    await run.git(['stash', 'push', '--include-untracked', '-m', `${ASIDE}${what}`], cwd)
+    const saved = await top()
+    if (!saved || saved === previous) throw new Error('Git did not put aside any changes. Check Changes before retrying.')
+    session.gitWork.value = `Retrying: ${what}`
     try {
       await fn()
     }
-    catch (e3) {
-      done = false
-      report(what, e3)
+    catch (reason) {
+      if (!await unmerged()) report(what, reason)
+      toast.add({ title: 'Changes still put aside', description: 'When the operation is finished, bring them back from Stashed in Changes.', color: 'warning' })
+      return false
     }
+    if (await unmerged()) return false
+    if ((await session.gitConflicts(cwd)).operation !== 'unmerged-index' || await top() !== saved) {
+      toast.add({ title: 'Your changes are still under Stashed in Changes.', color: 'warning' })
+      return true
+    }
+    session.gitWork.value = 'Restoring changes'
     try {
-      await run.git(['stash', 'pop'])
+      await run.git(['stash', 'pop'], cwd)
     }
-    catch (e4) {
-      // git's own report here is its whole status; the files show in Changes anyway.
-      const conflicts = stopped(e4)
-      if (conflicts) part.value = 'changes'
-      toast.add({
-        title: 'Your changes are still put aside',
-        description: conflicts ? 'They clash with what is here now: resolve the conflicts in Changes. The copy put aside stays under Stashed until you drop it.' : `They didn't go back, so they stay under Stashed in Changes: ${errorText(e4).split('\n')[0]}`,
-        color: 'warning',
-      })
+    catch (reason) {
+      if (!await unmerged(true)) report('restore the changes from Stashed', reason)
     }
-    return done
+    return true
   }
   function report(what: string, e: unknown): void {
     if (bound) {
       session.gitFailures.set(bound.key, `Couldn’t ${what}: ${errorText(e)}`)
-      return
-    }
-    if (stopped(e)) {
-      part.value = 'changes'
-      toast.add({ title: 'Stopped on conflicts', description: 'Resolve them in Changes, then Continue, or Abort.', color: 'warning' })
       return
     }
     toast.add({ title: `Couldn't ${what}`, description: e instanceof GitError ? gitWords(e.result) : errorText(e), color: 'error' })
@@ -231,6 +256,6 @@ function useRepo(session: Session, status: Ref<GitStatus | undefined>, reload: (
   const asked = { seq: 0 }
   /** Bumped by the view's refresh: the parts that read GitHub read it again. */
   const tick = bound?.tick ?? ref(0)
-  return { session, run, root, refs, cur, loadRefs, part, filter, showHistory, remote, github, branchPull, me, loadGithub, loadBranchPull, ready, ompWorking, ask, busy, act, report, refresh, asked, tick }
+  return { session, run, root, refs, cur, loadRefs, part, filter, showHistory, remote, github, branchPull, me, loadGithub, loadBranchPull, ready, ompWorking, ask, busy, act, report, refresh, asked, tick, conflicts }
 }
 export type Repo = ReturnType<typeof useRepo>

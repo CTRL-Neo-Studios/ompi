@@ -30,6 +30,8 @@ import { isRunning, parseLspStatus } from '~/utils/omp/servers'
 import type { Service } from '~/utils/omp/servers'
 import { GitDiff, GitStatus, RunResult, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
+import { ConflictList, ConflictRead, ConflictSaved } from '~/utils/omp/conflicts'
+import type { ConflictTarget, ConflictWrite } from '~/utils/omp/conflicts'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
 import { versionsAt } from '~/utils/omp/versions'
@@ -1098,6 +1100,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** Another of the project's folders the Git view shows; none for the session's own. */
   const gitFolder = ref<string | undefined>(target.gitFolder)
   async function setGitFolder(path: string | undefined): Promise<void> {
+    if (gitAction.value) throw new Error('Wait for the Git operation to finish before changing folders.')
     await bridge.call('git.folder', { path: path ?? null }, GitFolderReply)
     gitFolder.value = target.gitFolder = path
   }
@@ -1435,6 +1438,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** The repository around the session's folder, with omp's git engine (plans/W10). */
     gitStatus: afterStart(async () => (lastGit.value = await bridge.call('git.status', {}, GitStatus))),
     lastGit,
+    gitConflictProbe: afterStart(() => bridge.call('git.conflicts', { probe: true }, z.union([ConflictList, z.object({ empty: z.literal(true) })]))),
+    gitConflicts: afterStart((root?: string) => bridge.call('git.conflicts', { root }, ConflictList)),
+    gitConflictRead: afterStart((target: ConflictTarget) => bridge.call('git.conflictRead', target, ConflictRead)),
+    gitConflictSave: afterStart((write: ConflictWrite) => bridge.call('git.conflictSave', write, ConflictSaved, RUN_WAIT_MS)),
     /** One file's change; `staged` for what is in the index. */
     gitDiff: afterStart((file: GitFile, staged: boolean) => bridge.call('git.diff', { path: file.path, origPath: file.origPath, kind: file.kind, staged }, GitDiff)),
     /** Stage these files, or everything without `paths`. */

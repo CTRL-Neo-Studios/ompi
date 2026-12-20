@@ -484,6 +484,12 @@ watch(
         >
           <pre class="overflow-x-auto font-mono text-xs whitespace-pre text-default">{{ c.text }}</pre>
         </div>
+        <div class="flex flex-col gap-2 first:mt-[calc(var(--ui-header-height)+1rem)] empty:hidden">
+          <GitConflictNotice
+            :session="session"
+            :active="active"
+          />
+        </div>
         <UAlert
           v-for="[key, message] in gitFailures"
           :key="key"

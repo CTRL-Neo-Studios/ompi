@@ -1,7 +1,7 @@
 // W70.5. GitHub's merge policy, checks and conversations for one exact revision.
 import { z } from 'zod'
 import { webUrl } from '../links'
-import { checksOf, stopped, worktreeFolder } from './repo'
+import { checksOf, worktreeFolder } from './repo'
 import type { CheckState, Pull, Runner } from './repo'
 import { remoteRepo, sameRepo } from './pulls'
 import type { PullTarget } from './pulls'
@@ -377,7 +377,7 @@ export async function mergeBaseLocally(run: Runner, plan: PullCheckout) {
     return 'merged'
   }
   catch (e) {
-    if (stopped(e) || (await run.git(['diff', '--name-only', '--diff-filter=U'], plan.cwd)).trim()) return 'conflict'
+    if (await run.git(['ls-files', '-u', '-z'], plan.cwd)) return 'conflict'
     throw e
   }
 }
