@@ -61,7 +61,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | — |
+| W72 | Queue and session control: steer or recover queued messages, edit to-dos, save a handoff, reconnect or clear context, and resume interrupted work explicitly. Agreed as proposed | [plans/W72-queue-and-session-control.md](plans/W72-queue-and-session-control.md) |
 
 ## Later
 
