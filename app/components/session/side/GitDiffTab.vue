@@ -4,16 +4,19 @@
 // working tree (not staged, or staged), its hunks can be staged, unstaged or thrown away as in
 // Changes, and it reads again when the repository does.
 import type { Session } from '~/composables/useSession'
+import type { Repo } from '~/composables/useRepo'
 import { errorText } from '~/utils/background'
 import { discardQuestion, hunkPatch } from '~/utils/omp/git'
 import type { GitDiff, HunkAction } from '~/utils/omp/git'
 
-const props = defineProps<{ session: Session, where: DiffWhere, path: string, active: boolean }>()
-const { repo, status } = sessionRepo(props.session)
+const props = defineProps<{ session: Session, bound?: Repo, where: DiffWhere, path: string, active: boolean }>()
+const { repo: current, status } = sessionRepo(props.session)
+const repo = props.bound ?? current
 
 const working = computed(() => props.where === 'staged' || props.where === 'unstaged')
 /** The file as the working tree lists it now, for a change there. */
 const file = computed(() => {
+  if (!working.value) return
   const s = status.value?.repo ? status.value : undefined
   return (props.where === 'staged' ? s?.staged : props.where === 'unstaged' ? s?.unstaged : undefined)?.find(f => f.path === props.path)
 })
@@ -39,7 +42,7 @@ async function load(): Promise<void> {
       diff.value = out.length >= CUT ? { kind: 'tooLarge', bytes: out.length } : /^Binary files /m.test(out) ? { kind: 'binary' } : { kind: 'text', diff: out }
     }
     else {
-      const patch = await repo.run.gh(['api', `repos/{owner}/{repo}/pulls/${props.where.slice(2)}/files`, '--paginate', '--jq', `.[] | select(.filename == ${JSON.stringify(props.path)}) | .patch`])
+      const patch = await repo.run.gh(['api', `repos/{owner}/{repo}/pulls/${props.where.slice(2)}/files`, '--paginate', '--jq', `.[] | select(.filename == ${JSON.stringify(props.path)}) | .patch // empty`])
       diff.value = patch.trim() ? { kind: 'text', diff: patch } : undefined
       if (!diff.value) note.value = 'GitHub doesn\'t give this file\'s change: it is binary or too large.'
     }

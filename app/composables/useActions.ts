@@ -3,7 +3,7 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
 import type { Ref } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
-import { openGit, openView, revealEntry, useUi } from './useUi'
+import { openGit, openPull, openView, revealEntry, useUi } from './useUi'
 import { SCOPES, useWorkspaces } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
 import { useOpenCollab, useSessionTools } from './useSessionTools'
@@ -147,6 +147,7 @@ export function useActions(scope: Ref<string>) {
           { label: 'New branch…', icon: 'i-lucide-git-branch-plus', disabled: !s.caps.value.git, onSelect: () => openGit('new-branch') },
           { label: 'Show the history', icon: 'i-lucide-history', disabled: !s.caps.value.git, onSelect: () => openGit('history') },
           { label: 'Pull requests', icon: 'i-lucide-git-pull-request', disabled: !s.caps.value.git, onSelect: () => openGit('pulls') },
+          { label: 'New pull request…', icon: 'i-lucide-git-pull-request-create', disabled: !s.caps.value.git, onSelect: () => openPull('new') },
           // Plugins' views (plans/W24-creator-mode.md §3.4), in the sidebar.
           ...pluginViews.views.value.map(v => ({ label: `Show ${v.title}`, suffix: v.plugin, icon: v.icon, onSelect: () => openView('plugin-view', v.key) })),
           { label: 'Review changes…', icon: 'i-lucide-scan-search', disabled: s.streaming.value, onSelect: () => s.prompt('/review') },

@@ -25,6 +25,7 @@ const ui = useUi()
 const toast = useToast()
 
 const resolved = props.session
+const gitFailures = computed(() => [...resolved.gitFailures].filter(([key]) => key !== resolved.gitVisible.value))
 const session = toRef(props, 'session')
 provideSession(resolved)
 const resumePicker = ref(false)
@@ -483,6 +484,16 @@ watch(
         >
           <pre class="overflow-x-auto font-mono text-xs whitespace-pre text-default">{{ c.text }}</pre>
         </div>
+        <UAlert
+          v-for="[key, message] in gitFailures"
+          :key="key"
+          color="error"
+          variant="subtle"
+          :description="message"
+          :actions="[{ label: 'Return to tab', onClick: () => openView('pull', key) }]"
+          close
+          @update:open="session.gitFailures.delete(key)"
+        />
         <UAlert
           v-if="session.retry.value"
           color="warning"

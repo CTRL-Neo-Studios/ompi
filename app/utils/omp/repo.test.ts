@@ -173,6 +173,7 @@ describe('repo', () => {
     expect(listEdit('label', ['bug', 'ui'], ['ui', 'docs', 'parser'])).toEqual(['--add-label', 'docs,parser', '--remove-label', 'bug'])
     expect(listEdit('reviewer', ['kai'], ['kai'])).toEqual([])
     const base = Pull.parse({
+      id: 'PR_7', headRefOid: 'a'.repeat(40), baseRefOid: 'b'.repeat(40),
       number: 7, title: 'T', state: 'OPEN', isDraft: false, author: { login: 'ana' }, headRefName: 'h', baseRefName: 'main', updatedAt: '', body: '', url: '',
       reviews: [], commits: [], additions: 0, deletions: 0,
       comments: [{ id: 'IC_1', author: { login: 'kai' }, body: 'hi', createdAt: '2026-12-12T10:00:00Z', viewerDidAuthor: false }, { id: 'IC_2', author: { login: 'ana' }, body: 'yo', createdAt: '2026-12-12T11:00:00Z', viewerDidAuthor: true }],

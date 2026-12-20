@@ -182,6 +182,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
   const gitWork = ref<string>()
+  const gitAction = ref<string>()
+  const gitVisible = ref<string>()
+  const gitDrafts = reactive(new Set<string>())
+  const gitFailures = reactive(new Map<string, string>())
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -1453,6 +1457,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     gitRun: afterStart((program: 'git' | 'gh', args: string[], cwd?: string) => bridge.call('git.run', { program, args, cwd }, RunResult, RUN_WAIT_MS)),
     /** What the Git view is doing that goes on the live line ("Pushing dev"), while it runs. */
     gitWork,
+    gitAction,
+    gitVisible,
+    gitDrafts,
+    gitFailures,
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),

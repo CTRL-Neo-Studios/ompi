@@ -17,6 +17,7 @@ import { jobGlyph } from '~/utils/omp/jobs'
 import type { ToolView } from '~/utils/omp/transcript'
 import { ciWatch } from '~/utils/omp/ci'
 import { checkoutOf, refOf } from '~/utils/omp/refs'
+import { toolPull } from '~/utils/omp/pulls'
 
 const props = defineProps<{ call: ToolView, streaming?: boolean }>()
 const approval = useApproval(() => props.call.id)
@@ -136,7 +137,7 @@ function contextMenu(): MenuItems {
     // A commit omp made opens in its tab (plans/W49 §3.1).
     ...(v.commits ? [...v.commits.map(c => ({ label: v.commits!.length > 1 ? `Show “${c.subject}”` : 'Show commit', icon: 'i-lucide-git-commit-horizontal', onSelect: () => openCommit(c.sha) })), ...v.commits.map(c => copyItem(v.commits!.length > 1 ? `Copy hash of “${c.subject}”` : 'Copy hash', c.sha))] : []),
     // A pull request omp opened, updated or checked out opens in its tab (plans/W47 §3.8).
-    ...(v.pull && session?.caps.value.git ? [{ label: `Show pull request #${v.pull}`, icon: 'i-lucide-git-pull-request', onSelect: () => openPull(v.pull!) }] : []),
+    ...(v.pull && session?.caps.value.git ? [{ label: `Show pull request #${v.pull}`, icon: 'i-lucide-git-pull-request', onSelect: () => openPull(toolPull(v.pull!, props.call.args, v.output)) }] : []),
     // The files an edit or write changed, each opening on its diff in the Git view (plans/W10 §3.4).
     ...(session?.caps.value.git ? changed.value.map(p => ({ label: changed.value.length > 1 ? `Show ${baseName(p)} in Git` : 'Show in Git', icon: 'i-lucide-git-compare', onSelect: () => void showFileInGit(session, p).catch(() => openView('git', p)) })) : []),
   ]

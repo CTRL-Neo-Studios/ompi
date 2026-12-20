@@ -3,6 +3,7 @@ import { useLocalStorage } from '@vueuse/core'
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 import { kindOf } from '~/utils/omp/artifacts'
+import type { PullTarget } from '~/utils/omp/pulls'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md); `pull` a pull
@@ -31,7 +32,7 @@ export interface UiState {
    *  the entry whose turn the outline picks out, or the artifact to open; `lines`, the lines of
    *  the file Git shows to pick out (a review's finding); `quiet`, open an artifact's tab without
    *  showing it. */
-  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], source?: boolean, quiet?: boolean, seq: number } | undefined>
+  viewRequest: Ref<{ view: SideView, arg?: string, lines?: [number, number], source?: boolean, quiet?: boolean, seq: number, repo?: PullTarget } | undefined>
   /** Set by the palette; the active session opens its model picker when this changes. */
   modelPickerRequest: Ref<number>
   /** The section Settings shows; set it before opening Settings to land on one. */
@@ -84,10 +85,10 @@ export const viewHandled = { seq: 0 }
 /** Open the right sidebar on a view: `outline` with an entry picks out that turn, `artifact` takes
  *  an artifact's name in `local/artifacts/` and opens its tab. `quiet` opens that tab behind the
  *  one shown, and leaves the sidebar as it is. */
-export function openView(view: SideView, arg?: string, target?: [number, number] | 'source', quiet = false): void {
+export function openView(view: SideView, arg?: string, target?: [number, number] | 'source', quiet = false, repo?: PullTarget): void {
   const u = useUi()
   if (!quiet) u.sidePanelOpen.value = true
-  u.viewRequest.value = { view, arg, lines: Array.isArray(target) ? target : undefined, source: target === 'source', quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
+  u.viewRequest.value = { view, arg, repo, lines: Array.isArray(target) ? target : undefined, source: target === 'source', quiet, seq: (u.viewRequest.value?.seq ?? 0) + 1 }
 }
 
 export function hasSourceView(name: string): boolean {
@@ -107,15 +108,15 @@ export type GitAsk = 'changes' | 'history' | 'pulls' | 'branches' | 'new-branch'
 /** Open the Git view on a part, or have it do something. */
 export const openGit = (what: GitAsk): void => openView('git', `git:${what}`)
 /** Open a pull request's tab, or a new request's (plans/W47-pull-requests.md §3.1, §3.3). */
-export const openPull = (n: number | 'new'): void => openView('pull', String(n))
+export const openPull = (ref: number | string, repo?: PullTarget): void => openView('pull', String(ref), undefined, false, repo)
 /** Open a commit's tab (plans/W49-more-in-tabs.md §3.1). */
-export const openCommit = (sha: string): void => openView('commit', sha)
+export const openCommit = (sha: string, repo?: PullTarget): void => openView('commit', sha, undefined, false, repo)
 /** Where a file's change is (W49 §3.2): the working tree, the index, a commit, a pull request. */
 export type DiffWhere = 'unstaged' | 'staged' | `c:${string}` | `p:${number}`
 /** Open a file's change in a tab of its own; `path` is from the repository's top. */
-export const openDiff = (where: DiffWhere, path: string): void => openView('diff', `${where}/${path}`)
+export const openDiff = (where: DiffWhere, path: string, repo?: PullTarget): void => openView('diff', `${where}/${path}`, undefined, false, repo)
 /** Open an issue's tab (W49 §3.3). */
-export const openIssue = (n: number): void => openView('issue', String(n))
+export const openIssue = (ref: number | string, repo?: PullTarget): void => openView('issue', String(ref), undefined, false, repo)
 
 /** What a jump to an entry does once there: open the message's editor (MessageItem), or ask to
  *  rewind to it (the transcript's preview). */

@@ -1,839 +1,480 @@
 <script setup lang="ts">
-// One pull request in a sidebar tab of its own (plans/W47-pull-requests.md §3.2, after
-// plans/W33-git-window.md §3.2). At the top, kept there: the title (edited in place), the state
-// line with the base branch as a menu, and Merge…, Approve ▾, Check out ▾ and ⋯. Below, scrolled:
-// Details, Description (Edit), Checks, Conversation, Commits and Files. At the foot, a box to
-// comment. It reads the request when shown, after each of its actions, on the Git view's refresh,
-// when ompi comes back to the front, and every 30 s while its checks run (W47.D5).
 import { openUrl } from '@tauri-apps/plugin-opener'
-import type { DropdownMenuItem } from '@nuxt/ui'
-import type { ActOptions } from '~/composables/useRepo'
+import type { ContextMenuItem, DropdownMenuItem } from '@nuxt/ui'
+import type { ActOptions, Repo } from '~/composables/useRepo'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import type { GitDiff } from '~/utils/omp/git'
-import { Pull, PULL_FIELDS, checksOf, conversation, deleteCommentArgs, editCommentArgs, onRemote, pullState, remoteOf, waitsOn } from '~/utils/omp/repo'
+import { branchTip, detailEdits, editState, pullAuthor, pullTimeline, readComment, sameValues } from '~/utils/omp/pull-author'
+import type { Activity, Author, Detail, PullChoices, PullComment } from '~/utils/omp/pull-author'
+import { applyPullMetadata } from '~/utils/omp/pull-create'
+import type { PullTarget } from '~/utils/omp/pulls'
+import { Pull, PULL_FIELDS, deleteCommentArgs, editCommentArgs, pullState, waitsOn } from '~/utils/omp/repo'
 import type { PullState } from '~/utils/omp/repo'
 import { shortAgo } from '~/utils/sessions'
 
-const props = defineProps<{ session: Session, number: number, active: boolean }>()
-const emit = defineEmits<{ look: [look: { title: string, state: PullState }], needs: [on: boolean] }>()
-const toast = useToast()
-const { repo } = sessionRepo(props.session)
-const N = String(props.number)
-
+const props = defineProps<{ session: Session, repo: Repo, target: PullTarget, number: number, active: boolean, missing?: string[][] }>()
+const emit = defineEmits<{ look: [look: { title: string, state: PullState }], needs: [on: boolean], dirty: [on: boolean], recovered: [] }>()
+const { repo, target, number } = props
+const N = String(number)
+const url = `https://${target.host}/${target.slug}/pull/${N}`
+const gh = repo.run.gh
+const toolbar = useTemplateRef<HTMLElement>('toolbar')
 const p = shallowRef<Pull>()
+const author = shallowRef<Author>()
 const error = ref('')
-async function load(): Promise<void> {
-  try {
-    await repo.ready()
-    const g = repo.github.value
-    if (g && 'trouble' in g) throw new Error(g.trouble)
-    p.value = Pull.parse(JSON.parse(await repo.run.gh(['pr', 'view', N, '--json', PULL_FIELDS])))
-    error.value = ''
-    emit('look', { title: p.value.title, state: pullState(p.value) })
-    emit('needs', !!repo.me.value && waitsOn(p.value, repo.me.value))
-  }
-  catch (e) {
-    error.value = errorText(e)
-  }
-}
-// Only the tab shown reads: tabs behind it keep what they last read (§3.5).
-watch(() => props.active, on => on && void load(), { immediate: true })
-watch(() => repo.tick.value, () => props.active && void load())
-useEventListener(window, 'focus', () => props.active && void load())
-const checks = computed(() => checksOf(p.value?.statusCheckRollup))
-useIntervalFn(() => props.active && checks.value.some(c => c.state === 'pending') && void load(), 30_000)
-
-/** An action on this request; afterwards it and the current branch's request are read again. */
-async function act(what: string, fn: () => Promise<unknown>, o?: ActOptions): Promise<boolean> {
-  const ok = await repo.act(what, fn, o)
-  await Promise.all([load(), repo.loadBranchPull()])
-  return ok
-}
-const gh = (args: string[]) => repo.run.gh(args)
-const edit = (what: string, args: string[]) => act(what, () => gh(args))
-
-const info = computed(() => {
-  const g = repo.github.value
-  return g && 'info' in g ? g.info : undefined
-})
+const activity = shallowRef<Activity[]>([])
+const timelineError = ref('')
+const reading = ref(false)
+const acting = ref(false)
+const busy = computed(() => acting.value || repo.busy.value)
+const can = computed(() => !error.value && author.value?.viewer === repo.me.value ? author.value?.can : undefined)
 const open = computed(() => p.value?.state === 'OPEN')
-/** Details folded to one line: how many review it, and its labels. */
-const detailsLine = computed(() => {
-  const x = p.value!
-  const n = x.reviewRequests.length + x.latestReviews.length
-  return [n ? (n === 1 ? '1 reviewer' : `${n} reviewers`) : undefined, x.labels.map(l => l.name).join(', ') || undefined].filter(Boolean).join(' · ') || 'none'
-})
-const ago = (iso: string) => (iso ? shortAgo(Date.parse(iso)) : '')
-
-// The title, edited in place (§3.2): Enter saves, Esc puts it back.
-const titleDraft = ref<string>()
-function startTitle(): void {
-  if (open.value) titleDraft.value = p.value!.title
-}
-async function saveTitle(): Promise<void> {
-  const t = titleDraft.value?.trim()
-  titleDraft.value = undefined
-  if (t && t !== p.value!.title) await edit(`rename #${N}`, ['pr', 'edit', N, '--title', t])
-}
-
-// The base branch, as a menu of the remote's branches; changing it asks first.
-const bases = computed(() => {
-  const remote = repo.refs.value.branches.find(b => b.kind === 'remote' && onRemote(b) === p.value?.baseRefName)
-  const on = remote ? remoteOf(remote) : 'origin'
-  return repo.refs.value.branches.filter(b => b.kind === 'remote' && remoteOf(b) === on).map(onRemote).filter(b => b !== 'HEAD' && b !== p.value?.headRefName)
-})
-const baseItems = computed((): DropdownMenuItem[] => bases.value.map(b => ({ label: b, type: 'checkbox' as const, checked: b === p.value?.baseRefName, onSelect: () => void changeBase(b) })))
-async function changeBase(b: string): Promise<void> {
-  const x = p.value!
-  if (b === x.baseRefName) return
-  if (await repo.ask({ title: `Merge into ${b} instead?`, description: `#${N} would merge ${x.headRefName} into ${b}, not ${x.baseRefName}. Its commits and files are compared with ${b} from then on.`, action: 'Change' })) await edit(`change where #${N} merges`, ['pr', 'edit', N, '--base', b])
-}
-/** The state, as a badge before the line that says who merges what (§3.2). */
 const BADGE: Record<PullState, { label: string, color: 'success' | 'neutral' | 'info' | 'error', icon: string }> = {
   open: { label: 'Open', color: 'success', icon: 'i-lucide-git-pull-request' },
   draft: { label: 'Draft', color: 'neutral', icon: 'i-lucide-git-pull-request-draft' },
   merged: { label: 'Merged', color: 'info', icon: 'i-lucide-git-merge' },
   closed: { label: 'Closed', color: 'error', icon: 'i-lucide-git-pull-request-closed' },
 }
-const stateLine = computed(() => {
-  const x = p.value!
-  const who = x.author?.login ?? 'Someone'
-  if (x.state === 'MERGED') return `${who}'s ${x.headRefName} into`
-  if (x.state === 'CLOSED') return `${who} wanted to merge ${x.headRefName} into`
-  return `${who} wants to merge ${x.headRefName} into`
+const detailsLine = computed(() => {
+  if (!author.value) return 'Unavailable'
+  const n = new Set([...(author.value?.values.reviewers ?? []), ...(p.value?.latestReviews.flatMap(r => r.author?.login ?? []) ?? [])]).size
+  return [n ? `${n} reviewer${n === 1 ? '' : 's'}` : '', author.value?.values.labels.join(', ')].filter(Boolean).join(' · ') || 'none'
 })
+const ago = (iso: string) => shortAgo(Date.parse(iso))
 
-// Merge… (W33 §3.1): the ways the repository allows, and "delete the branch after".
-type Method = 'merge' | 'squash' | 'rebase'
-const methods = computed(() => [
-  { value: 'merge' as const, label: 'Merge commit', allowed: info.value?.mergeCommitAllowed },
-  { value: 'squash' as const, label: 'Squash into one commit', allowed: info.value?.squashMergeAllowed },
-  { value: 'rebase' as const, label: 'Rebase onto it', allowed: info.value?.rebaseMergeAllowed },
-].filter(m => m.allowed))
-const mergeOpen = ref(false)
-const method = ref<Method>()
-const deleteAfter = ref(false)
-watch(mergeOpen, (on) => {
-  if (on && !methods.value.some(m => m.value === method.value)) method.value = methods.value[0]?.value
-})
-const mergeLine = computed(() => {
-  const x = p.value!
-  const n = x.commits.length === 1 ? '1 commit' : `${x.commits.length} commits`
-  const how = method.value === 'squash' ? 'as one commit' : method.value === 'rebase' ? 'one by one, on top of it' : 'with a merge commit'
-  return `${x.headRefName}'s ${n} go into ${x.baseRefName} ${how}.${deleteAfter.value ? ` ${x.headRefName} is then deleted, here and on GitHub.` : ''}`
-})
-async function merge(): Promise<void> {
-  if (!method.value) return
-  mergeOpen.value = false
-  const del = deleteAfter.value
-  await act(`merge #${N}`, () => gh(['pr', 'merge', N, `--${method.value}`, ...(del ? ['--delete-branch'] : [])]), { files: del })
+// Keep the previous view (and every editor) mounted while the next read is in flight.
+let generation = 0
+async function load() {
+  const run = ++generation
+  reading.value = true
+  try {
+    await repo.ready()
+    if (repo.github.value && 'trouble' in repo.github.value) throw new Error(repo.github.value.trouble)
+    const [raw, access] = await Promise.all([
+      gh(['pr', 'view', N, '--json', PULL_FIELDS]),
+      pullAuthor(repo.run, target, number).catch((e: unknown) => errorText(e)),
+    ])
+    if (generation !== run) return
+    const pull = Pull.parse(JSON.parse(raw))
+    if (pull.number !== number || !pull.id || (p.value && p.value.id !== pull.id)) throw new Error('This request no longer matches the open tab.')
+    p.value = pull
+    emit('look', { title: pull.title, state: pullState(pull) })
+    if (typeof access === 'string') error.value = `Couldn’t check permissions: ${access}`
+    else if (access.id !== pull.id || access.viewer !== repo.me.value) error.value = 'The GitHub account or request changed. Refresh to check access.'
+    else {
+      author.value = access
+      error.value = ''
+    }
+    emit('needs', !!repo.me.value && (waitsOn(pull, repo.me.value) || (!error.value && !!author.value?.values.reviewers.includes(repo.me.value))))
+    try {
+      const items = await pullTimeline(repo.run, pull.id)
+      if (generation !== run) return
+      activity.value = items
+      timelineError.value = ''
+    }
+    catch (e) {
+      if (generation === run) timelineError.value = errorText(e)
+    }
+  }
+  catch (e) {
+    if (generation === run) error.value = errorText(e)
+  }
+  finally {
+    if (generation === run) reading.value = false
+  }
+}
+function refresh() {
+  if (props.active && !acting.value) void load()
+}
+async function retry() {
+  await repo.loadGithub()
+  await load()
+}
+watch(() => props.active, refresh, { immediate: true })
+watch(() => repo.tick.value, refresh)
+useEventListener(window, 'focus', refresh)
+onBeforeUnmount(() => { generation++ })
+
+async function act(what: string, fn: () => Promise<unknown>, options?: ActOptions): Promise<boolean> {
+  if (busy.value) return false
+  acting.value = true
+  generation++
+  try {
+    const ok = await repo.act(what, fn, options)
+    await Promise.all([load(), repo.loadBranchPull()])
+    return ok
+  }
+  finally { acting.value = false }
+}
+async function fresh(permission?: keyof Author['can']) {
+  const a = await pullAuthor(repo.run, target, number)
+  if (a.id !== p.value?.id || a.viewer !== author.value?.viewer || a.viewer !== repo.me.value || a.isArchived || (permission && !a.can[permission])) {
+    throw new Error('The account, request or permission changed. Refresh and check before trying again.')
+  }
+  return a
 }
 
-// Review by the user (W33 §3.1): Approve, Request changes, Comment, each with a text.
-type Verdict = 'approve' | 'request-changes' | 'comment'
-const VERDICT: Record<Verdict, { label: string, what: string }> = {
-  'approve': { label: 'Approve', what: 'approve' },
-  'request-changes': { label: 'Request changes', what: 'request changes on' },
-  'comment': { label: 'Comment', what: 'comment on' },
-}
-const verdict = ref<Verdict>('approve')
-const reviewOpen = ref(false)
-const reviewText = ref('')
-function startReview(v: Verdict): void {
-  verdict.value = v
-  reviewOpen.value = true
-}
-async function review(): Promise<void> {
-  const text = reviewText.value.trim()
-  if (!text && verdict.value !== 'approve') return
-  reviewOpen.value = false
-  if (await act(`${VERDICT[verdict.value].what} #${N}`, () => gh(['pr', 'review', N, `--${verdict.value}`, ...(text ? ['--body', text] : [])]))) reviewText.value = ''
-}
-const reviewItems: DropdownMenuItem[] = [
-  { label: 'Request changes…', icon: 'i-lucide-file-diff', onSelect: () => startReview('request-changes') },
-  { label: 'Comment…', icon: 'i-lucide-message-square', onSelect: () => startReview('comment') },
-]
-
-// Check out (W33 §3.1): a local branch that follows it, or a new worktree (W16) beside it.
-const ws = useWorkspaces()
-const tabs = useTabs()
-const checkOut = () => act(`check out #${N}`, () => gh(['pr', 'checkout', N]), { files: true, live: `Checking out #${N}` })
-async function checkOutWorktree(): Promise<void> {
-  const cwd = `${repo.root.value}-pr-${N}`
-  const ok = await act(`check out #${N} in a new worktree`, async () => {
-    await repo.run.git(['fetch', await repo.remote() ?? 'origin', `pull/${N}/head:pr-${N}`])
-    await repo.run.git(['worktree', 'add', cwd, `pr-${N}`])
-  }, { live: `Checking out #${N}` })
-  if (!ok) return
-  toast.add({
-    title: `#${N} is checked out in a new worktree`,
-    description: cwd,
-    actions: [{ label: 'Open a session there', onClick: () => {
-      const w = ws.byId(props.session.target.workspaceId)
-      if (w) tabs.openSession({ cwd, workspaceId: w.id, model: w.prefs.model })
-    } }],
+const missing = shallowRef(props.missing)
+watch(() => props.missing, value => (missing.value = value))
+function recover() {
+  return act(`finish setting up #${N}`, async () => {
+    await fresh()
+    const rest = await applyPullMetadata(repo.run, target, number, missing.value!)
+    missing.value = rest
+    if (rest.length) throw new Error(`Created #${N}. ${rest.length} detail changes still need attention.`)
+    emit('recovered')
   })
 }
-const checkOutItems: DropdownMenuItem[] = [{ label: 'In a new worktree', icon: 'i-lucide-folder-git-2', onSelect: () => void checkOutWorktree() }]
+const detailsMounted = ref(false)
+const detailsDirty = ref(false)
+const reviewDirty = ref(false)
+const finishDirty = ref(false)
+async function saveDetail(field: Detail, before: string[], after: string[], milestones: PullChoices['milestones']) {
+  return act(`change ${field} on #${N}`, async () => {
+    const a = await fresh(field)
+    if (sameValues(a.values[field], after)) return
+    if (!sameValues(a.values[field], before)) throw new Error(`The ${field} changed on GitHub. Check both versions in Details.`)
+    const edits = detailEdits(number, field, before, after, milestones)
+    for (const [i, args] of edits.entries()) {
+      try { await gh(args) }
+      catch (e) {
+        if (i) throw new Error(`Added the review requests. Couldn’t remove the others: ${errorText(e)}`)
+        throw e
+      }
+    }
+  })
+}
 
-// Close… (§3.4): with a comment, if any, and the branch deleted, if asked. GitHub has no delete.
+type Draft = { before: string, text: string }
+const title = ref<Draft>()
+const description = ref<Draft>()
+const issueNumber = ref('')
+const closes = ref(false)
+const issue = computed(() => {
+  const n = Number(issueNumber.value.replace(/^#/, ''))
+  return /^#?\d+$/.test(issueNumber.value) && Number.isSafeInteger(n) && n > 0 && n !== number ? n : undefined
+})
+function linkIssue() {
+  if (!description.value || !issue.value || busy.value) return
+  description.value.text += `${description.value.text ? '\n\n' : ''}${closes.value ? 'Closes' : 'Refs'} #${issue.value}`
+  issueNumber.value = ''
+  closes.value = false
+}
+function cancelBody() {
+  description.value = undefined
+  issueNumber.value = ''
+  closes.value = false
+}
+async function saveText(field: 'body' | 'title') {
+  const draft = field === 'title' ? title.value! : description.value!
+  const text = field === 'title' ? draft.text.trim() : draft.text
+  const ok = await act(`change the ${field === 'title' ? 'title' : 'description'} of #${N}`, async () => {
+    const a = await fresh('edit')
+    const state = editState(draft.before, a[field], text)
+    if (state === 'conflict') throw new Error('This changed on GitHub. Check both versions before saving.')
+    if (state === 'save') await gh(['api', `repos/{owner}/{repo}/pulls/${N}`, '-X', 'PATCH', '-f', `${field}=${text}`])
+  })
+  if (ok) {
+    if (field === 'title') title.value = undefined
+    else cancelBody()
+  }
+}
+
+const baseOpen = ref(false)
+function changeBase(base: string, sha: string, before: string, head: string) {
+  return act(`change the base of #${N}`, async () => {
+    const [a, tip] = await Promise.all([fresh('base'), branchTip(repo.run, base)])
+    if (a.base !== before || a.head !== head || tip !== sha) throw new Error('The comparison changed. Review it again before changing the base.')
+    await gh(['pr', 'edit', N, '--base', base])
+  })
+}
+function changeState(action: 'ready' | 'reopen') {
+  const { isDraft, headRefOid } = p.value!
+  return act(action === 'reopen' ? `reopen #${N}` : `mark #${N} ${isDraft ? 'ready' : 'as draft'}`, async () => {
+    const a = await fresh(action)
+    if (a.head !== headRefOid || a.isDraft !== isDraft) throw new Error('The request changed. Check it before trying again.')
+    await gh(['pr', action, N, ...(action === 'ready' && !isDraft ? ['--undo'] : [])])
+  })
+}
 const closeOpen = ref(false)
 const closeText = ref('')
-const closeBranch = ref(false)
-async function close(): Promise<void> {
-  closeOpen.value = false
-  const text = closeText.value.trim()
-  if (await act(`close #${N}`, () => gh(['pr', 'close', N, ...(text ? ['--comment', text] : []), ...(closeBranch.value ? ['--delete-branch'] : [])]), { files: closeBranch.value })) {
-    closeText.value = ''
-    closeBranch.value = false
-  }
-}
-async function reviewByOmp(): Promise<void> {
-  try {
-    await props.session.prompt(`/review pull request #${N}`)
-  }
-  catch (e) {
-    toast.add({ title: 'Couldn\'t ask omp to review', description: errorText(e), color: 'error' })
-  }
-}
-const moreItems = computed((): DropdownMenuItem[][] => {
-  const x = p.value!
-  return [
-    [
-      { label: 'Review by omp…', icon: 'i-lucide-scan-search', disabled: props.session.streaming.value, onSelect: () => void reviewByOmp() },
-      ...(open.value && x.isDraft ? [{ label: 'Mark ready', icon: 'i-lucide-circle-check', onSelect: () => void edit(`mark #${N} ready`, ['pr', 'ready', N]) }] : []),
-      ...(open.value && !x.isDraft ? [{ label: 'Mark as draft', icon: 'i-lucide-git-pull-request-draft', onSelect: () => void edit(`mark #${N} as a draft`, ['pr', 'ready', N, '--undo']) }] : []),
-      ...(open.value ? [{ label: 'Close…', icon: 'i-lucide-circle-x', color: 'error' as const, onSelect: () => void (closeOpen.value = true) }] : []),
-      ...(x.state === 'CLOSED' ? [{ label: 'Reopen', icon: 'i-lucide-rotate-ccw', onSelect: () => void edit(`reopen #${N}`, ['pr', 'reopen', N]) }] : []),
-    ],
-    [{ label: 'Open on GitHub', icon: 'i-lucide-external-link', onSelect: () => openUrl(x.url) }, copyItem('Copy link', x.url)],
-  ]
-})
-
-// The description: Edit gives a text box with Save and Cancel (§3.2).
-const bodyDraft = ref<string>()
-async function saveBody(): Promise<void> {
-  const b = bodyDraft.value ?? ''
-  if (await edit(`change the description of #${N}`, ['pr', 'edit', N, '--body', b])) bodyDraft.value = undefined
-}
-
-const CHECK = {
-  pass: { icon: 'i-lucide-circle-check', class: 'text-success' },
-  fail: { icon: 'i-lucide-circle-x', class: 'text-error' },
-  pending: { icon: 'i-lucide-loader-circle', class: 'text-warning' },
-  skip: { icon: 'i-lucide-circle-slash', class: 'text-dimmed' },
-}
-
-// The conversation (§3.2): a comment at the foot; the user's own comments edited or deleted.
-const talk = computed(() => (p.value ? conversation(p.value) : []))
+const closeHead = ref('')
 const comment = ref('')
-async function send(): Promise<void> {
-  const text = comment.value.trim()
-  if (text && await act(`comment on #${N}`, () => gh(['pr', 'comment', N, '--body', text]))) comment.value = ''
-}
-const editing = ref<{ id: string, text: string }>()
-async function saveComment(): Promise<void> {
-  const e = editing.value
-  if (e && e.text.trim() && await act('change your comment', () => gh(editCommentArgs(e.id, e.text.trim())))) editing.value = undefined
-}
-async function deleteComment(id: string): Promise<void> {
-  if (await repo.ask({ title: 'Delete your comment?', description: 'It goes from the conversation on GitHub too.', action: 'Delete' })) await act('delete your comment', () => gh(deleteCommentArgs(id)))
-}
-const commentMenu = (t: { id?: string, text: string }): MenuItems => [
-  [
-    { label: 'Edit', icon: 'i-lucide-pencil', onSelect: () => void (editing.value = { id: t.id!, text: t.text }) },
-    copyItem('Copy', t.text),
-  ],
-  [{ label: 'Delete…', icon: 'i-lucide-trash', color: 'error' as const, onSelect: () => void deleteComment(t.id!) }],
-]
-
-/** A commit opens in its tab when it is here (W49 §3.1); otherwise on GitHub. */
-async function showCommit(oid: string): Promise<void> {
-  const here = await repo.run.git(['cat-file', '-e', `${oid}^{commit}`]).then(() => true, () => false)
-  if (here) openCommit(oid)
-  else await openUrl(`${p.value!.url}/commits/${oid}`)
-}
-
-// A file's change, read one file at a time (W33 §2.3): a large request's patches run to megabytes.
-const file = ref<{ path: string, diff?: GitDiff, note?: string }>()
-async function toggleFile(path: string): Promise<void> {
-  if (file.value?.path === path) return void (file.value = undefined)
-  file.value = { path }
-  try {
-    const patch = await gh(['api', `repos/{owner}/{repo}/pulls/${N}/files`, '--paginate', '--jq', `.[] | select(.filename == ${JSON.stringify(path)}) | .patch`])
-    if (file.value?.path !== path) return
-    file.value = patch.trim() ? { path, diff: { kind: 'text', diff: patch } } : { path, note: 'GitHub doesn\'t give this file\'s change: it is binary or too large.' }
+const edit = ref<Draft & { id: string }>()
+const edited = computed(() => edit.value ? activity.value.find(e => e.id === edit.value?.id)?.comment : undefined)
+const commentsAllowed = computed(() => !!can.value?.comment && !timelineError.value && !reading.value)
+// On a lost POST response, check for a newly published copy before offering to send again.
+const uncertain = new Map<boolean, { text: string, known: Set<string> }>()
+async function post(text: string, closing: boolean) {
+  const prior = uncertain.get(closing)
+  if (prior?.text === text) {
+    const now = await pullTimeline(repo.run, p.value!.id)
+    if (now.some(e => e.comment?.viewerDidAuthor && e.body === text && !prior.known.has(e.id))) {
+      uncertain.delete(closing)
+      return
+    }
   }
-  catch (e) {
-    if (file.value?.path === path) file.value = { path, note: errorText(e) }
-  }
+  uncertain.set(closing, { text, known: new Set(activity.value.map(e => e.id)) })
+  await gh(['api', `repos/{owner}/{repo}/issues/${N}/comments`, '-X', 'POST', '-f', `body=${text}`])
+  uncertain.delete(closing)
 }
-const name = (path: string) => path.slice(path.lastIndexOf('/') + 1)
-const dir = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
+async function send(closing = false) {
+  const input = closing ? closeText : comment
+  const text = input.value.trim()
+  if (!commentsAllowed.value || !text) return
+  if (await act(`comment on #${N}`, async () => {
+    await fresh('comment')
+    await post(text, closing)
+  })) input.value = ''
+}
+async function close() {
+  const text = closeText.value.trim()
+  const ok = await act(`close #${N}`, async () => {
+    const a = await fresh('close')
+    if (a.head !== closeHead.value) throw new Error('New commits arrived. Check the request again before closing.')
+    if (text && !a.can.comment) throw new Error('You can’t leave a closing comment here.')
+    await gh(['pr', 'close', N])
+    closeOpen.value = false
+    if (text) {
+      try { await post(text, true) }
+      catch (e) { throw new Error(`Closed #${N}. Couldn’t confirm the comment: ${errorText(e)}`) }
+    }
+  })
+  if (ok) closeText.value = ''
+  if (!open.value) closeOpen.value = false
+}
+async function saveComment() {
+  const d = edit.value!
+  if (await act(`edit a comment on #${N}`, async () => {
+    const a = await fresh()
+    const c = await readComment(repo.run, a.id, d.id)
+    if (!c.viewerCanUpdate) throw new Error('You can no longer edit this comment.')
+    const state = editState(d.before, c.body, d.text)
+    if (state === 'conflict') throw new Error('This comment changed. Check both versions before saving.')
+    if (state === 'save') await gh(editCommentArgs(d.id, d.text))
+  })) edit.value = undefined
+}
+async function remove(c: PullComment) {
+  if (!await repo.ask({ title: `Delete ${c.author?.login ?? 'someone'}’s comment on #${N}?`, description: `${c.createdAt}\n\n${c.body}`, action: 'Delete on GitHub' })) return
+  await act(`delete a comment on #${N}`, async () => {
+    const a = await fresh()
+    const current = await readComment(repo.run, a.id, c.id)
+    if (!current.viewerCanDelete || current.body !== c.body) throw new Error('The comment or permission changed. Review it before deleting.')
+    await gh(deleteCommentArgs(c.id))
+  })
+}
+function commentMenu(c: PullComment): MenuItems {
+  const items: ContextMenuItem[] = [copyItem('Copy', c.body)]
+  if (can.value && !author.value?.isArchived && !timelineError.value) {
+    if (c.viewerCanUpdate) items.push({ label: 'Edit', icon: 'i-lucide-pencil', disabled: busy.value || !!edit.value, onSelect: () => { edit.value = { id: c.id, before: c.body, text: c.body } } })
+    if (c.viewerCanDelete) items.push({ label: 'Delete…', icon: 'i-lucide-trash', color: 'error', disabled: busy.value || edit.value?.id === c.id, onSelect: () => void remove(c) })
+  }
+  return [items]
+}
+const more = computed((): DropdownMenuItem[][] => {
+  const actions: DropdownMenuItem[] = []
+  if (open.value) {
+    actions.push(
+      { label: 'Edit title', icon: 'i-lucide-pencil', disabled: !can.value?.edit || !!title.value, onSelect: () => { title.value = { before: p.value!.title, text: p.value!.title } } },
+      { label: 'Change base…', disabled: !can.value?.base, onSelect: () => { baseOpen.value = true } },
+      { label: p.value!.isDraft ? 'Mark ready' : 'Return to draft', disabled: !can.value?.ready, onSelect: () => void changeState('ready') },
+      { label: 'Close…', color: 'error', disabled: !can.value?.close, onSelect: () => { closeHead.value = p.value!.headRefOid; closeOpen.value = true } },
+    )
+  }
+  if (p.value?.state === 'CLOSED') actions.push({ label: 'Reopen', disabled: !can.value?.reopen, onSelect: () => void changeState('reopen') })
+  return [actions, [{ label: 'Open on GitHub', icon: 'i-lucide-external-link', onSelect: () => openUrl(url) }, copyItem('Copy link', url)]]
+})
+async function showCommit(sha: string) {
+  const local = await repo.run.git(['cat-file', '-e', `${sha}^{commit}`]).then(() => true, () => false)
+  if (local) openCommit(sha, target)
+  else await openUrl(`${url}/commits/${sha}`)
+}
+function showSource(source: NonNullable<Activity['source']>) {
+  const other = { ...target, slug: source.slug }
+  if (source.pull) openPull(source.number, other)
+  else openIssue(source.number, other)
+}
+const commits = computed(() => activity.value.filter(t => t.commit))
+const dirty = computed(() => !!(detailsDirty.value || finishDirty.value || reviewDirty.value || title.value || description.value || edit.value || comment.value || closeText.value || missing.value?.length))
+watch(dirty, on => emit('dirty', on), { immediate: true, flush: 'sync' })
 </script>
 
 <template>
-  <div class="tab-pane">
-    <p
-      v-if="error && !p"
-      class="mx-3.5 text-xs text-error"
-    >
+  <div class="tab-pane wrap-anywhere">
+    <div v-if="error" role="alert" class="mx-3.5 mb-1 max-h-24 overflow-y-auto text-xs text-error">
       {{ error }}
-    </p>
-    <USkeleton
-      v-else-if="!p"
-      class="mx-3.5 h-24"
-    />
-    <template v-else>
-      <!-- The title, the state and the actions stay at the top (§3.2). -->
-      <div class="tab-top">
-        <div class="flex flex-col gap-0.5">
-          <form
-            v-if="titleDraft !== undefined"
-            @submit.prevent="saveTitle"
-          >
-            <UInput
-              v-model="titleDraft"
-              size="sm"
-              aria-label="Title"
-              autofocus
-              class="w-full"
-              @keydown.esc.prevent="titleDraft = undefined"
-              @blur="saveTitle"
-            />
-          </form>
-          <button
-            v-else
-            type="button"
-            class="title text-left text-base font-semibold text-highlighted"
-            :title="open ? 'Change the title' : undefined"
-            :disabled="!open"
-            @click="startTitle"
-          >
-            <span class="num font-normal text-muted">#{{ p.number }}</span> {{ p.title }}
-          </button>
-          <p class="flex flex-wrap items-center gap-1 text-xs text-muted">
-            <UBadge
-              :label="BADGE[pullState(p)].label"
-              :color="BADGE[pullState(p)].color"
-              :icon="BADGE[pullState(p)].icon"
-              variant="subtle"
-              size="sm"
-              class="me-1"
-            />
-            {{ stateLine }}
-            <UDropdownMenu
-              v-if="open && bases.length"
-              :items="baseItems"
-              :content="{ align: 'start' }"
+      <UButton label="Refresh" size="xs" variant="link" :disabled="busy || reading" @click="retry" />
+    </div>
+    <USkeleton v-if="!p && !error" class="mx-3.5 h-24" />
+    <template v-if="p">
+      <div class="tab-top max-h-[45%] overflow-y-auto">
+        <div>
+          <div class="flex items-start gap-1">
+            <button
+              type="button"
+              class="min-w-0 flex-1 text-left text-base font-semibold text-highlighted enabled:hover:underline"
+              :disabled="busy || !can?.edit || !!title"
+              :title="can?.edit ? 'Edit title' : 'Title is read-only'"
+              @click="title = { before: p.title, text: p.title }"
             >
-              <button
-                type="button"
-                class="base"
-                aria-label="Change where it merges"
-              >
-                {{ p.baseRefName }}<UIcon
-                  name="i-lucide-chevron-down"
-                  class="size-3"
-                />
-              </button>
+              <span class="num font-normal text-muted">#{{ number }}</span> {{ p.title }}
+            </button>
+            <UDropdownMenu :items="more" :content="{ align: 'end' }">
+              <UButton icon="i-lucide-ellipsis" size="xs" variant="ghost" color="neutral" aria-label="More" :disabled="busy" />
             </UDropdownMenu>
-            <span
-              v-else
-              class="text-highlighted"
-            >{{ p.baseRefName }}</span>
+          </div>
+          <p class="text-xs text-muted">
+            <UBadge v-bind="BADGE[pullState(p)]" variant="subtle" size="sm" class="me-1" />
+            {{ p.author?.login ?? 'Someone' }} · {{ p.isCrossRepository ? `${p.headRepositoryOwner?.login ?? 'deleted fork'}:` : '' }}{{ p.headRefName }} →
+            <button type="button" class="text-highlighted enabled:hover:underline" :disabled="busy || !can?.base" :title="can?.base ? 'Change base' : 'Base is read-only'" @click="baseOpen = true">
+              {{ target.slug }}:{{ p.baseRefName }}
+            </button>
+          </p>
+          <p class="mt-1 text-xs text-dimmed">
+            {{ repo.me.value ? `Signed in as ${repo.me.value}` : 'Sign in to GitHub to make changes.' }}
+            <span v-if="author?.isArchived"> · Archived, read-only</span>
+            <span v-else-if="open && can && !can.edit"> · Title and description are read-only</span>
+            <span v-else-if="p.state === 'CLOSED' && can && !can.reopen"> · No permission to reopen</span>
           </p>
         </div>
-
-        <div class="flex flex-wrap items-center gap-1.5">
-          <UPopover
-            v-if="open"
-            v-model:open="mergeOpen"
-            :content="{ align: 'start' }"
-          >
-            <UButton
-              label="Merge…"
-              icon="i-lucide-git-merge"
-              size="xs"
-              color="primary"
-              :disabled="repo.busy.value || !methods.length"
-            />
-            <template #content>
-              <form
-                class="flex w-72 flex-col gap-2 p-3"
-                @submit.prevent="merge"
-              >
-                <URadioGroup
-                  v-model="method"
-                  :items="methods"
-                  size="sm"
-                />
-                <UCheckbox
-                  v-model="deleteAfter"
-                  label="Delete the branch after"
-                  size="sm"
-                />
-                <p class="text-xs text-muted">
-                  {{ mergeLine }}
-                </p>
-                <UButton
-                  type="submit"
-                  label="Merge"
-                  size="xs"
-                  class="self-end"
-                />
-              </form>
-            </template>
-          </UPopover>
-          <UFieldGroup
-            v-if="open"
-            size="xs"
-          >
-            <UButton
-              label="Approve"
-              icon="i-lucide-check"
-              variant="outline"
-              color="neutral"
-              :disabled="repo.busy.value"
-              @click="startReview('approve')"
-            />
-            <UDropdownMenu
-              :items="reviewItems"
-              :content="{ align: 'start' }"
-            >
-              <UButton
-                icon="i-lucide-chevron-down"
-                variant="outline"
-                color="neutral"
-                aria-label="Other reviews"
-                :disabled="repo.busy.value"
-              />
-            </UDropdownMenu>
-          </UFieldGroup>
-          <UFieldGroup
-            v-if="open"
-            size="xs"
-          >
-            <UButton
-              label="Check out"
-              icon="i-lucide-git-branch"
-              variant="outline"
-              color="neutral"
-              :disabled="repo.busy.value"
-              @click="checkOut"
-            />
-            <UDropdownMenu
-              :items="checkOutItems"
-              :content="{ align: 'start' }"
-            >
-              <UButton
-                icon="i-lucide-chevron-down"
-                variant="outline"
-                color="neutral"
-                aria-label="Other ways to check out"
-                :disabled="repo.busy.value"
-              />
-            </UDropdownMenu>
-          </UFieldGroup>
-          <UButton
-            v-if="!open"
-            label="Open on GitHub"
-            icon="i-lucide-external-link"
-            size="xs"
-            variant="outline"
-            color="neutral"
-            @click="openUrl(p.url)"
-          />
-          <UDropdownMenu
-            :items="moreItems"
-            :content="{ align: 'start' }"
-          >
-            <UButton
-              icon="i-lucide-ellipsis"
-              size="xs"
-              variant="ghost"
-              color="neutral"
-              aria-label="More"
-              :disabled="repo.busy.value"
-            />
-          </UDropdownMenu>
-        </div>
+        <div ref="toolbar" class="flex flex-wrap items-center gap-1" />
       </div>
-
-      <div
-        v-fade-edges
-        class="tab-scroll"
-      >
-        <div class="flex flex-col gap-4">
-          <SideSection
-            title="Details"
-            :summary="detailsLine"
-          >
+      <div v-fade-edges class="tab-scroll">
+        <div class="flex min-w-0 flex-col gap-4">
+          <div v-if="missing?.length" class="tab-card text-xs text-warning">
+            Created #{{ number }}. Still missing: {{ missing.map(a => a.at(-1)).join(', ') }}.
+            <UButton label="Retry missing details" size="xs" :disabled="busy || !can" @click="recover" />
+          </div>
+          <GitPullFinish
+            :session="session" :repo="repo" :target="target" :pull="p" :active="active" :act="act" :toolbar="toolbar"
+            @refresh="refresh" @dirty="finishDirty = $event"
+          />
+          <details class="group" @toggle="detailsMounted = true">
+            <summary class="side-sec flex cursor-pointer items-center gap-2 text-[13px]">
+              Details <span class="ms-auto max-w-[55%] truncate text-xs text-dimmed">{{ detailsDirty ? 'Unsaved' : detailsLine }}</span>
+              <UIcon name="i-lucide-chevron-right" class="size-3.5 group-open:rotate-90" />
+            </summary>
             <div class="tab-card">
               <GitPullDetails
+                v-if="detailsMounted"
                 :repo="repo"
                 :pull="p"
+                :target="target"
+                :author="author"
                 kind="pr"
-                :editable="open"
-                :edit="edit"
+                :editable="open && !!can"
+                :save="saveDetail"
+                @dirty="detailsDirty = $event"
               />
             </div>
-          </SideSection>
-
-          <SideSection
-            title="Description"
-            open
-          >
+          </details>
+          <SideSection title="Description" open>
             <div class="tab-card">
-              <form
-                v-if="bodyDraft !== undefined"
-                class="flex flex-col gap-2"
-                @submit.prevent="saveBody"
+              <GitPullText
+                v-if="description" v-model="description.text" field="Description" :before="description.before" :current="p.body" :busy="busy" :allowed="!!can?.edit" :blocked="!!issueNumber"
+                @cancel="cancelBody" @save="saveText('body')" @reapply="description.before = p.body"
               >
-                <UTextarea
-                  v-model="bodyDraft"
-                  aria-label="Description"
-                  :rows="6"
-                  :maxrows="24"
-                  autoresize
-                  autofocus
-                  class="w-full"
-                  @keydown.meta.enter.prevent="saveBody"
-                  @keydown.esc.prevent="bodyDraft = undefined"
-                />
-                <div class="flex justify-end gap-1">
-                  <UButton
-                    label="Cancel"
-                    size="xs"
-                    variant="ghost"
-                    color="neutral"
-                    @click="bodyDraft = undefined"
-                  />
-                  <UButton
-                    type="submit"
-                    label="Save"
-                    size="xs"
-                    :loading="repo.busy.value"
-                  />
+                <div class="flex flex-wrap items-center gap-1">
+                  <UInput v-model="issueNumber" placeholder="#123" aria-label="Link issue number" class="w-20" size="xs" :disabled="busy" @keydown.enter.prevent="linkIssue" />
+                  <UCheckbox v-model="closes" label="Close on merge" size="xs" :disabled="busy" />
+                  <UButton :label="closes ? 'Add Closes' : 'Add reference'" variant="outline" size="xs" :disabled="busy || !issue" @click="linkIssue" />
                 </div>
-              </form>
+                <p v-if="issueNumber" class="side-note">{{ issue ? 'Add the reference or clear the number before saving.' : 'Enter a different issue number, for example #123.' }}</p>
+              </GitPullText>
               <template v-else>
-                <OmpMarkdown
-                  v-if="p.body.trim()"
-                  :value="p.body"
-                  class="text-sm *:my-2 *:first:mt-0 *:last:mb-0"
-                />
-                <p
-                  v-else
-                  class="side-note"
-                >
-                  No description.
-                </p>
-                <UButton
-                  v-if="open"
-                  label="Edit"
-                  icon="i-lucide-pencil"
-                  size="xs"
-                  variant="ghost"
-                  color="neutral"
-                  class="-ms-2 mt-1"
-                  @click="bodyDraft = p.body"
-                />
+                <GitPullMarkdown v-if="p.body.trim()" :value="p.body" :target="target" />
+                <p v-else class="side-note">No description.</p>
+                <UButton v-if="can?.edit" label="Edit" icon="i-lucide-pencil" size="xs" variant="ghost" color="neutral" class="-ms-2 mt-1" :disabled="busy" @click="description = { before: p.body, text: p.body }" />
               </template>
             </div>
           </SideSection>
-
-          <SideSection
-            v-if="checks.length"
-            title="Checks"
-            :summary="String(checks.length)"
-          >
-            <div class="tab-card list">
-              <div
-                v-for="(c, i) in checks"
-                :key="i"
-                class="row"
-              >
-                <button
-                  type="button"
-                  class="pick"
-                  :disabled="!c.url"
-                  :title="c.url ? 'Open its run' : undefined"
-                  @click="c.url && openUrl(c.url)"
-                >
-                  <UIcon
-                    :name="CHECK[c.state].icon"
-                    class="size-3.5 shrink-0"
-                    :class="CHECK[c.state].class"
-                  />
-                  <span class="min-w-0 flex-1 truncate">{{ c.name }}</span>
-                  <UIcon
-                    v-if="c.url"
-                    name="i-lucide-external-link"
-                    class="size-3 shrink-0 text-dimmed"
-                  />
-                </button>
-              </div>
-            </div>
-          </SideSection>
-
-          <SideSection
-            title="Conversation"
-            :summary="String(talk.length)"
-            :open="talk.length > 0"
-          >
+          <SideSection title="Conversation" :summary="String(activity.length)" open>
             <div class="tab-card">
-              <p
-                v-if="!talk.length"
-                class="side-note"
-              >
-                Nobody has said anything yet.
+              <p v-if="timelineError" class="text-xs text-error">
+                Couldn’t refresh the conversation: {{ timelineError }}
+                <UButton label="Retry" variant="link" size="xs" :disabled="busy || reading" @click="load" />
               </p>
+              <p v-else-if="!activity.length" class="side-note">{{ reading ? 'Reading conversation…' : 'No activity yet.' }}</p>
               <div
-                v-for="(t, i) in talk"
-                :key="t.id ?? i"
-                v-menu="() => (t.mine && t.id ? commentMenu(t) : [])"
+                v-for="t in activity" :key="t.id" v-menu="() => t.comment ? commentMenu(t.comment) : []"
                 class="talk flex flex-col gap-1"
               >
-                <p class="flex items-center gap-1 text-xs text-muted">
-                  <span class="text-highlighted">{{ t.mine ? 'You' : t.who }}</span>{{ t.verdict ? ` · ${t.verdict}` : '' }}{{ t.when ? ` · ${ago(t.when)}` : '' }}
-                  <UDropdownMenu
-                    v-if="t.mine && t.id"
-                    :items="commentMenu(t)"
-                    :content="{ align: 'end' }"
-                  >
-                    <UButton
-                      icon="i-lucide-ellipsis"
-                      size="xs"
-                      variant="ghost"
-                      color="neutral"
-                      class="ms-auto -my-1"
-                      aria-label="Your comment"
-                    />
+                <p class="flex flex-wrap items-center gap-1 text-xs text-muted">
+                  <span class="text-highlighted">{{ t.comment?.viewerDidAuthor ? 'You' : t.who }}</span>
+                  <button v-if="t.review" type="button" class="underline" title="Open review on GitHub" @click="openUrl(`${url}#pullrequestreview-${t.review}`)">{{ t.action }}</button>
+                  <span v-else>{{ t.action }}</span>
+                  <button v-if="t.source" type="button" class="underline" @click="showSource(t.source)">{{ t.source.slug }}#{{ t.source.number }}</button>
+                  <span :title="t.when">· {{ ago(t.when) }}</span>
+                  <UDropdownMenu v-if="t.comment" :items="commentMenu(t.comment)" :content="{ align: 'end' }">
+                    <UButton icon="i-lucide-ellipsis" size="xs" variant="ghost" color="neutral" class="ms-auto -my-1" aria-label="Comment actions" />
                   </UDropdownMenu>
                 </p>
-                <form
-                  v-if="editing && editing.id === t.id"
-                  class="flex flex-col gap-2"
-                  @submit.prevent="saveComment"
-                >
-                  <UTextarea
-                    v-model="editing.text"
-                    aria-label="Your comment"
-                    :rows="3"
-                    :maxrows="16"
-                    autoresize
-                    autofocus
-                    class="w-full"
-                    @keydown.meta.enter.prevent="saveComment"
-                    @keydown.esc.prevent="editing = undefined"
-                  />
-                  <div class="flex justify-end gap-1">
-                    <UButton
-                      label="Cancel"
-                      size="xs"
-                      variant="ghost"
-                      color="neutral"
-                      @click="editing = undefined"
-                    />
-                    <UButton
-                      type="submit"
-                      label="Save"
-                      size="xs"
-                      :disabled="!editing.text.trim()"
-                    />
-                  </div>
-                </form>
-                <OmpMarkdown
-                  v-else-if="t.text.trim()"
-                  :value="t.text"
-                  class="text-sm *:my-2 *:first:mt-0 *:last:mb-0"
+                <button v-if="t.commit" type="button" class="text-left text-xs hover:underline" @click="showCommit(t.commit.oid)">{{ t.commit.oid.slice(0, 7) }} · {{ t.commit.messageHeadline }}</button>
+                <GitPullText
+                  v-else-if="edit && edit.id === t.id" v-model="edit.text" field="Comment" :before="edit.before" :current="edited?.body" :busy="busy"
+                  :allowed="!!can && !author?.isArchived && !timelineError && !!edited?.viewerCanUpdate"
+                  @save="saveComment" @cancel="edit = undefined" @reapply="edit.before = edited!.body"
                 />
+                <GitPullMarkdown v-else-if="t.body?.trim()" :value="t.body" :target="target" />
+              </div>
+              <GitPullText v-if="edit && !edited" v-model="edit.text" field="Comment" :before="edit.before" :busy="busy" :allowed="false" @cancel="edit = undefined" />
+              <div v-if="closeText && !closeOpen" class="mt-2 flex flex-col gap-2 text-xs">
+                <p>Unsent closing comment. Posting it here won’t change the request’s state.</p>
+                <UTextarea v-model="closeText" aria-label="Closing comment" :disabled="busy" />
+                <div class="flex gap-2">
+                  <UButton label="Discard" size="xs" variant="ghost" :disabled="busy" @click="closeText = ''" />
+                  <UButton label="Post comment" size="xs" :disabled="!commentsAllowed || busy" @click="send(true)" />
+                </div>
               </div>
             </div>
           </SideSection>
-
-          <SideSection
-            title="Commits"
-            :summary="String(p.commits.length)"
-          >
+          <SideSection title="Commits" :summary="String(author?.count ?? commits.length)">
             <div class="tab-card list">
-              <div
-                v-for="c in p.commits"
-                :key="c.oid"
-                class="row"
-              >
-                <button
-                  type="button"
-                  class="pick flex-col items-start! gap-0!"
-                  @click="showCommit(c.oid)"
-                >
-                  <span class="w-full truncate">{{ c.messageHeadline }}</span>
-                  <span class="w-full truncate text-xs text-dimmed">{{ c.authors[0]?.login ?? c.authors[0]?.name ?? 'someone' }} · {{ ago(c.committedDate) }} · <span class="num">{{ c.oid.slice(0, 7) }}</span></span>
-                </button>
-              </div>
+              <p v-if="timelineError || (author && commits.length < author.count)" class="side-note">
+                {{ reading ? 'Reading commits…' : `GitHub returned ${commits.length} of ${author?.count ?? 'unknown'} commits in the timeline.` }}
+              </p>
+              <button v-for="t in commits" :key="t.id" type="button" class="flex w-full flex-col rounded-md p-1 text-left text-[13px] hover:bg-elevated" @click="showCommit(t.commit!.oid)">
+                <span class="w-full truncate">{{ t.commit!.messageHeadline }}</span>
+                <span class="w-full truncate text-xs text-dimmed">{{ t.who }} · {{ ago(t.when) }} · {{ t.commit!.oid.slice(0, 7) }}</span>
+              </button>
             </div>
           </SideSection>
-
-          <SideSection
-            v-if="p.files"
-            title="Files"
-            :summary="String(p.changedFiles ?? p.files.length)"
-          >
-            <div class="tab-card list">
-              <template
-                v-for="f in p.files"
-                :key="f.path"
-              >
-                <div
-                  v-menu="() => [[{ label: 'Open in a tab', icon: 'i-lucide-panel-top-open', onSelect: () => openDiff(`p:${props.number}`, f.path) }, copyItem('Copy path', f.path)]]"
-                  class="row"
-                  :class="{ on: file?.path === f.path }"
-                >
-                  <button
-                    type="button"
-                    class="pick"
-                    :title="f.path"
-                    :aria-expanded="file?.path === f.path"
-                    @click="toggleFile(f.path)"
-                  >
-                    <span class="min-w-0 flex-1 truncate"><span class="text-dimmed">{{ dir(f.path) }}</span>{{ name(f.path) }}</span>
-                    <span
-                      v-if="f.additions || f.deletions"
-                      class="num shrink-0 text-xs"
-                    ><span class="text-success">+{{ f.additions }}</span> <span class="text-error">−{{ f.deletions }}</span></span>
-                  </button>
-                </div>
-                <div
-                  v-if="file?.path === f.path"
-                  class="my-1"
-                >
-                  <GitDiff
-                    v-if="file.diff"
-                    :diff="file.diff"
-                  />
-                  <p
-                    v-else-if="file.note"
-                    class="side-note"
-                  >
-                    {{ file.note }}
-                  </p>
-                  <USkeleton
-                    v-else
-                    class="h-24 w-full"
-                  />
-                </div>
-              </template>
-            </div>
-          </SideSection>
+          <GitPullReview
+            :session="session" :repo="repo" :target="target" :pull="p" :active="active" :act="act"
+            @refresh="refresh" @dirty="reviewDirty = $event"
+          />
         </div>
       </div>
-
-      <!-- A comment, at the foot: the composer's shape at a lower voice (§3.2, as W45's commit box). -->
-      <form
-        class="dock-card"
-        aria-label="Comment"
-        @submit.prevent="send"
-      >
-        <UTextarea
-          v-model="comment"
-          placeholder="Comment"
-          aria-label="Comment"
-          size="sm"
-          variant="none"
-          :ui="{ base: 'px-0' }"
-          :rows="1"
-          :maxrows="8"
-          autoresize
-          :disabled="repo.busy.value"
-          @keydown.meta.enter.prevent="send"
-        />
-        <UButton
-          type="submit"
-          label="Comment"
-          size="xs"
-          class="self-end"
-          :disabled="repo.busy.value || !comment.trim()"
-        />
+      <form class="dock-card" aria-label="Comment" @submit.prevent="send()">
+        <UTextarea v-model="comment" placeholder="Comment" aria-label="Comment" size="sm" variant="none" :ui="{ base: 'px-0' }" :rows="1" :maxrows="8" autoresize :disabled="busy || !can?.comment" @keydown.meta.enter.prevent="send()" />
+        <div class="flex items-center justify-end gap-1">
+          <span v-if="!can?.comment" class="me-auto text-xs text-muted">{{ author?.locked ? 'Conversation locked' : 'Commenting unavailable' }}</span>
+          <UButton type="submit" label="Comment" size="xs" :disabled="!commentsAllowed || busy || !comment.trim()" />
+        </div>
       </form>
+      <UModal :open="!!title && active" title="Edit title" :dismissible="false" :close="false">
+        <template #body>
+          <GitPullText
+            v-if="title" v-model="title.text" field="Title" :before="title.before" :current="p.title" :busy="busy" :allowed="!!can?.edit"
+            @cancel="title = undefined" @save="saveText('title')" @reapply="title.before = p.title"
+          />
+        </template>
+      </UModal>
+      <GitPullBase v-if="baseOpen" :repo="repo" :target="target" :pull="p" :busy="busy" :allowed="!!can?.base" :save="changeBase" @close="baseOpen = false" />
+      <UModal v-model:open="closeOpen" :title="`Close ${target.slug}#${N}?`" description="The branch stays. An optional comment will be published after closing.">
+        <template #body>
+          <form class="flex flex-col gap-3" @submit.prevent="close">
+            <UTextarea v-model="closeText" placeholder="Optional comment" aria-label="Closing comment" :rows="3" autoresize :maxrows="10" autofocus class="w-full" :disabled="busy || !can?.comment" />
+            <UButton type="submit" label="Close pull request" color="error" class="self-end" :disabled="busy || !can?.close || (!!closeText && !commentsAllowed)" />
+          </form>
+        </template>
+      </UModal>
     </template>
-
-    <UModal
-      v-model:open="reviewOpen"
-      :title="`${VERDICT[verdict].label} #${N}`"
-      :description="verdict === 'approve' ? 'With a comment, if you like.' : undefined"
-    >
-      <template #body>
-        <form
-          class="flex flex-col gap-2"
-          @submit.prevent="review"
-        >
-          <UTextarea
-            v-model="reviewText"
-            :placeholder="verdict === 'approve' ? 'A comment, if any' : verdict === 'comment' ? 'Your comment' : 'What should change'"
-            :aria-label="VERDICT[verdict].label"
-            :rows="4"
-            autoresize
-            :maxrows="12"
-            autofocus
-            class="w-full"
-          />
-          <UButton
-            type="submit"
-            :label="VERDICT[verdict].label"
-            class="self-end"
-            :disabled="verdict !== 'approve' && !reviewText.trim()"
-          />
-        </form>
-      </template>
-    </UModal>
-    <UModal
-      v-model:open="closeOpen"
-      :title="`Close #${N}?`"
-      description="It can be reopened later. GitHub doesn't delete pull requests."
-    >
-      <template #body>
-        <form
-          class="flex flex-col gap-3"
-          @submit.prevent="close"
-        >
-          <UTextarea
-            v-model="closeText"
-            placeholder="Why, if you like: it is left as a comment"
-            aria-label="Why"
-            :rows="3"
-            autoresize
-            :maxrows="10"
-            autofocus
-            class="w-full"
-          />
-          <UCheckbox
-            v-model="closeBranch"
-            :label="`Delete ${p?.headRefName ?? 'the branch'} too, here and on GitHub`"
-            size="sm"
-          />
-          <UButton
-            type="submit"
-            label="Close"
-            color="error"
-            class="self-end"
-          />
-        </form>
-      </template>
-    </UModal>
   </div>
 </template>
 
 <style scoped>
-.title { border-radius: 4px; }
-.title:not(:disabled):hover { text-decoration: underline dotted; text-underline-offset: 3px; }
-.base { display: inline-flex; align-items: center; gap: 2px; border-radius: 4px; color: var(--ui-text-highlighted); }
-.base:hover { text-decoration: underline; }
-.row { display: flex; align-items: center; margin: 0 -4px; border-radius: 6px; font-size: 13px; color: var(--ui-text); }
-.row:hover, .row.on { background: var(--ui-bg-elevated); }
-.pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 3px 4px; text-align: left; }
 .talk + .talk { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ui-border-muted); }
 </style>

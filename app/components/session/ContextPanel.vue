@@ -20,9 +20,11 @@ import { openArtifact, parkedArtifacts, shownAfterClose, stepTab } from '~/utils
 import type { OpenArtifact } from '~/utils/side-tabs'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
-import { shortRef } from '~/utils/omp/repo'
+import { ghTrouble, shortRef } from '~/utils/omp/repo'
+import { gitKey, locateGit, repoTarget } from '~/utils/omp/pulls'
+import type { GitLocation, PullTarget } from '~/utils/omp/pulls'
 import type { IssueState, PullState } from '~/utils/omp/repo'
-import { baseName } from '~/utils/paths'
+import { baseName, inside } from '~/utils/paths'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 
 const props = defineProps<{ session: Session, floating: boolean, tab: object }>()
@@ -68,16 +70,17 @@ const openViews = ref<string[]>([])
 const viewTabs = computed(() => openViews.value.flatMap(k => pluginViews.byKey(k) ?? []))
 
 /** A Git tab's key (plans/W47-pull-requests.md §3.6, plans/W49-more-in-tabs.md §3.4):
- *  `/pull/<n>` or `/pull/new`, `/commit/<sha>`, `/diff/<where>/<path>`, `/issue/<n>`, and what a
+ *  `/pull/<host>/<owner>/<repo>/<n or new>`, commits, diffs, issues and what a
  *  branch and the working tree differ by, `/compare/<ref>` (plans/W57 §3.2). They sit in
  *  `staged` with the artifacts, so they share their cap, order and keys (W47.D4, W49.D2). */
 const GIT_TAB = /^\/(pull|commit|diff|issue|compare)\/(.+)$/s
+const locations = reactive(new Map<string, GitLocation>())
+const drafts = props.session.gitDrafts
+const pending = { has: (key: string) => props.session.artifactSaves.has(key) || drafts.has(key) || props.session.gitAction.value === key || props.session.gitFailures.has(key) }
 const gitTab = (key: string) => {
   const m = GIT_TAB.exec(key)
-  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue' | 'compare', arg: m[2]! } : undefined
+  return m ? { kind: m[1] as 'pull' | 'commit' | 'diff' | 'issue' | 'compare', arg: locations.get(key)?.arg ?? m[2]! } : undefined
 }
-const PULL = '/pull/'
-const pullNumber = (key: string) => (key.startsWith(PULL) ? Number(key.slice(PULL.length)) || undefined : undefined)
 /** A file's change's key, split: where it is, and its path (`where` has no `/`). */
 const diffOf = (arg: string) => ({ where: arg.slice(0, arg.indexOf('/')) as DiffWhere, path: arg.slice(arg.indexOf('/') + 1) })
 const WHERE = (w: DiffWhere) => (w === 'unstaged' ? 'not staged' : w === 'staged' ? 'staged' : w.startsWith('c:') ? `in ${w.slice(2, 9)}` : `in #${w.slice(2)}`)
@@ -101,8 +104,10 @@ function tabLook(key: string): { icon: string, class: string, title: string, wor
   if (!t) return { icon: KIND_ICON[kindOf(key)], class: '', title: titleOf(key) }
   const l = looks.get(key)
   if (t.kind === 'pull') {
-    const n = pullNumber(key)
-    return { ...PULL_ICON[n ? (l?.state as PullState | undefined) ?? 'open' : 'new'], title: n ? `#${n} ${l?.title ?? ''}`.trim() : 'New pull request' }
+    const n = Number(t.arg)
+    const target = locations.get(key)!.target!
+    const repo = target.host === 'github.com' ? target.slug : `${target.host}/${target.slug}`
+    return { ...PULL_ICON[n ? (l?.state as PullState | undefined) ?? 'open' : 'new'], title: n ? `${repo} #${n} ${l?.title ?? ''}`.trim() : `New pull request · ${repo}` }
   }
   if (t.kind === 'issue') return { ...ISSUE_ICON[(l?.state as IssueState | undefined) ?? 'open'], title: `#${t.arg} ${l?.title ?? ''}`.trim() }
   if (t.kind === 'commit') return { icon: 'i-lucide-git-commit-horizontal', class: '', title: `${t.arg.slice(0, 7)} ${l?.title ?? ''}`.trim(), word: 'commit' }
@@ -110,15 +115,29 @@ function tabLook(key: string): { icon: string, class: string, title: string, wor
   const d = diffOf(t.arg)
   return { icon: 'i-lucide-file-diff', class: '', title: `${baseName(d.path)} · ${WHERE(d.where)}`, word: d.path }
 }
-/** The new request's draft has text: closing its tab asks first (W47 §3.3). */
-const newDirty = ref(false)
-/** The new request was created: its tab becomes the request's. */
-function created(n: number): void {
-  const key = PULL + n
-  newDirty.value = false
-  if (staged.value.some(t => t.name === key)) staged.value = staged.value.filter(t => t.name !== `${PULL}new`)
-  else staged.value = staged.value.map(t => (t.name === `${PULL}new` ? { ...t, name: key } : t))
-  shown.value = key
+function forget(key: string): void {
+  needs.delete(key)
+  looks.delete(key)
+  drafts.delete(key)
+  locations.delete(key)
+  props.session.gitFailures.delete(key)
+}
+
+function created(from: string, n: number, target: PullTarget, missing?: string[][]): void {
+  const location = { target, root: target.root, arg: String(n), missing }
+  const key = gitKey('pull', location)
+  const existing = locations.get(key)
+  if (existing) {
+    if (missing?.length) existing.missing = missing
+    staged.value = staged.value.filter(t => t.name !== from)
+  }
+  else {
+    locations.set(key, location)
+    staged.value = staged.value.map(t => (t.name === from ? { ...t, name: key } : t))
+  }
+  forget(from)
+  if (missing?.length) drafts.add(key)
+  if (shown.value === from) shown.value = key
 }
 /** omp's browser tabs now (§3.3): read when a turn settles and after each browser result, which
  *  may have opened or closed one. */
@@ -196,7 +215,8 @@ interface Entry { key: string, icon: string, class: string, title: string, word?
 const entries = computed((): Entry[] => [
   ...staged.value.map((a) => {
     const l = tabLook(a.name)
-    return { key: a.name, icon: l.icon, class: l.class, title: l.title, word: needs.has(a.name) ? 'waiting on you' : l.word, menu: () => tabMenu(a.name, a.path || undefined) }
+    const word = drafts.has(a.name) ? 'unsent edits' : needs.has(a.name) ? 'waiting on you' : l.word
+    return { key: a.name, icon: l.icon, class: l.class, title: l.title, word, menu: () => tabMenu(a.name, a.path || undefined) }
   }),
   ...browserTabs.value.map(t => ({ key: browserKey(t.name), icon: 'i-lucide-globe', class: '', title: browserLabel(t), word: 'omp\'s browser tab', menu: () => browserMenu(t) })),
   ...viewTabs.value.map(v => ({ key: VIEW_TAB + v.key, icon: v.icon, class: '', title: v.title, word: v.plugin, menu: () => tabMenu(VIEW_TAB + v.key) })),
@@ -205,6 +225,9 @@ const hasTabs = computed(() => entries.value.length > 0)
 const active = computed(() => tabs.activeSession.value === props.session)
 const folded = computed(() => !active.value || !ui.sidePanelOpen.value)
 const visibility = useDocumentVisibility()
+watchEffect(() => {
+  props.session.gitVisible.value = !folded.value && visibility.value === 'visible' ? shown.value : undefined
+})
 const pinLabel = computed(() => ui.pinDetails.value ? 'Start new conversations with details folded' : 'Keep details open in new conversations')
 const pick = ref<{ entryId: string, seq: number }>()
 /** The file `Show in Git` asked for, by its absolute path, and lines to pick out in its diff. */
@@ -238,13 +261,13 @@ function show(key: string, quiet = false): void {
   }
   const file = props.session.sessionFile.value
   if (!gitTab(key) && !file) return
-  const next = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined, props.session.artifactSaves)
+  const next = openArtifact(staged.value, { name: key, path: gitTab(key) ? '' : artifactPath(file!, key) }, ++showings, quiet ? shown.value : undefined, pending)
   if (next === staged.value) {
-    if (!quiet) toast.add({ title: 'Save an open file before opening another.', color: 'warning' })
+    if (!quiet) toast.add({ title: 'Save or close an open tab before opening another.', color: 'warning' })
     return
   }
   for (const tab of staged.value) {
-    if (!next.some(t => t.name === tab.name)) needs.delete(tab.name)
+    if (!next.some(t => t.name === tab.name)) forget(tab.name)
   }
   staged.value = next
   if (!quiet) shown.value = key
@@ -263,15 +286,21 @@ async function close(name: string): Promise<void> {
     await flush()
     if (props.session.artifactSaves.has(name)) return
   }
-  if (name === `${PULL}new` && newDirty.value && !(await overlay.create(ConfirmModal, { destroyOnClose: true }).open({ title: 'Throw the new pull request away?', description: 'What you wrote for it goes.', action: 'Throw away' }).result)) return
+  if (props.session.gitAction.value === name) {
+    toast.add({ title: 'Wait for the Git operation to finish before closing.', color: 'warning' })
+    return
+  }
+  if (drafts.has(name) && !await overlay.create(ConfirmModal, { destroyOnClose: true }).open({
+    title: 'Discard unsent edits?',
+    description: `${tabLook(name).title}. Local edits will be lost. Anything already on GitHub stays there.`,
+    action: 'Discard',
+  }).result) return
   if (name.startsWith(VIEW_TAB)) {
     if (shown.value === name) shown.value = undefined
     openViews.value = openViews.value.filter(k => VIEW_TAB + k !== name)
     return
   }
-  needs.delete(name)
-  looks.delete(name)
-  if (name === `${PULL}new`) newDirty.value = false
+  forget(name)
   if (shown.value === name) {
     const next = shownAfterClose(staged.value, name)
     shown.value = undefined
@@ -280,9 +309,9 @@ async function close(name: string): Promise<void> {
   staged.value = staged.value.filter(t => t.name !== name)
 }
 /** Closing other workspace tabs must not stop browser work. */
-function closeOthers(name: string): void {
+async function closeOthers(name: string): Promise<void> {
   for (const other of [...staged.value.map(t => t.name), ...viewTabs.value.map(v => VIEW_TAB + v.key)]) {
-    if (other !== name) void close(other)
+    if (other !== name) await close(other)
   }
 }
 const tabMenu = (name: string, path?: string): MenuItems => [
@@ -298,12 +327,39 @@ function step(by: number): void {
   else shown.value = undefined
 }
 
-function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quiet = false): void {
+let opening = 0
+const git = sessionRepo(props.session).repo
+async function openBound(kind: 'pull' | 'issue' | 'commit' | 'diff', arg: string, id: number, target?: PullTarget) {
+  const cwd = props.session.gitFolder.value ?? props.session.target.cwd
+  const g = git.github.value
+  try {
+    const known = target ?? (git.root.value && inside(git.root.value, cwd) !== undefined && g && 'info' in g ? repoTarget(git.root.value, g.info) : undefined)
+    const location = await locateGit(git.run, cwd, kind, arg, known)
+    if (id !== opening || !active.value) return
+    const key = gitKey(kind, location)
+    if (!locations.has(key)) locations.set(key, location)
+    show(key)
+    if (shown.value !== key) locations.delete(key)
+  }
+  catch (e) {
+    if (id !== opening || !active.value) return
+    if (kind === 'pull') open('git', 'git:pulls', id)
+    toast.add({ title: 'Couldn’t open the GitHub tab', description: ghTrouble(e), color: 'error' })
+  }
+}
+
+function open(v: SideView, arg?: string, seq = 0, lines?: [number, number], quiet = false, target?: PullTarget): void {
+  if (!quiet) opening++
   if (v === 'artifact') {
     if (arg) show(arg, quiet)
     return
   }
-  if (v === 'pull' || v === 'commit' || v === 'diff' || v === 'issue' || v === 'compare') {
+  if (v === 'pull' && arg && locations.has(arg)) return show(arg)
+  if (v === 'pull' || v === 'commit' || v === 'issue' || (v === 'diff' && (target || arg?.startsWith('c:') || arg?.startsWith('p:')))) {
+    if (arg) void openBound(v, arg, opening, target)
+    return
+  }
+  if (v === 'diff' || v === 'compare') {
     if (arg) show(`/${v}/${arg}`, quiet)
     return
   }
@@ -341,7 +397,7 @@ watch(() => ui.viewRequest.value?.seq, () => {
     sourceRequest.value = { name: r.arg, seq: r.seq }
     void nextTick(() => (sourceRequest.value = undefined))
   }
-  open(r.view, r.arg, r.seq, r.lines, r.quiet)
+  open(r.view, r.arg, r.seq, r.lines, r.quiet, r.repo)
 }, { immediate: true, flush: 'sync' })
 
 /** What the panel's head names: the tab shown, or the view. */
@@ -363,6 +419,7 @@ function pickView(v: View): void {
   }
 }
 function pickTab(key: string): void {
+  opening++
   if (lit(key)) ui.sidePanelOpen.value = false
   else {
     show(key)
@@ -523,26 +580,16 @@ defineShortcuts(chordMap('Sidebar', {
           v-show="shown === a.name"
           class="body git-body"
         >
-          <GitPull
-            v-if="pullNumber(a.name)"
+          <GitBoundTab
+            v-if="locations.has(a.name)"
+            :name="a.name"
+            :location="locations.get(a.name)!"
             :session="session"
-            :number="pullNumber(a.name)!"
-            :active="shown === a.name"
+            :active="session.gitVisible.value === a.name"
             @look="l => looks.set(a.name, l)"
             @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
-          />
-          <GitPullNew
-            v-else-if="a.name === `${PULL}new`"
-            :session="session"
-            @dirty="on => (newDirty = on)"
-            @created="created"
-          />
-          <GitCommit
-            v-else-if="gitTab(a.name)?.kind === 'commit'"
-            :session="session"
-            :sha="gitTab(a.name)!.arg"
-            :active="shown === a.name"
-            @look="l => looks.set(a.name, l)"
+            @created="(n, target, missing) => created(a.name, n, target, missing)"
+            @recovered="locations.get(a.name)!.missing = undefined"
           />
           <GitCompareTab
             v-else-if="gitTab(a.name)?.kind === 'compare'"
@@ -556,14 +603,6 @@ defineShortcuts(chordMap('Sidebar', {
             :where="diffOf(gitTab(a.name)!.arg).where"
             :path="diffOf(gitTab(a.name)!.arg).path"
             :active="shown === a.name"
-          />
-          <GitIssue
-            v-else
-            :session="session"
-            :number="Number(gitTab(a.name)!.arg)"
-            :active="shown === a.name"
-            @look="l => looks.set(a.name, l)"
-            @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
           />
         </div>
       </template>
@@ -758,7 +797,7 @@ defineShortcuts(chordMap('Sidebar', {
                   :class="e.class"
                 />
                 <span
-                  v-if="needs.has(e.key)"
+                  v-if="needs.has(e.key) || drafts.has(e.key) || session.gitFailures.has(e.key)"
                   class="mark"
                 />
               </span>

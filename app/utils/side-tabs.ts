@@ -37,7 +37,7 @@ export interface OpenArtifact {
 
 /** The tabs with `a` open, as shown at `at`: added at the end, or its time renewed. Past the cap
  *  the tab shown longest ago closes, though never `keep`, the one shown while `a` opens behind it. */
-export function openArtifact(list: OpenArtifact[], a: { name: string, path: string }, at: number, keep?: string, pending?: ReadonlyMap<string, unknown>): OpenArtifact[] {
+export function openArtifact(list: OpenArtifact[], a: { name: string, path: string }, at: number, keep?: string, pending?: Pick<ReadonlySet<string>, 'has'>): OpenArtifact[] {
   const i = list.findIndex(t => t.name === a.name)
   if (i >= 0) return list.map((t, j) => (j === i ? { ...t, shownAt: at } : t))
   let oldest: OpenArtifact | undefined

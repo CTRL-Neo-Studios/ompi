@@ -7,7 +7,8 @@
 // refresh and when ompi comes back to the front. Its writes are not run against GitHub (W49.D4).
 import { openUrl } from '@tauri-apps/plugin-opener'
 import type { DropdownMenuItem } from '@nuxt/ui'
-import type { Session } from '~/composables/useSession'
+import type { Repo } from '~/composables/useRepo'
+import type { PullTarget } from '~/utils/omp/pulls'
 import { errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
@@ -15,9 +16,9 @@ import { ISSUE_FIELDS, Issue, conversation, deleteCommentArgs, editCommentArgs, 
 import type { IssueState } from '~/utils/omp/repo'
 import { shortAgo } from '~/utils/sessions'
 
-const props = defineProps<{ session: Session, number: number, active: boolean }>()
+const props = defineProps<{ repo: Repo, target: PullTarget, number: number, active: boolean }>()
 const emit = defineEmits<{ look: [look: { title: string, state: IssueState }], needs: [on: boolean] }>()
-const { repo } = sessionRepo(props.session)
+const repo = props.repo
 const N = String(props.number)
 
 const i = shallowRef<Issue>()
@@ -296,7 +297,7 @@ const commentMenu = (t: { id?: string, text: string }): MenuItems => [
                 <button
                   type="button"
                   class="pick"
-                  @click="openPull(r.number)"
+                  @click="openPull(r.url ?? r.number, target)"
                 >
                   <UIcon
                     name="i-lucide-git-pull-request"

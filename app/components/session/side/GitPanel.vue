@@ -55,7 +55,8 @@ async function pickFolder(path: string): Promise<void> {
 // GitHub, branch's request and chosen file are read afresh.
 watch(props.session.gitFolder, () => {
   githubRead = false
-  r.github.value = r.branchPull.value = undefined
+  status.value = r.github.value = r.branchPull.value = r.me.value = undefined
+  r.refs.value = { branches: [] }
   chosen.value = diff.value = undefined
   void load()
 })
@@ -83,6 +84,11 @@ const diffError = ref('')
 let again = false
 /** GitHub is read once the repository is known: about a second a call (W33 §2.3). */
 let githubRead = false
+function refreshGit() {
+  githubRead = false
+  r.tick.value++
+  void load()
+}
 async function load(): Promise<void> {
   if (!props.session.caps.value.git || props.session.handle.value === undefined) return
   if (loading.value) {
@@ -91,10 +97,15 @@ async function load(): Promise<void> {
   }
   loading.value = true
   try {
-    status.value = await props.session.gitStatus()
-    worktrees.value = status.value.repo ? await props.session.gitWorktrees().then(r => r.worktrees, () => []) : []
-    if (status.value.repo) {
+    const folder = folderShown.value
+    const next = await props.session.gitStatus()
+    if (folder !== folderShown.value) return
+    status.value = next
+    worktrees.value = next.repo ? await props.session.gitWorktrees().then(r => r.worktrees, () => []) : []
+    if (folder !== folderShown.value) return
+    if (next.repo) {
       await Promise.all([r.loadRefs(), loadStashes()]).catch(() => {})
+      if (folder !== folderShown.value) return
       if (!githubRead) {
         githubRead = true
         void r.loadGithub()
@@ -449,7 +460,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
           class="ms-auto -me-1"
           aria-label="Read the repository again"
           :loading="loading"
-          @click="r.tick.value++; load()"
+          @click="refreshGit"
         />
       </div>
     </div>
@@ -773,7 +784,7 @@ const worktreeMenu = (w: Worktree): MenuItems => [
           />
           <GitPulls
             v-else
-            :session="session"
+            :key="repo.root"
             :repo="r"
           />
         </template>

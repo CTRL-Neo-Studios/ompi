@@ -57,6 +57,7 @@ const actions = computed((): Action[] => {
     { id: 'next', label: next.label, icon: NEXT_ICON[next.op], always: true, run: () => head.DO[next.op]() },
     { id: 'commit', label: 'Commit…', icon: 'i-lucide-git-commit-horizontal', always: true, run: () => openGit('commit') },
     { id: 'new-branch', label: 'New branch…', icon: 'i-lucide-plus', always: true, run: () => newBranch() },
+    { id: 'new-pull', label: 'New pull request…', icon: 'i-lucide-git-pull-request-create', always: true, run: () => openPull('new') },
     { id: 'new-worktree', label: 'New worktree…', icon: 'i-lucide-folder-git-2', always: true, run: () => newWorktree() },
     { id: 'revision', label: 'Check out a tag or revision…', icon: 'i-lucide-tag', words: 'commit hash', always: true, run: () => checkOutRevision() },
     // The rest of the head's menu, found by typing; the one the first row does is left out.

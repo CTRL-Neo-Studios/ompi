@@ -459,6 +459,7 @@ const Check = z.object({
 }).passthrough()
 export const PR_LIST_FIELDS = 'number,title,state,isDraft,author,headRefName,baseRefName,updatedAt,reviewDecision,statusCheckRollup'
 export const PullRow = z.object({
+  url: z.string().optional(),
   number: z.number(),
   title: z.string(),
   state: z.string(),
@@ -471,10 +472,19 @@ export const PullRow = z.object({
   statusCheckRollup: z.array(Check).nullish(),
 })
 export type PullRow = z.infer<typeof PullRow>
-export const PULL_FIELDS = `${PR_LIST_FIELDS},body,url,mergeable,reviews,comments,commits,files,changedFiles,additions,deletions,assignees,labels,milestone,reviewRequests,latestReviews,closingIssuesReferences`
+export const PULL_FIELDS = `${PR_LIST_FIELDS},id,headRefOid,baseRefOid,headRepository,headRepositoryOwner,isCrossRepository,mergeStateStatus,maintainerCanModify,mergedAt,body,url,mergeable,reviews,comments,commits,changedFiles,additions,deletions,assignees,labels,milestone,reviewRequests,latestReviews,closingIssuesReferences`
 const Label = z.object({ name: z.string(), color: z.string().optional(), description: z.string().nullish() }).passthrough()
 export type Label = z.infer<typeof Label>
 export const Pull = PullRow.extend({
+  id: z.string(),
+  headRefOid: z.string(),
+  baseRefOid: z.string(),
+  headRepository: z.object({ name: z.string(), nameWithOwner: z.string().optional() }).nullish(),
+  headRepositoryOwner: Who,
+  isCrossRepository: z.boolean().optional(),
+  mergeStateStatus: z.string().optional(),
+  maintainerCanModify: z.boolean().optional(),
+  mergedAt: z.string().nullish(),
   body: z.string(),
   url: z.string(),
   mergeable: z.string().nullish(),
@@ -485,7 +495,7 @@ export const Pull = PullRow.extend({
   files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number() })).nullish(),
   additions: z.number(),
   deletions: z.number(),
-  /** How many files it changes; `files` stops at 100. */
+  /** GitHub's total, independent of the files loaded so far. */
   changedFiles: z.number().optional(),
   assignees: z.array(z.object({ login: z.string() }).passthrough()).default([]),
   labels: z.array(Label).default([]),
@@ -541,6 +551,10 @@ export type Issue = z.infer<typeof Issue>
 export type IssueState = 'open' | 'closed'
 export const issueState = (i: Issue): IssueState => (i.state === 'CLOSED' ? 'closed' : 'open')
 export const RepoInfo = z.object({
+  viewerPermission: z.string().nullish(),
+  isArchived: z.boolean().optional(),
+  isFork: z.boolean().optional(),
+  parent: z.object({ name: z.string(), owner: z.object({ login: z.string() }) }).transform(p => ({ nameWithOwner: `${p.owner.login}/${p.name}` })).nullish(),
   nameWithOwner: z.string(),
   url: z.string(),
   defaultBranchRef: z.object({ name: z.string() }).nullish(),
@@ -549,7 +563,7 @@ export const RepoInfo = z.object({
   rebaseMergeAllowed: z.boolean(),
 })
 export type RepoInfo = z.infer<typeof RepoInfo>
-export const REPO_FIELDS = 'nameWithOwner,url,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'
+export const REPO_FIELDS = 'nameWithOwner,url,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerPermission,isArchived,isFork,parent'
 
 export type PullFilter = 'open' | 'mine' | 'review' | 'all'
 export const PULL_FILTERS: { value: PullFilter, label: string }[] = [
@@ -558,13 +572,6 @@ export const PULL_FILTERS: { value: PullFilter, label: string }[] = [
   { value: 'review', label: 'To review' },
   { value: 'all', label: 'All' },
 ]
-export function pullListArgs(f: PullFilter): string[] {
-  const args = ['pr', 'list', '--json', PR_LIST_FIELDS, '--limit', '100']
-  if (f === 'all') args.push('--state', 'all')
-  if (f === 'mine') args.push('--author', '@me')
-  if (f === 'review') args.push('--search', 'review-requested:@me')
-  return args
-}
 
 export interface CheckState { name: string, state: 'pass' | 'fail' | 'pending' | 'skip', url?: string }
 const PASS = new Set(['SUCCESS', 'NEUTRAL'])
@@ -612,13 +619,14 @@ export function ghTrouble(e: unknown): string {
   const m = message(e)
   if (/gh isn't installed/.test(m)) return 'GitHub\'s command-line tool, gh, isn\'t installed. Get it from cli.github.com, then sign in with `gh auth login`.'
   if (/GH_TOKEN|gh auth login|not logged in|authentication/i.test(m) && !/known GitHub host/.test(m)) return 'gh isn\'t signed in to GitHub. Sign in with `gh auth login` in a terminal.'
-  if (/known GitHub host|not a git repository|no git remotes/i.test(m)) return 'This repository\'s remote isn\'t on GitHub.'
+  if (/not a git repository|no git remotes|no remotes/i.test(m)) return 'Choose a Git repository with a GitHub remote, or paste a pull request URL.'
+  if (/known GitHub host/i.test(m)) return 'This repository\'s remote isn\'t on GitHub.'
   return m
 }
 
 /** owner/repo of a GitHub remote's URL (https, ssh or scp form); undefined elsewhere. */
 export function githubSlug(url: string): string | undefined {
-  return /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1]
+  return /^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim())?.[1]
 }
 
 /** A new request's title and description from the commits going in (oldest first): one commit
