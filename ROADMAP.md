@@ -51,14 +51,16 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W65.2 | Settings groups and search, layout previews, day and night palettes, and project folder review with open-session safeguards. | [W65](plans/W65-stability-settings-workspace.md#w652--settings-and-project-management) |
 | W65.3 | Artifacts: open source from a reply, switch files by name, return to your place and review conflicting versions without losing edits. | [W65](plans/W65-stability-settings-workspace.md#w653--artifacts-and-workspace) |
 | W66 | Several folders, one clear place: every view names a project's folders the same way (unique when two share a last part) and says which folder a file is in (`library › src/strings.ts`) in the `@` list, chips, tool rows, approvals and changed files, which group by folder; the header's branch list switches among the project's repositories, each with its branch and changes, and the choice is kept with the session; "Also changed" under Git › Changes; the Session view's Folders shows each folder's state; reviews of another repository review it. A project of one folder looks as before. Agreed with the user on 19 December. Built; seen in the e2e harness with a real omp | [plans/W66-multi-folder.md](plans/W66-multi-folder.md) |
-
 | W67 | Collab: Home and the palette open browser invites and list rooms hosted by local omp terminals. Copy a view link, or confirm a control link. Share a snapshot… shares a copy. Agreed and built 19 December | [plans/W67-collab.md](plans/W67-collab.md) |
+| W68 | omp parity pass, 19 December: checked 19.8.4 against ompi through W67. Corrected the backlog and command routes; identified prompts sent in place of controls and interfaces still missing. Audit only | [sidenotes/missing-features.md §24](sidenotes/missing-features.md#24-omp-parity-pass) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | — |
+| W69 | Command safety first, then configurable extended context and Favorited above All in the model picker. Agreed as proposed | [plans/W69-command-safety-and-models.md](plans/W69-command-safety-and-models.md) |
+| W70 | GitHub pull requests from draft to merge in ompi: create and edit, review on lines, follow checks and finish safely in the right repository. Agreed as proposed | [plans/W70-pull-request-workflow.md](plans/W70-pull-request-workflow.md) |
+| W71 | Resolve Git conflicts after a pull or other local operation: take a whole file or combine lines in a full-width Local / Result / Incoming editor. Agreed as proposed | [plans/W71-conflict-resolution.md](plans/W71-conflict-resolution.md) |
 
 ## Later
 

@@ -91,9 +91,10 @@ test('stopped, rotated or mismatched rooms refresh without copying; list errors 
     },
     collabLink: async r => r.generation === 1 ? Promise.reject('changed') : control,
   }, async () => true)
-  for (failure of ['unsupported', 'failed', '']) {
+  for (const expected of ['unsupported', 'failed', 'ready'] as const) {
+    failure = expected === 'ready' ? '' : expected
     await c.refresh()
-    expect(c.status.value).toBe(failure || 'ready')
+    expect(c.status.value).toBe(expected)
   }
   for (const generation of [1, 2]) {
     c.rooms.value = [{ ...room, generation }]

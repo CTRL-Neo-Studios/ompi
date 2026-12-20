@@ -78,17 +78,25 @@ onBeforeUnmount(dismiss)
           v-if="notice"
           role="status"
           class="font-medium text-highlighted"
-        >{{ notice }}</p>
-        <p v-if="status === 'unsupported'">This version of omp can’t list local rooms. You can still join with an invite.</p>
+        >
+          {{ notice }}
+        </p>
+        <p v-if="status === 'unsupported'">
+          This version of omp can’t list local rooms. You can still join with an invite.
+        </p>
         <p
           v-else-if="status === 'failed'"
           role="alert"
-        >Couldn’t load local rooms.</p>
+        >
+          Couldn’t load local rooms.
+        </p>
         <template v-else-if="status === 'ready'">
           <p
             v-if="!rooms.length"
             class="text-muted"
-          >No sessions are sharing on this computer.</p>
+          >
+            No sessions are sharing on this computer.
+          </p>
           <template v-else>
             <p class="text-muted">
               Anyone with a link can see the earlier conversation, live messages, tool output and subagent work. Nothing is redacted.
@@ -137,7 +145,9 @@ onBeforeUnmount(dismiss)
       </section>
       <p class="text-xs text-muted">
         Start and stop live sharing in the omp terminal. ompi can’t host this tab.
-        <template v-if="snapshot">To share a copy, use Share a snapshot… in the session menu.</template>
+        <template v-if="snapshot">
+          To share a copy, use Share a snapshot… in the session menu.
+        </template>
       </p>
     </template>
   </UModal>

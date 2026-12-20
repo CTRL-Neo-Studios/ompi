@@ -141,9 +141,24 @@ The [commands](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-
 use the terminal context; the [RPC wire](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/rpc/wire/commands.ts)
 has no Collab operations. The [registry](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/collab/registry.ts)
 counts the host and resolves a link against a fresh listing. [Guest permissions and browser links](https://github.com/can1357/oh-my-pi/blob/v19.8.4/docs/collab.md).
-In ompi, `app/utils/omp/slash.ts` sends attachments before its terminal-only check;
-`Composer.vue` handles agent messages before routing and schedules separately.
+Before W67, `app/utils/omp/slash.ts` sent attachments before its terminal-only check;
+`Composer.vue` handled agent messages before routing and scheduled separately.
 
-**Not tested:** the web guest, public relay, guest prompts, approvals or interruption, rotation,
-the native ompi window, Windows or other omp versions. The loopback relay served sockets, not a
-web client. The terminal guest connection proves transport and presence, not permission enforcement.
+**W67.3, after the build** (ompi's e2e host in Chromium, a disposable omp 19.8.4 terminal host,
+the matching upstream web guest and a loopback relay):
+
+- Home without a project and the palette both opened Collab. Opening from a conversation
+  left its draft intact. The browser invite field was masked and named the custom origin before
+  confirmation. A malformed link couldn't be opened.
+- The copied view link opened a live read-only guest. Two guests showed as two, not three;
+  after closing both, Refresh showed zero. Declining control kept the clipboard unchanged.
+  On confirmation the control link opened a writable guest and its prompt started a host turn.
+- Clipboard denial showed a generic error. Copying from a stopped room refreshed to the empty
+  list without changing the clipboard.
+- `/join` with a synthetic invite via Follow up filled the field without the invite appearing in
+  outgoing WebSocket frames, prompt history or saved app data. Attaching a file and Send later
+  both refused the command and kept the draft. `/collab list`, `status`, `stop` and `/leave`
+  stayed local.
+- Not tried: the native window's clipboard and browser handoff, Windows, the public relay, a
+  guest answering approvals or interrupting, or other omp versions. Rotation was tested with
+  mismatched generations, not a live session switch.
