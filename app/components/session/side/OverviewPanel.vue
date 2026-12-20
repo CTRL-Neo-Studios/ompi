@@ -8,9 +8,7 @@ import { errorText } from '~/utils/background'
 import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import type { GitStatus } from '~/utils/omp/git'
-import { baseName, sameFolder, tilde } from '~/utils/paths'
-import { copyItem, revealItem, vMenu } from '~/utils/menus'
-import type { MenuItems } from '~/utils/menus'
+import { sameFolder, tilde } from '~/utils/paths'
 import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import { todoSummary } from '~/utils/omp/todos'
 import { isRunning, serverLook } from '~/utils/omp/servers'
@@ -26,35 +24,30 @@ const toast = useToast()
 const project = computed(() => props.session.target.project?.())
 const workspace = computed(() => ws.byId(props.session.target.workspaceId))
 const folders = useProjectFolders()
-const terminals = useTerminals()
-const folderMenu = (path: string): MenuItems => [
-  [{ label: 'Open a terminal there', icon: 'i-lucide-square-terminal', onSelect: async () => {
-    await terminals.open(props.session, path)
-    openView('terminal')
-  } }],
-  [revealItem(path), copyItem('Copy path', path)],
-]
 
 const breakdown = ref<ContextBreakdown>()
-async function load() {
-  const s = props.session
-  if (!s.caps.value.context || s.handle.value === undefined || s.phase.value !== 'idle') return
-  try {
-    breakdown.value = await s.contextBreakdown()
-  }
-  catch {
-    breakdown.value = undefined
-  }
-}
-// After every turn, and when the session settles after starting.
-watch(() => [props.session.phase.value, props.session.items.value.length] as const, () => void load(), { immediate: true })
-
 const usage = computed(() => props.session.state.value?.contextUsage)
+const model = computed(() => props.session.state.value?.model)
+const capacityHere = computed(() => usage.value?.contextWindow ?? model.value?.contextWindow)
+const revision = useState('omp-model-revision', () => 0)
+watch([revision, () => props.session.handle.value, () => props.session.phase.value, () => props.session.items.value.length,
+  () => model.value?.provider, () => model.value?.id, capacityHere], async (_, __, cleanup) => {
+  const s = props.session
+  breakdown.value = undefined
+  if (!s.caps.value.context || s.handle.value === undefined || s.phase.value !== 'idle') return
+  let stale = false
+  cleanup(() => {
+    stale = true
+  })
+  const result = await s.contextBreakdown().catch(() => undefined)
+  if (!stale && (!capacityHere.value || capacityHere.value === result?.contextWindow)) breakdown.value = result
+}, { immediate: true })
 const detailed = computed(() => (breakdown.value && !breakdown.value.unavailable ? breakdown.value : undefined))
-const capacity = computed(() => detailed.value?.contextWindow ?? usage.value?.contextWindow ?? 0)
+const capacity = computed(() => capacityHere.value ?? detailed.value?.contextWindow ?? 0)
 const parts = computed(() => (detailed.value ? contextParts(detailed.value) : []))
 const used = computed(() => (detailed.value ? parts.value.reduce((n, p) => n + p.tokens, 0) : usage.value?.tokens ?? 0))
-const percent = computed(() => (capacity.value ? Math.min(100, Math.round((used.value / capacity.value) * 100)) : 0))
+// Returning to standard context can put the conversation over the limit. Cap the bar, not the number.
+const percent = computed(() => (capacity.value ? Math.round((used.value / capacity.value) * 100) : 0))
 /** Where omp compacts on its own: the window less the room it keeps for that. */
 const compactAt = computed(() => {
   const keep = detailed.value?.autoCompactBufferTokens
@@ -236,7 +229,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           <span class="num text-dimmed">{{ k(used) }} of {{ k(capacity) }}</span>
         </div>
         <div class="meter">
-          <i :style="{ width: `${percent}%` }" />
+          <i :style="{ width: `${Math.min(100, percent)}%` }" />
           <s
             v-if="compactAt"
             :style="{ left: `${compactAt.percent}%` }"
@@ -351,26 +344,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
       title="Folders"
       :summary="String(project.folders.length)"
     >
-      <div
-        v-for="(f, i) in project.folders"
-        :key="f.path"
-        v-menu="() => folderMenu(f.path)"
-        class="folder"
-        :title="f.path"
-      >
-        <span class="flex max-w-[60%] shrink-0 items-center gap-1.5">
-          <UIcon
-            :name="i === 0 ? 'i-lucide-folder-open' : 'i-lucide-folder'"
-            class="size-3.5 shrink-0 text-dimmed"
-          />
-          <span class="truncate text-default">{{ baseName(f.path) }}</span>
-        </span>
-        <span
-          v-if="f.tags.length"
-          class="min-w-0 truncate text-dimmed"
-          :title="f.tags.join(', ')"
-        >{{ f.tags.join(', ') }}</span>
-      </div>
+      <FolderStates :session="session" />
       <button
         v-if="workspace"
         type="button"
@@ -507,7 +481,6 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 .kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
 .kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
 .kv.part { cursor: default; border-radius: 4px; }
-.folder { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 13px; }
 .kv.part:hover > :first-child { color: var(--ui-text-highlighted); }
 .meter { position: relative; height: 4px; margin: 6px 0 8px; border-radius: 2px; background: var(--ui-bg-accented); }
 /* Where omp compacts: a tick on the bar, a ring on that percent's dot. */

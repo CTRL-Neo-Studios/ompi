@@ -9,7 +9,7 @@ import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { branchRows, defaultFavourites, deleteBranchQuestion, diverged, nextOp, onRemote, recentBranches, remoteOf, updateArgs, worktreeFolder } from '~/utils/omp/repo'
 import type { Branch, GroupId, HeadOp, ListAction, ListRow } from '~/utils/omp/repo'
-import { baseName, sameFolder } from '~/utils/paths'
+import { baseName, sameFolder, tilde } from '~/utils/paths'
 
 const props = defineProps<{ repo: Repo }>()
 const emit = defineEmits<{ done: [] }>()
@@ -57,6 +57,7 @@ const actions = computed((): Action[] => {
     { id: 'next', label: next.label, icon: NEXT_ICON[next.op], always: true, run: () => head.DO[next.op]() },
     { id: 'commit', label: 'Commit…', icon: 'i-lucide-git-commit-horizontal', always: true, run: () => openGit('commit') },
     { id: 'new-branch', label: 'New branch…', icon: 'i-lucide-plus', always: true, run: () => newBranch() },
+    { id: 'new-pull', label: 'New pull request…', icon: 'i-lucide-git-pull-request-create', always: true, run: () => openPull('new') },
     { id: 'new-worktree', label: 'New worktree…', icon: 'i-lucide-folder-git-2', always: true, run: () => newWorktree() },
     { id: 'revision', label: 'Check out a tag or revision…', icon: 'i-lucide-tag', words: 'commit hash', always: true, run: () => checkOutRevision() },
     // The rest of the head's menu, found by typing; the one the first row does is left out.
@@ -266,6 +267,17 @@ const mark = (r: Extract<ListRow, { kind: 'branch' }>) => (r.branch.current ? 'i
 
 <template>
   <div class="flex w-96 flex-col gap-1 p-2">
+    <div
+      v-if="repo.root.value"
+      class="flex items-center gap-1.5 px-1.5 py-1 text-xs text-muted"
+      :title="repo.root.value"
+    >
+      <UIcon
+        name="i-lucide-folder-git-2"
+        class="size-3.5 shrink-0"
+      />
+      <span class="min-w-0 [overflow-wrap:anywhere]">{{ tilde(repo.root.value, ws.home.value) }}</span>
+    </div>
     <UInput
       ref="field"
       v-model="query"

@@ -84,12 +84,12 @@ export function mentionRows(token: MentionToken, rows: readonly MentionRow[], sc
 /** A link a sent message carries, as a chip (plans/W42 §3.1). */
 export interface LinkPiece { link: string, kind: MentionKind, label: string, icon: string }
 
-const LINK = /(?:pr|issue):\/\/\d+|git:\/\/(?:branch|tag|commit)\/[^\s)\]}>,;]+|git:\/\/diff(?:\/[^\s)\]}>,;]+)?|(?:session|agent):\/\/[^\s)\]}>,;]+|mcp:\/\/[^\s)\]}>,;]+|ssh:\/\/[^\s)\]}>,;]+|help:\/\/eval\/\w+|(?<![\w/])\^[\w.-]+\/[\w.:-]+|(?<![\w/])@s:[\w.-]+/g
+const LINK = /(?:pr|issue):\/\/(?:[\w-]+\/[\w.-]+\/)?\d+(?![\w/])|git:\/\/(?:branch|tag|commit)\/[^\s)\]}>,;]+|git:\/\/diff(?:\/[^\s)\]}>,;]+)?|(?:session|agent):\/\/[^\s)\]}>,;]+|mcp:\/\/[^\s)\]}>,;]+|ssh:\/\/[^\s)\]}>,;]+|help:\/\/eval\/\w+|(?<![\w/])\^[\w.-]+\/[\w.:-]+|(?<![\w/])@s:[\w.-]+/g
 
 function linkPiece(link: string): LinkPiece {
   const icon = (k: MentionKind) => MENTION_SCOPES.find(s => s.value === k)!.icon
   const tail = link.replace(/^[a-z]+:\/\//, '')
-  if (/^(?:pr|issue):/.test(link)) return { link, kind: 'github', label: `#${tail}`, icon: link.startsWith('pr') ? icon('github') : 'i-lucide-circle-dot' }
+  if (/^(?:pr|issue):/.test(link)) return { link, kind: 'github', label: tail.replace(/(?:\/|^)(\d+)$/, '#$1'), icon: link.startsWith('pr') ? icon('github') : 'i-lucide-circle-dot' }
   if (link.startsWith('git://diff')) return { link, kind: 'git', label: tail === 'diff' ? 'uncommitted changes' : tail === 'diff/staged' ? 'staged changes' : tail === 'diff/unstaged' ? 'unstaged changes' : `changes since ${tail.slice(5)}`, icon: 'i-lucide-file-diff' }
   if (link.startsWith('git://')) return { link, kind: 'git', label: tail.replace(/^(?:branch|tag|commit)\//, '').replace(/^([0-9a-f]{7})[0-9a-f]+$/, '$1'), icon: link.startsWith('git://commit') ? 'i-lucide-git-commit-horizontal' : link.startsWith('git://tag') ? 'i-lucide-tag' : icon('git') }
   if (/^(?:session|agent):/.test(link)) return { link, kind: 'chats', label: link.startsWith('agent') ? tail : 'a conversation', icon: icon('chats') }

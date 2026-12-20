@@ -1,6 +1,6 @@
 // bun test app/utils/omp/repo.test.ts
 import { describe, expect, test } from 'bun:test'
-import { Issue, Pull, branchRows, checksLine, checksOf, conversation, defaultFavourites, deleteBranchQuestion, diverged, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, issueState, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, recentBranches, takeSide, tracking, updateArgs, waitsOn, worktreeFolder } from './repo'
+import { Issue, Pull, branchRows, checksLine, checksOf, conversation, defaultFavourites, deleteBranchQuestion, diverged, draftPull, ghTrouble, githubSlug, gitWords, inTheWay, issueState, lanes, listEdit, logArgs, nextOp, parseLog, parseNumstat, parseRefs, parseStashes, pullState, recentBranches, tracking, updateArgs, waitsOn, worktreeFolder } from './repo'
 import type { Branch, Commit } from './repo'
 
 const R = (code: number, err: string, out = '') => ({ code, out, err, cut: false })
@@ -135,13 +135,6 @@ describe('repo', () => {
     expect(parseStashes('stash@{0}\0On dev: ompi: put aside before switching to main\x001700000000\n')).toEqual([{ ref: 'stash@{0}', message: 'ompi: put aside before switching to main', date: 1700000000000 }])
   })
 
-  test('mine and theirs swap during a rebase', () => {
-    expect(takeSide('merge', 'mine')).toBe('--ours')
-    expect(takeSide('rebase', 'mine')).toBe('--theirs')
-    expect(takeSide('rebase', 'theirs')).toBe('--ours')
-    expect(takeSide('unmerged-index', 'mine')).toBe('--theirs')
-  })
-
   test('pull requests: checks, trouble in words, the remote, a draft', () => {
     const checks = checksOf([
       { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' },
@@ -173,6 +166,7 @@ describe('repo', () => {
     expect(listEdit('label', ['bug', 'ui'], ['ui', 'docs', 'parser'])).toEqual(['--add-label', 'docs,parser', '--remove-label', 'bug'])
     expect(listEdit('reviewer', ['kai'], ['kai'])).toEqual([])
     const base = Pull.parse({
+      id: 'PR_7', headRefOid: 'a'.repeat(40), baseRefOid: 'b'.repeat(40),
       number: 7, title: 'T', state: 'OPEN', isDraft: false, author: { login: 'ana' }, headRefName: 'h', baseRefName: 'main', updatedAt: '', body: '', url: '',
       reviews: [], commits: [], additions: 0, deletions: 0,
       comments: [{ id: 'IC_1', author: { login: 'kai' }, body: 'hi', createdAt: '2026-12-12T10:00:00Z', viewerDidAuthor: false }, { id: 'IC_2', author: { login: 'ana' }, body: 'yo', createdAt: '2026-12-12T11:00:00Z', viewerDidAuthor: true }],

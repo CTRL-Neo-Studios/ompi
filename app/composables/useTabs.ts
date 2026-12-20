@@ -8,6 +8,7 @@ import type { Store } from '@tauri-apps/plugin-store'
 import type { Component, ComputedRef, EffectScope, Ref } from 'vue'
 import { computed, defineAsyncComponent, defineComponent, effectScope, h, markRaw, ref, shallowReactive, watch } from 'vue'
 import { errorText, logError } from '~/utils/background'
+import ConfirmModal from '~/components/ConfirmModal.vue'
 import { host } from '~/utils/omp/host'
 import { openStore } from '~/utils/store'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
@@ -193,8 +194,8 @@ export function useTabs(): Tabs {
         })
         watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch((e: unknown) => logError(`Couldn't tell a session the artifacts setting: ${errorText(e)}`)))
         // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
-        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId], ([file, cwd, workspaceId]) => {
-          tab.target = { ...tab.target, file, cwd, workspaceId }
+        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId, sess.gitFolder], ([file, cwd, workspaceId, gitFolder]) => {
+          tab.target = { ...tab.target, file, cwd, workspaceId, gitFolder }
           void persist()
         })
         return sess
@@ -272,13 +273,13 @@ export function useTabs(): Tabs {
     running.sort(([a], [b]) => (lastShown.get(b) ?? 0) - (lastShown.get(a) ?? 0))
     for (const [tid, s] of running.slice(LIVE_SESSIONS)) {
       const quiet = tid !== activeId.value && s.settled.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value
-      if (quiet) void s.stop().catch((e: unknown) => logError(`Couldn't stop a hidden session: ${errorText(e)}`))
+      if (quiet && !s.gitAction.value) void s.stop().catch((e: unknown) => logError(`Couldn't stop a hidden session: ${errorText(e)}`))
     }
   }
 
   const quiet = (id: string): boolean => {
     const s = sessions.get(id)
-    return !s || (!s.artifactSaves.size && !s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
+    return !s || (!s.gitDrafts.size && !s.gitAction.value && !s.gitFailures.size && !s.artifactSaves.size && !s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
   }
 
   /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
@@ -303,7 +304,7 @@ export function useTabs(): Tabs {
     // process may still be shutting down under the old one.
     const id = crypto.randomUUID()
     const tab: Tab = { id, ...params }
-    if (opts.replace && !sessions.get(opts.replace)?.artifactSaves.size) {
+    if (opts.replace && quiet(opts.replace)) {
       void drop(opts.replace)?.stop().catch((e: unknown) => logError(`Couldn't stop a replaced view's session: ${errorText(e)}`))
       tabs.value = tabs.value.map(t => (t.id === opts.replace ? tab : t))
       order.value = order.value.map(x => (x === opts.replace ? id : x))
@@ -390,13 +391,22 @@ export function useTabs(): Tabs {
       if (i < 0) return
       const tab = tabs.value[i]!
       const s = sessions.get(id)
+      if (s?.gitAction.value) {
+        useToast().add({ title: 'Wait for the Git operation to finish before closing.', color: 'warning' })
+        return
+      }
+      if (s?.gitDrafts.size && !await useOverlay().create(ConfirmModal, { destroyOnClose: true }).open({
+        title: 'Discard unsaved Git edits?',
+        description: [...s.gitDrafts].map(key => key.slice(1).replaceAll('/', ' / ')).join('\n'),
+        action: 'Discard and close',
+      }).result) return
       if (s?.artifactSaves.size) {
         await Promise.all(Array.from(s.artifactSaves.values(), flush => flush()))
         if (s.artifactSaves.size) return
       }
       // Its terminals end with it, after asking if a command still runs (plans/W41 §3.1).
       if (s && !(await useTerminals().closeAll(s))) return
-      if (s?.artifactSaves.size || !tabs.value.includes(tab)) return
+      if (s?.gitAction.value || s?.artifactSaves.size || !tabs.value.includes(tab)) return
       const file = s?.sessionFile.value
       closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.

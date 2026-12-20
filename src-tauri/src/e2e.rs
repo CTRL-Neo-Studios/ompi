@@ -273,10 +273,26 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
+// Never discover the user's own hosts. A test terminal must share this disposable home.
+fn collab_home() -> Option<PathBuf> {
+    std::env::var_os("OMPI_E2E_COLLAB_HOME").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())
+}
+
 async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, args: Value) -> Result<Value, String> {
     let host = &s.host;
     match cmd.as_str() {
         "omp_info" => to_value(commands::omp_info().await?),
+        "omp_check_update" => to_value(commands::omp_check_update().await?),
+        "collab_list" => match collab_home() {
+            Some(home) => to_value(crate::collab::list(Some(&home)).await?),
+            None => Ok(json!([])),
+        },
+        "collab_link" => {
+            let home = collab_home().ok_or("changed")?;
+            let id: String = arg(&args, "instanceId")?;
+            let url = crate::collab::link(Some(&home), &id, arg(&args, "generation")?, arg(&args, "access")?).await?;
+            Ok(Value::String(url))
+        }
         // The e2e host keeps its own watcher on the data folder it started with.
         "omp_redetect" => to_value(crate::omp::redetect().await?.info.clone()),
         "omp_candidates" => to_value(crate::omp::candidates().await),
@@ -288,6 +304,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "omp_config_set" => to_value(commands::omp_config_set(arg(&args, "key")?, arg(&args, "value")?).await?),
         "dir_bytes" => to_value(commands::dir_bytes(arg(&args, "paths")?).await),
         "folders" => to_value(commands::folders(arg(&args, "paths")?)),
+        "folder_editors" => to_value(crate::open_in::folder_editors().await),
+        "open_folder" => to_value(crate::open_in::open_folder(arg(&args, "path")?, arg(&args, "editor")?).await?),
         "clipboard_files" => to_value(commands::clipboard_files()),
         "memory_list" => to_value(commands::memory_list(arg(&args, "db")?).await?),
         "omp_config_reset" => to_value(commands::omp_config_reset(arg(&args, "key")?).await?),

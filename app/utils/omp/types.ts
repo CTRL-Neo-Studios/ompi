@@ -166,7 +166,7 @@ export interface BridgeCapabilities {
   git: boolean
   /** The bridge can search the session's folder with omp's file search (plans/W15). */
   files: boolean
-  /** The bridge can reload the session's plugins as `/reload-plugins` does (plans/W21). */
+  /** The bridge can reload the session's plugins as `/reload keep` does (plans/W21). */
   plugins: boolean
   /** The bridge has Creator Mode: the offer tool, plugin views' relay, telling omp a plugin loaded (plans/W24). */
   creator: boolean

@@ -1,6 +1,7 @@
 // bun test app/utils/omp
 import { describe, expect, test } from 'bun:test'
-import { needsArgs, routeSlash, shellCommand, slashSuggestions, typedCommand } from './slash'
+import { needsArgs, routeSlash, runPlan, shellCommand, slashSuggestions, typedCommand, visibleCommand } from './slash'
+import { expandPastes } from './composer-extras'
 
 describe('slash commands', () => {
   test('TUI-only and ompi commands stay local; everything else goes to omp', () => {
@@ -8,7 +9,7 @@ describe('slash commands', () => {
     expect(routeSlash('/ompi abc', false)).toMatchObject({ kind: 'local', name: 'ompi' })
     expect(routeSlash('/compact', false)).toEqual({ kind: 'send' })
     expect(routeSlash('fix the /plan file', false)).toEqual({ kind: 'send' })
-    expect(routeSlash('/plan', true)).toEqual({ kind: 'send' })
+    expect(routeSlash('/plan', true).kind).toBe('refuse')
     // TUI-only per the old snapshot, until omp's live list says it runs over RPC.
     expect(routeSlash('/goal ship it', false)).toEqual({ kind: 'local', name: 'goal', args: 'ship it' })
     expect(routeSlash('/goal ship it', false, [{ name: 'goal', source: 'builtin' }])).toEqual({ kind: 'send' })
@@ -44,11 +45,123 @@ describe('slash commands', () => {
       { name: 'ompi', source: 'extension' },
       { name: 'model', source: 'builtin', aliases: ['m'] },
     ]
-    expect(slashSuggestions('/', fromOmp)?.map(c => c.name)).toEqual(['plan', 'new', 'fork', 'tree', 'extensions', 'login', 'logout', 'memory', 'git', 'compact', 'model'])
+    const visible = slashSuggestions('/', fromOmp, 20)?.map(c => c.name)
+    expect(visible).toContain('compact')
+    expect(visible).toContain('plan')
+    expect(visible).not.toContain('ompi')
     expect(slashSuggestions('/m', fromOmp)?.map(c => c.name)).toEqual(['memory', 'model'])
     expect(slashSuggestions('/plan x', fromOmp)).toBeUndefined()
     expect(needsArgs({ name: 'x', source: 's', input: { hint: '<n>' } })).toBe(true)
     expect(needsArgs({ name: 'x', source: 's' })).toBe(false)
+  })
+
+  test('Collab never goes to an extension, even with attachments or matching aliases', () => {
+    for (const name of ['join', 'collab', 'leave']) {
+      const commands = [{ name, source: 'extension' }, { name: 'other', aliases: [name], source: 'extension' }]
+      expect(routeSlash(`/${name} private`, false, commands)).toEqual({ kind: 'local', name, args: 'private' })
+      expect(routeSlash(`/${name} private`, true, commands).kind).toBe('refuse')
+      expect(slashSuggestions(`/${name}`, commands)?.[0]?.source).toBe('ompi')
+    }
+  })
+
+  test('private names and aliases never reach either command menu or become a forwarded message', () => {
+    const collisions = [
+      { name: 'secrets', source: 'extension' },
+      { name: 'Secrets:add', source: 'custom' },
+      { name: 'other', source: 'extension', aliases: ['SeCrEtS'] },
+      { name: 'invite', source: 'extension', aliases: ['JOIN'] },
+    ]
+    expect(collisions.filter(visibleCommand)).toEqual([])
+    expect(slashSuggestions('/secrets', [...collisions, { name: 'secrets-example', source: 'custom' }])).toEqual([])
+    for (const prefix of ['', '/queue:', '?', '/btw:', '/plan:?', '? /queue:']) {
+      for (const restricted of [false, true]) {
+        const route = routeSlash(`${prefix}<ATT id="2">/secrets</ATT>`, restricted, collisions, true)
+        expect(route.kind).toBe('refuse')
+        expect(route.kind === 'refuse' && route.reason).toContain('protected input')
+      }
+    }
+    const marker = 'synthetic-marker'
+    for (const command of ['/secrets', '/Secrets:add', '/SECRETS\tlist', '/secrets\nrm']) {
+      for (const prefix of ['', '/queue:', '/plan ', '/btw\t', '?', '[Image #2] ', '/QUEUE:/plan\n? /BTW: [Image #1] ']) {
+        const text = `  ${prefix}${command} ${marker}`
+        for (const wrapped of [true, false]) {
+          const expanded = expandPastes('[Pasted 1 lines #1]', new Map([[1, { text, wrapped }]]))
+          for (const restricted of [true, false]) {
+            const route = routeSlash(expanded, restricted, collisions)
+            expect(route.kind).toBe('refuse')
+            expect(route.kind === 'refuse' && route.reason).toContain('protected input')
+            expect(JSON.stringify(route)).not.toContain(marker)
+          }
+        }
+      }
+    }
+    for (const text of ['use /secrets here', '@s:work', '/secrets-example', '/secrets/file', '/skill:name', '/custom:hello', '/queueable']) {
+      expect(routeSlash(text, true, collisions)).toEqual({ kind: 'send' })
+    }
+  })
+
+  test('retired commands need a live name or alias; only offer an explicit supported replacement', () => {
+    for (const name of ['precise', 'reload-plugins']) {
+      for (const restricted of [true, false]) {
+        expect(routeSlash(`/${name}:on`, restricted).kind).toBe('refuse')
+        for (const c of [{ name, source: 'custom' }, { name: 'other', aliases: [name], source: 'extension' }]) {
+          expect(routeSlash(`/${name}:on`, restricted, [c])).toEqual({ kind: 'send' })
+          expect(routeSlash(`/${name}:on`, restricted, [c], true).kind).toBe('refuse')
+        }
+      }
+      expect(routeSlash(`/plan /${name}`, false).kind).toBe('refuse')
+    }
+    const reload = { name: 'reload', source: 'builtin', subcommands: [{ name: 'keep' }] }
+    expect(routeSlash('/reload-plugins', false, [reload])).toMatchObject({ kind: 'refuse', reload: true })
+    expect(routeSlash('/reload-plugins', false, [{ ...reload, subcommands: [{ name: 'tree' }] }])).toMatchObject({ kind: 'refuse', reload: false })
+    expect(routeSlash('/reload-plugins', true, [reload])).toMatchObject({ kind: 'refuse', reload: false })
+    expect(routeSlash('/plan /reload-plugins', false, [reload])).toMatchObject({ kind: 'refuse', reload: false })
+  })
+
+  test('side questions accept separators and reject nested controls instead of asking about them', () => {
+    for (const text of ['?why', '? why', '/btw why', '/btw:why']) expect(routeSlash(text, false)).toEqual({ kind: 'local', name: 'btw', args: 'why' })
+    expect(routeSlash('/btw', false)).toEqual({ kind: 'local', name: 'btw', args: '' })
+    expect(routeSlash('?why', false, [], true)).toEqual({ kind: 'local', name: 'btw', args: 'why' })
+    expect(routeSlash('?/secrets', false, [], true).kind).toBe('refuse')
+    for (const text of ['?', '??', 'why?', '/btwx']) expect(routeSlash(text, false)).toEqual({ kind: 'send' })
+    for (const text of ['?/plan on', '/btw:/plan:off', '/queue /plan on', '/plan /queue hello', '[Image #1] /plan off']) expect(routeSlash(text, false).kind).toBe('refuse')
+  })
+
+  test('Plan switches are idempotent, bare toggles, tasks enter first', async () => {
+    for (const initial of [false, true]) {
+      for (const args of ['', 'on', 'off', 'off by one']) {
+        const calls: (boolean | string)[] = []
+        const planning = { value: initial }
+        const route = routeSlash(`/plan:${args}`, false)
+        if (route.kind !== 'local') throw new Error('Expected local Plan')
+        await runPlan(route.args, {
+          planning,
+          async setPlanning(on) {
+            calls.push(on)
+            planning.value = on
+          },
+          async prompt(task) { calls.push(task) },
+        }, () => true)
+        const on = args ? args !== 'off' : !initial
+        expect(calls).toEqual([...(on === initial ? [] : [on]), ...(args === 'off by one' ? [args] : [])])
+      }
+    }
+  })
+
+  test('Plan never sends a task after a failed, unconfirmed or stale entry', async () => {
+    for (const outcome of ['failed', 'unconfirmed', 'stale']) {
+      const planning = { value: false }
+      const sent: string[] = []
+      await expect(runPlan('fix the bug', {
+        planning,
+        async setPlanning() {
+          if (outcome === 'failed') throw new Error('not available')
+          planning.value = outcome !== 'unconfirmed'
+        },
+        async prompt(task) { sent.push(task) },
+      }, () => outcome !== 'stale')).rejects.toThrow()
+      expect(sent).toEqual([])
+    }
   })
 
   test('/commit\'s long request reads as what was typed', () => {

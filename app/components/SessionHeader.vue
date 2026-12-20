@@ -158,7 +158,7 @@ const readout = computed(() => {
 <template>
   <header
     data-tauri-drag-region
-    class="absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm"
+    class="@container absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm"
   >
     <!-- The transcript scrolls under the header and dissolves into a blur that grows upward. -->
     <ProgressiveBlur
@@ -226,7 +226,7 @@ const readout = computed(() => {
         <button
           v-menu="projectMenu"
           type="button"
-          class="-ms-1 rounded-md px-1.5 py-0.5 whitespace-nowrap text-muted hover:bg-elevated hover:text-highlighted"
+          class="-ms-1 max-w-1/3 truncate rounded-md px-1.5 py-0.5 text-muted hover:bg-elevated hover:text-highlighted"
           :class="{ 'bg-elevated text-highlighted': projectsOpen }"
           :title="session.target.cwd"
         >
@@ -358,6 +358,11 @@ const readout = computed(() => {
         {{ readout }}
       </button>
     </UTooltip>
+    <HeaderOpenIn
+      v-if="session"
+      :key="session.target.cwd"
+      :session="session"
+    />
     <UTooltip
       v-if="props.hasDetails"
       :text="props.showRight ? 'Hide details' : 'Show details'"

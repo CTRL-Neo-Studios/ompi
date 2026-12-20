@@ -2,7 +2,7 @@
 // persisted entries arrive (`get_entries {since}`), so it only has to look right, not be durable.
 import type { Frame } from './frames'
 import type { Dialog } from './schema'
-import { approvalTool } from './requests'
+import { approvalTool, isApproval } from './requests'
 import type { Part, ToolView } from './transcript'
 
 export type ApprovalDialog = Extract<Dialog, { method: 'select' }>
@@ -150,18 +150,19 @@ export function applyFrame(live: LiveTurn, f: Frame): LiveTurn | undefined {
   }
 }
 
-/** omp's tool approvals are `select` dialogs titled `Allow tool: <name>`. The host tags each with
- *  its call id from the bridge's note; one without a tag (an older bridge) attaches to the newest
- *  running call of that tool that has none yet. Keyed by call id. */
+/** Reserve exact matches before pairing older, id-less approvals with the newest free row by title.
+ *  Calls inside eval or bash have no execution row of their own; their parent waits for them. */
 export function approvalsByCall(dialogs: readonly Dialog[], tools: Iterable<ToolView>): Map<string, ApprovalDialog> {
   const running = [...tools].filter(t => t.status === 'running').reverse()
   const out = new Map<string, ApprovalDialog>()
-  const selects = dialogs.filter((d): d is ApprovalDialog => d.method === 'select')
-  for (const d of selects) {
-    if (d.approval && running.some(t => t.id === d.approval!.toolCallId)) out.set(d.approval.toolCallId, d)
+  const unlinked: ApprovalDialog[] = []
+  for (const d of dialogs) {
+    if (!isApproval(d)) continue
+    const id = d.parentToolCallId ?? d.toolCallId ?? (typeof d.approval === 'object' ? d.approval.toolCallId : undefined)
+    if (id === undefined) unlinked.push(d)
+    else if (!out.has(id) && running.some(t => t.id === id)) out.set(id, d)
   }
-  for (const d of selects) {
-    if (d.approval) continue
+  for (const d of unlinked) {
     const tool = approvalTool(d)
     const call = tool && running.find(t => t.name === tool && !out.has(t.id))
     if (call) out.set(call.id, d)

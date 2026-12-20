@@ -3,6 +3,7 @@ import type { Tab } from '~/composables/useTabs'
 import type { Session } from '~/composables/useSession'
 import type { RewindPlan } from '~/utils/omp/transcript'
 import { rewindPlan } from '~/utils/omp/transcript'
+import { runPlan } from '~/utils/omp/slash'
 import { clockText, doingOf } from '~/utils/omp/agents'
 import { jobMs, jobTitle } from '~/utils/omp/jobs'
 import { todoSummary } from '~/utils/omp/todos'
@@ -24,6 +25,7 @@ const ui = useUi()
 const toast = useToast()
 
 const resolved = props.session
+const gitFailures = computed(() => [...resolved.gitFailures].filter(([key]) => key !== resolved.gitVisible.value))
 const session = toRef(props, 'session')
 provideSession(resolved)
 const resumePicker = ref(false)
@@ -36,7 +38,7 @@ const report = useReport()()
 const ifActive = (handler: () => unknown) => ({ usingInput: true, handler: () => tabs.activeId.value === props.tab.id && background(handler, report) })
 defineShortcuts(chordMap('Session', {
   model: ifActive(() => ui.modelPickerRequest.value++),
-  plan: ifActive(() => session.value.caps.value.plan && !session.value.streaming.value && session.value.setPlanning(!session.value.planning.value)),
+  plan: ifActive(() => onTuiCommand('plan', '', () => tabs.activeSession.value === session.value)),
   find: ifActive(() => transcript.value?.find()),
   prevPrompt: ifActive(() => transcript.value?.prompt(-1)),
   nextPrompt: ifActive(() => transcript.value?.prompt(1)),
@@ -46,18 +48,27 @@ const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>(
 const requests = { primary: () => slot.value?.primary() ?? false, dismiss: () => slot.value?.dismiss() ?? false }
 const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
 const move = useMoveSession()
-async function onTuiCommand(name: string, args: string) {
+const collab = useOpenCollab()
+async function onTuiCommand(name: string, args: string, current: () => boolean) {
   const s = session.value
   const w = ws.byId(s.target.workspaceId)
   switch (name) {
-    case 'plan':
-      if (!s.caps.value.plan) return toast.add({ title: 'Plan mode isn\'t available with this omp version', color: 'warning' })
-      if (!s.planning.value) await s.setPlanning(true)
-      else if (!args) await s.setPlanning(false)
-      if (args) await s.prompt(args)
-      return
+    case 'join':
+      return collab(args)
+    case 'collab':
+      if (args === 'stop') return toast.add({ title: 'Stop sharing in the omp terminal that hosts the room.' })
+      return collab('', true)
+    case 'leave':
+      return toast.add({ title: 'Leave in the browser, or stop sharing in the host terminal.' })
+    case 'plan': {
+      if (!s.caps.value.plan) throw new Error('Plan mode isn’t available with this omp version.')
+      const available = () => current() && session.value === s && s.phase.value === 'idle' && !s.shellRunning.value && !s.pendingPrompt.value && !blocked.value
+      if (!available()) throw new Error('Wait for the session to be idle before changing Plan mode.')
+      return runPlan(args, s, available)
+    }
     case 'new':
-      if (w) await newSessionIn(w)
+      if (!w) throw new Error('This workspace is no longer available.')
+      await newSessionIn(w)
       return
     case 'fork':
       return s.fork()
@@ -90,7 +101,8 @@ async function onTuiCommand(name: string, args: string) {
       openView('agents')
       return
     case 'queue':
-      if (args) await s.followUp(args)
+      if (!args) throw new Error('Add a message after /queue.')
+      await s.followUp(args)
       return
     case 'resume':
       ui.paletteOpen.value = true
@@ -116,7 +128,7 @@ async function onTuiCommand(name: string, args: string) {
     case 'q':
       return tabs.close(props.tab.id)
     default:
-      toast.add({ title: `/${name} only works in the omp terminal UI`, description: 'It wasn\'t sent to the model.', icon: 'i-lucide-terminal', color: 'neutral' })
+      throw new Error(`/${name} only works in the omp terminal UI.`)
   }
 }
 
@@ -156,10 +168,23 @@ function showCrew() {
 const usage = computed(() => session.value.state.value?.contextUsage)
 const usedPercent = computed(() => (usage.value?.contextWindow ? Math.round((usage.value.tokens / usage.value.contextWindow) * 100) : undefined))
 const compactAt = ref<number>()
-watch(() => [(usedPercent.value ?? 0) >= 50, usage.value?.contextWindow, session.value.phase.value === 'idle'] as const, async ([past, , idle]) => {
+watch([
+  () => (usedPercent.value ?? 0) >= 50,
+  () => usage.value?.contextWindow,
+  () => session.value.phase.value === 'idle',
+  () => session.value.handle.value,
+  () => session.value.state.value?.model?.id,
+  () => session.value.state.value?.model?.provider,
+], async ([past, limit, idle, handle, id, provider], previous, cleanup) => {
   const s = session.value
+  if (!past || limit !== previous[1] || handle !== previous[3] || id !== previous[4] || provider !== previous[5]) compactAt.value = undefined
   if (!past || !idle || !s.caps.value.context) return
+  let stale = false
+  cleanup(() => {
+    stale = true
+  })
   const b = await s.contextBreakdown().catch(() => undefined)
+  if (stale || b?.contextWindow !== limit) return
   const keep = b && !b.unavailable ? b.autoCompactBufferTokens : 0
   compactAt.value = b && keep && keep < b.contextWindow ? Math.round(((b.contextWindow - keep) / b.contextWindow) * 100) : undefined
 }, { immediate: true })
@@ -459,6 +484,22 @@ watch(
         >
           <pre class="overflow-x-auto font-mono text-xs whitespace-pre text-default">{{ c.text }}</pre>
         </div>
+        <div class="flex flex-col gap-2 first:mt-[calc(var(--ui-header-height)+1rem)] empty:hidden">
+          <GitConflictNotice
+            :session="session"
+            :active="active"
+          />
+        </div>
+        <UAlert
+          v-for="[key, message] in gitFailures"
+          :key="key"
+          color="error"
+          variant="subtle"
+          :description="message"
+          :actions="[{ label: 'Return to tab', onClick: () => openView('pull', key) }]"
+          close
+          @update:open="session.gitFailures.delete(key)"
+        />
         <UAlert
           v-if="session.retry.value"
           color="warning"
@@ -618,7 +659,7 @@ watch(
               :session="session"
               :fused="blocked"
               :requests="requests"
-              @tui-command="onTuiCommand"
+              :run-command="onTuiCommand"
             />
           </div>
           <NewSessionStart

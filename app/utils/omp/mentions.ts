@@ -100,16 +100,17 @@ export function splitAttachments(text: string): { text: string, files: string[] 
 }
 
 /** What omp did with a mentioned file, from its `fileMention` message. */
-export type ReadKind = 'file' | 'folder' | 'picture' | 'tooLarge' | 'binary'
+export type ReadKind = 'file' | 'folder' | 'picture' | 'audio' | 'tooLarge' | 'binary'
 export interface FileRead { kind: ReadKind, lines?: number }
 
 /** What omp attached for one mention (a `fileMention` file). Its text reads as a folder unless
  *  it opens with omp's numbered-lines header (`[notes.txt#0127]`) or the name has an extension.
  *  ponytail: a guess from the text, as omp doesn't say; a file without an extension read with
  *  numbered lines off reads as a folder. */
-export function readKind(f: { path: string, content: string, skippedReason?: string, image?: unknown }): ReadKind {
+export function readKind(f: { path: string, content: string, skippedReason?: string, image?: unknown, audio?: unknown }): ReadKind {
   if (f.skippedReason === 'tooLarge' || f.skippedReason === 'binary') return f.skippedReason
   if (f.image) return 'picture'
+  if (f.audio) return 'audio'
   if (/^\[[^\]\n]+#[0-9A-Z]{4}\]/.test(f.content)) return 'file'
   return /[\\/]$/.test(f.path) || !/\.[^\\/.]+$/.test(f.path) ? 'folder' : 'file'
 }
@@ -126,6 +127,7 @@ export function chipOf(read: FileRead | undefined, path: string): Chip {
   switch (read.kind) {
     case 'folder': return { note: n === undefined ? 'folder' : `folder, ${n} ${n === 1 ? 'entry' : 'entries'}`, folder }
     case 'picture': return { note: 'picture', folder }
+    case 'audio': return { note: 'audio', folder }
     case 'tooLarge': return { note: 'too large, not read', folder, warn: true }
     case 'binary': return { note: 'binary, not read', folder, warn: true }
     default: return { note: n === undefined ? 'read' : `${n} ${n === 1 ? 'line' : 'lines'}`, folder }

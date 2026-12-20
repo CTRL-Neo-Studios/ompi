@@ -156,3 +156,5 @@ jobs:
           path: |
             src-tauri/target/debug/ompi.exe
             src-tauri/target/debug/resources/ompi-bridge.ts
+            src-tauri/target/debug/resources/git-conflicts.ts
+            src-tauri/target/debug/resources/merge-input.ts

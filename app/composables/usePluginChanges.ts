@@ -1,5 +1,5 @@
 // Bringing a plugin change to the open sessions (plans/W21-plugins.md §3.3). omp's plugins are
-// read by each session's process: skills and commands load again on `/reload-plugins`, done here
+// read by each session's process: skills and commands load again on `/reload keep`, done here
 // through the bridge for every running session; extensions, tools and hooks only when the process
 // starts again, which waits for the user's word (W21.D5).
 import { ref } from 'vue'

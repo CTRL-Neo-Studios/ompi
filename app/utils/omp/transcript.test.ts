@@ -167,6 +167,31 @@ describe('transcript', () => {
     expect(items[2]!.kind === 'user' && items[2]!.read).toBeUndefined()
   })
 
+  test('side steering is not an editable user command, with or without attached images', () => {
+    const inject = { type: 'custom_message', customType: 'btw-inject', timestamp: 't' }
+    const items = buildItems(buildTree(parseEntries([
+      { ...inject, id: 's1', parentId: null, content: '/clear' },
+      { ...inject, id: 's2', parentId: 's1', content: [{ type: 'text', text: 'Check this' }, { type: 'image', data: 'AA==', mimeType: 'image/png' }] },
+    ])), 's2')
+    expect(items).toMatchObject([{ kind: 'event', text: 'btw → main: /clear' }, { kind: 'event', text: 'btw → main: Check this' }])
+  })
+
+  test('audio attachments keep labels, not payloads, and skipped audio is not reported as read', () => {
+    const audio = { type: 'audio', sourcePath: 'local://clip.mp3', mimeType: 'audio/mpeg', data: 'AA==' }
+    const entries = parseEntries([
+      msg('u1', null, 'user', [audio]),
+      msg('u2', 'u1', 'user', '@voice.wav @failed.wav'),
+      { type: 'message', id: 'f', parentId: 'u2', message: { role: 'fileMention', files: [
+        { path: 'voice.wav', audio }, { path: 'failed.wav', skippedReason: 'binary' },
+      ] } },
+    ])
+    expect(buildItems(buildTree(entries), 'f')).toMatchObject([
+      { audio: [{ sourcePath: 'local://clip.mp3' }] },
+      { read: { 'voice.wav': { kind: 'audio' }, 'failed.wav': { kind: 'binary' } } },
+    ])
+    expect(JSON.stringify(entries)).not.toContain(audio.data)
+  })
+
   test('a saved wait still waiting names the jobs its agent started and hasn\'t seen end', () => {
     const bg = (id: string, jobId: string, command: string) => [
       msg(`a${id}`, null, 'assistant', [{ type: 'toolCall', id: `c${id}`, name: 'bash', arguments: { command } }]),

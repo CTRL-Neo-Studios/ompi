@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "ompi",
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "identifier": "dev.ctrlneo.ompi",
   "build": {
     "frontendDist": "../dist",
@@ -55,7 +55,7 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": "all",
-    "resources": ["resources/ompi-bridge.ts"],
+    "resources": ["resources/ompi-bridge.ts", "resources/git-conflicts.ts", "resources/merge-input.ts"],
     "macOS": {
       "signingIdentity": "-"
     },

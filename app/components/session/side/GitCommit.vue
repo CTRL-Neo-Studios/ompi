@@ -4,6 +4,8 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import LabelModal from '~/components/LabelModal.vue'
 import type { Repo } from '~/composables/useRepo'
 import type { Session } from '~/composables/useSession'
+import type { PullTarget } from '~/utils/omp/pulls'
+import { repoTarget } from '~/utils/omp/pulls'
 import { errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
@@ -11,6 +13,7 @@ import type { GitDiff } from '~/utils/omp/git'
 import { COMMIT_FORMAT, checksOf, githubSlug, parseCommit, parseNumstat, resetQuestion } from '~/utils/omp/repo'
 import type { CommitFile } from '~/utils/omp/repo'
 import { baseName } from '~/utils/paths'
+import { reviewArgs } from '~/utils/omp/review'
 
 /** What an action needs of a commit. */
 export interface CommitRef { sha: string, parents: string[], subject: string }
@@ -41,7 +44,8 @@ export function useCommitActions(session: Session, repo: Repo) {
   }
   async function review(c: CommitRef): Promise<void> {
     try {
-      await session.prompt(`/review the commit ${short(c)} (${c.subject})`)
+      const other = reviewArgs(repo.root.value)
+      await session.prompt(`/review ${other ? `${other} ` : ''}the commit ${short(c)}`)
     }
     catch (e) {
       repo.report('ask omp to review', e)
@@ -91,9 +95,10 @@ export function useCommitActions(session: Session, repo: Repo) {
 // request it came in and its checks (GitHub's, when there is a GitHub), and its files with the
 // chosen file's change under them. Read when first shown; where it is, again as branches move.
 
-const props = defineProps<{ session: Session, sha: string, active: boolean }>()
+const props = defineProps<{ session: Session, repo: Repo, target?: PullTarget, sha: string, active: boolean }>()
 const emit = defineEmits<{ look: [look: { title: string }] }>()
-const { repo } = sessionRepo(props.session)
+const repo = props.repo
+const location = computed(() => props.target ?? (repo.github.value && 'info' in repo.github.value ? repoTarget(repo.root.value!, repo.github.value.info) : undefined))
 const a = useCommitActions(props.session, repo)
 
 const info = shallowRef<ReturnType<typeof parseCommit>>()
@@ -103,7 +108,7 @@ const chosen = ref<CommitFile>()
 const diff = shallowRef<GitDiff>()
 const diffError = ref('')
 const parents = shallowRef<{ sha: string, subject: string }[]>([])
-const pull = shallowRef<{ number: number, title: string }>()
+const pull = shallowRef<{ number: number, title: string, url: string }>()
 const checkRuns = shallowRef<Parameters<typeof checksOf>[0]>([])
 
 let read = false
@@ -134,7 +139,7 @@ async function load(): Promise<void> {
   // GitHub's view of it, when there is one: the request it came in, and its checks. A commit
   // GitHub doesn't have yet answers with an error, which means neither.
   if (repo.github.value && 'info' in repo.github.value) {
-    void repo.run.gh(['api', `repos/{owner}/{repo}/commits/${props.sha}/pulls`, '--jq', '[.[] | {number, title}][0]'])
+    void repo.run.gh(['api', `repos/{owner}/{repo}/commits/${props.sha}/pulls`, '--jq', '[.[] | {number, title, url:.html_url}][0]'])
       .then(out => (pull.value = out.trim() && out.trim() !== 'null' ? JSON.parse(out) : undefined), () => {})
     void repo.run.gh(['api', `repos/{owner}/{repo}/commits/${props.sha}/check-runs`, '--jq', '[.check_runs[] | {name, status: (.status | ascii_upcase), conclusion: (.conclusion // "" | ascii_upcase), detailsUrl: .html_url}]'])
       .then(out => (checkRuns.value = JSON.parse(out)), () => {})
@@ -192,11 +197,8 @@ async function show(f: CommitFile): Promise<void> {
 const toggle = (f: CommitFile) => (chosen.value?.path === f.path ? (chosen.value = diff.value = undefined) : void show(f))
 const dir = (p: string) => /^.*[\\/]/.exec(p)?.[0].slice(0, -1) ?? ''
 const fileMenu = (f: CommitFile): MenuItems => [
-  [{ label: 'Open in a tab', icon: 'i-lucide-panel-top-open', onSelect: () => openDiff(`c:${props.sha}`, f.path) }],
-  [{ label: 'Show history', icon: 'i-lucide-history', onSelect: () => {
-    repo.showHistory({ path: f.path })
-    openView('git')
-  } }, copyItem('Copy path', f.path)],
+  [{ label: 'Open in a tab', icon: 'i-lucide-panel-top-open', onSelect: () => openDiff(`c:${props.sha}`, f.path, location.value) }],
+  [{ label: 'Show history', icon: 'i-lucide-history', disabled: sessionRepo(props.session).repo.root.value !== repo.root.value, onSelect: () => openGit(`history:${repo.root.value}/${f.path}`) }, copyItem('Copy path', f.path)],
 ]
 </script>
 
@@ -315,7 +317,7 @@ const fileMenu = (f: CommitFile): MenuItems => [
                   type="button"
                   class="pick"
                   :title="i === 0 && parents.length > 1 ? 'The branch it was merged into' : undefined"
-                  @click="openCommit(c.sha)"
+                  @click="openCommit(c.sha, location)"
                 >
                   <span class="num shrink-0 text-muted">{{ c.sha.slice(0, 7) }}</span>
                   <span class="min-w-0 flex-1 truncate">{{ c.subject }}</span>
@@ -337,7 +339,7 @@ const fileMenu = (f: CommitFile): MenuItems => [
                 <button
                   type="button"
                   class="pick"
-                  @click="openPull(pull.number)"
+                  @click="openPull(pull.url, location)"
                 >
                   <UIcon
                     name="i-lucide-git-pull-request"

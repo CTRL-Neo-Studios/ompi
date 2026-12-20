@@ -6,6 +6,7 @@ import { save } from '@tauri-apps/plugin-dialog'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import ConfirmModal from '~/components/ConfirmModal.vue'
+import { LazyCollabModal } from '#components'
 import type { Session } from '~/composables/useSession'
 import { workspaceId } from '~/composables/useWorkspaces'
 import { z } from 'zod'
@@ -55,6 +56,13 @@ async function inBackground<T>(meta: SessionMeta, workspaceId: string, work: (ha
 /** A slash command sent as the user would, for its answer only. */
 const command = (handle: number, message: string) => host.request(handle, { type: 'prompt', message }, undefined, { timeoutMs: 120_000 })
 const Exported = z.object({ path: z.string() })
+
+export function useOpenCollab() {
+  const overlay = useOverlay()
+  return (initial = '', roomsFirst = false) => {
+    overlay.create(LazyCollabModal, { destroyOnClose: true }).open({ initial, roomsFirst })
+  }
+}
 
 export function useSessionTools() {
   const toast = useToast()
@@ -179,7 +187,7 @@ export function useSessionTools() {
         ? { label: 'Unpin', icon: 'i-lucide-pin-off', onSelect: () => void pin(pinned, false) }
         : { label: 'Pin', icon: 'i-lucide-pin', onSelect: () => void pin([meta], true) },
       { label: 'Export as a page…', icon: 'i-lucide-file-output', onSelect: () => void exportPage(meta) },
-      { label: 'Share a link…', icon: 'i-lucide-share-2', onSelect: () => void share(meta) },
+      { label: 'Share a snapshot…', icon: 'i-lucide-share-2', onSelect: () => void share(meta) },
       { label: 'Copy as text', icon: 'i-lucide-clipboard-copy', onSelect: () => void copyText(meta) },
     ]
   }

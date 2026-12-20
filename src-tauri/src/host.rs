@@ -754,7 +754,9 @@ fn approval_note(raw: &RawValue) -> Option<(String, serde_json::Value)> {
 fn tag_approval(tags: &mut VecDeque<(String, serde_json::Value)>, raw: &RawValue) -> Option<Box<RawValue>> {
     let mut frame: serde_json::Map<String, serde_json::Value> = serde_json::from_str(raw.get()).ok()?;
     let title = frame.get("title")?.as_str()?;
-    let at = tags.iter().position(|(t, _)| t == title)?;
+    // Concurrent calls can have identical titles. Newer omp names the gated call itself.
+    let call = frame.get("toolCallId");
+    let at = tags.iter().position(|(t, tag)| t == title && (call.is_none() || tag.get("toolCallId") == call))?;
     let (_, mut tag) = tags.remove(at)?;
     if let Some(o) = tag.as_object_mut() {
         o.remove("title");
@@ -797,6 +799,8 @@ mod tests {
         assert_eq!(tags.len(), 1);
         let other = raw(r#"{"type":"extension_ui_request","id":"d0","method":"select","title":"Pick one","options":["a"]}"#);
         assert!(tag_approval(&mut tags, &other).is_none());
+        let concurrent = raw(r#"{"type":"extension_ui_request","id":"d2","method":"select","title":"Allow tool: bash\nCommand: ls","approval":true,"toolCallId":"c2","options":["Approve Once","Deny"]}"#);
+        assert!(tag_approval(&mut tags, &concurrent).is_none());
         let select = raw(r#"{"type":"extension_ui_request","id":"d1","method":"select","title":"Allow tool: bash\nCommand: ls","options":["Approve Once","Deny"]}"#);
         let tagged: serde_json::Value = serde_json::from_str(tag_approval(&mut tags, &select).unwrap().get()).unwrap();
         assert_eq!(tagged["approval"], serde_json::json!({"approvalId":"a1","toolCallId":"c1","toolName":"bash"}));

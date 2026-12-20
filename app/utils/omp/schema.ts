@@ -24,7 +24,10 @@ export type ImageBlock = z.infer<typeof image>
 export const imageBlock = (data: string, mimeType: string): ImageBlock => ({ type: 'image', data, mimeType })
 export type ToolCallBlock = z.infer<typeof toolCall>
 
-const userContent = z.union([z.string(), z.array(z.union([text, image, otherBlock]))])
+// RPC accepts text and images on resend, not audio. Keep its label, not the recording.
+const audio = z.object({ type: z.literal('audio'), sourcePath: z.string().optional(), mimeType: z.string().optional() })
+export type AudioBlock = z.infer<typeof audio>
+const userContent = z.union([z.string(), z.array(z.union([text, image, audio, otherBlock]))])
 
 export const ToolResult = z.object({
   content: z.array(z.union([text, image, otherBlock])).catch([]),
@@ -65,7 +68,7 @@ export const Message = z.union([
   // each, without the contents.
   z.object({
     role: z.literal('fileMention'),
-    files: z.array(z.object({ path: z.string(), content: z.string().catch(''), lineCount: z.number().optional(), skippedReason: z.string().optional(), image: z.unknown().optional() })
+    files: z.array(z.object({ path: z.string(), content: z.string().catch(''), lineCount: z.number().optional(), skippedReason: z.string().optional(), image: z.unknown().optional(), audio: z.unknown().optional() })
       .transform(f => ({ path: f.path, kind: readKind(f), lines: f.lineCount }))).catch([]),
   }),
   // A `!cmd` the user ran through omp (plans/W41-terminal.md §3.2).
@@ -112,6 +115,7 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('label'), targetId: z.string(), label: z.string().optional() }),
   // The session's folder moved, by `/wt` or `/move` (plans/W16-worktrees.md §6).
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('btw-inject'), content: userContent }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
   // A plugin the user turned on in Creator Mode, and whether it loaded (plans/W24-creator-mode.md
@@ -180,6 +184,7 @@ export const Model = z.object({
   reasoning: z.boolean().optional(),
   input: z.array(z.string()).optional(),
   contextWindow: z.number().optional(),
+  pricingStatus: z.enum(['free', 'included', 'variable', 'unknown']).optional().catch(undefined),
   cost: z.object({ input: z.number(), output: z.number() }).partial().optional().catch(undefined),
 })
 export type Model = z.infer<typeof Model>
@@ -189,6 +194,7 @@ export const PickerRow = z.object({
   provider: z.string(),
   id: z.string(),
   name: z.string().catch(''),
+  role: z.string().optional().catch(undefined),
   roles: z.array(z.object({ role: z.string(), label: z.string(), auto: z.boolean().optional() })).optional().catch(undefined),
   thinkingLevel: z.string().optional().catch(undefined),
   overContext: z.boolean().optional().catch(undefined),
@@ -207,6 +213,7 @@ export const SessionState = z.object({
   sessionName: z.string().optional(),
   queuedMessages: z.object({ steering: z.array(z.string()), followUp: z.array(z.string()) }).optional().catch(undefined),
   contextUsage: z.object({ tokens: z.number(), contextWindow: z.number(), percent: z.number() }).optional().catch(undefined),
+  extendedContextEnabled: z.boolean().optional().catch(undefined),
   fastModeEnabled: z.boolean().optional(),
   /** Fast mode is on and the active model honours it. */
   fastModeActive: z.boolean().optional(),
@@ -239,8 +246,9 @@ export type AskQuestion = z.infer<typeof AskQuestion>
 
 export const Dialog = z.discriminatedUnion('method', [
   z.object({ id: z.string(), method: z.literal('select'), title: z.string(), options: z.array(z.string()), optionDetails: z.array(z.object({ description: z.string().optional() })).optional(), timeout: z.number().optional(),
-    /** Added by ompi's host from the bridge's note when this select is a tool approval. */
-    approval: z.object({ approvalId: z.string(), toolCallId: z.string(), toolName: z.string() }).optional() }),
+    /** omp sends a flag and, from 19.7.1, call ids. The host can replace the flag with the bridge's tag. */
+    approval: z.union([z.boolean(), z.object({ approvalId: z.string(), toolCallId: z.string(), toolName: z.string() })]).optional(),
+    toolCallId: z.string().optional(), parentToolCallId: z.string().optional() }),
   z.object({ id: z.string(), method: z.literal('confirm'), title: z.string(), message: z.string().catch(''), timeout: z.number().optional() }),
   z.object({ id: z.string(), method: z.literal('input'), title: z.string(), placeholder: z.string().optional(), timeout: z.number().optional() }),
   z.object({ id: z.string(), method: z.literal('editor'), title: z.string(), prefill: z.string().optional() }),

@@ -4,7 +4,7 @@ import type { JSONContent } from '@tiptap/core'
 import type { MarkdownManager } from '@tiptap/markdown'
 import { KEYWORD, LINK, MENTION } from './markdown-visuals'
 import { mentionPieces } from './omp/mentions'
-import { linkPieces } from './omp/mention-kinds'
+import { linkPieces, mentionToken } from './omp/mention-kinds'
 import { keywordsIn } from './omp/composer-extras'
 
 /** Marks in the order they open: code innermost, so `**`x`**` and never `` `**x**` ``. */
@@ -32,7 +32,7 @@ function inline(nodes: readonly JSONContent[] = []): string {
       for (let i = keep; i < want.length; i++) out += MARKS[want[i]!]
       open = want
     }
-    out += n.type === 'hardBreak' ? '\n' : n.type === 'attachment' ? n.attrs!.token : n.text ?? ''
+    out += n.type === 'hardBreak' ? '\n' : n.type === 'attachment' || n.type === 'pathMention' ? n.attrs!.token : n.text ?? ''
   }
   return out + open.reverse().map(m => MARKS[m]).join('') + (href ? `](${href})` : '')
 }
@@ -93,22 +93,39 @@ export function promptDoc(text: string, markdown: MarkdownManager, attached: (to
     if (parsed?.content && promptText(parsed) === part) content.push(...parsed.content)
     else for (const literal of part.split('\n')) content.push({ type: 'paragraph', content: literal ? [{ type: 'text', text: literal }] : [] })
   }
-  if (text.includes('[Pasted ') || text.includes('[Image #')) replaceAttachments(content, attached)
+  if (text.includes('@') || text.includes('[Pasted ') || text.includes('[Image #')) replaceChips(content, attached)
   return { type: 'doc', content }
 }
 
-function replaceAttachments(nodes: JSONContent[], attached: (token: string) => boolean) {
+/** Preserve omp's exact spelling for the clipboard and the outgoing message. */
+export function pathMention(token: string): JSONContent | undefined {
+  if (!token.startsWith('@') || mentionToken(token)?.scope) return
+  const quote = token[1]
+  const quoted = quote === '"' || quote === '\''
+  if (quoted && !token.endsWith(quote)) return
+  const path = quoted ? token.slice(2, -1) : token.slice(1)
+  if (path) return { type: 'pathMention', attrs: { token, path } }
+}
+
+function replaceChips(nodes: JSONContent[], attached: (token: string) => boolean) {
   for (const node of nodes) {
     if (!node.content || node.type === 'codeBlock') continue
     if (node.type !== 'paragraph' && node.type !== 'heading') {
-      replaceAttachments(node.content, attached)
+      replaceChips(node.content, attached)
       continue
     }
     node.content = node.content.flatMap((n) => {
       if (!n.text || n.marks?.some(m => m.type === 'code')) return n
-      return n.text.split(/(\[(?:Pasted \d+ lines|Image) #\d+\])/).flatMap<JSONContent>((text, i) => {
+      // A line that didn't round-trip through Markdown still has literal code spans.
+      return n.text.split(/(`[^`\n]*`|\[(?:Pasted \d+ lines|Image) #\d+\])/).flatMap<JSONContent>((text, i) => {
         if (!text) return []
-        return i % 2 && attached(text) ? { type: 'attachment', attrs: { token: text }, marks: n.marks } : { ...n, text }
+        if (i % 2) return text.startsWith('[') && attached(text) ? { type: 'attachment', attrs: { token: text }, marks: n.marks } : { ...n, text }
+        if (!text.includes('@') || n.marks?.some(m => m.type === 'link')) return [{ ...n, text }]
+        return mentionPieces(text).map((piece) => {
+          if (typeof piece === 'string') return { ...n, text: piece }
+          const chip = pathMention(piece.raw)
+          return chip ? { ...chip, marks: n.marks } : { ...n, text: piece.raw }
+        })
       })
     })
   }

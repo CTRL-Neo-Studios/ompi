@@ -23,12 +23,15 @@ import type { Effect, Modes, Notice, SessionCore, SessionEvent } from '~/utils/o
 import { EntriesPage, Goal, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import type { Paste } from '~/utils/omp/composer-extras'
+import { routeSlash } from '~/utils/omp/slash'
 import { afterCheck, loopStep } from '~/utils/omp/modes'
 import type { Loop, LoopSpec } from '~/utils/omp/modes'
 import { isRunning, parseLspStatus } from '~/utils/omp/servers'
 import type { Service } from '~/utils/omp/servers'
 import { GitDiff, GitStatus, RunResult, Worktrees } from '~/utils/omp/git'
 import type { GitFile } from '~/utils/omp/git'
+import { ConflictList, ConflictRead, ConflictSaved } from '~/utils/omp/conflicts'
+import type { ConflictTarget, ConflictWrite } from '~/utils/omp/conflicts'
 import type { Answer } from '~/utils/omp/requests'
 import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
 import { versionsAt } from '~/utils/omp/versions'
@@ -65,6 +68,8 @@ export interface SessionTarget {
   project?: () => ProjectInfo | undefined
   /** Whether omp is told to make artifacts (Settings); read at every start. On when absent. */
   artifacts?: () => boolean
+  /** Another of the project's folders the Git view shows, kept with the tab (plans/W66 §3.5). */
+  gitFolder?: string
 }
 
 export type { Notice }
@@ -179,6 +184,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  waits behind the slash command that asked the dialog (plans/W17 §6). */
   const lastGit = shallowRef<GitStatus>()
   const gitWork = ref<string>()
+  const gitAction = ref<string>()
+  const gitVisible = ref<string>()
+  const gitDrafts = reactive(new Set<string>())
+  const gitFailures = reactive(new Map<string, string>())
   const scope = ref<Scope>(initialScope)
 
   // Everything the frames drive lives in one reducer state; these are read-only views of it.
@@ -400,6 +409,13 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     return syncChain
   }
 
+  let modelRevision = 0
+  async function changeModel(provider: string, modelId: string, role?: string, thinkingLevel?: string) {
+    const h = need()
+    await api.request(h, { type: 'set_model', provider, modelId, role, thinkingLevel })
+    if (h === handle.value) modelRevision++
+  }
+
   /** `get_state` carries the system prompt and every tool schema (tens of kB), so refreshes
    *  are merged: while one is in flight, further calls share a single follow-up. The in-flight
    *  mark clears in `.finally`, which runs after the assignment even when the request fails at
@@ -417,7 +433,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       return stateAgain
     }
     stateInFlight = (async () => {
-      const info = await api.request(need(), { type: 'get_state' }, SessionState)
+      const h = need()
+      const revision = modelRevision
+      const info = await api.request(h, { type: 'get_state' }, SessionState)
+      if (h !== handle.value || revision !== modelRevision) return
       dispatch({ type: 'state', info })
       if (info.sessionFile) sessionFile.value = info.sessionFile
       maybeTitle(info)
@@ -757,30 +776,53 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const edited = new Set<string>()
   const artifactSaves = new Map<string, () => Promise<void>>()
 
+  // Also covers sends outside the composer (including retry and edit-before-rewind).
+  function checkMessage(text: string) {
+    const route = routeSlash(text, true, commands.value, streaming.value || shellRunning.value)
+    if (route.kind === 'refuse') throw new Error(route.reason)
+    if (changingPlan) throw new Error('Plan mode is still changing.')
+  }
+
+  function sameRun(h: number, id?: string) {
+    if (handle.value !== h || state.value?.sessionId !== id) throw new Error('The session changed. Try again.')
+  }
+
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
   async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
     if (!message.trim() && !images?.length) return
+    checkMessage(message)
+    const id = state.value?.sessionId
     // Before the message shows: one that can't go must not stay in the conversation as sent.
     const h = need()
     // From idle, show the message straight away; a steer is shown where omp injects it.
     const steer = streaming.value
     if (!steer) dispatch({ type: 'prompted', text: message, images })
+    const pending = !steer && pendingPrompt.value
     if (!message.startsWith('/')) promptedHere = true
-    if (artifactSaves.size) await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
-    // A failed note mustn't stop the message; the edits stay for the next one.
-    if (edited.size && caps.value.modes) {
-      const names = [...edited]
-      await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
+    let waiting = false
+    try {
+      if (artifactSaves.size) {
+        await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
+        sameRun(h, id)
+      }
+      // A failed note mustn't stop the message; the edits stay for the next one.
+      if (edited.size && caps.value.modes) {
+        const names = [...edited]
+        await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
+        sameRun(h, id)
+      }
+      const reply = await api.request(h, {
+        type: 'prompt',
+        message,
+        ...(images?.length ? { images } : {}),
+        ...(steer ? { streamingBehavior: 'steer' } : {}),
+      })
+      // Local builtins such as /reload keep acknowledge synchronously, without a prompt_result.
+      waiting = !(reply && typeof reply === 'object' && 'agentInvoked' in reply && reply.agentInvoked === false)
     }
-    await api.request(h, {
-      type: 'prompt',
-      message,
-      ...(images?.length ? { images } : {}),
-      ...(steer ? { streamingBehavior: 'steer' } : {}),
-    }).catch((e: unknown) => {
-      if (!steer) dispatch({ type: 'prompted' })
-      throw e
-    })
+    finally {
+      if (!waiting && pending && pendingPrompt.value === pending) dispatch({ type: 'prompted' })
+    }
   }
 
   /** Send `/share` and wait for omp's answer (plans/W50-sessions.md §3.2). Not through
@@ -836,12 +878,57 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     dispatch({ type: 'plan', enabled: p.enabled, planFilePath: p.planFilePath })
   }
 
+  let changingPlan = false
   async function setPlanning(on: boolean, path?: string): Promise<void> {
-    const r = on ? await bridge.call('plan.enter', path ? { planFilePath: path } : {}, PlanReply) : await bridge.call('plan.exit', {}, PlanReply)
-    applyPlanState(r.plan)
-    // omp's plan guard only blocks write/edit, so executable tools are clamped while planning.
-    await api.setScope(runKey, scope.value, r.plan.enabled)
-    await syncEntries()
+    if (changingPlan) throw new Error('Plan mode is still changing.')
+    if (on === planning.value && phase.value !== 'starting' && !path) return
+    const h = need()
+    const id = state.value?.sessionId
+    changingPlan = true
+    try {
+      // omp only guards write/edit. Clamp executable tools before entering; release after exit.
+      if (on) {
+        await api.setScope(runKey, scope.value, true)
+        sameRun(h, id)
+        try {
+          const r = await bridge.call('plan.enter', path ? { planFilePath: path } : {}, PlanReply)
+          sameRun(h, id)
+          if (!r.plan.enabled) throw new Error('omp did not enter plan mode.')
+          applyPlanState(r.plan)
+        }
+        catch (error) {
+          sameRun(h, id)
+          // Enter may have failed after enabling Plan. Confirm exit before releasing the guard.
+          const back = await bridge.call('plan.exit', {}, PlanReply)
+          sameRun(h, id)
+          await api.setScope(runKey, scope.value, back.plan.enabled)
+          throw error
+        }
+      }
+      else {
+        const r = await bridge.call('plan.exit', {}, PlanReply)
+        sameRun(h, id)
+        if (r.plan.enabled) throw new Error('omp did not leave plan mode.')
+        try {
+          await api.setScope(runKey, scope.value, false)
+        }
+        catch (error) {
+          sameRun(h, id)
+          // The overlay is still clamped; don't let a retry send a task outside Plan.
+          applyPlanState(r.plan)
+          const back = await bridge.call('plan.enter', {}, PlanReply)
+          sameRun(h, id)
+          applyPlanState(back.plan)
+          throw error
+        }
+        sameRun(h, id)
+        applyPlanState(r.plan)
+      }
+      await syncEntries()
+    }
+    finally {
+      changingPlan = false
+    }
   }
 
   async function readPendingPlan(): Promise<string> {
@@ -882,7 +969,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     applyPlanState({ enabled: false })
     const carry = async () => {
       const now = state.value
-      if (tier && (tier.provider !== now?.model?.provider || tier.id !== now.model.id)) await api.request(need(), { type: 'set_model', provider: tier.provider, modelId: tier.id })
+      if (tier && (tier.provider !== now?.model?.provider || tier.id !== now.model.id)) await changeModel(tier.provider, tier.id)
       if (tier?.thinkingLevel && tier.thinkingLevel !== now?.thinkingLevel) await api.request(need(), { type: 'set_thinking_level', level: tier.thinkingLevel })
       if (tier) await refreshState()
     }
@@ -911,7 +998,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     mode.value = next
     if (next.model) {
       const at = next.model.indexOf('/')
-      await api.request(need(), { type: 'set_model', provider: next.model.slice(0, at), modelId: next.model.slice(at + 1) })
+      await changeModel(next.model.slice(0, at), next.model.slice(at + 1))
     }
     if (next.thinking) await api.request(need(), { type: 'set_thinking_level', level: next.thinking })
     if (next.model || next.thinking) await refreshState()
@@ -1011,10 +1098,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (reload && !streaming.value && (r.added.length || r.removed.length)) await reloadEntries()
   }
   /** Another of the project's folders the Git view shows; none for the session's own. */
-  const gitFolder = ref<string>()
+  const gitFolder = ref<string | undefined>(target.gitFolder)
   async function setGitFolder(path: string | undefined): Promise<void> {
+    if (gitAction.value) throw new Error('Wait for the Git operation to finish before changing folders.')
     await bridge.call('git.folder', { path: path ?? null }, GitFolderReply)
-    gitFolder.value = path
+    gitFolder.value = target.gitFolder = path
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────
@@ -1105,7 +1193,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         if (caps.value.modes && target.artifacts?.() === false) await bridge.call('artifacts.set', { on: false }, ArtifactsReply)
         // The project's folders and words, and the folder the Git view shows: the bridge forgets both.
         if (caps.value.modes && target.project?.()) await sendProject(false)
-        if (gitFolder.value) await bridge.call('git.folder', { path: gitFolder.value }, GitFolderReply)
+        // Always: a process that outlived a reload may still hold another (plans/W66 §6).
+        if (caps.value.git) await bridge.call('git.folder', { path: gitFolder.value ?? null }, GitFolderReply)
         // A name given before the first message lives only in omp's memory until the session's
         // file is written: a process that restarts before then gets it again.
         if (nameBeforeFirst && !items.value.length && state.value?.sessionName !== nameBeforeFirst) {
@@ -1211,7 +1300,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       // (after the idle reaper, say) fails on the old model again.
       const at = model.indexOf('/')
       if (handle.value !== undefined && at > 0) {
-        await api.request(handle.value, { type: 'set_model', provider: model.slice(0, at), modelId: model.slice(at + 1) })
+        await changeModel(model.slice(0, at), model.slice(at + 1))
         await refreshState()
       }
     },
@@ -1275,6 +1364,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
     async followUp(message: string): Promise<void> {
       await ready()
+      checkMessage(message)
       await api.request(need(), { type: 'follow_up', message })
     },
     /** A `!cmd` through omp's `bash` (plans/W41-terminal.md §3.2): it shows as sent at once, and
@@ -1302,6 +1392,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await api.send(need(), { type: 'extension_ui_response', id: dialog.id, ...response })
     },
     async setScope(next: Scope): Promise<void> {
+      if (changingPlan) throw new Error('Plan mode is still changing.')
       scope.value = next
       await api.setScope(runKey, next, planning.value)
     },
@@ -1347,6 +1438,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** The repository around the session's folder, with omp's git engine (plans/W10). */
     gitStatus: afterStart(async () => (lastGit.value = await bridge.call('git.status', {}, GitStatus))),
     lastGit,
+    gitConflictProbe: afterStart(() => bridge.call('git.conflicts', { probe: true }, z.union([ConflictList, z.object({ empty: z.literal(true) })]))),
+    gitConflicts: afterStart((root?: string) => bridge.call('git.conflicts', { root }, ConflictList)),
+    gitConflictRead: afterStart((target: ConflictTarget) => bridge.call('git.conflictRead', target, ConflictRead)),
+    gitConflictSave: afterStart((write: ConflictWrite) => bridge.call('git.conflictSave', write, ConflictSaved, RUN_WAIT_MS)),
     /** One file's change; `staged` for what is in the index. */
     gitDiff: afterStart((file: GitFile, staged: boolean) => bridge.call('git.diff', { path: file.path, origPath: file.origPath, kind: file.kind, staged }, GitDiff)),
     /** Stage these files, or everything without `paths`. */
@@ -1369,6 +1464,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     gitRun: afterStart((program: 'git' | 'gh', args: string[], cwd?: string) => bridge.call('git.run', { program, args, cwd }, RunResult, RUN_WAIT_MS)),
     /** What the Git view is doing that goes on the live line ("Pushing dev"), while it runs. */
     gitWork,
+    gitAction,
+    gitVisible,
+    gitDrafts,
+    gitFailures,
     /** Files and folders in the session's folder matching `query`, as omp's `@` list finds them
      *  (plans/W15); paths relative to that folder. */
     findFiles: afterStart(async (query: string) => (await bridge.call('files.find', { query }, z.object({ matches: z.array(z.object({ path: z.string(), dir: z.boolean() })) }))).matches),
@@ -1389,11 +1488,15 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     scheduledOpen,
     modeOpen,
     /** A long paste saved in the session's `local://` folder; its `local://paste-N.md` (§3.2). */
-    savePaste: afterStart(async (text: string) => (await bridge.call('paste.save', { text }, z.object({ url: z.string() }))).url),
+    savePaste: afterStart(async (text: string) => {
+      checkMessage(text)
+      return (await bridge.call('paste.save', { text }, z.object({ url: z.string() }))).url
+    }),
     /** Messages waiting to be sent later (§3.8). */
     scheduled: view('scheduled'),
     /** Send `text` at `dueAt` (epoch ms), or when the usage limit resets (`'reset'`). */
     scheduleSend: afterStart(async (text: string, when: number | 'reset') => {
+      checkMessage(text)
       await bridge.call('schedule.add', when === 'reset' ? { text, reset: true } : { text, dueAt: when }, z.object({ id: z.number(), dueAt: z.number() }))
     }),
     cancelScheduled: afterStart(async (id: number) => void await bridge.call('schedule.cancel', { id }, z.object({}))),
@@ -1401,7 +1504,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     btw: view('btw'),
     /** Ask on the side, beside the conversation; `followUp` continues that question's topic. */
     askSide: afterStart(async (question: string, followUp?: string) => {
+      checkMessage(question)
       await api.request(need(), { type: 'btw', question, inject: true, ...(followUp ? { recordId: followUp } : {}) })
+    }),
+    steerFromSide: afterStart(async (text: string) => {
+      checkMessage(text)
+      await bridge.call('btw.inject', { text }, z.object({}))
     }),
     /** Close the side answer's card, stopping it if it still runs. */
     closeSide(): void {
@@ -1417,7 +1525,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** omp's goal, while there is one (§3.2). */
     goal: view('goal'),
     /** Work towards `objective` until omp says it is done, within `budget` tokens if given. */
-    startGoal: afterStart((objective: string, budget?: number) => goalOp('create', { objective, ...(budget ? { token_budget: budget } : {}) })),
+    startGoal: afterStart((objective: string, budget?: number) => {
+      checkMessage(objective)
+      return goalOp('create', { objective, ...(budget ? { token_budget: budget } : {}) })
+    }),
     pauseGoal: afterStart(() => goalOp('pause')),
     resumeGoal: afterStart(() => goalOp('resume')),
     dropGoal: afterStart(() => goalOp('drop')),
@@ -1504,6 +1615,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Close the review and send the user's comments; the model revises and proposes again. */
     async refinePlan(note: string): Promise<void> {
       await ready()
+      checkMessage(note)
       dispatch({ type: 'plan-dismissed' })
       await prompt(note)
     },
@@ -1542,7 +1654,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     inventory: afterStart(async (): Promise<Inventory> => bridge.call('inventory', {}, Inventory)),
     /** Every provider omp takes an API key for (`[]` from an omp that can't say). */
     keyProviders: afterStart(async (): Promise<KeyProvider[]> => (caps.value.keyProviders ? (await bridge.call('keyProviders', {}, KeyProviders)).providers : [])),
-    /** Load plugins' skills and commands again (omp's `/reload-plugins`, plans/W21 §3.3). A
+    /** Load plugins' skills and commands again (omp's `/reload keep`, plans/W21 §3.3). A
      *  session that isn't running loads them when it starts. */
     async reloadPlugins(): Promise<void> {
       if (handle.value === undefined || !caps.value.plugins) return
@@ -1586,10 +1698,16 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
     async editUser(entryId: string, text: string, images?: ImageBlock[]): Promise<void> {
       await ready()
+      checkMessage(text)
       if (!tree.value.byId.has(entryId)) return
+      const h = need()
+      const id = state.value?.sessionId
       await stopTurn()
+      sameRun(h, id)
       // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
-      await goto(entryId)
+      const result = await goto(entryId)
+      sameRun(h, id)
+      if (result.cancelled) throw new Error('Rewinding was cancelled.')
       await prompt(text, images)
     },
     async editAssistant(entryId: string, texts: string[]): Promise<void> {
@@ -1620,9 +1738,23 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await syncEntries()
     },
     contextBreakdown: afterStart(() => bridge.call('context', {}, Breakdown)),
-    async setModel(provider: string, modelId: string): Promise<void> {
+    /** omp watches its config asynchronously. Don't restart a session or assume the write took effect. */
+    async refreshContext(expected?: boolean) {
+      const h = handle.value
+      const revision = modelRevision
+      if (h === undefined) return
+      await refreshState()
+      if (expected === undefined || state.value?.extendedContextEnabled === undefined) return
+      for (const wait of [300, 700]) {
+        if (state.value?.extendedContextEnabled === expected) break
+        await new Promise(resolve => setTimeout(resolve, wait))
+        if (h !== handle.value || revision !== modelRevision) return
+        await refreshState()
+      }
+    },
+    async setModel(provider: string, modelId: string, role?: string, thinkingLevel?: string): Promise<void> {
       await ready()
-      await api.request(need(), { type: 'set_model', provider, modelId })
+      await changeModel(provider, modelId, role, thinkingLevel)
       await refreshState()
     },
     /** omp's fast mode (priority service tier). Resolves whether the current model honours it. */
@@ -1682,6 +1814,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Send a running agent a message, as its user. */
     async steerAgent(id: string, message: string): Promise<void> {
       await ready()
+      checkMessage(message)
       await api.request(need(), { type: 'steer_subagent', subagentId: id, message })
     },
     roster,
@@ -1694,6 +1827,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
      *  (W39.D3). omp says why when it can't bring one back. */
     async messageAgent(id: string, message: string): Promise<void> {
       await ready()
+      checkMessage(message)
       await bridge.call('agents.message', { id, message }, z.object({}))
     },
     /** Stop one running agent. */

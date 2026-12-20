@@ -4,6 +4,7 @@
 // secret's name, as omp's mentions write them. A pull request opens in the Git view, a chat opens
 // that conversation; the menu copies the link.
 import type { LinkPiece } from '~/utils/omp/mention-kinds'
+import { githubRef } from '~/utils/omp/pulls'
 import { copyItem, vMenu } from '~/utils/menus'
 
 const props = defineProps<{ piece: LinkPiece }>()
@@ -15,13 +16,13 @@ const chat = computed(() => {
   return id ? ws.sessions.value.find(s => s.id === id) : undefined
 })
 const label = computed(() => (chat.value ? chat.value.title || chat.value.lastPrompt || props.piece.label : props.piece.label))
-const pull = computed(() => /^pr:\/\/(\d+)$/.exec(props.piece.link)?.[1])
-const issue = computed(() => /^issue:\/\/(\d+)$/.exec(props.piece.link)?.[1])
+const pull = computed(() => githubRef(props.piece.link))
+const issue = computed(() => githubRef(props.piece.link, 'issue'))
 const opens = computed(() => !!pull.value || !!issue.value || !!chat.value)
 
 function go(): void {
-  if (pull.value) return openPull(Number(pull.value))
-  if (issue.value) return openIssue(Number(issue.value))
+  if (pull.value) return openPull(props.piece.link)
+  if (issue.value) return openIssue(props.piece.link)
   const s = chat.value
   if (!s) return
   void openHistory(s)

@@ -37,6 +37,7 @@ describe('mention kinds', () => {
     const p = linkPieces('look at pr://3, git://branch/feat/x and ^ollama/gemma4:latest; also git://diff/staged')
     expect(p.map(x => (typeof x === 'string' ? x : `[${x.label}]`)).join('')).toBe('look at [#3], [feat/x] and [gemma4:latest]; also [staged changes]')
     expect(linkPieces('commit git://commit/0123456789abcdef')[1]).toMatchObject({ label: '0123456', kind: 'git' })
+    expect(linkPieces('review pr://team/fork/42')[1]).toMatchObject({ label: 'team/fork#42', link: 'pr://team/fork/42' })
     expect(linkPieces('ask session://abc-1 and @s:token')).toMatchObject(['ask ', { kind: 'chats' }, ' and ', { kind: 'secrets', label: 'token' }])
     // Not a model: a path or a word with ^ inside.
     expect(linkPieces('src/^a/b x^y/z')).toEqual(['src/^a/b x^y/z'])

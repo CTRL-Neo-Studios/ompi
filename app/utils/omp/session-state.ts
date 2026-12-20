@@ -189,6 +189,8 @@ const FORGOTTEN = /^Remembered approvals forgotten/
 /** omp's report of a `/wt` or `/move` that worked: the `session-move` row says it (plans/W16
  *  §3.1), and it is there after a reload, which this text isn't. Refusals still show. */
 const MOVED = /^Moved to (worktree )?\//
+/** The saved compaction divider already shows the token counts and opens the summary. */
+const COMPACTION_REPORT = /^(?:Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlit|Shaken|Smolscanned|Compacted)\. Tokens: \d+ → \d+(?: \(saved \d+\))?\.$/
 /** omp's answer to `/share`, worked or failed. */
 export const SHARED = /^(Share URL: |Failed to share session: )/
 /** omp's answer to `/computer`: the switch shows it (plans/W36 §3.1). */
@@ -340,8 +342,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       if (MODE_REPORT.test(f.text)) return step(s, { type: 'refresh-modes' })
       const computer = COMPUTER.exec(f.text)
       if (computer) return step({ ...s, computer: computer[1] === 'enabled' })
+      const text = stripAnsi(f.text)
+      if (COMPACTION_REPORT.test(text.trim())) return step(s)
       const seq = s.seq + 1
-      return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text: stripAnsi(f.text) }] })
+      return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text }] })
     }
     case 'available_commands_update':
       return step({ ...s, commands: f.commands })
@@ -373,17 +377,14 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
     case 'advisor_catchup_start':
     case 'advisor_catchup_end':
       return step(s, { type: 'refresh-modes' })
-    // omp compacts on its own when the context passes its threshold. Say so both times: the
-    // conversation the model sees changes, and nothing else on screen would show why.
+    // Progress belongs on the live line. On success the transcript gets the summary.
     case 'auto_compaction_start':
-      return step(notice({ ...s, compacting: true }, 'info', f.reason === 'overflow' ? 'The context is full: omp is compacting the conversation' : 'omp is compacting the conversation to free up context'))
-    case 'auto_compaction_end': {
-      const next = { ...s, compacting: false }
-      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : f.aborted ? next : notice(next, 'info', 'Context compacted'), { type: 'reload' })
-    }
-    // The live line answers `/compact` and Compact now; omp reports the outcome in the conversation.
     case 'manual_compaction_start':
       return step({ ...s, compacting: true })
+    case 'auto_compaction_end': {
+      const next = { ...s, compacting: false }
+      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : next, { type: 'reload' })
+    }
     case 'manual_compaction_end':
       return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' } as const] : []))
     // A side question (plans/W42 §3.7): omp's record each time its state changes, the answer's

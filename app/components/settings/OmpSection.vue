@@ -4,12 +4,18 @@
 // first segment. Only open groups (or search matches, capped) are rendered. Every change runs
 // `omp config set` and shows what omp stored; omp validates, and its refusal is shown as it is.
 import type { DropdownMenuItem } from '@nuxt/ui'
+import ExtendedContext from './ExtendedContext.vue'
 import { errorText } from '~/utils/background'
 import { configArg, configGroup } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
 import type { OmpConfigEntry } from '~/utils/omp/types'
 
 const toast = useToast()
+function showContext() {
+  const el = document.getElementById('setting-extended-context')
+  el?.focus({ preventScroll: true })
+  el?.scrollIntoView({ block: 'center' })
+}
 
 const config = ref<Record<string, OmpConfigEntry>>()
 const loading = ref(false)
@@ -206,6 +212,7 @@ const sections = computed<{ group?: string, count?: number, rows: Row[] }[]>(() 
           Context
         </h3>
         <div class="set-card">
+          <ExtendedContext v-model="config.extendedContext" />
           <SettingRow
             id="compaction-enabled"
             label="Compact automatically"
@@ -338,12 +345,24 @@ const sections = computed<{ group?: string, count?: number, rows: Row[] }[]>(() 
                     v-if="e.description"
                     class="mt-0.5 text-xs text-muted"
                   >
-                    {{ e.description }}
+                    <template v-if="key === 'steeringTarget'">
+                      In the omp terminal, Enter either steers the running turn or asks on the side. In ompi, start with ? to ask on the side, then choose whether to send the suggestion.
+                    </template>
+                    <template v-else>
+                      {{ e.description }}
+                    </template>
                   </p>
                 </div>
                 <div class="ctl">
+                  <UButton
+                    v-if="key === 'extendedContext'"
+                    label="Extended context…"
+                    variant="ghost"
+                    size="sm"
+                    @click="showContext"
+                  />
                   <span
-                    v-if="e.redacted"
+                    v-else-if="e.redacted"
                     class="text-sm text-dimmed"
                   >hidden</span>
                   <USwitch
@@ -402,7 +421,7 @@ const sections = computed<{ group?: string, count?: number, rows: Row[] }[]>(() 
                     @keydown.enter="blur"
                   />
                   <UDropdownMenu
-                    v-if="!e.redacted"
+                    v-if="!e.redacted && key !== 'extendedContext'"
                     :items="menu(key)"
                   >
                     <UButton

@@ -12,6 +12,11 @@ const chip = computed(() => chipFor(props.path))
 const name = computed(() => baseName(props.path))
 /** omp resolves a mention against the session's folder. */
 const absolute = computed(() => (isAbsolute(props.path) || !session ? props.path : join(session.target.cwd, props.path)))
+/** Another of the project's folders, named before the file (plans/W66 §3.3). */
+const folder = computed(() => {
+  const p = placeFor(session, absolute.value)
+  return p?.folder && p.rest ? p.folder : undefined
+})
 </script>
 
 <template>
@@ -23,7 +28,10 @@ const absolute = computed(() => (isAbsolute(props.path) || !session ? props.path
   ><UIcon
     :name="chip?.folder ? 'i-lucide-folder' : 'i-lucide-file'"
     class="icon"
-  />{{ name }}<span
+  /><span
+    v-if="folder"
+    class="where"
+  >{{ folder }} ›</span>{{ name }}<span
     v-if="chip"
     class="note"
   >{{ chip.note }}</span></span>
@@ -33,5 +41,6 @@ const absolute = computed(() => (isAbsolute(props.path) || !session ? props.path
 .mention { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 6px; background: var(--ui-bg-accented); font-family: var(--font-mono); font-size: .88em; white-space: nowrap; vertical-align: baseline; }
 .icon { flex: none; align-self: center; width: 1em; height: 1em; color: var(--ui-text-dimmed); }
 .note { font-family: var(--font-sans); font-size: .9em; color: var(--ui-text-dimmed); }
+.where { color: var(--ui-text-dimmed); }
 .warn .note { color: var(--ui-warning); }
 </style>

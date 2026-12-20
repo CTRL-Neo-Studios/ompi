@@ -63,6 +63,12 @@ async function run(what: string, fn: () => Promise<void>) {
 // --- model popover
 
 const modelsOpen = ref(false)
+const contextRequest = useState('omp-context-request', () => false)
+function openContext() {
+  modelsOpen.value = false
+  contextRequest.value = true
+  openSettings('omp')
+}
 // ⌘M and the palette's "Change model…" open it on the session in front.
 watch(() => ui.modelPickerRequest.value, () => {
   if (tabs.activeSession.value === props.session && props.session.handle.value !== undefined) modelsOpen.value = true
@@ -321,6 +327,17 @@ const options = computed<DropdownMenuItem[][]>(() => {
                 @update:model-value="toggleFast"
               />
             </div>
+          </div>
+          <div class="shrink-0 border-t border-default px-2 py-1">
+            <UButton
+              label="Extended context…"
+              size="xs"
+              variant="ghost"
+              color="neutral"
+              trailing-icon="i-lucide-arrow-up-right"
+              @click="openContext"
+            />
+            <span class="text-xs text-muted">omp default</span>
           </div>
         </ModelPicker>
       </template>

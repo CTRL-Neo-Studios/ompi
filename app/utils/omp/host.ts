@@ -7,6 +7,7 @@ import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
 import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
+import type { CollabAccess, CollabRoom } from './collab'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
 export interface OpenArgs {
@@ -72,10 +73,13 @@ function release(handle: number): void {
 
 export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
+  collabList: () => invoke<CollabRoom[]>('collab_list'),
+  collabLink: ({ instanceId, generation }: CollabRoom, access: CollabAccess) => invoke<string>('collab_link', { instanceId, generation, access }),
   /** An image a session's entries refer to as `blob:sha256:<hash>`, as base64. */
   ompBlob: (hash: string) => invoke<string>('omp_blob', { hash }),
   /** Look for omp again, after it was installed or updated. */
   ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
+  ompCheckUpdate: () => invoke<{ kind: 'current' } | { kind: 'available', version: string } | { kind: 'managed', manager: string, latest: string }>('omp_check_update'),
   /** Every omp install found (PATH, then the usual places), with versions. */
   ompCandidates: () => invoke<OmpCandidate[]>('omp_candidates'),
   /** Run this omp from now on; `null` goes back to the first on PATH. */
@@ -91,6 +95,8 @@ export const host = {
   dirBytes: (paths: string[]) => invoke<number>('dir_bytes', { paths }),
   /** Which of `paths` are folders, in order. */
   folders: (paths: string[]) => invoke<boolean[]>('folders', { paths }),
+  folderEditors: () => invoke<string[]>('folder_editors'),
+  openFolder: (path: string, editor?: string) => invoke('open_folder', { path, editor: editor ?? null }),
   /** Files and folders copied in Finder or File Explorer, as paths; empty when none were. */
   clipboardFiles: () => invoke<string[]>('clipboard_files'),
   /** What omp remembers about a project, newest first, from the memory file omp's status names. */

@@ -92,7 +92,7 @@ By the rule, each thing on its level:
 |---|---|---|
 | W15.D1 | Where the list comes from | omp's own search, through the bridge: the terminal's ranking, ignore rules and cache, and no new code in ompi's host. It needs the session's omp running, which it is while a tab is open. The other way: an index in ompi's host (a walk honouring `.gitignore`, which needs a new Rust dependency), working with no omp |
 | W15.D2 | What draws the list | ompi's own list, as the `/` menu is, fed by the word at the caret: one piece for both text boxes. The other way: Nuxt UI's editor mention menu, which covers only the formatting box |
-| W15.D3 | A mention while it is being written | Plain text, `@src/app.vue`. The other way: a chip inside the text, which needs the plain box replaced |
+| W15.D3 | A mention while it is being written | In the Markdown composer, picking a file or folder shows a compact `@name` chip. Hover for the path. Typing after a folder continues inside it; Space accepts the folder. Copy and send keep the full reference. The plain composer shows the literal text. |
 | W15.D4 | Folders | Offered, with stepping into them, and attached as omp attaches them: a listing, not the files' contents |
 | W15.D5 | The list with nothing typed | This conversation's changed files first, then the folder's entries as omp's search lists them: ignored folders such as `node_modules/` left out (§6). The other way: the folder's entries only, as omp's terminal |
 | W15.D6 | Models, chats, git refs, secrets and the rest after `@` | Not in W15: files and folders only |

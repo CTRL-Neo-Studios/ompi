@@ -15,6 +15,7 @@ const ws = useWorkspaces()
 const tabs = useTabs()
 
 const item = computed(() => refOf(props.call))
+const destination = computed(() => item.value?.url ?? String(props.call.args.path))
 const checkout = computed(() => checkoutOf(props.call))
 
 const ICON = { pr: 'i-lucide-git-pull-request', issue: 'i-lucide-circle-dot', mr: 'i-lucide-git-merge' }
@@ -73,7 +74,7 @@ function menu(): MenuItems {
       <button
         v-if="showTab"
         type="button"
-        @click="item.kind === 'issue' ? openIssue(item.number) : openPull(item.number)"
+        @click="item.kind === 'issue' ? openIssue(destination) : openPull(destination)"
       >
         Show
       </button>

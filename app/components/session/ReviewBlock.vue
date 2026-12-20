@@ -10,7 +10,7 @@ import type { Finding, Review } from '~/utils/omp/review'
 import { findingPlace, fixPrompt, reviewHead } from '~/utils/omp/review'
 import { errorText } from '~/utils/background'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
-import { isAbsolute, join, sameFolder } from '~/utils/paths'
+import { inside, isAbsolute, join, sameFolder } from '~/utils/paths'
 import type { MenuItems } from '~/utils/menus'
 
 const props = defineProps<{ review: Review }>()
@@ -31,12 +31,17 @@ const STOPPED: Record<string, string> = { failed: 'failed', aborted: 'was stoppe
 const textOpen = ref(new Set<string>())
 const TONE: Record<number, string> = { 0: 'text-error', 1: 'text-warning' }
 
-// Findings name files relative to the repository reviewed: the session's, as Git last read it.
-const git = computed(() => (session?.lastGit.value?.repo ? session.lastGit.value : undefined))
+// Findings name files relative to the repository reviewed: omp's `/review` runs in the session's
+// folder, so its repository's root when Git last read that one, else the folder itself. A review
+// of another repository names whole paths (`reviewIn`, plans/W66 §6).
+const git = computed(() => {
+  const s = session?.lastGit.value
+  return s?.repo && session && inside(s.root, session.target.cwd) !== undefined ? s : undefined
+})
 const absolute = (f: Finding) => (isAbsolute(f.file!) ? f.file! : join(git.value?.root ?? session?.target.cwd ?? '', f.file!))
 /** Show in Git only for a file the working tree has changed; offered when Git hasn't been read. */
 const changed = (f: Finding) => !!f.file && !!session?.caps.value.git && (!git.value || [...git.value.staged, ...git.value.unstaged].some(c => sameFolder(absolute(f)) === sameFolder(join(git.value!.root, c.path))))
-const showInGit = (f: Finding) => openView('git', absolute(f), f.lineStart === undefined ? undefined : [f.lineStart, f.lineEnd ?? f.lineStart])
+const showInGit = (f: Finding) => void showFileInGit(session, absolute(f), f.lineStart === undefined ? undefined : [f.lineStart, f.lineEnd ?? f.lineStart]).catch((e: unknown) => toast.add({ title: 'Couldn\'t show that repository', description: errorText(e), color: 'error' }))
 
 async function fix(list: readonly Finding[]): Promise<void> {
   const s = session

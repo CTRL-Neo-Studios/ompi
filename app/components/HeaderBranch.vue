@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// The branch at the header's right (plans/W57-branch-dropdown.md, W57.D1 as the user settled
-// it): its name, opening the same list as the Git view's head. Reference: it says what is
-// checked out and moves nothing by itself. Shown for a repository only.
+// The Git view can target a different repository than the session's working folder.
 import GitBranches from '~/components/session/side/GitBranches.vue'
 import type { Session } from '~/composables/useSession'
+import { errorText } from '~/utils/background'
 import { headName } from '~/utils/omp/git'
+import { sameFolder } from '~/utils/paths'
 
 const props = defineProps<{ session: Session }>()
 const { repo, status, readers } = sessionRepo(props.session)
@@ -20,14 +20,30 @@ function read(): void {
   if (readers.size || !props.session.caps.value.git || props.session.handle.value === undefined) return
   void repo.refresh().catch(() => {})
 }
-watch([() => props.session.settled.value, () => props.session.caps.value.git, () => props.session.handle.value], read, { immediate: true })
+watch([props.session.settled, () => props.session.caps.value.git, props.session.handle, props.session.gitFolder], read, { immediate: true })
 useEventListener(window, 'focus', read)
+const root = repo.root
 const name = computed(() => (status.value?.repo ? headName(status.value) : undefined))
+
+// The project's other repositories, to switch to without the Git view (plans/W66 §3.5).
+const F = useFolders(props.session)
+const toast = useToast()
+watch(open, o => void (o && F.several.value && F.read()))
+const repos = computed(() => (F.several.value ? F.repos.value : []))
+const isShown = (path: string) => sameFolder(path) === sameFolder(props.session.gitFolder.value ?? props.session.target.cwd)
+async function choose(path: string): Promise<void> {
+  try {
+    await props.session.setGitFolder(sameFolder(path) === sameFolder(props.session.target.cwd) ? undefined : path)
+  }
+  catch (e) {
+    toast.add({ title: 'Couldn\'t show that repository', description: errorText(e), color: 'error' })
+  }
+}
 </script>
 
 <template>
   <UPopover
-    v-if="name"
+    v-if="root && name"
     v-model:open="open"
     :content="{ align: 'end', sideOffset: 6, onCloseAutoFocus: closeFocus }"
   >
@@ -35,15 +51,48 @@ const name = computed(() => (status.value?.repo ? headName(status.value) : undef
       type="button"
       class="branch"
       :class="{ open }"
-      :title="`${name}: the branches`"
+      :aria-label="`Branches and actions for ${root}, currently ${name}`"
+      :title="`${root} · ${name}`"
     >
-      <UIcon
-        name="i-lucide-git-branch"
-        class="size-3.5 shrink-0"
-      />
-      <span class="truncate">{{ name }}</span>
+      <span class="truncate">{{ F.nameOf(root) }}</span>
+      <span class="head flex min-w-0 items-center gap-1">
+        <UIcon
+          name="i-lucide-git-branch"
+          class="size-3.5 shrink-0 text-dimmed"
+        />
+        <span class="truncate font-medium text-default">{{ name }}</span>
+      </span>
     </button>
     <template #content>
+      <div
+        v-if="repos.length > 1"
+        class="flex flex-col gap-0.5 border-b border-default p-2 pb-1.5"
+        role="radiogroup"
+        aria-label="Repositories"
+      >
+        <button
+          v-for="s in repos"
+          :key="s.path"
+          type="button"
+          role="radio"
+          class="repo"
+          :aria-checked="isShown(s.path)"
+          :title="s.repo!.root"
+          @click="choose(s.path)"
+        >
+          <UIcon
+            :name="isShown(s.path) ? 'i-lucide-check' : 'i-lucide-folder-git-2'"
+            class="size-3.5 shrink-0"
+            :class="isShown(s.path) ? 'text-primary' : 'text-dimmed'"
+          />
+          <span class="truncate text-default">{{ s.name }}</span>
+          <span class="truncate text-dimmed">{{ s.repo!.branch ?? 'detached' }}</span>
+          <span
+            v-if="s.repo!.files.length"
+            class="ms-auto shrink-0 text-xs text-dimmed"
+          >{{ s.repo!.files.length }} changed</span>
+        </button>
+      </div>
       <GitBranches
         :repo="repo"
         @done="chose = true; open = false"
@@ -53,6 +102,13 @@ const name = computed(() => (status.value?.repo ? headName(status.value) : undef
 </template>
 
 <style scoped>
-.branch { display: flex; flex-shrink: 0; max-width: 160px; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 6px; font-size: 13px; white-space: nowrap; color: var(--ui-text-dimmed); }
+.branch { display: flex; flex-shrink: 0; max-width: clamp(7.5rem, 32cqi, 17rem); align-items: center; gap: 5px; padding: 2px 6px; border-radius: 6px; font-size: 13px; white-space: nowrap; color: var(--ui-text-muted); }
 .branch:hover, .branch.open { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
+.head { flex-shrink: 0; max-width: 55%; }
+.repo { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 13px; text-align: start; }
+.repo:hover, .repo:focus-visible { background: var(--ui-bg-elevated); }
+@container (width < 34rem) {
+  .branch { flex-direction: column; align-items: flex-start; gap: 0; max-width: 21cqi; font-size: 12px; line-height: 15px; }
+  .branch > span { max-width: 100%; }
+}
 </style>

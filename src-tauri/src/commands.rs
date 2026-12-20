@@ -53,6 +53,21 @@ pub async fn omp_info() -> Res<omp::OmpInfo> {
     omp::get().await.map(|o| o.info.clone())
 }
 
+#[tauri::command]
+pub async fn omp_check_update() -> Res<omp::UpdateCheck> {
+    omp::check_update().await
+}
+
+#[tauri::command]
+pub async fn collab_list() -> Res<Vec<crate::collab::Room>> {
+    Ok(crate::collab::list(None).await?)
+}
+
+#[tauri::command]
+pub async fn collab_link(instance_id: String, generation: u32, access: crate::collab::Access) -> Res<String> {
+    Ok(crate::collab::link(None, &instance_id, generation, access).await?)
+}
+
 /// Every omp install found on this computer, for Settings › About.
 #[tauri::command]
 pub async fn omp_candidates() -> Res<Vec<omp::Candidate>> {

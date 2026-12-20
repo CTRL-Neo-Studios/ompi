@@ -3,10 +3,11 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import { computed } from 'vue'
 import type { Ref } from 'vue'
 import { newSessionIn, useTabTitle, useTabs } from './useTabs'
-import { openGit, openView, revealEntry, useUi } from './useUi'
+import { openGit, openPull, openView, revealEntry, useUi } from './useUi'
 import { SCOPES, useWorkspaces } from './useWorkspaces'
 import { useMoveSession } from './useMoveSession'
-import { useSessionTools } from './useSessionTools'
+import { useOpenCollab, useSessionTools } from './useSessionTools'
+import { routeSlash, visibleCommand } from '~/utils/omp/slash'
 import { background } from '~/utils/background'
 import { firstLine } from '~/utils/omp/outline'
 import type { Item } from '~/utils/omp/transcript'
@@ -40,6 +41,7 @@ export function useActions(scope: Ref<string>) {
   const report = useReport()()
   const move = useMoveSession()
   const tools = useSessionTools()
+  const collab = useOpenCollab()
   const pluginViews = usePluginViews()
   const livePages = useLivePages()
 
@@ -104,6 +106,7 @@ export function useActions(scope: Ref<string>) {
               }]
             : []),
           { label: 'New project…', icon: 'i-lucide-folder-plus', onSelect: () => create() },
+          { label: 'Collab…', icon: 'i-lucide-users', description: 'Join a live session or copy an invite', onSelect: () => collab() },
         ],
       },
     ]
@@ -113,7 +116,7 @@ export function useActions(scope: Ref<string>) {
         id: 'session',
         label: 'This session',
         items: [
-          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: kbds('plan'), disabled: !s.caps.value.plan, onSelect: () => s.setPlanning(!s.planning.value) },
+          { label: s.planning.value ? 'Leave plan mode' : 'Plan mode', icon: 'i-lucide-map', kbds: kbds('plan'), disabled: !s.caps.value.plan || s.phase.value !== 'idle' || s.shellRunning.value || !!s.pendingPrompt.value || !!s.pendingPlan.value || !!s.dialogs.value.length, onSelect: () => s.setPlanning(!s.planning.value) },
           { label: 'Change model…', icon: 'i-lucide-cpu', kbds: kbds('model'), onSelect: () => u.modelPickerRequest.value++ },
           { label: 'Go to message…', icon: 'i-lucide-text-search', kbds: kbds('goToMessage'), children: promptItems(s.items.value) },
           { label: 'Show the outline', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') },
@@ -144,6 +147,7 @@ export function useActions(scope: Ref<string>) {
           { label: 'New branch…', icon: 'i-lucide-git-branch-plus', disabled: !s.caps.value.git, onSelect: () => openGit('new-branch') },
           { label: 'Show the history', icon: 'i-lucide-history', disabled: !s.caps.value.git, onSelect: () => openGit('history') },
           { label: 'Pull requests', icon: 'i-lucide-git-pull-request', disabled: !s.caps.value.git, onSelect: () => openGit('pulls') },
+          { label: 'New pull request…', icon: 'i-lucide-git-pull-request-create', disabled: !s.caps.value.git, onSelect: () => openPull('new') },
           // Plugins' views (plans/W24-creator-mode.md §3.4), in the sidebar.
           ...pluginViews.views.value.map(v => ({ label: `Show ${v.title}`, suffix: v.plugin, icon: v.icon, onSelect: () => openView('plugin-view', v.key) })),
           { label: 'Review changes…', icon: 'i-lucide-scan-search', disabled: s.streaming.value, onSelect: () => s.prompt('/review') },
@@ -157,15 +161,25 @@ export function useActions(scope: Ref<string>) {
         ],
       })
       const bySource = new Map<string, CommandPaletteItem[]>()
+      const choose = (command: string, more?: string) => {
+        if (tabs.activeSession.value !== s) return
+        const route = routeSlash(command, false, s.commands.value, s.phase.value !== 'idle' || s.shellRunning.value || !!s.pendingPrompt.value)
+        if (route.kind === 'refuse') throw new Error(route.reason)
+        if (more || route.kind === 'local') {
+          if (s.draft.text.value.trim()) throw new Error('Finish or clear the current draft before inserting a command.')
+          return insert(`${command} `)
+        }
+        return s.prompt(command)
+      }
       for (const c of s.commands.value) {
-        if (c.name === 'ompi') continue
+        if (!visibleCommand(c)) continue
         const item: CommandPaletteItem = {
           label: `/${c.name}`,
           description: c.description,
           icon: 'i-lucide-terminal',
           ...(c.subcommands?.length
-            ? { children: c.subcommands.map(sc => ({ label: `/${c.name} ${sc.name}`, description: sc.description, onSelect: () => (sc.usage ? insert(`/${c.name} ${sc.name} `) : s.prompt(`/${c.name} ${sc.name}`)) })) }
-            : { onSelect: () => (c.input?.hint ? insert(`/${c.name} `) : s.prompt(`/${c.name}`)) }),
+            ? { children: c.subcommands.map(sc => ({ label: `/${c.name} ${sc.name}`, description: sc.description, onSelect: () => choose(`/${c.name} ${sc.name}`, sc.usage) })) }
+            : { onSelect: () => choose(`/${c.name}`, c.input?.hint) }),
         }
         const list = bySource.get(c.source) ?? []
         list.push(item)
