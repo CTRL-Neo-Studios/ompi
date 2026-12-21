@@ -79,4 +79,4 @@ Production frontend, debug Rust, macOS WKWebView, Digitization. Repeat with `bun
 
 Treat these as reference samples, not thresholds. Short-question frame p95 varied up to 44 ms in the combined runs. Across all four layouts the request checks preserved the draft and focus, stayed at the end when following and settled with zero reading drift. The drag probe sends Tauri-shaped events through the app’s drop router, including cancellation and dropping a real file and directory. It does not exercise Finder itself.
 
-A broader performance pass follows separately; it is not numbered or approved here.
+The broader performance pass is covered separately in [W75](W75-performance.md).

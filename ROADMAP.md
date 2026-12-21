@@ -64,13 +64,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing waiting | — |
+| W75 | Performance after the flavor pass: measure question and queue pauses first, then typing, long replies, scrolling, busy tabs, startup, idle cost and memory recovery. Compare with W74 and fix the measured bottlenecks. Agreed as proposed | [plans/W75-performance.md](plans/W75-performance.md) |
 
 ## Later
 
 | ID | Item |
 |---|---|
-| — | Plan a performance pass after W74, comparing against the pre-flavor baseline. |
+| — | Nothing waiting |
 
 ## Done
 
