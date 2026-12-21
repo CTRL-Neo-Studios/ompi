@@ -231,6 +231,15 @@ const editorProps = {
 
 defineExpose({
   focus: focusEnd,
+  restoreFocus() {
+    const view = editorRef.value?.editor?.view
+    if (!view) return
+    // WebKit scrolls the transcript when ProseMirror restores a nonempty DOM selection.
+    const scroller = view.dom.closest<HTMLElement>('.island')?.closest<HTMLElement>('.overflow-y-auto')
+    const top = scroller?.scrollTop
+    view.focus()
+    if (scroller && top !== undefined && scroller.scrollTop !== top) scroller.scrollTop = top
+  },
   withPaste: (content: string) => {
     const state = editorRef.value?.editor?.state
     return state ? promptText(state.tr.insertText(content).doc.toJSON()) : text.value + content
@@ -290,7 +299,7 @@ defineExpose({
   >
     <UEditorToolbar
       :editor="editor"
-      :items="toolbar"
+      :items="editor.state.selection.empty ? [] : toolbar"
       :append-to="appendTo"
       layout="bubble"
       size="xs"

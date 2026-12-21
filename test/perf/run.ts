@@ -31,6 +31,8 @@ const { values: args } = parseArgs({
     'only': { type: 'string' },
     // Ad-hoc runs instead of a suite: `idle@t200,type@t200+chat` (after `+`: kill-switches).
     'runs': { type: 'string' },
+    // Short comparisons; never shorten a soak or the time allowed to reach old history.
+    'seconds': { type: 'string' },
     // `soak-fast` replays the same delta count in 2 s instead of 20 s, resting 4 s instead of 10.
     'soak-minutes': { type: 'string', default: '30' },
     'cwd': { type: 'string', default: resolve(import.meta.dir, '../..') },
@@ -50,6 +52,8 @@ if (build !== 'dev' && build !== 'prod') die('--build is dev or prod')
 const label = args.label ?? `${build}-${args.suite}`
 const repo = resolve(args.cwd!)
 const soakMinutes = Number(args['soak-minutes'])
+const seconds = args.seconds === undefined ? undefined : Number(args.seconds)
+if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1)) die('--seconds needs a positive integer')
 if (!(soakMinutes > 0)) die('--soak-minutes is a number of minutes')
 
 const base = join(tmpdir(), 'ompi-perf')
@@ -147,7 +151,7 @@ type Run = { name: string, open?: { cwd: string, file?: string }, preset: string
 /** Seconds per workload; the scroll runs' limit applies to each half (up, then back down). */
 const SECONDS: Record<string, number> = { 'scroll-read': 40, 'scroll-fast': 120, 'scroll-jump': 30, 'scroll-hand': 20 }
 const secondsOf = (workload: string) =>
-  workload === 'soak' || workload === 'soak-fast' ? soakMinutes * 60 : SECONDS[workload] ?? (workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20)
+  workload === 'soak' || workload === 'soak-fast' ? soakMinutes * 60 : SECONDS[workload] ?? seconds ?? (workload.startsWith('idle-cpu') ? 30 : ['idle', 'open', 'resize'].includes(workload) ? 15 : 20)
 const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string[] } = {}): Run => {
   const [workload, t = ''] = spec.split(/@(?=[tmr]\d)/) as [string, string?]
   const turns = Number(t.slice(1))
@@ -158,12 +162,13 @@ const run = (spec: string, opt: { suffix?: string, preset?: string, off?: string
     name: spec + (opt.suffix ?? ''),
     // t0: a new, empty session in the workspace (a stream needs a session to feed). Runs with a
     // store of their own open nothing.
-    open: own ? undefined : workload === 'sweep' ? { cwd: repoFixture() } : t.startsWith('r') ? { cwd: workspace, file: realFixture() } : turns ? { cwd: workspace, file: fixture(turns, 0, mixed) } : { cwd: workspace },
+    open: own || workload === 'recovery' ? undefined : workload === 'sweep' ? { cwd: repoFixture() } : t.startsWith('r') ? { cwd: workspace, file: realFixture() } : turns ? { cwd: workspace, file: fixture(turns, 0, mixed) } : { cwd: workspace },
     preset: opt.preset ?? DEFAULT_SETTINGS.appearance.layout,
     off: opt.off ?? [],
     workload,
     seconds: secondsOf(workload),
     ...(tabs && { files: Array.from({ length: Number(tabs[1]) - 1 }, (_, k) => fixture(turns, k + 1)) }),
+    ...(workload === 'recovery' && { workspace, files: [2, 40, 200].map(n => fixture(n)) }),
     ...(own && { workspace: storeOf(own[1]!, Number(own[2])).workspace }),
   }
 }
@@ -190,17 +195,22 @@ const suites: Record<string, () => Run[]> = {
   since: () => ['open@m200', 'prose-200@m200', 'type@m200', 'sweep@t0'].map(s => run(s)),
 }
 const glob = args.only ? new Bun.Glob(args.only) : undefined
-// `workload@tN[#preset][+switch…][~md|~trace]`, e.g. `idle-cpu@t200#technical`, `type@t200+chat`,
+// `workload@tN[#preset][+switch…][~md|~plain][~trace]`, e.g. `idle-cpu@t200#technical`, `type@t200+chat`,
 // `type@t200~md` (the Markdown composer on), `open@t40~trace` (each long frame broken down).
 const adhoc = args.runs?.split(',').map((s) => {
-  const [body, mode] = s.trim().split('~')
+  const [body, ...modes] = s.trim().split('~')
+  if (modes.some(m => !['md', 'plain', 'trace'].includes(m)) || (modes.includes('md') && modes.includes('plain'))) die(`bad modes in ${s}`)
+  const mode = modes.join('.')
   const [head, ...off] = body!.split('+')
   const [spec, preset] = head!.split('#')
   const r = run(spec!, { suffix: `${preset ? `.${preset}` : ''}${off.length ? `.off-${off.join('-')}` : ''}${mode ? `.${mode}` : ''}`, off, preset })
-  return mode === 'md' ? { ...r, markdown: true } : mode === 'trace' ? { ...r, trace: true } : r
+  if (modes.includes('md') || modes.includes('plain')) r.markdown = modes.includes('md')
+  if (modes.includes('trace')) r.trace = true
+  return r
 })
 const runs = (adhoc ?? (suites[args.suite!] ?? die(`--suite is ${Object.keys(suites).join(', ')}`))()).filter(r => !glob || glob.match(r.name))
 if (!runs.length) die(`no run matches --only ${args.only}`)
+if (new Set(runs.map(r => r.name)).size !== runs.length) die('duplicate report name; repeat with a new label')
 
 // The artifact workloads (plans/ARTIFACTS.md A3, A5): the test pages go into the fixture
 // session's artifact folder, where the app serves them from.
@@ -440,6 +450,7 @@ type Report = {
   updates: Record<string, number>
   wall?: { start: number, end: number }
   focused?: boolean
+  focusChanged?: boolean
   detail?: Record<string, unknown> & { soak?: {
     cycles: { at: number, ended: number, focused: boolean, p95: number, nodes: number, repliesRemaining: number, controlsRemaining: number }[]
     domStart: number
@@ -459,20 +470,26 @@ const rows = [
   '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
 ]
 const soaks: string[] = []
-let missing = 0
-let scrollFailed = false
+let failed = 0
 for (const r of runs) {
   const path = join(out, `${r.name}.json`)
   const file = Bun.file(path)
   if (!await file.exists()) {
-    missing++
+    failed++
     rows.push(`| ${r.name} | missing | | | | | | | | | | | |`)
     continue
   }
   const j: Report & { error?: string } = await file.json()
-  if (j.detail?.scrollPass === false) scrollFailed = true
+  const busy = j.detail?.busySwitch as { pass: boolean } | undefined
+  const web = new Set(within(j.wall).flatMap(s => s.procs.filter(p => p.role === 'webcontent').map(p => p.pid)))
+  if (!j.error) {
+    if (j.focusChanged || j.focused === !!args.background) j.error = 'unexpected window focus'
+    else if (web.size > 1) j.error = 'mixed WebContent processes'
+    else if (j.detail?.scrollPass === false || j.detail?.reachedTop === false || j.detail?.returnedToEnd === false) j.error = 'scroll check failed'
+    else if (busy && !busy.pass) j.error = 'busy tab restoration failed'
+  }
   if (j.error) {
-    missing++
+    failed++
     rows.push(`| ${r.name} | error: ${j.error} | | | | | | | | | | | |`)
     continue
   }
@@ -512,4 +529,4 @@ if (soaks.length) console.log(`\n${soaks.join('\n')}`)
 const guessed = runs.some(r => r.workload === 'artifact-pages') && existsSync(join(out, 'artifact-guessed-key.json'))
 if (guessed) console.log('\nFAIL: an artifact page ran an app command with a guessed invoke key (artifact-guessed-key.json).')
 console.log(`\nprocesses: ${JSON.stringify(summary)}`)
-process.exit(timedOut || missing || guessed || scrollFailed ? 1 : 0)
+process.exit(timedOut || failed || guessed ? 1 : 0)

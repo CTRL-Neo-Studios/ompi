@@ -66,6 +66,14 @@ describe('Shiki in a worker', () => {
     expect(sent).toEqual([[['p', {}, 'two']]])
   })
 
+  test('large nested fences show all source immediately without delaying the adjacent highlighted snippet', async () => {
+    const large = 'const value = "<script>"\n'.repeat(2000)
+    const parse = createMarkdownParser({ registerDefaultPlugins: false, plugins: [shikiPlugin(viaWorker(worker))] })
+    const { nodes } = await parse(`> \`\`\`ts\n${large.trimEnd().split('\n').map(line => `> ${line}`).join('\n')}\n> \`\`\`\n\n\`\`\`ts\nconst n = 1\n\`\`\``)
+    expect(nodes[0]).toMatchObject(['blockquote', {}, ['pre', { language: 'ts', deferredCode: large.trimEnd() }]])
+    expect(JSON.stringify(nodes[1])).toContain('shiki')
+  })
+
   test('a failed highlight leaves the code plain', async () => {
     const nodes: Node[] = [['pre', { language: 'ts' }, ['code', {}, 'a']]]
     const error = console.error

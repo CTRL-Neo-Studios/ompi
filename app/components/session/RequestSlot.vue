@@ -45,9 +45,11 @@ const queue = computed<Request[]>(() => {
   return out
 })
 const current = computed(() => queue.value[0])
-/** The last card stays drawn while the slot folds shut. */
+/** Other cards stay drawn while folding. Questions release their controls immediately. */
 const shown = shallowRef<Request>()
-watch(current, r => r && (shown.value = r), { immediate: true })
+watch(current, (r) => {
+  if (r || shown.value?.kind === 'questions') shown.value = r
+}, { immediate: true })
 const open = computed(() => !!current.value)
 
 // --- answers
@@ -104,7 +106,7 @@ function act(d: ApprovalDialog, a: ApprovalAction) {
 async function submitQuestions(d: Dialog, input: FormInput, notes: Record<number, string | undefined>) {
   if (d.method === 'ask') return void reply(d, askReply(d.questions, input))
   if (d.method !== 'form') return
-  const form = parseHtmlForm(d.html)
+  const form = questionsForm.value!
   const sent = await props.session.answer(d, formAnswer(form, input)).then(() => true, (e: unknown) => {
     toast.add({ title: 'Couldn\'t send the answers', description: errorText(e), color: 'error' })
     return false
@@ -221,13 +223,14 @@ function focusControl(field?: HTMLElement) {
 }
 watch(() => current.value?.key, async (k) => {
   const hadFocus = card.value?.contains(document.activeElement)
+  const island = !k && hadFocus ? card.value?.closest('.island') : undefined
   ping.value = false
   await nextTick()
   if (!props.active || k !== current.value?.key) return
   const active = document.activeElement
   if (!k) {
     if (hadFocus && (active === document.body || card.value?.contains(active))) {
-      card.value?.closest('.island')?.querySelector<HTMLElement>('.composer textarea, .composer [contenteditable="true"]')?.focus({ preventScroll: true })
+      island?.querySelector<HTMLElement>('.composer textarea, .composer [contenteditable="true"]')?.focus({ preventScroll: true })
     }
     return
   }
@@ -489,6 +492,12 @@ watch(() => current.value?.key, async (k) => {
 /* The gap folds away with the request, not with the queue. */
 .slot { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .22s var(--ease-out); }
 .slot.open { grid-template-rows: 1fr; }
+/* Reserve the question's final height once; the footer must be usable on the first frame. */
+.slot:has(.ask.questions) { transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .ask.questions { animation: question-in .14s var(--ease-out); }
+}
+@keyframes question-in { from { opacity: .75; translate: 0 3px; } }
 .slot > div { overflow: hidden; min-height: 0; }
 .ask {
   max-height: min(60vh, 34rem);

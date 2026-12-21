@@ -459,16 +459,15 @@ routing, not whether a command's picker or result works in the app.
 
 ## 9. Performance, left by W25
 
-From `plans/W25-performance.md` §6.7, 9 December 2026: built app, WKWebView.
+Updated by [W75’s native comparison](../plans/W75-performance.md#results), production frontend in macOS WKWebView.
 
 | What | Measured | Where to start |
 |---|---|---|
-| WebKit's memory while replies stream | [W65](../plans/W65-stability-settings-workspace.md#native-memory-retention): idle growth across six rests fell from 245 to 165 MB; 603 MB after close. WebKit had not collected any of the six replies or their controls. | Check the longer-run plateau across launches, comparing reply and control counts alongside physical footprint. |
-| Single heavy turns while scrolling | Frames of 37–59 ms (generated) and 58–93 ms (a real conversation) when one turn mounts; a real turn holds about 200 components. | Cheaper turns: a settled thought without its collapsible and idle indicator, then prose without Nuxt UI's components (`plans/PERFORMANCE-2.md` D4) |
-| `prose-1000` | Frames of 349 ms at 1,000 deltas a second. | Not traced since `PERFORMANCE.md` |
-| `code-5000` | 41 fps, p95 47 ms: laying out the growing `pre`. | — |
-| Typing at 200 turns | Key p95 19 ms against 16. | — |
-| Idle CPU in front | 5–7 % of a core for all four processes: the caret's blink, and omp's own 0.7 %. | — |
+| Memory after closing growing histories | Six rests at Home: 403 → 733 MB RSS, 333 → 520 MB footprint. No reply or control samples left at the end. | Compare longer rests across launches and identify retained owners before changing lifetimes. |
+| First question and busy tabs | Choices visible in 18–48 ms, but repeated frames over 50 ms. One switch to a background request took 109 ms. | Separate first mounts and layout from switching and compositor work. |
+| Single heavy turns while scrolling | Mixed fast traversal had a 100 ms frame. At 1,000 turns the oldest boundary still took about 10 s to reach. | Measure the heavy mount and traversal separately; preserve Find and reading anchors. |
+| Long code after busy sessions | 5,000 lines visible in 420–428 ms in fresh comparisons. Colour still takes about 3.6 s; after eight tabs one 200-turn run hit a 161 ms frame. | Trace worker delivery, memory pressure and the growing fence together. |
+| Typing during a reply | Plain input p95 sometimes exceeded 20 ms at 40 and 200 turns. Fewer Markdown toolbar updates did not guarantee faster keys. | Pair scheduled key latency with missed frames, separating editors. |
 
 ## 10. Errors, left by W26
 

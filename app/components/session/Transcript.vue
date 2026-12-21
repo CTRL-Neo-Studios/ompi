@@ -251,8 +251,7 @@ function paragraphs(answer: HTMLElement) {
 }
 /** Hold the paragraph, not the start of a long answer. Keep the entry and neighboring steps
  *  as well: a highlight, a fold or replacing a live reply can remove the actual DOM node. */
-function readingTarget(el: HTMLElement): Anchor | undefined {
-  const top = readingLine(el)
+function readingTarget(el: HTMLElement, top = readingLine(el)): Anchor | undefined {
   const block = blockInView(top)
   if (!block || block.getBoundingClientRect().bottom <= top) return
   const origin = el.getBoundingClientRect().top
@@ -629,7 +628,7 @@ function flashMatch(target: HTMLElement, query: string) {
     CSS.highlights.set('search-result', mark)
     const el = scroller.value!
     scrolledTo(el, el.scrollTop + rect.top - el.getBoundingClientRect().top - el.clientHeight / 2)
-    noteAnchor(el)
+    anchor = readingTarget(el, range.getBoundingClientRect().top)
     setTimeout(() => {
       if (CSS.highlights.get('search-result') === mark) CSS.highlights.delete('search-result')
     }, 1800)
@@ -644,11 +643,12 @@ function flashMatch(target: HTMLElement, query: string) {
 // (§3.3); a step folded into a run of work (W18) has its block gone to. Late layout then uses
 // the same reading anchor as a manual scroll, not smooth-scroll retries.
 watch(ui.revealRequest, r => r && jumpTo(r))
-function locate(target: HTMLElement, y: number) {
+function locate(target: HTMLElement | Range, y: number) {
   const el = scroller.value!
   stuck.value = false
   scrolledTo(el, el.scrollTop + target.getBoundingClientRect().top - y)
-  noteAnchor(el)
+  // A Find result is centred. Anchor that paragraph, not a still-loading image above it.
+  anchor = readingTarget(el, target instanceof Range ? target.getBoundingClientRect().top : undefined)
   noteInView()
   schedule()
 }
@@ -774,8 +774,8 @@ function mark() {
   marks[1].priority = 1
   CSS.highlights.set('find', marks[0]).set('find-current', marks[1])
   const view = scroller.value
-  if (view && seek && r?.startContainer.parentElement) {
-    locate(r.startContainer.parentElement, view.getBoundingClientRect().top + view.clientHeight / 2)
+  if (view && seek && r) {
+    locate(r, view.getBoundingClientRect().top + view.clientHeight / 2)
     seek = false
   }
   else if (view && seek === 'entry' && el) {
@@ -929,7 +929,9 @@ function toPrompt(dir: 1 | -1) {
 [role="log"] .answer li { margin-block: .25em; line-height: inherit; }
 [role="log"] :is(.answer, .you) li::marker { color: var(--ui-text-muted); }
 [role="log"] .you :is(p, li) { line-height: inherit; }
-[role="log"] .answer pre { overflow-x: auto; white-space: pre; font-size: 13px; line-height: 1.6; }
+/* Reserve the horizontal track. With auto WebKit changes the wrapper's height by a scrollbar
+   when a wide fence scrolls into view, between the wheel gesture and its scroll event. */
+[role="log"] .answer pre { overflow-x: scroll; white-space: pre; font-size: 13px; line-height: 1.6; }
 [role="log"] .answer li > :is(p, ul, ol) { margin-block: .25em; }
 [role="log"] :is(.answer, .you) :is(h1, h2, h3, h4) {
   margin-block: 1.35em .4em;

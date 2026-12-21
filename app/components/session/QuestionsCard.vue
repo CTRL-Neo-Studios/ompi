@@ -261,10 +261,13 @@ async function addNote(field: number) {
                   class="block text-xs text-muted"
                 >{{ o.description }}</span>
               </span>
-              <UIcon
-                name="i-lucide-check"
-                class="tick size-4"
-              />
+              <span class="size-4 shrink-0">
+                <UIcon
+                  v-if="isOn(j)"
+                  name="i-lucide-check"
+                  class="size-4"
+                />
+              </span>
             </button>
             <button
               v-if="field.other"
@@ -276,10 +279,13 @@ async function addNote(field: number) {
             >
               <kbd class="num">{{ field.options.length < 9 ? field.options.length + 1 : '' }}</kbd>
               <span class="flex-1">{{ OTHER_LABEL }}</span>
-              <UIcon
-                name="i-lucide-check"
-                class="tick size-4"
-              />
+              <span class="size-4 shrink-0">
+                <UIcon
+                  v-if="otherOn"
+                  name="i-lucide-check"
+                  class="size-4"
+                />
+              </span>
             </button>
           </div>
           <UInput
@@ -484,9 +490,7 @@ async function addNote(field: number) {
 .qopt:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
 .qopt:disabled { opacity: .55; }
 .qopt kbd { flex: none; width: 1.5em; font-size: 12px; color: var(--ui-text-muted); }
-.qopt .tick { flex: none; visibility: hidden; }
 .qopt.on, .qopt.on:enabled:hover { color: var(--ui-text-highlighted); background: color-mix(in srgb, var(--ui-primary) 10%, var(--ui-bg)); }
-.qopt.on .tick { visibility: visible; }
 .qnote { margin: -4px 0 10px; }
 .qnote button { font-size: 13px; color: var(--ui-text-muted); padding: 2px 0; }
 .qnote button:hover { color: var(--ui-text-highlighted); }

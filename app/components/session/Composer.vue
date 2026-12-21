@@ -50,7 +50,7 @@ const imageUrls = computed(() => images.value.map(img => `data:${img.mimeType};b
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
 const prompt = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('prompt')
-const editor = useTemplateRef<{ focus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void, insert: (text: string) => void, withPaste: (text: string) => string }>('editor')
+const editor = useTemplateRef<{ focus: () => void, restoreFocus: () => void, replaceMention: (length: number, quoted: boolean, insert: string) => void, insert: (text: string) => void, withPaste: (text: string) => string }>('editor')
 function focusInput() {
   if (!active()) return
   if (markdown.value) editor.value?.focus()
@@ -59,6 +59,24 @@ function focusInput() {
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
 const active = () => useTabs().activeSession.value === props.session
+// Restore only the editor that owned focus before its pane disappeared. Don't move the caret
+// to the end, or take focus from a request, the tab strip, Find or a dialog.
+let resumeEditing = false
+watch(active, (on) => {
+  if (!on) {
+    resumeEditing = !!root.value?.contains(document.activeElement) && !!document.activeElement?.matches('textarea, .ProseMirror')
+    return
+  }
+  if (!resumeEditing) return
+  // v-show applies the pane's display change after the component's post-flush watchers.
+  requestAnimationFrame(() => {
+    if (!active() || props.blocked || !root.value?.offsetParent) return
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused !== document.body && focused.offsetParent && !focused.closest('.view-leave-active')) return
+    if (markdown.value) editor.value?.restoreFocus()
+    else focusInput()
+  })
+}, { flush: 'sync' })
 trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), active, props.session)
 useLightsRow(useTemplateRef<HTMLCanvasElement>('lights'), active)
 

@@ -59,12 +59,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W72 | Queue and session control: steer or recover queued messages, edit to-dos, save a handoff, reconnect or clear context, and review interrupted work before continuing. Built | [plans/W72-queue-and-session-control.md](plans/W72-queue-and-session-control.md) |
 | W73 | Duplicate saved sessions into new tabs, queue messages by default with Edit and Send now, keep the reading position through questions, and reveal answers and full-height, tighter live reasoning without a trailing glyph. Built | [plans/W73-duplicate-session-and-better-queuing.md](plans/W73-duplicate-session-and-better-queuing.md) |
 | W74 | Separate questions from the queue and draft, add light on Home and New session, a moving Search selection and clearer file drops. Built | [plans/W74-inspira-ui-flavor.md](plans/W74-inspira-ui-flavor.md) |
+| W75 | Faster questions and long code replies, steadier reading through Find and late layout, and draft focus restored across busy tabs. Built; remaining timing and memory targets in backlog §9 | [plans/W75-performance.md](plans/W75-performance.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W75 | Performance after the flavor pass: measure question and queue pauses first, then typing, long replies, scrolling, busy tabs, startup, idle cost and memory recovery. Compare with W74 and fix the measured bottlenecks. Agreed as proposed | [plans/W75-performance.md](plans/W75-performance.md) |
+| — | Nothing waiting | — |
 
 ## Later
 
