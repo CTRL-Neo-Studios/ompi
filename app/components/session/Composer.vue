@@ -913,7 +913,7 @@ const placeholder = computed(() =>
       <!-- Earlier prompts by search, Ctrl+R (plans/W42 §3.4). -->
       <div
         v-else-if="hist"
-        class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-1 shadow-lg"
+        class="layer absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-1 shadow-lg"
       >
         <UInput
           ref="histInput"
@@ -949,7 +949,7 @@ const placeholder = computed(() =>
       <!-- A long paste: omp's choice of how to attach it (plans/W42 §3.2). -->
       <div
         v-else-if="pasteAsk !== undefined"
-        class="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-2 shadow-lg"
+        class="layer absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-default bg-default p-2 shadow-lg"
       >
         <p class="mb-1.5 text-sm text-highlighted">
           Pasted {{ pasteAsk.split('\n').length }} lines. Attach them as…
@@ -998,7 +998,7 @@ const placeholder = computed(() =>
       <!-- Send later at a time (plans/W42 §3.8). -->
       <div
         v-else-if="atTime !== undefined"
-        class="absolute inset-x-0 bottom-full z-10 mb-2 flex items-center gap-2 rounded-lg border border-default bg-default p-2 shadow-lg"
+        class="layer absolute inset-x-0 bottom-full z-10 mb-2 flex items-center gap-2 rounded-lg border border-default bg-default p-2 shadow-lg"
       >
         <span class="text-sm text-highlighted">Send at</span>
         <UInput

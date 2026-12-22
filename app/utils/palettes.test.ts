@@ -25,7 +25,8 @@ describe('built-in palettes', () => {
   test('hold the colours each preset had', () => {
     expect(paletteVars(byId('light'))).toMatchObject(LIGHT)
     expect(paletteVars(byId('dark'))).toMatchObject(DARK)
-    expect(paletteVars(byId('deeper-dark'))).toMatchObject({ ...DARK, '--ground': '#0d0d0f', '--ui-bg': '#111113', '--ui-border': '#ffffff12' })
+    // Its panel was #111113, too close to the ground to read as a layer.
+    expect(paletteVars(byId('deeper-dark'))).toMatchObject({ ...DARK, '--ground': '#0d0d0f', '--ui-bg': '#151517', '--ui-border': '#ffffff12' })
     expect(paletteVars(byId('technical-light'))).toMatchObject({ ...LIGHT, '--ground': '#f1efec', '--glass': '#ffffffd1', '--edge': '#00000018', '--shine': '#ffffff' })
     // Its inverted fills and borders were Dark's (#ececea); they follow its own strongest text now.
     expect(paletteVars(byId('technical-dark'))).toMatchObject({

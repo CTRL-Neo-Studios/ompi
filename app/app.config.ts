@@ -18,9 +18,13 @@ export default defineAppConfig({
     dropdownMenu: { slots: { content: 'nav-surface' } },
     contextMenu: { slots: { content: 'nav-surface' } },
     popover: { slots: { content: 'nav-surface' } },
+    // `layer`: the lighter surface of what floats at night, without the menus' selection marks.
+    tooltip: { slots: { content: 'layer' } },
+    toast: { slots: { root: 'layer' } },
     // Overlays dim the window with the ground colour and a light blur (the mockup's scrim). The
     // stock `bg-elevated/75` is nearly clear now that elevated is a translucent hover fill.
     modal: {
+      slots: { content: 'layer' },
       variants: {
         overlay: {
           true: {
@@ -31,11 +35,13 @@ export default defineAppConfig({
     },
     slideover: {
       slots: {
+        content: 'layer',
         overlay: 'fixed inset-0 bg-[color-mix(in_srgb,var(--ground)_55%,transparent)] backdrop-blur-[6px]',
       },
     },
     drawer: {
       slots: {
+        content: 'layer',
         overlay: 'fixed inset-0 bg-[color-mix(in_srgb,var(--ground)_55%,transparent)] backdrop-blur-[6px]',
       },
     },

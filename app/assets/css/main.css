@@ -64,6 +64,8 @@
   /* A request that blocks the model (approvals): a warm card above the composer. */
   --ask: #fbf3e4;
   --ask-line: #e5cfa3;
+  /* Lifts the main panel off the ground and the sidebars. */
+  --panel-shadow: 0 1px 3px rgb(0 0 0 / .08), 0 2px 18px rgb(0 0 0 / .12);
 
   --ui-radius: 0.3125rem;
   --ui-container: var(--container-3xl);
@@ -96,7 +98,16 @@
 
   --ask: #272114;
   --ask-line: #54431f;
+  /* Tight: on a near-black ground a wide falloff reads as a dark gutter. The panel's own edge
+     line does the rest. */
+  --panel-shadow: 0 1px 4px rgb(0 0 0 / .4);
 }
+
+/* What floats over the panel (menus, dialogs, tooltips, toasts) is one step lighter than it at
+   night, where a shadow barely shows. By day its shadow parts it. Mixed on the root from the
+   palette's own panel, so every palette gets the same step. */
+.dark { --layer: color-mix(in srgb, var(--ui-bg), var(--ui-text-highlighted) 4%); }
+.dark :is(.nav-surface, .layer) { --ui-bg: var(--layer); }
 
 /* Charts' and drawings' series (`useSvgPalette`): a palette may give its own. */
 :root {
@@ -239,11 +250,14 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
   background: var(--ui-bg);
   border: 1px solid transparent;
   border-radius: 10px;
+  box-shadow: var(--panel-shadow);
+  transition: box-shadow .22s var(--ease-out);
 }
 /* The panel's edge is a soft gradient (`.soft-edge`), drawn over its content. */
 .shell > .panel::before { z-index: 30; transition: opacity .22s var(--ease-out); }
-/* Both sidebars hidden: the ground takes the panel's colour and the panel loses its edge. */
+/* Both sidebars hidden: the ground takes the panel's colour and the panel loses its edge and shadow. */
 body:has(.shell > .panel.bare) { background: var(--ui-bg); }
+.shell > .panel.bare { box-shadow: none; }
 .shell > .panel.bare::before { opacity: 0; }
 
 /* A reply's one row of actions, under its last step, shows on hover anywhere in the reply. */
@@ -603,7 +617,7 @@ html[data-preset="technical"] :is(.side-sec, .qhead, .rewind-point, .msg-head, [
 html[data-preset="technical"] .side-sec { color: var(--ui-text-muted); }
 
 /* No panes: the session has no box, and the sidebars get a little more room. */
-html[data-preset="technical"] .shell > .panel { background: transparent; }
+html[data-preset="technical"] .shell > .panel { background: transparent; box-shadow: none; }
 html[data-preset="technical"] .shell > .panel::before { display: none; }
 html[data-preset="technical"] body:has(.shell > .panel.bare) { background: var(--ground); }
 html[data-preset="technical"] nav.side > div { padding-inline: 16px !important; }

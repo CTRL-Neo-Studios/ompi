@@ -178,7 +178,7 @@ function catppuccin(id: string, name: string, dark: boolean, c: string[]): Palet
 export const BUILT_IN: Palette[] = [
   { id: 'light', name: 'Light', dark: false, colors: LIGHT },
   { id: 'dark', name: 'Dark', dark: true, colors: DARK },
-  { id: 'deeper-dark', name: 'Deeper dark', dark: true, colors: { ...DARK, ground: '#0d0d0f', panel: '#111113', border: '#ffffff12' } },
+  { id: 'deeper-dark', name: 'Deeper dark', dark: true, colors: { ...DARK, ground: '#0d0d0f', panel: '#151517', border: '#ffffff12' } },
   { id: 'technical-light', name: 'Technical light', dark: false, colors: { ...LIGHT, ground: '#f1efec' } },
   {
     id: 'technical-dark',

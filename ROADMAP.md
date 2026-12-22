@@ -66,7 +66,8 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing waiting | — |
+| W77 | Composer: drafts that survive a reload, restart or closed tab, one tray for what goes with the message, file chips that open and send chosen lines, and any height. Agreed as proposed; in progress | [plans/W77-composer-drafts-and-tray.md](plans/W77-composer-drafts-and-tray.md) |
+| W78 | A calmer workspace: one fold button, a quieter Session view, a clearer tool-calls button, finished layers, and the checks a turn ran beside its changed files. Agreed as proposed | [plans/W78-calmer-workspace.md](plans/W78-calmer-workspace.md) |
 
 ## Later
 
