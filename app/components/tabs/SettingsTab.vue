@@ -20,7 +20,7 @@ import ModesSettings from '~/components/ModesSettings.vue'
 import { KNOWN_ROLES } from '~/utils/omp/config'
 import { shortcutGroups } from '~/utils/shortcuts'
 import { matchWords, searchTerms } from '~/utils/search'
-import { LAYOUTS, MODES, THOUGHT_LINES, TOOL_FOLDS, UPDATE_CHANNELS, WORKING } from '~/utils/settings'
+import { ATTACHMENT_INCLUDE, ATTACHMENT_LIMITS, ATTACHMENT_OVERFLOW, LAYOUTS, MODES, THOUGHT_LINES, TOOL_FOLDS, UPDATE_CHANNELS, WORKING } from '~/utils/settings'
 
 const { tab } = defineProps<{ tab: Tab }>()
 const ui = useUi()
@@ -85,6 +85,9 @@ const values = computed(() => {
     ['fold-work', t.work], ['work-shape', label(WORKING, t.working)], ['work-rail', t.rail],
     ['sidebar-projects', sidebar.projects], ['sidebar-delete-empty', sidebar.deleteEmpty],
     ['composer-markdown', composer.markdown], ['composer-living', composer.living],
+    ['attachment-limit', ATTACHMENT_LIMITS.find(c => c.value === composer.attachments.limit)?.label],
+    ['attachment-include', label(ATTACHMENT_INCLUDE, composer.attachments.include)],
+    ['attachment-overflow', label(ATTACHMENT_OVERFLOW, composer.attachments.overflow)],
     ['browser-live', browser.live], ['artifacts-make', artifacts.make],
     ['in-app', notifications.inApp], ['system', notifications.system],
     ['needs-input', notifications.needsInput], ['finished', notifications.finished],
@@ -112,6 +115,9 @@ const index = computed<Entry[]>(() => [
   { section: 'appearance', row: 'composer-markdown', label: 'Format Markdown as you type', words: 'composer prompt markdown bold italic code list heading quote link format editor rich plain text chips' },
   { section: 'appearance', row: 'composer-suggest', label: 'Suggest my next message', words: 'composer suggestion prediction tab autocomplete placeholder next prompt' },
   { section: 'appearance', row: 'composer-recap', label: 'Recap after a pause', words: 'composer recap summary idle pause away where things stand' },
+  { section: 'appearance', row: 'attachment-limit', label: 'Maximum text file size', words: 'composer attachments limit MiB unlimited file document' },
+  { section: 'appearance', row: 'attachment-include', label: 'Include full contents', words: 'composer attachments preview whole document' },
+  { section: 'appearance', row: settings.value.composer.attachments.include === 'auto' ? 'attachment-overflow' : 'attachment-include', label: 'When context is insufficient', words: 'composer attachments overflow progressive read refuse ask first tokens' },
   { section: 'appearance', row: 'browser-live', label: 'Show omp\'s browser live', words: 'browser page picture in picture pip live tern web view' },
   { section: 'computer', row: 'computer-enabled', label: 'Computer use in new sessions', words: 'computer use desktop control screen click type mouse keyboard' },
   { section: 'computer', row: 'computer-takeover', label: 'Bringing a window forward', words: 'computer takeover foreground focus pointer keyboard background' },
@@ -128,6 +134,7 @@ const index = computed<Entry[]>(() => [
     words: `folder tags ${w.path} ${w.prefs.extraDirs.join(' ')} ${Object.values(w.prefs.tags ?? {}).flat().join(' ')}`,
   })),
   { section: 'models', row: 'default-thinking', label: 'Default thinking', words: 'model reasoning effort level minimal low medium high xhigh max auto' },
+  { section: 'models', row: 'context-overrides', label: 'Context overrides', words: 'model input tokens fixed standard extended window limit' },
   ...KNOWN_ROLES.map(r => ({ section: 'models' as const, row: `role-${r.role}`, label: `Model for ${r.role}`, words: `role model ${r.description}` })),
   { section: 'models', row: 'model-presets', label: 'Model presets', words: 'preset modelpreset roles save apply' },
   { section: 'memory', row: 'memory-kept', label: 'What is kept', words: 'memory models retention' },
@@ -211,6 +218,12 @@ function choose(i: number) {
 }
 
 let pending: MutationObserver | undefined
+const attachmentRequest = useState('attachment-settings-request', () => false)
+watch(attachmentRequest, (requested) => {
+  if (!requested) return
+  attachmentRequest.value = false
+  void go('appearance', 'attachment-limit')
+}, { immediate: true, flush: 'post' })
 const contextRequest = useState('omp-context-request', () => false)
 watch(contextRequest, (requested) => {
   if (!requested) return

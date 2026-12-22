@@ -8,6 +8,7 @@ import { fit } from './fit'
 import { OwnershipError } from './ownership'
 import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, OwnershipBlock, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
+import type { ModelOverride, ModelWindow } from './model-context'
 import type { CollabAccess, CollabRoom } from './collab'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
@@ -182,6 +183,8 @@ export const host = {
   pluginViewPage: (dir: string, view: string, state: unknown, theme: ViewTheme) => invoke<string>('plugin_view_page', { dir, view, state, theme }),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
+  modelContext: (provider: string, modelId: string) => invoke<ModelOverride>('model_context', { provider, modelId }),
+  saveModelContext: (provider: string, modelId: string, revision: string, input: ModelWindow) => invoke<ModelOverride>('save_model_context', { provider, modelId, revision, input }),
   /** `omp usage --json`: quota windows for every signed-in account. */
   ompUsage: () => invoke<unknown>('omp_usage'),
   /** `omp stats --json`: request history for the last 24 hours. */

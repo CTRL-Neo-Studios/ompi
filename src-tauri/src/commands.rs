@@ -3,7 +3,7 @@
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::ownership::{self, Block};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, made, market, noproject, omp, ompcfg, plugins, search, sessions, watch};
+use crate::{artifacts, made, market, model_context, noproject, omp, ompcfg, plugins, search, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -127,6 +127,16 @@ pub fn watch_sessions(app: &AppHandle, agent_dir: &str) {
 pub async fn omp_models() -> Res<serde_json::Value> {
     let v = omp_json("models", &["models", "--json"], 30).await?;
     Ok(v.get("models").cloned().unwrap_or(v))
+}
+
+#[tauri::command]
+pub async fn model_context(provider: String, model_id: String) -> Res<model_context::ModelOverride> {
+    model_context::access(&provider, &model_id, None).await
+}
+
+#[tauri::command]
+pub async fn save_model_context(provider: String, model_id: String, revision: String, input: model_context::ModelWindow) -> Res<model_context::ModelOverride> {
+    model_context::access(&provider, &model_id, Some((&revision, input))).await
 }
 
 /// Every omp config key with its value, type and description (`omp config list --json`).

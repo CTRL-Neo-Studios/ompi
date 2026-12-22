@@ -12,6 +12,7 @@ mod host_tests;
 mod made;
 mod market;
 mod memory;
+mod model_context;
 mod nets;
 mod noproject;
 mod omp;
@@ -138,6 +139,8 @@ pub fn run() {
             commands::omp_candidates,
             commands::omp_choose,
             commands::omp_models,
+            commands::model_context,
+            commands::save_model_context,
             commands::omp_usage,
             commands::omp_stats,
             commands::omp_history,

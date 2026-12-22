@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// Settings › Models: omp's model roles, default thinking and presets, the same things its
-// `/model` and `/modelpreset` set. They live in omp's own config, so every change goes through
-// `omp config set` and the terminal sees it too. `modelRoles` and `modelPresets` are records omp
-// only takes whole, so each save writes the full record.
+// Roles and presets go through `omp config set` as whole records. Context overrides belong to
+// the exact provider and model in the shared models file, never a role or preset.
 import LabelModal from '~/components/LabelModal.vue'
+import ModelContextModal from '~/components/settings/ModelContextModal.vue'
+import { modelKey } from '~/utils/model-picker'
 import { errorText } from '~/utils/background'
 import { DEFAULT_THINKING_LEVELS, ROLE_THINKING_LEVELS, presetsOf, roleRows, splitSelector, stringRecord, withRole } from '~/utils/omp/config'
 import type { ModelPreset } from '~/utils/omp/config'
@@ -13,6 +13,17 @@ import type { OmpConfigEntry } from '~/utils/omp/types'
 
 const toast = useToast()
 const overlay = useOverlay()
+const tabs = useTabs()
+const { catalog, invalidate } = useModelCatalog()
+const recent = tabs.recent.value.find(t => t.kind === 'session')
+const current = recent && tabs.sessionOf(recent.id)?.state.value?.model
+const choice = ref(current && modelKey(current))
+const target = computed(() => catalog.value?.find(m => modelKey(m) === choice.value) ?? (current && modelKey(current) === choice.value ? current : undefined))
+function editContext() {
+  if (!target.value) return
+  const { provider, id } = target.value
+  overlay.create(ModelContextModal, { destroyOnClose: true }).open({ provider, modelId: id })
+}
 
 const config = ref<Record<string, OmpConfigEntry>>()
 const loading = ref(false)
@@ -98,7 +109,7 @@ const short = (selector: string) => selector.split('/').slice(1).join('/') || se
 <template>
   <SettingsSection
     title="Models"
-    description="Which model omp uses for each kind of work. Changes apply to new sessions; open sessions keep theirs."
+    description="Which model omp uses for each kind of work. Changing a role won’t switch models in open sessions."
   >
     <template #actions>
       <UButton
@@ -107,7 +118,7 @@ const short = (selector: string) => selector.split('/').slice(1).join('/') || se
         size="sm"
         variant="ghost"
         :loading="loading"
-        @click="load"
+        @click="invalidate(); load()"
       />
     </template>
     <UAlert
@@ -118,6 +129,28 @@ const short = (selector: string) => selector.split('/').slice(1).join('/') || se
       title="Couldn't read omp's settings"
       :description="loadError"
     />
+    <div class="set-card">
+      <SettingRow
+        id="context-overrides"
+        label="Context overrides"
+        description="Set an input limit for an exact model in this omp profile. Choosing a model here won’t switch sessions."
+        stacked
+      >
+        <ModelSelect
+          v-model="choice"
+          exact
+          empty-label="Choose a model"
+          empty-description="Search by provider or model ID"
+          aria-label="Model for context overrides"
+        />
+        <UButton
+          label="Context…"
+          variant="soft"
+          :disabled="!target"
+          @click="editContext"
+        />
+      </SettingRow>
+    </div>
     <template v-if="config">
       <div class="set-card">
         <SettingRow

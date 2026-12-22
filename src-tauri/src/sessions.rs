@@ -865,13 +865,13 @@ fn is_header(line: &[u8]) -> bool {
 /// `PAGE_BYTES`, always at least one). omp's `get_entries` has no paging and sends a long session
 /// in one reply of tens of MB; the file holds the same records, one per line.
 ///
-/// The reply is JSON built from the lines as they are, as parsing megabytes here only to
-/// serialise them again is the cost paging avoids: `{"entries":[…],"start":N,"size":N}`.
+/// The reply copies raw lines except for document bodies and provider echoes. `omittedBytes`
+/// discounts those from the webview history budget without changing any file offsets.
 /// `start` is the offset of the oldest entry returned, the `before` of the page before it, or 0
 /// when nothing older is left; `size` is the file's length when read, so a caller can tell a
 /// rewritten file.
 pub fn read_page(agent_dir: &str, file: &str, before: Option<u64>, max_bytes: Option<usize>) -> Result<String, String> {
-    use std::io::Write;
+    use std::fmt::Write;
     let path = readable_file(agent_dir, file)?;
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     let mut f = File::open(&path).map_err(err)?;
@@ -885,15 +885,20 @@ pub fn read_page(agent_dir: &str, file: &str, before: Option<u64>, max_bytes: Op
     let mut full = false;
     'read: while pos > 0 {
         let start = pos.saturating_sub(chunk);
-        let mut older = vec![0; (pos - start) as usize];
-        f.seek(SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut older)).map_err(err)?;
-        older.extend_from_slice(&buf);
+        let mut older = vec![0; (end_at - start) as usize];
+        let (prefix, tail) = older.split_at_mut((pos - start) as usize);
+        f.seek(SeekFrom::Start(start)).and_then(|_| f.read_exact(prefix)).map_err(err)?;
+        tail.copy_from_slice(&buf);
         (buf, pos, chunk) = (older, start, chunk.saturating_mul(2));
         loop {
             let line_start = match buf[..(end - pos) as usize].iter().rposition(|&b| b == b'\n') {
                 Some(nl) => pos + nl as u64 + 1,
                 None if pos == 0 => 0,
-                // The line began before this read: read further back.
+                // Don't fetch a huge preceding document twice just to find it won't fit.
+                None if !lines.is_empty() && bytes + (end - pos) as usize > max_bytes => {
+                    full = true;
+                    break 'read;
+                }
                 None => continue 'read,
             };
             let line = &buf[(line_start - pos) as usize..(end - pos) as usize];
@@ -915,16 +920,24 @@ pub fn read_page(agent_dir: &str, file: &str, before: Option<u64>, max_bytes: Op
         }
     }
     let start = if full { lines.last().map_or(0, |l| l.0) } else { 0 };
-    let mut body = Vec::with_capacity(bytes + lines.len() + 64);
-    body.extend_from_slice(br#"{"entries":["#);
+    let mut body = String::with_capacity(bytes.min(max_bytes).min(PAGE_BYTES) + lines.len() + 96);
+    body.push_str(r#"{"entries":["#);
+    let mut omitted = 0;
     for (i, &(from, to)) in lines.iter().rev().enumerate() {
         if i > 0 {
-            body.push(b',');
+            body.push(',');
         }
-        body.extend_from_slice(&buf[(from - pos) as usize..(to - pos) as usize]);
+        let line = std::str::from_utf8(&buf[(from - pos) as usize..(to - pos) as usize]).map_err(|e| format!("{}: {e}", path.display()))?;
+        let clean = crate::frame::for_webview(line).map_err(|_| "Couldn't prepare the saved message for display.")?;
+        omitted += line.len().saturating_sub(clean.len());
+        body.push_str(&clean);
     }
-    write!(body, r#"],"start":{start},"size":{size}}}"#).map_err(err)?;
-    String::from_utf8(body).map_err(|e| format!("{}: {e}", path.display()))
+    write!(body, r#"],"start":{start},"size":{size}"#).unwrap();
+    if omitted > 0 {
+        write!(body, r#","omittedBytes":{omitted}"#).unwrap();
+    }
+    body.push('}');
+    Ok(body)
 }
 
 /// Delete a session file and its artifact folder (`<stem>/`).
@@ -1258,6 +1271,31 @@ mod tests {
         assert_eq!(walk(&agent, &path, 400), every);
         std::fs::write(&path, format!("{text}{{\"type\":\"message\",\"id\":\"e20\"}}")).unwrap();
         assert_eq!(walk(&agent, &path, 400).last().map(String::as_str), Some("e20"));
+    }
+
+    #[test]
+    fn document_pages_count_only_visible_bytes_but_keep_file_offsets() {
+        let (_d, agent) = store();
+        let path = format!("{agent}/sessions/-proj/a.jsonl");
+        let prompt = r#"{"type":"message","id":"u","message":{"role":"user","content":"ask"}}"#;
+        let blocks = serde_json::json!([{"type":"text","text":"hidden".repeat(40_000)}]).to_string();
+        let doc = format!(r#"{{"type":"custom_message","id":"d","parentId":"u","customType":"ompi-document","content":{blocks},"details":{{"files":[{{"status":"Full"}}]}}}}"#);
+        let reply = r#"{"type":"message","id":"a","message":{"role":"assistant","content":"ok","providerPayload":{"input":"hidden"}}}"#;
+        let text = format!("{prompt}\n{doc}\n{reply}\n");
+        std::fs::write(&path, &text).unwrap();
+        let latest = page(&agent, &path, None, 512);
+        assert_eq!(ids(&latest), ["a"]);
+        assert_eq!(latest["entries"][0]["message"]["content"], "ok");
+        assert!(latest["entries"][0]["message"]["providerPayload"].is_null());
+        let middle = page(&agent, &path, latest["start"].as_u64(), 512);
+        assert_eq!(ids(&middle), ["d"]);
+        assert_eq!(middle["entries"][0]["details"]["files"][0]["status"], "Full");
+        assert_eq!(middle["entries"][0]["parentId"], "u");
+        assert_eq!(middle["entries"][0]["content"], serde_json::json!([]));
+        assert_eq!(middle["start"], prompt.len() + 1);
+        assert_eq!(middle["omittedBytes"], blocks.len() - 2);
+        assert_eq!(walk(&agent, &path, 512), ["u", "d", "a"]);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     }
 
     #[test]

@@ -589,6 +589,16 @@ impl Host {
             "agent_end" if head.is_terminal != Some(false) => self.set_phase(events, handle, Phase::Idle),
             _ => {}
         }
+        // Both pending requests and unsolicited events cross IPC. Filter after reassembly and
+        // before taking the process lock, so a large history reply doesn't block other tabs.
+        match crate::frame::for_webview(raw.get()) {
+            Ok(std::borrow::Cow::Borrowed(_)) => {}
+            Ok(std::borrow::Cow::Owned(clean)) => match RawValue::from_string(clean) {
+                Ok(filtered) => raw = filtered,
+                Err(_) => return self.forward_error(handle, "couldn't prepare the message for display"),
+            },
+            Err(_) => return self.forward_error(handle, "couldn't prepare the message for display"),
+        }
         let mut status_change = None;
         let channel = {
             let mut procs = self.procs.lock();

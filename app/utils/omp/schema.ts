@@ -4,6 +4,7 @@
 import { z } from 'zod'
 import { TodoPhase } from './todos'
 import { readKind } from './mentions'
+import { DocumentRange } from './documents'
 
 const text = z.object({ type: z.literal('text'), text: z.string() })
 const image = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })
@@ -118,6 +119,9 @@ export const Entry = z.union([
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('btw-inject'), content: userContent }),
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-attachments'), details: z.object({ paths: z.array(z.string()) }) }),
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-document'), details: z.object({
+    id: z.string(), files: z.array(DocumentRange), continued: z.boolean(),
+  }) }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
   // A plugin the user turned on in Creator Mode, and whether it loaded (plans/W24-creator-mode.md
@@ -168,7 +172,7 @@ export type MessageEntry = Extract<Entry, { type: 'message' }>
 
 export const EntriesPage = z.object({ entries: z.array(z.unknown()), leafId: z.string().nullable() })
 /** A page of a session file read from its end (`session_page`). */
-export const SessionPage = z.object({ entries: z.array(z.unknown()), start: z.number(), size: z.number() })
+export const SessionPage = z.object({ entries: z.array(z.unknown()), start: z.number(), size: z.number(), omittedBytes: z.number().nonnegative().optional() })
 export type SessionPage = z.infer<typeof SessionPage>
 
 /** Parse entries one by one so a single malformed record never hides the transcript. */

@@ -12,13 +12,13 @@
 
 import { basename as pathBase, dirname as pathDirname, isAbsolute, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { homedir } from 'node:os'
-import { isUtf8 } from 'node:buffer'
+import { documentDelivery } from './document-delivery'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
-const VERSION = 28
+const VERSION = 29
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -248,6 +248,7 @@ interface MemoryBackend {
   clear(agentDir: string, cwd: string, session: AgentSession): Promise<void>
 }
 
+interface ActiveModel { id: string, provider: string, contextWindow: number }
 interface AgentSession {
   sessionManager?: SessionManager
   getPlanModeState?(): PlanModeState | undefined
@@ -271,7 +272,17 @@ interface AgentSession {
   /** The session's extension-package lanes, so plugin modules are listed too. */
   effectiveExtensionRoots?: unknown
   /** Where each provider's credential comes from (`auth/cascade.ts`). */
-  modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
+  model?: ActiveModel
+  isStreaming?: boolean
+  agent?: { setModel?(model: ActiveModel): void }
+  getContextUsage?(): { contextWindow: number, tokens: number } | undefined
+  modelRegistry?: {
+    authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } }
+    modelsConfigPath?(): string
+    reapplyModelPolicies?(): Promise<void>
+    find?(provider: string, id: string): ActiveModel | undefined
+    fitContextWindow?(model: ActiveModel, settings: unknown): ActiveModel
+  }
   /** `/reload keep` in omp 19.7.1+, and its predecessor. */
   reloadContext?(keepCache: boolean): Promise<boolean>
   refreshSkillsAndCommands?(): Promise<void>
@@ -389,6 +400,7 @@ interface AgentRef {
 }
 
 interface CommandContext {
+  sessionManager?: SessionManager
   ui: {
     notify(message: string, type?: 'info' | 'warning' | 'error'): void
     select?(title: string, options: string[]): Promise<string | undefined>
@@ -437,6 +449,7 @@ interface ExtensionApi {
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
   on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }, ctx?: { sessionManager?: { getSessionId?(): string } }) => BeforeAgentStart | undefined): void
   on?(event: 'tool_execution_end' | 'agent_end', handler: (event: unknown, ctx: CommandContext) => void): void
+  on?(event: 'session_shutdown' | 'session_switch' | 'session_clear', handler: () => void): void
   on?(event: 'session_start', handler: (event: unknown, ctx: CommandContext) => Promise<void>): void
 }
 
@@ -490,7 +503,7 @@ function foldComments(log: string): CommentThread[] {
 
 interface BeforeAgentStart {
   systemPrompt?: string[]
-  message?: { customType: string, content: string, display: boolean, details?: unknown }
+  message?: { customType: string, content: string | { type: 'text', text: string }[], display: boolean, attribution?: 'user', details?: unknown }
 }
 
 interface ToolCall {
@@ -570,35 +583,6 @@ const refreshPrompt = (s?: AgentSession) => s?.forceHeadFold ? s.forceHeadFold()
 const str = (v: unknown, name: string): string => {
   if (typeof v !== 'string' || v === '') throw new Error(`${name} must be a non-empty string`)
   return v
-}
-
-// Match omp's @file preview (tools/streaming-output.ts) and auto-read safety bound.
-const PREVIEW_BYTES = 50 * 1024
-const PREVIEW_LINES = 3000
-const ATTACHMENT_BYTES = 5 * 1024 * 1024
-
-async function attachmentTail(cwd: string, path: string): Promise<string | undefined> {
-  if (IMAGE.test(path) || /\.(?:pdf|docx|pptx|xlsx|epub)$/i.test(path)) return
-  const file = pathResolve(cwd, path)
-  const info = await stat(file)
-  if (!info.isFile() || info.size <= PREVIEW_LINES || info.size > ATTACHMENT_BYTES) return
-  const bytes = await readFile(file)
-  if (bytes.length > ATTACHMENT_BYTES || bytes.includes(0) || !isUtf8(bytes)) return
-  // omp keeps whole rows. If the first row alone was clipped, supply it intact.
-  let start = 0
-  let line = 1
-  while (line <= PREVIEW_LINES) {
-    const end = bytes.indexOf(10, start)
-    if (end < 0 || end > PREVIEW_BYTES) {
-      if (bytes.length <= PREVIEW_BYTES) return
-      break
-    }
-    start = end + 1
-    line++
-  }
-  if (start >= bytes.length) return
-  // Numbered previews normalize CRLF, so may already include a few of these rows.
-  return `<file path=${JSON.stringify(path)} fromLine="${line}">\n${bytes.toString('utf8', start)}\n</file>`
 }
 
 export default function ompiBridge(pi: ExtensionApi): void {
@@ -853,6 +837,37 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // them here. Each change is one line appended to the log ompi appends to as well, so neither
   // loses the other's. Always loaded, so omp needn't search for it (W14 §6 (d)).
   const Type = pi.typebox?.Type
+  const documents = documentDelivery(() => {
+    const s = requireSession()
+    const usage = s.getContextUsage?.()
+    return {
+      sessionId: str(s.sessionManager?.getSessionId?.(), 'session'),
+      provider: str(s.model?.provider, 'model provider'),
+      modelId: str(s.model?.id, 'model'),
+      window: usage?.contextWindow ?? s.model?.contextWindow ?? 0,
+      used: usage?.tokens,
+      progressive: !!pi.getActiveTools?.().includes('read_attachment'),
+    }
+  })
+  if (Type) {
+    pi.registerTool?.({
+      name: 'read_attachment',
+      label: 'Read attachment',
+      description: 'Read the next ordered byte range of a progressive attachment for this turn. Use only the supplied id, one call at a time. Stop at EOF.',
+      parameters: Type.Object({ id: Type.String() }),
+      approval: 'read',
+      loadMode: 'essential',
+      async execute(_call, p, signal, _update, ctx) {
+        return documents.read(str(p.id, 'attachment id'), str(ctx?.sessionManager?.getSessionId?.(), 'session'), signal)
+      },
+    })
+  }
+  pi.on?.('agent_end', e => {
+    if ((e as { isTerminal?: boolean }).isTerminal !== false) documents.end()
+  })
+  pi.on?.('session_shutdown', documents.clear)
+  pi.on?.('session_switch', documents.clear)
+  pi.on?.('session_clear', documents.clear)
   if (Type) {
     pi.registerTool?.({
       name: 'artifact_comments',
@@ -1061,17 +1076,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
     const sm = main()?.sessionManager
     // Agents' sessions load the bridge too: their assignments aren't the user's prompts.
     if (ctx?.sessionManager?.getSessionId?.() !== sm?.getSessionId?.()) return
-    void loadHistory().then(m => m.HistoryStorage?.open().add(ev.prompt!, sm?.getCwd?.(), sm?.getSessionId?.())).catch(() => undefined)
-  })
-
-  // Only the matching main-session turn receives this one-shot continuation.
-  let attachment: { sessionId: string, paragraph: string, message: NonNullable<BeforeAgentStart['message']> } | undefined
-  pi.on?.('before_agent_start', (e, ctx) => {
-    const pending = attachment
-    if (!pending || ctx?.sessionManager?.getSessionId?.() !== pending.sessionId) return
-    attachment = undefined
-    const { prompt } = e as { prompt?: string }
-    if (prompt === pending.paragraph || prompt?.endsWith(`\n\n${pending.paragraph}`)) return { message: pending.message }
+    const raw = ev.prompt.replace(/(?:^|\n\n)\[ompi-document:[a-f0-9-]{36}\]$/, '')
+    if (raw) void loadHistory().then(m => m.HistoryStorage?.open().add(raw, sm?.getCwd?.(), sm?.getSessionId?.())).catch(() => undefined)
+    const sessionId = sm?.getSessionId?.()
+    const message = sessionId && documents.consume(ev.prompt, sessionId)
+    if (message) return { message }
   })
 
   // Send later (plans/W42-composer.md §3.8): omp's own scheduler, which only its terminal
@@ -1285,30 +1294,38 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
     },
 
-    async 'files.attach'(a, ctx) {
-      attachment = undefined
-      const session = requireSession()
-      const cwd = sessionCwd(ctx)
-      const paragraph = str(a.paragraph, 'attachment list')
-      if (!Array.isArray(a.paths)) throw new Error('Expected attachment paths')
-      const paths: string[] = []
-      const tails: string[] = []
-      let size = 0
-      for (const value of a.paths) {
-        const path = str(value, 'attachment path')
-        const tail = await attachmentTail(cwd, path)
-        if (!tail) continue
-        size += Buffer.byteLength(tail)
-        if (size > ATTACHMENT_BYTES) throw new Error('Too much attached text. Send the files separately.')
-        paths.push(path)
-        tails.push(tail)
-      }
-      if (tails.length) {
-        const content = `The following file continuations complete the previews above through end of file. Each starts at the indicated source line, replacing any overlap.\n${tails.join('\n')}`
-        const sessionId = str(session.sessionManager?.getSessionId?.(), 'session')
-        attachment = { sessionId, paragraph, message: { customType: 'ompi-attachments', content, display: false, details: { paths } } }
-      }
+    async 'files.inspect'(a, ctx) {
+      return documents.inspect(sessionCwd(ctx), a)
+    },
+    async 'files.prepare'(a, ctx) {
+      return documents.prepare(sessionCwd(ctx), a)
+    },
+    async 'files.verify'(a) {
+      if (requireSession().isStreaming) throw new Error('Wait for the current turn to finish.')
+      return documents.verify(str(a.id, 'attachment request'))
+    },
+    async 'files.continue'(a) {
+      return documents.resume(a)
+    },
+    async 'files.cancel'(a) {
+      documents.cancel(str(a.id, 'attachment request'))
       return {}
+    },
+    async 'models.refresh'(a) {
+      const s = requireSession()
+      const registry = s.modelRegistry
+      const model = s.model
+      if (!model || s.isStreaming !== false || typeof registry?.modelsConfigPath !== 'function'
+        || pathResolve(registry.modelsConfigPath()) !== pathResolve(str(a.file, 'model configuration'))
+        || !registry.reapplyModelPolicies || !registry.find || !registry.fitContextWindow || !s.agent?.setModel) return { refreshed: false }
+      await registry.reapplyModelPolicies()
+      if (s !== main() || s.isStreaming || model !== s.model) return { refreshed: false }
+      const row = registry.find(model.provider, model.id)
+      if (!row) return { refreshed: false }
+      const { contextWindow } = registry.fitContextWindow(row, s.settings)
+      if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) return { refreshed: false }
+      if (model.contextWindow !== contextWindow) s.agent.setModel({ ...model, contextWindow })
+      return { refreshed: s.model?.contextWindow === contextWindow }
     },
 
     /** Search each root, even when several contain `src/`. Only the working folder's results
@@ -2097,7 +2114,13 @@ export default function ompiBridge(pi: ExtensionApi): void {
         req = typeof r === 'string' ? r : ''
         const fn = typeof op === 'string' ? ops[op] : undefined
         if (!fn) throw new Error(`unknown bridge op ${String(op)}`)
-        ctx.ui.notify('ompi:' + JSON.stringify({ req, ok: true, ...(await fn(rest, ctx)) }), 'info')
+        const respond = (body: object) => ctx.ui.notify('ompi:' + JSON.stringify({ req, ...body }), 'info')
+        // Release the ordered RPC command lane so Cancel can interrupt a large file scan.
+        if (op === 'files.inspect' || op === 'files.prepare') {
+          void fn(rest, ctx).then(result => respond({ ok: true, ...result }), e => respond({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+          return
+        }
+        respond({ ok: true, ...(await fn(rest, ctx)) })
       }
       catch (e) {
         ctx.ui.notify('ompi:' + JSON.stringify({ req, ok: false, error: e instanceof Error ? e.message : String(e) }), 'error')

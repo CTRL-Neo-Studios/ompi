@@ -24,6 +24,14 @@ describe('parseSettings', () => {
     expect(parseSettings({ composer: { markdown: false } }).composer.markdown).toBe(false)
   })
 
+  test('old composers adopt attachment defaults; invalid fields never reset the others', () => {
+    const read = (attachments?: unknown) => parseSettings({ composer: { markdown: false, attachments } }).composer
+    expect(read()).toMatchObject({ markdown: false, attachments: { limit: 0, include: 'auto', overflow: 'ask' } })
+    expect(read({ limit: '50', include: 'preview', overflow: 'refuse' }).attachments).toEqual({ limit: 0, include: 'preview', overflow: 'refuse' })
+    expect(read({ limit: 25, include: 'sometimes', overflow: 'progressive' }).attachments).toEqual({ limit: 25, include: 'auto', overflow: 'progressive' })
+    expect(read({ limit: 10, include: 'always', overflow: false }).attachments).toEqual({ limit: 10, include: 'always', overflow: 'ask' })
+  })
+
   test('a bad value falls back alone; good ones are kept', () => {
     expect(parseSettings({ appearance: { layout: 'retro', mode: 'night', day: 'latte', night: '', accent: 'violet' }, transcript: { tools: 'expanded', thinking: 'open', working: 'timeline', rail: true }, notifications: { finished: true, needsInput: 'yes' }, artifacts: { make: 'no' }, sidebar: { projects: 500 }, composer: { markdown: true }, updates: { channel: 'nightly' } })).toEqual({
       appearance: { layout: 'digitization', mode: 'night', day: 'latte', night: 'deeper-dark', accent: 'violet' },
@@ -32,7 +40,7 @@ describe('parseSettings', () => {
       artifacts: { make: true },
       browser: { live: true },
       sidebar: { projects: 12, deleteEmpty: true },
-      composer: { markdown: true, living: true },
+      composer: DEFAULT_SETTINGS.composer,
       updates: { channel: 'auto' },
     })
   })

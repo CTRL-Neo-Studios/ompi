@@ -139,6 +139,10 @@ async fn streams_a_recorded_turn() {
     let end = seen.frames_of("message_end");
     let last = end.last().expect("message_end");
     assert_eq!(last["message"]["role"], "assistant");
+    assert!(last["message"]["providerPayload"].is_null());
+    assert!(last["message"]["responseId"].is_string());
+    let finished = seen.frames_of("agent_end");
+    assert!(finished[0]["messages"][1]["providerPayload"].is_null());
     let final_text: String = last["message"]["content"]
         .as_array()
         .unwrap()
@@ -152,7 +156,10 @@ async fn streams_a_recorded_turn() {
 
     let entries = host.request(h, r#"{"type":"get_entries"}"#.into()).await.unwrap();
     assert!(is_success(&entries));
-    assert!(data(&entries)["entries"].as_array().is_some_and(|e| !e.is_empty()));
+    let page = data(&entries);
+    let reply = page["entries"].as_array().unwrap().iter().find(|e| e["message"]["role"] == "assistant").unwrap();
+    assert_eq!(reply["message"]["responseId"], last["message"]["responseId"]);
+    assert!(reply["message"]["providerPayload"].is_null());
 
     host.close(h).await;
 }

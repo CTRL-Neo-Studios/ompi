@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { Model } from '~/utils/omp/schema'
 import type { OmpConfigEntry } from '~/utils/omp/types'
 import { errorText } from '~/utils/background'
 import { contextStatus } from '~/utils/omp/config'
@@ -7,8 +6,7 @@ import { host } from '~/utils/omp/host'
 
 const entry = defineModel<OmpConfigEntry>()
 const tabs = useTabs()
-const catalog = useState<Model[] | undefined>('omp-models-offline', () => undefined)
-const revision = useState('omp-model-revision', () => 0)
+const { invalidate } = useModelCatalog(false)
 const saved = computed(() => entry.value?.type === 'boolean' && typeof entry.value.value === 'boolean' ? entry.value.value : undefined)
 // Settings is a separate tab. Show the session the user came from, not the first process started.
 const session = computed(() => {
@@ -36,8 +34,7 @@ async function refresh(expected?: boolean) {
     const failed = results.find(r => r.status === 'rejected')
     if (failed) refreshError.value = `Couldn't refresh all sessions: ${errorText(failed.reason)}`
     // Only mounted pickers need a ranked page. Others fetch on opening.
-    catalog.value = undefined
-    revision.value++
+    invalidate()
   }
   finally {
     busy.value = false

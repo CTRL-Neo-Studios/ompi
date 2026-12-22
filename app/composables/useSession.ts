@@ -51,6 +51,7 @@ import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
 import { join } from '~/utils/paths'
 import { withAttachments } from '~/utils/omp/mentions'
+import { DOCUMENT_MARKER, Inspection, type Delivery, type DocumentPanel } from '~/utils/omp/documents'
 
 export interface SessionTarget {
   cwd: string
@@ -395,8 +396,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  file's start, or past `MAX_HISTORY_BYTES` (the rest stays in omp: `partial`). */
   async function walkBack(file: string, gen: number, h: number | undefined, first: SessionPage): Promise<void> {
     let before = first.start
+    let omitted = first.omittedBytes ?? 0
     while (before > 0) {
-      if (first.size - before >= MAX_HISTORY_BYTES) {
+      if (first.size - before - omitted >= MAX_HISTORY_BYTES) {
         partial.value = { shown: entries.value.length }
         return
       }
@@ -404,6 +406,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       if (gen !== loadGen) return
       const page = await readPage(file, before)
       if (gen !== loadGen) return
+      omitted += page.omittedBytes ?? 0
       // Shorter than at the first read: rewritten, so the offsets no longer hold.
       if (page.size < first.size) {
         if (h === undefined) throw new Error('The saved session changed. Check again.')
@@ -691,6 +694,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
   const drafting = computed(() => !!draft.text.value || !!draft.files.value.length || !!draft.images.value.length || !!draft.pasteAsk.value)
 
+  const documentPanel = shallowRef<DocumentPanel>()
+  const cancelDocument = (id: string) => bridge.call('files.cancel', { id }, z.object({})).catch(() => undefined)
   const takenBack = shallowRef<TakenBack[]>([])
   const queueWarning = ref('')
   const recoveredDraft = ref(false)
@@ -937,13 +942,13 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
-  async function prompt(message: string, images?: ImageBlock[], followUp = false, current?: () => boolean, files?: string[]): Promise<void> {
+  async function prompt(message: string, images?: ImageBlock[], followUp = false, current?: () => boolean, delivery?: Delivery): Promise<void> {
     if (!message.trim() && !images?.length) return
     checkMessage(message)
-    return admit(message, followUp, () => submit(message, images, followUp, current, files), !!current)
+    return admit(message, followUp, () => submit(message, images, followUp, current, delivery), !!current)
   }
 
-  async function submit(message: string, images: ImageBlock[] | undefined, followUp: boolean, current?: () => boolean, files?: string[]): Promise<void> {
+  async function submit(message: string, images: ImageBlock[] | undefined, followUp: boolean, current?: () => boolean, delivery?: Delivery): Promise<void> {
     const id = state.value?.sessionId
     const h = need()
     if (artifactSaves.size) {
@@ -956,17 +961,18 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
       sameRun(h, id)
     }
-    if (files?.length && !streaming.value && !pendingPrompt.value && !admission?.stopped && (!current || current())) {
-      // Only explicit attachments, never paths discovered in pasted prose.
-      await bridge.call('files.attach', { paths: files, paragraph: message.slice(message.lastIndexOf('\n') + 1) }, z.object({ ok: z.literal(true) }))
+    if (delivery) {
+      if (delivery.handle !== h || delivery.sessionId !== id || delivery.message !== message) throw new Error('The attachment destination changed.')
+      await bridge.call('files.verify', { id: delivery.id }, z.object({ ok: z.literal(true) }))
       sameRun(h, id)
     }
     if (admission?.stopped) return
     if (current && !current()) throw new Error('The destination changed. Nothing was sent.')
     const busy = streaming.value || (current && (!!pendingPrompt.value || queue.value?.followUp.length || queue.value?.steering.length))
+    if (delivery && busy) throw new Error('The session became busy. Attachments were not queued.')
     if (busy && followUp && images?.length && !queueSupported.value) throw new Error('Queueing pictures requires a newer omp.')
     // Only an idle prompt gets an optimistic bubble. A queue update isn't a new visible turn.
-    if (!busy) dispatch({ type: 'prompted', text: message, images })
+    if (!busy) dispatch({ type: 'prompted', text: delivery ? message.replace(DOCUMENT_MARKER, '') : message, images })
     const pending = !busy && pendingPrompt.value
     if (!message.startsWith('/')) promptedHere = true
     let waiting = false
@@ -977,7 +983,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         message,
         ...(images?.length ? { images } : {}),
         // omp decides at admission whether to start or queue, even before the first agent_start.
-        ...(followUp ? { streamingBehavior: 'followUp' } : busy ? { streamingBehavior: 'steer' } : {}),
+        ...(delivery ? {} : followUp ? { streamingBehavior: 'followUp' } : busy ? { streamingBehavior: 'steer' } : {}),
       })
       // Local builtins such as /reload keep acknowledge synchronously, without a prompt_result.
       waiting = !(reply && typeof reply === 'object' && 'agentInvoked' in reply && reply.agentInvoked === false)
@@ -988,7 +994,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   /** Send a message. A session that isn't running starts again first, as Restart does. */
-  async function sendPrompt(message: string, images?: ImageBlock[], current?: () => boolean, files?: string[]): Promise<void> {
+  async function sendPrompt(message: string, images?: ImageBlock[], current?: () => boolean, delivery?: Delivery): Promise<void> {
     if (readOnly.value) throw new Error(readOnly.value.message)
     const first = atStart.value && !submitting.value
     if (first) submitting.value = true
@@ -1005,7 +1011,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           if (current) admitting.value = false
         }
       }
-      await prompt(message, images, !!current, current, files)
+      await prompt(message, images, !!current, current, delivery)
     }
     finally {
       if (first) submitting.value = false
@@ -1020,7 +1026,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   /** Release the editor immediately, retaining the exact input until omp confirms receipt. */
-  async function submitDraft(message: string, active: () => boolean, files?: string[]) {
+  async function submitDraft(message: string, active: () => boolean, delivery?: Delivery) {
     checkMessage(message)
     const h = handle.value
     const id = state.value?.sessionId
@@ -1031,10 +1037,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const images = draft.images.value
     clearDraft()
     try {
-      await sendPrompt(message, images, current, files)
+      await sendPrompt(message, images, current, delivery)
     }
     catch (e) {
-      const item: TakenBack = { text: message, images, queue: 'followUp', unconfirmed }
+      if (delivery) void cancelDocument(delivery.id)
+      const item: TakenBack = { text: delivery ? withAttachments(unconfirmed.text, unconfirmed.files) : message, images, queue: 'followUp', unconfirmed }
       takenBack.value = [...takenBack.value, item]
       const restored = !drafting.value && !openAgent.value && useRecovered(item, 'edit')
       const warning = `${errorText(e)} ${restored ? 'Draft restored.' : 'Draft saved under Taken back.'} Check before resending.`
@@ -1740,6 +1747,28 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       }
     },
     prompt: (message: string, images?: ImageBlock[]) => sendPrompt(message, images),
+    documentPanel,
+    cancelDocument,
+    inspectDocuments: afterStart((id: string, paths: string[], limit: number) =>
+      bridge.call('files.inspect', { id, paths, limit }, Inspection, 120_000)),
+    prepareDocuments: afterStart((id: string, inspection: string, mode: string, tokens: number, confirmed: boolean) =>
+      bridge.call('files.prepare', { id, inspection, mode, tokens, confirmed }, z.object({ marker: z.literal(`[ompi-document:${id}]`) }), 120_000)),
+    async continueDocument(key: string, start: number, active: () => boolean) {
+      checkControl()
+      if (streaming.value || pendingPrompt.value || !active()) throw new Error('Wait for the current turn to finish.')
+      const h = need()
+      const sessionId = state.value!.sessionId
+      const id = crypto.randomUUID()
+      const { marker } = await bridge.call('files.continue', { id, key, start }, z.object({ marker: z.literal(`[ompi-document:${id}]`) }))
+      const message = `Continue reading the attached document from the next range.\n\n${marker}`
+      try {
+        await prompt(message, undefined, false, active, { id, sessionId, handle: h, message })
+      }
+      catch (e) {
+        void cancelDocument(id)
+        throw e
+      }
+    },
     submitDraft,
     clearDraft,
     async followUp(message: string, images?: ImageBlock[]): Promise<void> {
@@ -2092,20 +2121,31 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       if (isUser && leaf === id) throw new Error('That branch has no reply yet.')
       await goto(leaf)
     },
-    async editUser(entryId: string, text: string, images?: ImageBlock[], files: string[] = []): Promise<void> {
+    async editUser(entryId: string, text: string, images?: ImageBlock[], files: string[] = []) {
       await ready()
-      const message = withAttachments(text, files)
-      checkMessage(message)
-      if (!tree.value.byId.has(entryId)) return
+      checkMessage(text)
+      if (!tree.value.byId.has(entryId)) return false
       const h = need()
       const id = state.value?.sessionId
-      await stopTurn()
-      sameRun(h, id)
-      // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
-      const result = await goto(entryId)
-      sameRun(h, id)
-      if (result.cancelled) throw new Error('Rewinding was cancelled.')
-      await prompt(message, images, false, undefined, files)
+      const reviewed = files.length ? await documentPanel.value?.review(files, text, images?.length ?? 0, 'resend') : { message: text }
+      if (!reviewed) return false
+      const { message, delivery } = reviewed
+      try {
+        sameRun(h, id)
+        checkMessage(message)
+        await stopTurn()
+        sameRun(h, id)
+        // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
+        const result = await goto(entryId)
+        sameRun(h, id)
+        if (result.cancelled) throw new Error('Rewinding was cancelled.')
+        await prompt(message, images, false, undefined, delivery)
+        return true
+      }
+      catch (e) {
+        if (delivery) void cancelDocument(delivery.id)
+        throw e
+      }
     },
     async editAssistant(entryId: string, texts: string[]): Promise<void> {
       await ready()
@@ -2150,6 +2190,17 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await syncEntries()
     },
     contextBreakdown: afterStart(() => bridge.call('context', {}, Breakdown)),
+    async refreshModelOverrides(file: string): Promise<boolean> {
+      if (handle.value === undefined || streaming.value || admitting.value || controlBusy.value || pendingPrompt.value) return false
+      return withControl(async () => {
+        const h = need()
+        const r = await bridge.call('models.refresh', { file }, z.object({ refreshed: z.boolean() }))
+        if (h !== handle.value) return false
+        if (r.refreshed) modelRevision++
+        await refreshState()
+        return h === handle.value && r.refreshed
+      })
+    },
     /** omp watches its config asynchronously. Don't restart a session or assume the write took effect. */
     async refreshContext(expected?: boolean) {
       const h = handle.value

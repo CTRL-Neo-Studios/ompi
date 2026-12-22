@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ModelContextModal from '~/components/settings/ModelContextModal.vue'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
 import { exceedsContext, modelDetail, modelKey, modelPosition, type ModelItem } from '~/utils/model-picker'
@@ -7,6 +8,7 @@ import { providerIcon, providerInitials } from '~/utils/providers'
 const props = defineProps<{ session: Session, onPick?: (selector: string) => Promise<void> }>()
 const emit = defineEmits<{ close: [] }>()
 const toast = useToast()
+const overlay = useOverlay()
 const { search, provider, providers, scope, favourites, toggleFavourite, loading, current, items, total, capacity } = useModelList(() => props.session, !!props.onPick)
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 const tokens = computed(() => props.onPick ? undefined : props.session.state.value?.contextUsage?.tokens)
@@ -92,6 +94,10 @@ function keydown(e: KeyboardEvent) {
 function addProvider() {
   emit('close')
   openSettings('accounts')
+}
+function editContext(item: ModelItem) {
+  emit('close')
+  overlay.create(ModelContextModal, { destroyOnClose: true }).open({ provider: item.row.provider, modelId: item.row.id })
 }
 async function choose(item: ModelItem) {
   emit('close')
@@ -225,7 +231,12 @@ async function choose(item: ModelItem) {
               >{{ roleLabel(item) }}</span>
             </span>
             <span class="vendor truncate text-start text-xs text-muted">{{ item.row.provider }}</span>
-            <span class="num flex w-16 shrink-0 items-center justify-end gap-1 text-xs text-muted">
+            <span
+              class="context num flex h-6 w-16 shrink-0 items-center justify-end gap-1 text-xs text-muted"
+              title="Context…"
+              @pointerdown.prevent
+              @click.stop.prevent="editContext(item)"
+            >
               <template v-if="exceedsContext(item.row, tokens)">
                 <UIcon
                   name="i-lucide-triangle-alert"
@@ -234,6 +245,7 @@ async function choose(item: ModelItem) {
                 <span class="sr-only">Conversation exceeds context</span>
               </template>
               <span v-if="item.row.contextWindow">{{ compact.format(item.row.contextWindow) }}</span>
+              <span class="context-action text-primary">Context…</span>
             </span>
             <span class="grid w-4 shrink-0 place-items-center">
               <template v-if="isCurrent(item)">
@@ -289,6 +301,14 @@ async function choose(item: ModelItem) {
           </div>
         </div>
         <UButton
+          label="Context…"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          :title="`Context overrides for ${preview.key}`"
+          @click="editContext(highlighted!)"
+        />
+        <UButton
           icon="i-lucide-star"
           size="sm"
           :aria-label="preview.starred ? 'Remove from favourites' : 'Add to favourites'"
@@ -320,6 +340,8 @@ async function choose(item: ModelItem) {
   min-height: calc(2 * var(--row));
   overflow-anchor: none;
 }
+.context:not(:hover) .context-action,
+.context:hover > :not(.context-action) { display: none; }
 .star:not(.starred) { opacity: 0; }
 [data-highlighted] .star { opacity: 1; }
 .star.starred { color: var(--ui-primary); }

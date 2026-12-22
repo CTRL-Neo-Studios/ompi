@@ -299,6 +299,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         // The e2e host keeps to the omp it was started with.
         "omp_choose" => Err("the e2e host can't switch omp".to_string()),
         "omp_models" => to_value(commands::omp_models().await?),
+        "model_context" => to_value(commands::model_context(arg(&args, "provider")?, arg(&args, "modelId")?).await?),
+        "save_model_context" => to_value(commands::save_model_context(arg(&args, "provider")?, arg(&args, "modelId")?, arg(&args, "revision")?, arg(&args, "input")?).await?),
         // omp's CLI and agent folder already point at the isolated store (PI_CODING_AGENT_DIR).
         "omp_config_list" => to_value(commands::omp_config_list().await?),
         "omp_config_set" => to_value(commands::omp_config_set(arg(&args, "key")?, arg(&args, "value")?).await?),
