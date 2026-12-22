@@ -50,7 +50,7 @@ import type { ProjectInfo } from '~/composables/useWorkspaces'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
 import { join } from '~/utils/paths'
-import { DOCUMENT_MARKER, Inspection, type Delivery, type DocumentPanel } from '~/utils/omp/documents'
+import { DOCUMENT_MARKER, Inspection, Peek, type Delivery, type DocumentPanel } from '~/utils/omp/documents'
 
 export interface SessionTarget {
   cwd: string
@@ -79,6 +79,8 @@ export interface SessionTarget {
   artifacts?: () => boolean
   /** Another of the project's folders the Git view shows, kept with the tab (plans/W66 §3.5). */
   gitFolder?: string
+  /** The saved draft of a closed tab being opened again. */
+  draft?: string
 }
 
 export type { Notice }
@@ -690,7 +692,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     pastes: shallowRef(new Map<number, Paste>()),
     pasteCount: 0,
     pasteAsk: ref<string>(),
+    /** The text is going because it was sent, or was a recalled prompt: not one to offer again. */
+    leaving: false,
   }
+  /** A message handed to omp and not confirmed yet, saved so a stop in between can say so
+   *  (plans/W77-composer-drafts-and-tray.md §3). */
+  const outbox = shallowRef<{ text: string, files: string[], pastes: Map<number, Paste>, images: ImageBlock[], message: string, at: number }>()
   const drafting = computed(() => !!draft.text.value || !!draft.files.value.length || !!draft.images.value.length || !!draft.pasteAsk.value)
 
   const documentPanel = shallowRef<DocumentPanel>()
@@ -1018,7 +1025,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   function clearDraft() {
+    draft.leaving = true
     draft.text.value = ''
+    draft.leaving = false
     draft.files.value = []
     draft.images.value = []
     draft.pastes.value = new Map()
@@ -1034,7 +1043,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (!streaming.value && pendingPrompt.value?.text.startsWith('/')) throw new Error('Wait for the command to finish.')
     const unconfirmed = { text: draft.text.value, files: draft.files.value, pastes: draft.pastes.value }
     const images = draft.images.value
+    const handed = { ...unconfirmed, images, message, at: Date.now() }
     clearDraft()
+    outbox.value = handed
     try {
       await sendPrompt(message, images, current, delivery)
     }
@@ -1045,6 +1056,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       const restored = !drafting.value && !openAgent.value && useRecovered(item, 'edit')
       const warning = `${errorText(e)} ${restored ? 'Draft restored.' : 'Draft saved under Taken back.'} Check before resending.`
       queueWarning.value = queueWarning.value ? `${queueWarning.value} ${warning}` : warning
+    }
+    finally {
+      if (outbox.value === handed) outbox.value = undefined
     }
   }
 
@@ -1581,8 +1595,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       core.value = { ...core.value, todos: phases, info: info && { ...info, todoPhases: phases } }
     },
   })
-  const hasControlDrafts = computed(() => !!takenBack.value.length || recoveredDraft.value
-    || !!todoEditor.draft.value || (atStart.value && todos.value.length > 0))
+  /** What closing the session loses; its draft is saved. */
+  const unsavedWork = computed(() => !!takenBack.value.length || !!todoEditor.draft.value || (atStart.value && todos.value.length > 0))
+  const hasControlDrafts = computed(() => unsavedWork.value || recoveredDraft.value)
   watch(keepRunning, (keep) => {
     if (!visible && handle.value !== undefined) void api.setVisible(handle.value, keep).catch(() => undefined)
   })
@@ -1748,6 +1763,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     prompt: (message: string, images?: ImageBlock[]) => sendPrompt(message, images),
     documentPanel,
     cancelDocument,
+    /** A bounded, read-only look at a file or folder (plans/W77 §5). */
+    peekFile: afterStart(async (path: string) => (await bridge.call('files.peek', { path }, z.object({ peek: Peek }))).peek),
     inspectDocuments: afterStart((id: string, paths: string[], limit: number) =>
       bridge.call('files.inspect', { id, paths, limit }, Inspection, 120_000)),
     prepareDocuments: afterStart((id: string, inspection: string, mode: string, tokens: number, confirmed: boolean) =>
@@ -1964,6 +1981,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     atStart,
     submitting,
     draft,
+    outbox,
     drafting,
     /** Send `spec.prompt` now, and again after each turn until its stop says so. */
     async startLoop(spec: LoopSpec): Promise<void> {
@@ -2258,6 +2276,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     controlBusy,
     admitting,
     hasControlDrafts,
+    unsavedWork,
     queue,
     queueSupported,
     queueWarning,

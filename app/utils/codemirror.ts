@@ -140,7 +140,7 @@ export interface SourceEditor {
 }
 
 /** An editor in `parent` for a file called `name`; `onChange` gets the user's text after each change. */
-export async function createEditor(parent: HTMLElement, opts: { doc: string, name: string, readOnly: boolean, wrap: boolean, onChange: (text: string) => void }): Promise<SourceEditor> {
+export async function createEditor(parent: HTMLElement, opts: { doc: string, name: string, readOnly: boolean, wrap: boolean, onChange: (text: string) => void, /** The first and last line the user selected text on. */ onSelect?: (from: number, to: number) => void }): Promise<SourceEditor> {
   const language = await LANGUAGES[extOf(opts.name)]?.()
   const readOnly = new Compartment()
   const wrapping = new Compartment()
@@ -158,6 +158,11 @@ export async function createEditor(parent: HTMLElement, opts: { doc: string, nam
       // Only the user's changes: `setDoc` replaces the state, which tells no listener.
       EditorView.updateListener.of((u) => {
         if (u.docChanged) opts.onChange(u.state.doc.toString())
+        const { from, to, empty } = u.state.selection.main
+        if (!u.selectionSet || empty || !opts.onSelect) return
+        // A selection ending at a line's start doesn't take that line.
+        const last = u.state.doc.lineAt(to)
+        opts.onSelect(u.state.doc.lineAt(from).number, last.number - Number(last.from === to))
       }),
     ],
   })

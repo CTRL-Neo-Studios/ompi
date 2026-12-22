@@ -3,7 +3,7 @@
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::ownership::{self, Block};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, made, market, model_context, noproject, omp, ompcfg, plugins, search, sessions, watch};
+use crate::{artifacts, drafts, made, market, model_context, noproject, omp, ompcfg, plugins, search, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -961,6 +961,43 @@ pub async fn palette_write(path: String, content: String) -> Res<()> {
         return Err(format!("{path} is not an absolute .json path"));
     }
     tokio::fs::write(&p, content).await.map_err(|e| format!("{path}: {e}"))
+}
+
+// Unsent messages (plans/W77-composer-drafts-and-tray.md §3).
+
+async fn in_drafts<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&Path) -> Res<T> + Send + 'static) -> Res<T> {
+    let data = app_data(app)?;
+    tokio::task::spawn_blocking(move || f(&data)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn drafts_load(app: AppHandle) -> Res<drafts::Loaded> {
+    in_drafts(&app, drafts::load).await
+}
+
+#[tauri::command]
+pub async fn draft_write(app: AppHandle, id: String, body: Option<String>) -> Res<()> {
+    in_drafts(&app, move |d| drafts::write(d, &id, body.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn draft_picture_write(app: AppHandle, id: String, data: Option<String>) -> Res<()> {
+    in_drafts(&app, move |d| drafts::write_picture(d, &id, data.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn draft_picture(app: AppHandle, id: String) -> Res<String> {
+    in_drafts(&app, move |d| drafts::picture(d, &id)).await
+}
+
+#[tauri::command]
+pub async fn drafts_bytes(app: AppHandle) -> Res<u64> {
+    in_drafts(&app, |d| Ok(drafts::bytes(d))).await
+}
+
+#[tauri::command]
+pub async fn drafts_clear(app: AppHandle) -> Res<()> {
+    in_drafts(&app, drafts::clear).await
 }
 
 #[cfg(test)]

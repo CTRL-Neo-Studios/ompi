@@ -247,6 +247,7 @@ export function useWorkspaces(): Workspaces {
       const files = byId(id)?.sessions ?? []
       for (const s of files) {
         await host.deleteSession(s.file)
+        useDrafts().forgetSession(s.file)
         if (isNoProject(s.cwd)) await host.noProjectRemove(s.cwd).catch(() => undefined)
       }
       const gone = new Set(files.map(s => s.file))
@@ -271,6 +272,7 @@ export function useWorkspaces(): Workspaces {
     async deleteSession(file) {
       const cwd = sessions.value.find(s => s.file === file)?.cwd
       await host.deleteSession(file)
+      useDrafts().forgetSession(file)
       sessions.value = sessions.value.filter(s => s.file !== file)
       // Its folder goes with it, unless a copy of the conversation still lives there.
       if (cwd && isNoProject(cwd) && !sessions.value.some(s => s.cwd === cwd)) await host.noProjectRemove(cwd).catch(() => undefined)

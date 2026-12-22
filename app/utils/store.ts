@@ -20,7 +20,7 @@ const HOLDS: Record<string, string> = {
 
 /** Store troubles to say, one per store; `app/plugins/errors.client.ts` says each once. */
 export const storeTrouble = shallowRef<{ name: string, title: string, text: string }[]>([])
-function tell(name: string, title: string, text: string): void {
+export function tell(name: string, title: string, text: string): void {
   if (!storeTrouble.value.some(t => t.name === name)) storeTrouble.value = [...storeTrouble.value, { name, title, text }]
 }
 

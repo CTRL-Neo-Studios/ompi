@@ -463,6 +463,18 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             serde_json::from_str(&page).map_err(|e| e.to_string())
         }
         "plan_save" => to_value(commands::plan_save(arg(&args, "path")?, arg(&args, "content")?).await?),
+        "drafts_load" => to_value(crate::drafts::load(&s.data)?),
+        "draft_write" => {
+            let (id, body): (String, Option<String>) = (arg(&args, "id")?, arg(&args, "body")?);
+            to_value(crate::drafts::write(&s.data, &id, body.as_deref())?)
+        }
+        "draft_picture_write" => {
+            let (id, data): (String, Option<String>) = (arg(&args, "id")?, arg(&args, "data")?);
+            to_value(crate::drafts::write_picture(&s.data, &id, data.as_deref())?)
+        }
+        "draft_picture" => to_value(crate::drafts::picture(&s.data, &arg::<String>(&args, "id")?)?),
+        "drafts_bytes" => to_value(crate::drafts::bytes(&s.data)),
+        "drafts_clear" => to_value(crate::drafts::clear(&s.data)?),
         "palette_read" => to_value(commands::palette_read(arg(&args, "path")?).await?),
         "palette_write" => to_value(commands::palette_write(arg(&args, "path")?, arg(&args, "content")?).await?),
         "scope_set" => {

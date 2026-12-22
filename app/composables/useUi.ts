@@ -26,6 +26,8 @@ export interface UiState {
   /** Inspecting a result changes only the current conversation, not the startup preference. */
   sidePanelOpen: Ref<boolean>
   pinDetails: Ref<boolean>
+  /** The composer's text height in px, as dragged; 0 grows with the text (plans/W77 §6). */
+  composerHeight: Ref<number>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
@@ -66,6 +68,7 @@ export function useUi(): UiState {
     usageOpen: ref(false),
     sidePanelOpen: ref(false),
     pinDetails: useLocalStorage('ompi:right-sidebar', false),
+    composerHeight: useLocalStorage('ompi:composer-height', 0),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
     viewRequest: ref(),
     modelPickerRequest: ref(0),

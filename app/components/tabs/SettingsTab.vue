@@ -144,6 +144,7 @@ const index = computed<Entry[]>(() => [
   { section: 'memory', row: 'memory-scope', label: 'Across projects', words: 'memory scoping project global bank' },
   { section: 'memory', row: 'memory-meaning', label: 'Recall by meaning', words: 'memory embeddings semantic download fastembed' },
   { section: 'memory', row: 'memory-kind', label: 'What omp keeps', words: 'memory backend sharpshooter decisions model local summaries hindsight server address token' },
+  { section: 'storage', row: 'storage-drafts', label: 'Unsent messages', words: 'draft drafts saved composer delete privacy unsent' },
   { section: 'storage', row: 'storage-blobs', label: 'Saved images and files', words: 'disk space attachments blobs' },
   { section: 'storage', row: 'storage-blobs-clean', label: 'Delete unused saved files', words: 'disk space attachments blobs cleanup' },
   { section: 'storage', row: 'storage-sessions', label: 'Sessions', words: 'storage disk space size sessions files' },

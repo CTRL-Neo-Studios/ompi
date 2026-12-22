@@ -13,12 +13,13 @@
 import { basename as pathBase, dirname as pathDirname, isAbsolute, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { homedir } from 'node:os'
 import { documentDelivery } from './document-delivery'
+import { peekDocument } from './documents'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
-const VERSION = 29
+const VERSION = 30
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -1299,6 +1300,9 @@ export default function ompiBridge(pi: ExtensionApi): void {
     },
     async 'files.prepare'(a, ctx) {
       return documents.prepare(sessionCwd(ctx), a)
+    },
+    async 'files.peek'(a, ctx) {
+      return { peek: await peekDocument(sessionCwd(ctx), str(a.path, 'path')) }
     },
     async 'files.verify'(a) {
       if (requireSession().isStreaming) throw new Error('Wait for the current turn to finish.')

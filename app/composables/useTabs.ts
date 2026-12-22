@@ -13,6 +13,7 @@ import { host } from '~/utils/omp/host'
 import { SessionState } from '~/utils/omp/schema'
 import { openStore } from '~/utils/store'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
+import { useDrafts } from './useDrafts'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
@@ -195,6 +196,9 @@ export function useTabs(): Tabs {
           if (file) projects.remember(file, id)
         }, { immediate: true })
         watch(sess.scope, () => void persist())
+        // A session with a draft and no file yet is saved as a session, not as Home.
+        watch(sess.drafting, () => void persist())
+        useDrafts().attach(sess, tab.id, tab.target.draft)
         // A change to the project's folders or words reaches the running session at once (W56.D6).
         watch(() => JSON.stringify(projectFor(sess.target)), () => void sess.sendProject().catch((e: unknown) => logError(`Couldn't give a session its project: ${errorText(e)}`)))
         watchVersions(sess)
@@ -230,7 +234,7 @@ export function useTabs(): Tabs {
       if (t.kind !== 'session') return t
       const s = sessions.get(t.id)
       const file = s?.sessionFile.value ?? t.target.file
-      if (!file) return { id: t.id, kind: 'empty' as const }
+      if (!file && !s?.drafting.value) return { id: t.id, kind: 'empty' as const }
       const sessionId = s?.state.value?.sessionId ?? t.target.sessionId
       return { ...t, target: { ...t.target, file, sessionId, provisional: s?.provisional.value ?? t.target.provisional, cwd: s?.target.cwd ?? t.target.cwd } }
     })
@@ -493,11 +497,14 @@ export function useTabs(): Tabs {
         useToast().add({ title: 'Wait for the session action to finish before closing.', color: 'warning' })
         return
       }
-      if (s?.hasControlDrafts.value && !await useOverlay().create(ConfirmModal, { destroyOnClose: true }).open({
-        title: 'Discard unsaved session work?',
-        description: 'Taken-back messages and unsaved to-do edits in this tab will be lost.',
-        action: 'Discard and close',
-      }).result) return
+      if (s?.unsavedWork.value) {
+        if (!await useOverlay().create(ConfirmModal, { destroyOnClose: true }).open({
+          title: 'Discard unsaved session work?',
+          description: 'Taken-back messages and unsaved to-do edits in this tab will be lost.',
+          action: 'Discard and close',
+        }).result) return
+        s.takenBack.value = []
+      }
       if (s?.gitAction.value) {
         useToast().add({ title: 'Wait for the Git operation to finish before closing.', color: 'warning' })
         return
@@ -515,7 +522,8 @@ export function useTabs(): Tabs {
       if (s && !(await useTerminals().closeAll(s))) return
       if (s?.controlBusy.value || s?.admitting.value || s?.gitAction.value || s?.artifactSaves.size || !tabs.value.includes(tab)) return
       const file = s?.sessionFile.value
-      closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
+      const draft = s?.drafting.value ? useDrafts().idOf(s) : undefined
+      closed.push(tab.kind === 'session' && (file || draft) ? { kind: 'session', target: { ...tab.target, file, draft } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
       drop(id)
       parked.delete(id)
@@ -569,7 +577,7 @@ export function useTabs(): Tabs {
       logError(`Couldn't restore the tabs: ${errorText(e)}`)
     }
     const projects = useWorkspaces()
-    await projects.ready
+    await Promise.all([projects.ready, useDrafts().ready()])
     // An old folder-only tab has no project to run under. Its history stays available on Home.
     saved = saved.filter((t) => {
       if (t.kind !== 'session') return true
@@ -587,6 +595,7 @@ export function useTabs(): Tabs {
     tabs.value = all.length ? all : [{ id: crypto.randomUUID(), kind: 'empty' }]
     order.value = tabs.value.map(t => t.id)
     restored = true
+    useDrafts().settleTabs(new Set(order.value))
     const want = opened.at(-1)?.id ?? active
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
     await adoptLive().catch((e: unknown) => logError(`Couldn't reattach running sessions: ${errorText(e)}`))

@@ -17,6 +17,7 @@ import { recallStep } from '~/utils/omp/composer-side'
 import { canReloadKeep, needsArgs, routeSlash, shellCommand, slashSuggestions } from '~/utils/omp/slash'
 import { mentionText, placeMention, rankFiles } from '~/utils/omp/mentions'
 import AttachmentPanel from './AttachmentPanel.vue'
+import { LazyFilePreview } from '#components'
 import type { FileHit } from '~/utils/omp/mentions'
 import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
 import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
@@ -25,8 +26,9 @@ import type { Paste } from '~/utils/omp/composer-extras'
 import { baseName, inside, parentOf, sameFolder } from '~/utils/paths'
 import { imageBlock } from '~/utils/omp/schema'
 import { host } from '~/utils/omp/host'
-import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { ImageBlock } from '~/utils/omp/schema'
+import type { SavedDraft } from '~/utils/drafts'
+import type { Lines } from '~/utils/omp/documents'
 
 const ComposerEditor = defineAsyncComponent(() => import('./ComposerEditor.vue'))
 
@@ -46,6 +48,42 @@ const markdown = computed(() => settings.value.composer.markdown)
 const tall = ref(false)
 const { draft } = props.session
 const { text, files, images, pastes, pasteAsk } = draft
+const drafts = useDrafts()
+
+// The top edge sets the text's height for every composer (plans/W77 §6). While it moves only the
+// style changes; the choice is kept when it is let go.
+const MIN_HEIGHT = 48
+const inputBox = () => root.value?.querySelector<HTMLElement>('.composer-editor, textarea')
+const clampHeight = (h: number) => Math.round(Math.max(MIN_HEIGHT, Math.min(innerHeight * 0.7, h)))
+function setHeight(h: number): void {
+  tall.value = false
+  ui.composerHeight.value = h
+}
+function dragHeight(e: PointerEvent): void {
+  const box = inputBox()
+  if (e.button || !box || !root.value) return
+  const grip = e.currentTarget as HTMLElement
+  const from = box.offsetHeight + e.clientY
+  let h: number | undefined
+  grip.setPointerCapture(e.pointerId)
+  const move = (m: PointerEvent) => {
+    h = clampHeight(from - m.clientY)
+    root.value?.classList.remove('tall')
+    root.value?.classList.add('sized')
+    root.value?.style.setProperty('--text-height', `${h}px`)
+  }
+  grip.addEventListener('pointermove', move)
+  grip.addEventListener('lostpointercapture', () => {
+    grip.removeEventListener('pointermove', move)
+    if (h !== undefined) setHeight(h)
+  }, { once: true })
+}
+function keyHeight(e: KeyboardEvent): void {
+  const step = e.key === 'ArrowUp' ? 24 : e.key === 'ArrowDown' ? -24 : 0
+  if (!step) return
+  e.preventDefault()
+  setHeight(clampHeight((inputBox()?.offsetHeight ?? MIN_HEIGHT) + step))
+}
 const expanded = computed(() => expandPastes(text.value.trim(), pastes.value))
 const attachmentPaths = computed(() => files.value.map(f => inside(props.session.target.cwd, f) || f))
 const imageUrls = computed(() => images.value.map(img => `data:${img.mimeType};base64,${img.data}`))
@@ -213,12 +251,42 @@ const waiting = computed(() => {
 const preview = shallowRef<{ title: string, kind: 'paste' | 'image', content: string }>()
 function showPreview(kind: 'paste' | 'image', id: number) {
   const content = kind === 'image' ? imageUrls.value[id - 1] : pastes.value.get(id)?.text
-  if (content !== undefined) preview.value = { kind, content, title: `${kind === 'image' ? 'Image' : 'Pasted text'} #${id}` }
+  if (content === undefined) return
+  const lines = kind === 'paste' ? pastes.value.get(id)?.source : undefined
+  preview.value = { kind, content, title: lines ? `${lines.path}, lines ${lines.from}–${lines.to}` : `${kind === 'image' ? 'Image' : 'Pasted text'} #${id}` }
+}
+
+// A file this message names, opened from its chip or the tray (plans/W77 §5). Lines chosen in it
+// go in the file's place.
+const overlay = useOverlay()
+async function openFile(path: string, token?: string): Promise<void> {
+  const s = props.session
+  const lines = await overlay.create(LazyFilePreview, { destroyOnClose: true }).open({ session: s, path, choose: !agent.value }).result as Lines | undefined
+  if (props.session !== s) return
+  if (!lines) return restoreInput()
+  const { text: chosen, ...source } = lines
+  const p: Paste = { text: chosen, wrapped: false, source: { ...source, path: inside(s.target.cwd, source.path) || source.path } }
+  const n = ++draft.pasteCount
+  pastes.value = new Map(pastes.value).set(n, p)
+  const chip = pasteToken(p, n)
+  if (token && text.value.includes(token)) text.value = text.value.replace(token, () => chip)
+  else insertAtCaret(`${/\S$/.test(caret.value) ? ' ' : ''}${chip} `)
+  files.value = files.value.filter(f => f !== path)
+  void nextTick(focusInput)
+}
+/** The files whose chosen lines are no longer what the user saw. */
+async function staleLines(): Promise<string[]> {
+  const chosen = [...pastes.value].flatMap(([n, p]) => (p.source && text.value.includes(pasteToken(p, n)) ? [p.source] : []))
+  const now = await Promise.all(chosen.map(src => props.session.peekFile(src.path).catch(() => undefined)))
+  return [...new Set(chosen.filter((src, i) => {
+    const file = now[i]
+    return file?.kind !== 'text' || file.stamp !== src.stamp
+  }).map(src => src.path))]
 }
 
 function attached(token: string): boolean {
   const n = Number(token.slice(token.lastIndexOf('#') + 1, -1))
-  if (token.startsWith('[Image')) return n > 0 && n <= images.value.length
+  if (token.startsWith('[Image #')) return n > 0 && n <= images.value.length
   const paste = pastes.value.get(n)
   return !!paste && pasteToken(paste, n) === token
 }
@@ -389,6 +457,7 @@ function histKey(e: KeyboardEvent): void {
 }
 function takeHistory(p: string): void {
   hist.value = undefined
+  if (recalled.value < 0) drafts.keep(props.session)
   text.value = p
   void nextTick(caretToEnd)
 }
@@ -453,6 +522,9 @@ async function send(mode: 'send' | 'reload' | number | 'reset') {
       else if (await props.runCommand(route.name, route.args, () => active() && current()) === false) return
     }
     else {
+      const stale = await staleLines()
+      if (stale.length && !await s.documentPanel.value?.confirm(`${stale.join(', ')} changed since you chose its lines`, 'Send the lines as you saw them, or keep editing and choose them again.', 'lines')) return
+      if (!active() || !current()) return
       const paths = attachmentPaths.value
       const pathOnly = when !== undefined || agent.value || s.streaming.value || s.pendingPrompt.value || waiting.value || expanded.value.startsWith('/')
       const reviewed = paths.length
@@ -664,6 +736,7 @@ watch(
   () => ui.composerInsert.value,
   (v) => {
     if (!v || tabs.activeSession.value !== props.session) return
+    if (!v.append && recalled.value < 0) drafts.keep(props.session)
     text.value = v.append && text.value.trim() ? `${text.value.trimEnd()}\n\n${v.text}` : v.text
     focusInput()
   },
@@ -682,21 +755,35 @@ onBeforeUnmount(() => unregister?.())
 
 defineExpose({ focus: focusInput })
 
-/** The prompt shown from omp's history, newest first; -1 for none (plans/W35 §3.2). */
+/** The prompt shown from omp's history, newest first; -1 for none (plans/W35 §3.2). The project's
+ *  unsent drafts, cleared or closed, come before it (plans/W77 §3). */
 const recalled = ref(-1)
 const prompts = ref<string[]>([])
+let unsent: SavedDraft[] = []
+const unsentShown = shallowRef<SavedDraft>()
 async function recall(key: 'ArrowUp' | 'ArrowDown') {
   // Read afresh each time recalling starts, so the newest prompt is there.
-  if (recalled.value < 0 && key === 'ArrowUp') prompts.value = await props.session.promptHistory().catch(() => [])
+  if (recalled.value < 0 && key === 'ArrowUp') {
+    unsent = drafts.kept(props.session.target.workspaceId)
+    prompts.value = [...unsent.map(d => d.text), ...await props.session.promptHistory().catch(() => [])]
+  }
   const step = recallStep(prompts.value, recalled.value, key)
   if (!step) return
   recalled.value = step.at
-  text.value = step.text
+  unsentShown.value = unsent[step.at]
+  draft.leaving = true
+  if (unsentShown.value) void drafts.load(props.session, unsentShown.value)
+  else text.value = step.text
+  draft.leaving = false
   void nextTick(caretToEnd)
 }
-// A recalled prompt someone edits is a draft: the arrows move the caret in it again.
+// A recalled prompt someone edits is a draft: the arrows move the caret in it again. An unsent one
+// is this composer's from then on, or was sent.
 watch(text, (t) => {
-  if (recalled.value >= 0 && t !== prompts.value[recalled.value]) recalled.value = -1
+  if (recalled.value < 0 || t === prompts.value[recalled.value]) return
+  recalled.value = -1
+  if (unsentShown.value) drafts.forget(unsentShown.value.id)
+  unsentShown.value = undefined
 })
 function caretToEnd() {
   if (!active()) return
@@ -705,6 +792,12 @@ function caretToEnd() {
   box.focus({ preventScroll: true })
   box.setSelectionRange(box.value.length, box.value.length)
   box.scrollTop = box.scrollHeight
+}
+
+function clearAll() {
+  drafts.keep(props.session)
+  props.session.clearDraft()
+  focusInput()
 }
 
 function editQueued() {
@@ -781,8 +874,22 @@ const placeholder = computed(() =>
     <div
       ref="root"
       class="composer soft-edge"
-      :class="{ tall }"
+      :class="{ tall, sized: !tall && ui.composerHeight.value > 0 }"
+      :style="ui.composerHeight.value ? { '--text-height': `${ui.composerHeight.value}px` } : undefined"
     >
+      <div
+        class="grip"
+        role="separator"
+        tabindex="0"
+        aria-orientation="horizontal"
+        aria-label="Height of the message box"
+        :aria-valuenow="ui.composerHeight.value || undefined"
+        :aria-valuetext="ui.composerHeight.value ? `${ui.composerHeight.value} pixels` : 'Grows with the text'"
+        title="Drag to resize · double-click to grow with the text"
+        @pointerdown.prevent="dragHeight"
+        @dblclick="setHeight(0)"
+        @keydown="keyHeight"
+      />
       <!-- Above the transcript blur, below the writing surface. -->
       <canvas
         class="field-under matrix"
@@ -1035,7 +1142,6 @@ const placeholder = computed(() =>
         v-model:earlier="sideEarlier"
         :session="session"
       />
-      <ModeDetails :session="session" />
       <div
         v-if="warning"
         class="mb-2 flex flex-wrap items-center gap-1 pe-8 text-sm text-warning"
@@ -1058,89 +1164,23 @@ const placeholder = computed(() =>
           variant="link"
           color="neutral"
           :disabled="sending"
-          @click="session.clearDraft(); focusInput()"
+          @click="clearAll"
         />
-      </div>
-
-      <!-- Messages waiting to go later, opened from the live line (plans/W42 §3.8). -->
-      <div
-        v-if="session.scheduledOpen.value && session.scheduled.value.length"
-        class="mb-2 flex flex-col gap-1"
-      >
-        <div
-          v-for="p in session.scheduled.value"
-          :key="p.id"
-          class="flex items-center gap-2 rounded-md bg-elevated px-2.5 py-1 text-sm"
-        >
-          <UIcon
-            name="i-lucide-clock"
-            class="size-4 text-muted"
-          />
-          <span class="min-w-0 flex-1 truncate">{{ p.text }}</span>
-          <span class="num text-xs text-dimmed">{{ new Date(p.dueAt).toLocaleString([], { weekday: new Date(p.dueAt).toDateString() === new Date().toDateString() ? undefined : 'short', hour: 'numeric', minute: '2-digit' }) }}</span>
-          <UButton
-            label="Cancel"
-            size="xs"
-            variant="ghost"
-            color="neutral"
-            @click="session.cancelScheduled(p.id)"
-          />
-        </div>
       </div>
 
       <AttachmentPanel
         :session="session"
+        :files="files"
         :paths="attachmentPaths"
         :text="expanded"
         :images="images.length"
+        :pictures="imageUrls"
         @resume-editing="restoreInput"
+        @open="openFile"
+        @remove="f => (files = files.filter(x => x !== f))"
+        @open-picture="i => showPreview('image', i + 1)"
+        @remove-picture="removeImage"
       />
-      <div
-        v-if="files.length || images.length"
-        class="mb-2 flex flex-wrap items-center gap-2 ps-1.5 pe-8"
-      >
-        <UChatAttachment
-          v-for="f in files"
-          :key="f"
-          v-menu="() => [[{ label: 'Remove', icon: 'i-lucide-x', onSelect: () => (files = files.filter(x => x !== f)) }], [revealItem(f), copyItem('Copy path', f)]]"
-          :name="baseName(f)"
-          :title="f"
-          description=""
-          icon="i-lucide-paperclip"
-          size="xs"
-          removable
-          class="max-w-60 min-w-0"
-          @remove="files = files.filter(x => x !== f)"
-        />
-        <div
-          v-for="(img, i) in images"
-          :key="i"
-          v-menu="() => [{ label: 'Remove image', icon: 'i-lucide-x', onSelect: () => removeImage(i) }]"
-          class="flex items-center rounded-xl border border-default bg-default pe-1.5"
-        >
-          <UChatAttachment
-            as="button"
-            :url="imageUrls[i]"
-            :type="img.mimeType"
-            :name="`Image #${i + 1}`"
-            :aria-label="`View image #${i + 1}`"
-            aria-haspopup="dialog"
-            size="sm"
-            class="min-w-0 cursor-zoom-in border-0 hover:bg-elevated"
-            :ui="{ image: 'object-contain' }"
-            @click="showPreview('image', i + 1)"
-          />
-          <UButton
-            icon="i-lucide-x"
-            color="neutral"
-            variant="ghost"
-            size="xs"
-            class="rounded-full"
-            :aria-label="`Remove Image #${i + 1}`"
-            @click="removeImage(i)"
-          />
-        </div>
-      </div>
 
       <!-- Position editor controls against the input, not the queue or attachments above it. -->
       <div class="relative">
@@ -1157,7 +1197,7 @@ const placeholder = computed(() =>
         <span
           v-if="recalled >= 0"
           class="mark"
-        ><span class="num">{{ recalled + 1 }}</span> of <span class="num">{{ prompts.length }}</span> ↑ ↓</span>
+        ><template v-if="unsentShown">Unsent · </template><span class="num">{{ recalled + 1 }}</span> of <span class="num">{{ prompts.length }}</span> ↑ ↓</span>
         <UKbd
           v-else-if="suggestion && !text"
           value="Tab"
@@ -1199,6 +1239,7 @@ const placeholder = computed(() =>
             :active="active"
             @caret="updateCaret"
             @preview="showPreview"
+            @open="openFile"
           />
         </template>
         <template #footer>
@@ -1318,7 +1359,14 @@ const placeholder = computed(() =>
 /* About 60% of the panel: room to write a long message and see it whole. The textarea sizes
    itself inline as it grows, hence the !important. */
 .composer.tall :deep(:is(textarea, .composer-editor)) { height: 55vh !important; max-height: none; }
-.composer.tall :deep(.ProseMirror) { min-height: 100%; }
+.composer.tall :deep(.ProseMirror), .composer.sized :deep(.ProseMirror) { min-height: 100%; }
+.composer.sized :deep(:is(textarea, .composer-editor)) { height: min(var(--text-height), 70dvh) !important; max-height: none; }
+/* Over the top edge, clear of the queue's shelf above and the text below. */
+.grip { position: absolute; z-index: 2; top: -4px; right: 14px; left: 14px; height: 9px; cursor: ns-resize; touch-action: none; }
+.grip::after { content: ''; position: absolute; top: 4px; left: 50%; width: 36px; height: 3px; translate: -50% 0; border-radius: 2px; background: var(--ui-border-accented); opacity: 0; transition: opacity .15s ease-out; }
+.grip:is(:hover, :active, :focus-visible)::after { opacity: 1; }
+.grip:focus-visible { outline: none; }
+.grip:focus-visible::after { background: var(--ui-text-highlighted); }
 .drop-target {
   position: absolute;
   inset: 0;

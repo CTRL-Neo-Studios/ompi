@@ -2,6 +2,7 @@ mod artifacts;
 mod collab;
 mod commands;
 mod computer;
+mod drafts;
 #[cfg(feature = "e2e")]
 pub mod e2e;
 mod frame;
@@ -179,6 +180,12 @@ pub fn run() {
             commands::plan_save,
             commands::palette_read,
             commands::palette_write,
+            commands::drafts_load,
+            commands::draft_write,
+            commands::draft_picture_write,
+            commands::draft_picture,
+            commands::drafts_bytes,
+            commands::drafts_clear,
             commands::scope_set,
             commands::workspace_rules_set,
             commands::omp_config_list,

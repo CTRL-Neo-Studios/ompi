@@ -16,6 +16,8 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { background, errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import { baseName } from '~/utils/paths'
+import { UPopover } from '#components'
+import { Bare } from '~/utils/bare'
 
 const props = defineProps<{ tab: Tab, session: Session }>()
 const tabs = useTabs()
@@ -285,11 +287,17 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
   changes: { icon: 'i-lucide-file-diff', title: 'Show the changed files' },
   context: { icon: 'i-lucide-gauge', title: 'Show the context' },
 }
+// Gone parts close their popover, so the next one doesn't open by itself.
+watch([() => session.value.scheduled.value.length, () => !!session.value.goal.value || !!session.value.loop.value], ([later, mode]) => {
+  if (!later) session.value.scheduledOpen.value = false
+  if (!mode) session.value.modeOpen.value = false
+})
+/** The parts whose details open in place, over the line (plans/W77 §4). */
+const popup = (kind: LiveKind) => kind === 'scheduled' ? session.value.scheduledOpen : kind === 'goal' || kind === 'loop' ? session.value.modeOpen : undefined
 function openPart(kind: LiveKind) {
   if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
-  if (kind === 'scheduled') return void (session.value.scheduledOpen.value = !session.value.scheduledOpen.value)
-  if (kind === 'goal' || kind === 'loop') return void (session.value.modeOpen.value = !session.value.modeOpen.value)
+  if (kind === 'scheduled' || kind === 'goal' || kind === 'loop') return // a popover of its own
   if (kind === 'git' || kind === 'terminal') return openView(kind)
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')
@@ -600,34 +608,51 @@ watch(
                 class="sep"
                 aria-hidden="true"
               >·</span>
-              <button
-                type="button"
-                class="part"
-                :class="{ lead: !i, parallel: !i && lead?.parallel }"
-                :title="!i && lead?.title ? lead.title : PART[p.kind].title"
-                @click="openPart(p.kind)"
+              <component
+                :is="popup(p.kind) ? UPopover : Bare"
+                :open="popup(p.kind)?.value"
+                :content="{ side: 'top', align: 'start' }"
+                @update:open="(on: boolean) => popup(p.kind) && (popup(p.kind)!.value = on)"
               >
-                <template v-if="!i">
-                  <AgentGlyph
-                    v-if="p.kind === 'agents' || p.kind === 'jobs'"
-                    status="running"
+                <button
+                  type="button"
+                  class="part"
+                  :class="{ lead: !i, parallel: !i && lead?.parallel }"
+                  :title="!i && lead?.title ? lead.title : PART[p.kind].title"
+                  @click="openPart(p.kind)"
+                >
+                  <template v-if="!i">
+                    <AgentGlyph
+                      v-if="p.kind === 'agents' || p.kind === 'jobs'"
+                      status="running"
+                    />
+                    <UIcon
+                      v-else
+                      :name="p.kind === 'context' && compacting ? 'i-lucide-shrink' : PART[p.kind].icon"
+                      class="size-4 shrink-0"
+                      :class="{ compress: p.kind === 'context' && compacting }"
+                    />
+                    <b :role="p.kind === 'context' && compacting ? 'status' : undefined">{{ p.text }}</b>
+                    <span
+                      v-if="lead?.text"
+                      class="detail"
+                    >{{ lead.text }}</span>
+                  </template>
+                  <template v-else>
+                    {{ p.text }}
+                  </template>
+                </button>
+                <template #content>
+                  <ScheduledMessages
+                    v-if="p.kind === 'scheduled'"
+                    :session="session"
                   />
-                  <UIcon
+                  <ModeDetails
                     v-else
-                    :name="p.kind === 'context' && compacting ? 'i-lucide-shrink' : PART[p.kind].icon"
-                    class="size-4 shrink-0"
-                    :class="{ compress: p.kind === 'context' && compacting }"
+                    :session="session"
                   />
-                  <b :role="p.kind === 'context' && compacting ? 'status' : undefined">{{ p.text }}</b>
-                  <span
-                    v-if="lead?.text"
-                    class="detail"
-                  >{{ lead.text }}</span>
                 </template>
-                <template v-else>
-                  {{ p.text }}
-                </template>
-              </button>
+              </component>
               <UButton
                 v-if="p.kind === 'context' && compacting"
                 label="Stop"

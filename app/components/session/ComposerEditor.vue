@@ -13,7 +13,7 @@ import { placeMention } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
 const props = defineProps<{ placeholder: string, active: () => boolean, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void, chipName?: (path: string) => string }>()
-const emit = defineEmits<{ caret: [before: string, canFinishFolder: boolean], preview: [kind: 'paste' | 'image', id: number] }>()
+const emit = defineEmits<{ caret: [before: string, canFinishFolder: boolean], preview: [kind: 'paste' | 'image', id: number], open: [path: string, token: string] }>()
 const text = defineModel<string>({ required: true })
 
 const initialDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -66,16 +66,18 @@ const Attachment = Node.create({
   renderHTML({ node }) {
     const token: string = node.attrs.token
     const [label, number] = token.slice(1, -1).split(' #')
-    const paste = token.startsWith('[Pasted ')
+    const paste = !token.startsWith('[Image #')
+    // Lines chosen from a file are told apart by their name, not a number.
+    const lines = paste && !token.startsWith('[Pasted ')
     return ['button', {
       'type': 'button',
       'class': 'prompt-chip',
       'data-kind': paste ? 'paste' : 'image',
       'data-id': number,
-      'aria-label': token.slice(1, -1),
+      'aria-label': lines ? `${label}, lines from a file` : token.slice(1, -1),
       'aria-haspopup': 'dialog',
-      'title': paste ? 'View pasted text' : 'View image',
-    }, label!, ['span', `#${number}`]]
+      'title': lines ? 'View these lines' : paste ? 'View pasted text' : 'View image',
+    }, label!, ...(lines ? [] : [['span', `#${number}`]])] as [string, ...unknown[]]
   },
 })
 const PathMention = Node.create({
@@ -89,7 +91,7 @@ const PathMention = Node.create({
   renderHTML({ node }) {
     const path: string = node.attrs.path
     const name = props.chipName?.(path) ?? baseName(path)
-    return ['span', { 'class': 'path-chip', 'title': path, 'aria-label': `@${path}` }, `@${name || path}${name && path.endsWith('/') ? '/' : ''}`]
+    return ['button', { 'type': 'button', 'class': 'path-chip', 'title': `${path}: open`, 'aria-label': `@${path}`, 'aria-haspopup': 'dialog', 'data-path': path, 'data-token': node.attrs.token }, `@${name || path}${name && path.endsWith('/') ? '/' : ''}`]
   },
 })
 
@@ -199,7 +201,7 @@ const editorProps = {
   handleDOMEvents: {
     mousedown(_view: unknown, event: MouseEvent) {
       // Keep the editor selection where it was while inspecting an attachment.
-      if (event.target instanceof Element && event.target.closest('.prompt-chip')) event.preventDefault()
+      if (event.target instanceof Element && event.target.closest('.prompt-chip, .path-chip')) event.preventDefault()
     },
     keydown(_view: unknown, event: KeyboardEvent) {
       if (!(event.target instanceof HTMLButtonElement)) return false
@@ -210,6 +212,8 @@ const editorProps = {
     click(_view: unknown, event: MouseEvent) {
       const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.prompt-chip')
       if (button) emit('preview', button.dataset.kind === 'image' ? 'image' : 'paste', Number(button.dataset.id))
+      const path = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.path-chip')
+      if (path) emit('open', path.dataset.path!, path.dataset.token!)
     },
   },
   clipboardTextSerializer(slice: Slice) {
@@ -313,7 +317,7 @@ defineExpose({
 .composer-editor { max-height: 15rem; overflow-y: auto; }
 .composer-editor :deep(:is(h1,h2,h3,h4,h5,h6)) { line-height: 1.45; letter-spacing: -.015em; margin-block: .25em; }
 .composer-editor :deep(.mention) { background: color-mix(in srgb, var(--ui-primary) 10%, transparent); border-radius: 4px; padding-inline: .2em; }
-.composer-editor :deep(.prompt-chip) { cursor: pointer; }
+.composer-editor :deep(:is(.prompt-chip, .path-chip)) { cursor: pointer; }
 .composer-editor :deep(:is(.prompt-chip, .path-chip)) {
   display: inline-flex;
   align-items: center;

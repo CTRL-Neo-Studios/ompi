@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { inspectDocuments, snapshotDocument } from '../src-tauri/resources/documents'
+import { inspectDocuments, peekDocument, snapshotDocument } from '../src-tauri/resources/documents'
 
 const root = mkdtempSync(join(tmpdir(), 'ompi-documents-'))
 const cwd = mkdtempSync(join(root, 'working-'))
@@ -14,6 +14,34 @@ async function inspect(path: string, data: string | Buffer) {
   const [file] = await inspectDocuments(cwd, [path], 0, signal)
   return file!
 }
+
+test('a preview is bounded, follows a link, and names what it cannot show', async () => {
+  const dir = mkdtempSync(join(root, 'peek-'))
+  const put = (name: string, data: string | Buffer) => writeFileSync(join(dir, name), data)
+  put('a.ts', 'one\r\ntwo é\n')
+  const text = await peekDocument(dir, 'a.ts')
+  expect(text).toMatchObject({ kind: 'text', text: 'one\r\ntwo é\n', cut: false })
+  put('a.ts', 'one\r\ntwo é!\n')
+  const changed = await peekDocument(dir, 'a.ts')
+  expect(changed.kind === 'text' && text.kind === 'text' && changed.stamp !== text.stamp).toBe(true)
+  // Cut on a whole character, never half of one.
+  put('big.txt', 'é'.repeat(700_000))
+  const big = await peekDocument(dir, join(dir, 'big.txt'))
+  expect(big.kind === 'text' && big.cut && /^é+$/.test(big.text)).toBe(true)
+  put('p.png', Buffer.from('89504e47', 'hex'))
+  expect(await peekDocument(dir, 'p.png')).toMatchObject({ kind: 'picture', mimeType: 'image/png', data: 'iVBORw==' })
+  put('b.dat', Buffer.from([1, 0, 2]))
+  expect(await peekDocument(dir, 'b.dat')).toEqual({ kind: 'other', size: 3 })
+  put('empty.txt', '')
+  expect(await peekDocument(dir, 'empty.txt')).toMatchObject({ kind: 'text', text: '' })
+  if (process.platform !== 'win32') {
+    symlinkSync(join(dir, 'a.ts'), join(dir, 'link.ts'))
+    expect(await peekDocument(dir, 'link.ts')).toMatchObject({ kind: 'text' })
+  }
+  const folder = await peekDocument(root, dir)
+  expect(folder.kind === 'folder' && folder.entries.includes('a.ts') && folder.more === 0).toBe(true)
+  await expect(peekDocument(dir, 'gone.txt')).rejects.toThrow('isn’t there')
+})
 
 test('the finite limit is inclusive and precedes reading; native attachments retain their own limits and order', async () => {
   const limit = 5 * 1024 * 1024

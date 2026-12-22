@@ -46,6 +46,20 @@ async function set(key: string, v: unknown): Promise<void> {
   }
 }
 
+// Unsent messages (plans/W77-composer-drafts-and-tray.md §3): ompi's own, not omp's.
+const drafts = useDrafts()
+const draftsBytes = ref(0)
+watch(drafts.count, async () => (draftsBytes.value = await host.draftsBytes().catch(() => 0)), { immediate: true })
+async function deleteDrafts(): Promise<void> {
+  const go = await overlay.create(ConfirmModal, { destroyOnClose: true }).open({
+    title: 'Delete every saved draft?',
+    description: 'Unsent messages of closed tabs and sessions can’t come back. What is in an open composer stays there, and is saved again when you change it.',
+    action: 'Delete drafts',
+  }).result
+  if (!go) return
+  await drafts.clear().catch((e: unknown) => toast.add({ title: 'Couldn\'t delete the drafts', description: errorText(e), color: 'error' }))
+}
+
 const plan = computed(() => (report.value ? gcLines(report.value.gc as GcReport, false) : []))
 const nothing = computed(() => plan.value.length === 1 && plan.value[0] === 'Nothing to clean up.')
 const cleaning = ref(false)
@@ -77,6 +91,24 @@ async function clean(): Promise<void> {
     title="Storage"
     description="What omp keeps on this computer: every session, and the images and files they use. omp in the terminal uses these settings too."
   >
+    <div class="set-card">
+      <SettingRow
+        id="storage-drafts"
+        label="Unsent messages"
+        description="What you typed and didn’t send, so it survives a closed tab or a restart. Plain text and pictures in ompi’s own folder on this computer."
+      >
+        <div class="flex items-center gap-2">
+          <span class="num text-sm text-muted">{{ drafts.count.value ? `${drafts.count.value} · ${sizeText(draftsBytes)}` : 'None' }}</span>
+          <UButton
+            v-if="drafts.count.value"
+            label="Delete…"
+            size="xs"
+            variant="ghost"
+            @click="deleteDrafts"
+          />
+        </div>
+      </SettingRow>
+    </div>
     <p
       v-if="loadError"
       class="text-sm text-error"

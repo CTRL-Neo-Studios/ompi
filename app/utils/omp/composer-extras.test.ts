@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { collapses, dropImageMarker, expandPastes, keywordsIn, nextAt, pasteToken } from './composer-extras'
 import type { Paste } from './composer-extras'
+import { mentionPieces } from './mentions'
 
 describe('long pastes', () => {
   test('over 10 lines or 1000 characters a paste becomes a token', () => {
@@ -15,6 +16,23 @@ describe('long pastes', () => {
     expect(text).toBe('look [Pasted 2 lines #1] and [Pasted 1 lines #2]')
     expect(expandPastes(text, pastes)).toBe('look one\ntwo and <ATT id="2">\nlog\n</ATT>')
     expect(expandPastes('[Pasted 3 lines #9]', pastes)).toBe('[Pasted 3 lines #9]')
+  })
+
+  test('chosen lines are named in the sentence and follow it, fenced past their own backticks', () => {
+    const lines = { text: 'const a = `x`\n```', wrapped: false, source: { path: 'app/[id] #1.ts', from: 12, to: 13, stamp: 's' } }
+    const token = pasteToken(lines, 4)
+    expect(token).toBe('[_id_ _1.ts 12–13 #4]')
+    expect(expandPastes(`Fix ${token} please`, new Map([[4, lines]]))).toBe('Fix `app/[id] #1.ts` lines 12–13 please\n\n`app/[id] #1.ts` lines 12–13:\n````ts\nconst a = `x`\n```\n````')
+    expect(expandPastes(`Fix ${token}`, new Map())).toBe(`Fix ${token}`)
+  })
+
+  test('chosen lines bring no file they mention along; decorators and addresses stay as they are', () => {
+    const sent = (text: string) => expandPastes('[a.ts 1–1 #1]', new Map([[1, { text, wrapped: false, source: { path: 'a.ts', from: 1, to: 1, stamp: 's' } }]])).split('\n').slice(4, -1).join('\n')
+    for (const text of ['// @.env', '@src/b.ts', 'see (@"my notes.md")', 'x\n@./c']) {
+      expect(mentionPieces(sent(text)).every(p => typeof p === 'string')).toBe(true)
+      expect(sent(text).replaceAll('\u2060', '')).toBe(text)
+    }
+    for (const text of ['@Component()\nclass A {}', 'me@example.com']) expect(sent(text)).toBe(text)
   })
 })
 

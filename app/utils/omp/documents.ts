@@ -12,9 +12,21 @@ export const DocumentRange = z.object({
   id: z.string(), path: z.string(), size, start: size, end: size, mode: z.enum(['full', 'preview', 'progressive']),
 }).refine(r => r.start <= r.end && r.end <= r.size)
 export type DocumentRange = z.infer<typeof DocumentRange>
+/** What the bridge's `files.peek` shows of a path, for a preview. */
+export const Peek = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), text: z.string(), size, stamp: z.string(), cut: z.boolean() }),
+  z.object({ kind: z.literal('picture'), data: z.string(), mimeType: z.string(), size }),
+  z.object({ kind: z.literal('folder'), entries: z.array(z.string()), more: size }),
+  z.object({ kind: z.literal('other'), size }),
+])
+export type Peek = z.infer<typeof Peek>
+/** Lines chosen in a preview, as they were shown. */
+export interface Lines { path: string, from: number, to: number, stamp: string, text: string }
 export type Delivery = { id: string, message: string, handle: number, sessionId: string }
 export type Reviewed = { message: string, delivery?: Delivery }
 export interface DocumentPanel {
+  /** Ask one yes-or-no question in the tray before a send. */
+  confirm(title: string, reason: string, choice: string): Promise<boolean>
   review(paths: string[], text: string, images: number, route: 'direct' | 'resend' | 'paths'): Promise<Reviewed | undefined>
 }
 

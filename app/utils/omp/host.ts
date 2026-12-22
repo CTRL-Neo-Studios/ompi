@@ -84,6 +84,13 @@ export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
   collabList: () => invoke<CollabRoom[]>('collab_list'),
   collabLink: ({ instanceId, generation }: CollabRoom, access: CollabAccess) => invoke<string>('collab_link', { instanceId, generation, access }),
+  /** Unsent messages (`utils/drafts.ts`): each one's JSON as saved; `null` removes one. */
+  draftsLoad: () => invoke<{ drafts: string[], unread: number }>('drafts_load'),
+  draftWrite: (id: string, body: string | null) => invoke('draft_write', { id, body }),
+  draftPictureWrite: (id: string, data: string | null) => invoke('draft_picture_write', { id, data }),
+  draftPicture: (id: string) => invoke<string>('draft_picture', { id }),
+  draftsBytes: () => invoke<number>('drafts_bytes'),
+  draftsClear: () => invoke('drafts_clear'),
   /** An image a session's entries refer to as `blob:sha256:<hash>`, as base64. */
   ompBlob: (hash: string) => invoke<string>('omp_blob', { hash }),
   /** Look for omp again, after it was installed or updated. */

@@ -1,7 +1,7 @@
 import { isUtf8 } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, open, unlink, type FileHandle } from 'node:fs/promises'
+import { lstat, open, readdir, stat, unlink, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 
@@ -109,6 +109,45 @@ async function scan(cwd: string, path: string, limit: number, signal: AbortSigna
     if (identity(name, await lstat(name, { bigint: true }).catch(fileError)) !== stamp) throw changed()
     if (kind !== 'text') return { path, size, stamp, kind, tokens: 0 }
     return { path, size, stamp: `${stamp}:${hash.digest('hex')}`, kind: 'text', tokens }
+  }
+  finally { await f.close() }
+}
+
+/** What a preview shows of one path (plans/W77-composer-drafts-and-tray.md §5). */
+export type Peek
+  = | { kind: 'text', text: string, size: number, stamp: string, cut: boolean }
+    | { kind: 'picture', data: string, mimeType: string, size: number }
+    | { kind: 'folder', entries: string[], more: number }
+    | { kind: 'other', size: number }
+
+const PICTURES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.avif': 'image/avif' }
+const PEEK_TEXT = MiB
+const PEEK_PICTURE = 8 * MiB
+const PEEK_ENTRIES = 200
+
+/** Read-only, bounded, with omp's own rights: the start of a text file, a picture, or a folder's
+ *  first names. A link is followed, unlike an attachment's: nothing here is sent. */
+export async function peekDocument(cwd: string, path: string): Promise<Peek> {
+  if (!path || path.includes('\0')) throw new Error('Invalid path.')
+  const name = resolve(cwd, path)
+  const info = await stat(name, { bigint: true }).catch((e: NodeJS.ErrnoException) => {
+    throw new Error(e.code === 'ENOENT' ? 'It isn’t there any more.' : 'omp can’t read it.')
+  })
+  if (info.isDirectory()) {
+    const all = await readdir(name, { withFileTypes: true }).catch(fileError)
+    const entries = all.map(e => `${e.name}${e.isDirectory() ? '/' : ''}`).sort((a, b) => Number(b.endsWith('/')) - Number(a.endsWith('/')) || a.localeCompare(b))
+    return { kind: 'folder', entries: entries.slice(0, PEEK_ENTRIES), more: Math.max(0, entries.length - PEEK_ENTRIES) }
+  }
+  const size = Number(info.size)
+  const mimeType = PICTURES[extname(name).toLowerCase()]
+  // A device or a pipe could block for ever; anything but a file is only named.
+  if (!info.isFile() || (mimeType && size > PEEK_PICTURE) || (!mimeType && NATIVE.test(extname(name)))) return { kind: 'other', size }
+  const f = await open(name, constants.O_RDONLY | constants.O_NONBLOCK).catch(fileError)
+  try {
+    const bytes = await chunk(f, Buffer.allocUnsafe(Math.min(size, mimeType ? PEEK_PICTURE : PEEK_TEXT)), 0, size)
+    if (mimeType) return { kind: 'picture', data: bytes.toString('base64'), mimeType, size }
+    if (bytes.includes(0) || !isUtf8(bytes)) return { kind: 'other', size }
+    return { kind: 'text', text: bytes.toString('utf8'), size, stamp: `${info.ino}:${info.size}:${info.mtimeNs}`, cut: bytes.length < size }
   }
   finally { await f.close() }
 }

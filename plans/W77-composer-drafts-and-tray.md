@@ -78,6 +78,14 @@ Seen in the test app on 22 December, or read in the code where it says so.
 
 **Order:** drafts first. They stop lost work and depend on nothing else here.
 
+### Probe results (W77.0, 22 December)
+
+- **Nothing waits for the page.** A quit and an update's restart go through `ExitRequested`, which closes omp and leaves; a hung page's reload finds its script stuck. So a draft is saved while typing, 400 ms after a pause and at least every 2 s, never on the way out.
+- **The store plugin saves a whole file each time.** One file per draft instead, in `drafts/` in ompi's data folder, written beside and renamed (`write_atomic`), so a killed ompi leaves the last whole save and one bad file loses one draft. This replaces `drafts.json` in §3.
+- **Pictures are small enough to keep.** The largest of the 8,027 images and files in omp's store on this computer is 1.8 MB.
+- **A never-sent conversation without a project loses its empty folder at startup** and gets it back when it opens (`noproject::ensure`), so its draft can return.
+- **Reading a file for a preview** goes through the bridge, with omp's rights, as attachments do. The web view gets no command that reads any path.
+
 ## 9. Left out
 
 A code-block button, `/skill:` in mid-sentence, lists at the caret, dictation and saved prompts. Each stands alone and can follow. Taken-back messages keep their question on close.
