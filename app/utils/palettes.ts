@@ -98,6 +98,7 @@ export function paletteVars(p: Palette): Record<string, string> {
   const give = (k: Extra, made: () => string) => c[k] ?? made()
   const highlighted = give('highlighted', () => mix(c.text, d ? '#ffffff' : '#000000', 0.4))
   const a = rgba(c.border)[3]
+  const dimmed = give('dimmed', () => mix(c.muted, c.panel, 0.2))
   const vars: Record<string, string> = {
     '--ground': c.ground,
     '--ui-bg': c.panel,
@@ -110,7 +111,12 @@ export function paletteVars(p: Palette): Record<string, string> {
     '--ui-text': c.text,
     '--ui-text-toned': give('toned', () => mix(c.text, c.muted, 0.5)),
     '--ui-text-muted': c.muted,
-    '--ui-text-dimmed': give('dimmed', () => mix(c.muted, c.panel, 0.2)),
+    '--ui-text-dimmed': dimmed,
+    // What floats over the panel, and what floats over that (a menu in a dialog): a step lighter
+    // each at night, where a shadow barely shows. The faintest text gains what the surface takes.
+    '--layer': d ? mix(c.panel, highlighted, 0.04) : c.panel,
+    '--layer-top': d ? mix(c.panel, highlighted, 0.07) : c.panel,
+    '--layer-dimmed': d ? mix(dimmed, c.muted, 0.5) : dimmed,
     '--ui-text-inverted': give('inverted', () => c.panel),
     '--ui-border': c.border,
     '--ui-border-muted': give('borderMuted', () => (a < 1 ? alpha(c.border, a * 0.65) : mix(c.border, c.panel, 0.4))),

@@ -4,6 +4,8 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 import { kindOf } from '~/utils/omp/artifacts'
 import type { PullTarget } from '~/utils/omp/pulls'
+import type { Session } from './useSession'
+import { toggleToolCalls, toolCallsHidden } from './useToolCalls'
 
 /** What the right sidebar shows (`ContextPanel`), one at a time (plans/W12-focus.md §3.2).
  *  `artifact` is an artifact in a tab of its own (plans/W20-sidebar-tabs.md); `pull` a pull
@@ -44,7 +46,7 @@ export interface UiState {
   composerInsert: Ref<{ text: string, append?: boolean, seq: number } | undefined>
   /** Set to scroll the active session's transcript to an entry (`revealEntry`), then open its
    *  editor or ask to rewind to it. */
-  revealRequest: Ref<{ entryId: string, action?: RevealAction, seq: number } | undefined>
+  revealRequest: Ref<{ entryId: string, action?: RevealAction, call?: string, seq: number } | undefined>
   /** The entry at the top of the active session's transcript, as it scrolls (Transcript): the
    *  outline marks its turn. */
   inView: Ref<string | undefined>
@@ -127,10 +129,18 @@ export type RevealAction = 'edit' | 'rewind'
 
 /** Scroll the active session's transcript to an entry. The transcript mounts only its newest
  *  blocks, so it handles this itself: it mounts the block first, then scrolls. */
-export function revealEntry(entryId: string, action?: RevealAction): void {
+export function revealEntry(entryId: string, action?: RevealAction, call?: string): void {
   const u = useUi()
-  u.revealRequest.value = { entryId, action, seq: (u.revealRequest.value?.seq ?? 0) + 1 }
+  u.revealRequest.value = { entryId, action, call, seq: (u.revealRequest.value?.seq ?? 0) + 1 }
+}
+/** Scroll to one of an entry's tool calls and open its row: out of its fold (MessageGroup), and
+ *  with the tool calls shown if they were hidden. */
+export function revealCall(session: Session, entryId: string, call: string): void {
+  if (toolCallsHidden(session)) toggleToolCalls(session)
+  revealEntry(entryId, undefined, call)
 }
 
 /** The last edit request a message acted on, so one mounting later doesn't replay it. */
 export const editHandled = { seq: 0 }
+/** The same, for the last call a reply unfolded. */
+export const callHandled = { seq: 0 }

@@ -1,6 +1,6 @@
 # W78 — A calmer workspace
 
-Written 22 December 2026. Status: agreed as proposed, not built. Follows [What earns space](W12-focus.md), [the shell](W58-shell.md), [work rows](W32-work-rows.md) and [the workspace proposals](workspace-refinements.md). After [W77](W77-composer-drafts-and-tray.md).
+Written 22 December 2026. Status: built, see [Results and limits](#results-and-limits). Follows [What earns space](W12-focus.md), [the shell](W58-shell.md), [work rows](W32-work-rows.md) and [the workspace proposals](workspace-refinements.md). After [W77](W77-composer-drafts-and-tray.md).
 
 **One control for one job, and what is on top looks on top.** Nothing new to learn; less to look at.
 
@@ -71,6 +71,43 @@ Written 22 December 2026. Status: agreed as proposed, not built. Follows [What e
 | W78.6 | 780×560, reduced motion, native window. Tab switch and scrolling no slower than W75. README, roadmap |
 
 **Order:** 78.1–78.3 are small and independent. 78.5 is the largest and the only one that can say something untrue, so it goes last.
+
+### Probe results (W78.0, 22 December)
+
+Counted over the 666 session files on this computer: 65,660 shell calls, 20,718 of them with a test, lint, type check or build in them. Only counts were kept.
+
+- **The call's own result can't be used.** Only about 2% of those calls are one plain command. The rest are piped or chained (`bun test | tail -5; bunx eslint .`), where the exit code belongs to whatever came last. In six calls a passing type check sat in a call that “failed” because a later `grep -c` found nothing.
+- **omp's trace can.** A call's details hold a `trace`: every command of the script with its own exit status (`st`), its words and how often it ran, inside pipes, subshells, loops and functions too. `argv` is there only where quoting or expansion changed the words; otherwise they are read from the script by position. 18,933 of the 20,718 have it. Of about 20,800 checks in them, 97% have a status; the rest were still running or never ran.
+- **What can't be told, so isn't said:** a check in a call still running, timed out or sent to the background (its report comes later as text, without a trace), and one a subagent ran, which is in the agent's own file. Without a trace, only a single plain command counts, by the call's exit code.
+- **A narrower run must not speak for a wider one.** `bun test one.test.ts` passing after `bun test` failed is common while fixing. A later run takes an earlier one's place only when it covers it.
+
+### Results and limits
+
+**One fold button.** Docked, only the header's shows. Floating over the conversation or at full width the panel shows its own, since the header is covered. The strip, shortcut and Escape are unchanged.
+
+**Session view.** Save handoff, Reconnect to provider and Clear context… are in the `…` menu on the Context heading, each with what it does or why it can't now. The menu stays when the section is folded. A saved handoff, a failure and **Stop and take messages back** still show in the panel.
+
+**Tool calls.** One wrench, bright while they show and dim while hidden. It leaves the header under 34rem; the palette and a right-click on a message or the space around it have it at every width.
+
+**Layers.** `paletteVars` makes the floating layer, the one over it and the text on them, so the test reads the colours the app uses. A menu in a dialog is 7% towards the text colour, not 8%: at 8% Frappé's muted text fell to 4.48:1. Faint text on floating layers is at least what it is on the panel. Two shadow variables, not three: the panel's and what floats (`--float-shadow`, through Tailwind's `shadow-lg`). The composer keeps its own edge, used once.
+
+**Checks** (`utils/omp/checks.ts`) are on the changed-files line. Tried on every session here: 2,171 turns that changed files would show at least one, and of 1,443 `bun test` runs that printed their own count, all 1,443 agree with what the line says.
+
+Changed from the plan:
+
+- **Red only while it stands.** A failure files changed after is shown first, but muted: it may be mended.
+- **Documents don't count as an edit after.** Half of all lines said “before the last edit” because of a plan or README written at the end. `.md`, `.txt` and `.rst` no longer do that.
+- **Review stays beside the files**, before the checks, so the files and Review are one button as before.
+- A click on a check while tool calls are hidden shows them again, to open the command.
+
+Limits:
+
+- A script is judged by its name and exit code. `bun run test` that always exits 0 reads as passed; a missing script reads as failed.
+- Edits in the same call as a check count as before it.
+- A turn that ran checks but changed no files has no line, so it says nothing.
+- omp's trace has no published format. If its version changes, only plain single commands count.
+
+**Checked** in a browser against omp 19.8 with a scripted model: fail then pass, pass then edit, a standing failure, `+3`, a check opened from its fold and with tool calls hidden, the menu's actions, four layouts by day and night, 640, 780 and 1365 px, reduced motion. **Native:** tab switch 46 and 47 ms p95, as before. The first scrolling runs read a little slower than W77 (28–39 ms), so the two builds ran in turn: 27–33 ms with this work, 29–31 ms without. No difference to see. **Not checked:** Catppuccin and an imported palette on screen (contrast is tested for the built-in ones), the browser window's new shade with a live page, a toast in every layout, Windows.
 
 ## 9. Left out
 

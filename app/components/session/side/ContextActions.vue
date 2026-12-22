@@ -1,4 +1,9 @@
 <script setup lang="ts">
+// The Context section: its figures (the slot), and what can be done with them (plans/W72 §5). The rare
+// actions are in the heading's menu (plans/W78-calmer-workspace.md §3), each with what it does or
+// why it can't now. What stays in the panel is live or a result: messages waiting behind a turn,
+// a saved handoff, a failure.
+import type { DropdownMenuItem } from '@nuxt/ui'
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
@@ -9,7 +14,6 @@ const tabs = useTabs()
 const clear = useClearContext()
 const current = () => tabs.activeSession.value === props.session
 const controls = computed(() => props.session.context)
-const scheduledOpen = computed(() => props.session.scheduledOpen)
 const locked = computed(() => props.session.controlBusy.value || controls.value.saving.value || props.session.handle.value === undefined)
 const idle = computed(() => controls.value.idle.value && !props.session.shellRunning.value && !props.session.admitting.value)
 const queued = computed(() => {
@@ -26,25 +30,83 @@ async function run(action: () => Promise<unknown>) {
     problem.value = errorText(e)
   }
 }
+
+/** Why the context can't be cleared now. */
+const kept = computed(() => {
+  if (props.session.scheduled.value.length) return 'Messages are scheduled. Wait for them, or cancel them first.'
+  if (props.session.goal.value?.status === 'active') return 'Pause the goal first, so work won’t start again.'
+  return idle.value ? undefined : 'Wait for the current work to finish.'
+})
+const items = computed<DropdownMenuItem[][]>(() => {
+  const s = props.session
+  const c = controls.value
+  const scheduled = s.scheduled.value.length
+  return [
+    [
+      {
+        label: 'Save handoff',
+        icon: 'i-lucide-save',
+        description: 'Save this branch locally as it stands. No model or upload.',
+        disabled: locked.value,
+        onSelect: () => void run(c.saveHandoff),
+      },
+      {
+        label: 'Reconnect to provider',
+        icon: 'i-lucide-refresh-cw',
+        description: !c.reconnectSupported.value ? noFresh : idle.value ? 'Reset only the provider stream. This doesn’t sign in or test the connection.' : 'Wait for the current work to finish.',
+        disabled: locked.value || !idle.value || !c.reconnectSupported.value,
+        onSelect: () => void run(() => c.reconnect(current)),
+      },
+    ],
+    [
+      ...(scheduled ? [{ label: 'Review scheduled messages', icon: 'i-lucide-clock', onSelect: () => (s.scheduledOpen.value = true) }] : []),
+      {
+        label: 'Clear context…',
+        icon: 'i-lucide-history',
+        color: 'error',
+        description: kept.value ?? 'Start the model’s memory afresh. The conversation stays, and you review it first.',
+        disabled: locked.value || !!kept.value,
+        onSelect: () => void run(() => clear(s, current)),
+      },
+    ],
+  ]
+})
+const working = computed(() => controls.value.saving.value ? 'Saving a handoff…' : controls.value.pending.value === 'fresh' ? 'Reconnecting…' : controls.value.pending.value === 'clear' ? 'Clearing the context…' : '')
 </script>
 
 <template>
-  <div class="mt-2 flex flex-col items-start gap-1.5">
-    <UButton
-      label="Save handoff"
-      size="sm"
-      variant="outline"
-      :loading="controls.saving.value"
-      :disabled="locked"
-      @click="run(controls.saveHandoff)"
-    />
-    <p class="side-note">
-      Save this branch locally as it stands. No model or upload.
+  <SideSection
+    id="side-context"
+    title="Context"
+    open
+  >
+    <template #actions>
+      <UDropdownMenu
+        :items="items"
+        :content="{ align: 'end' }"
+        :ui="{ content: 'w-72', itemDescription: 'whitespace-normal' }"
+      >
+        <UButton
+          icon="i-lucide-ellipsis"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          aria-label="Context actions"
+        />
+      </UDropdownMenu>
+    </template>
+    <slot />
+    <p
+      v-if="working"
+      role="status"
+      class="side-note mt-2"
+    >
+      {{ working }}
     </p>
     <div
       v-if="controls.handoff.value !== undefined"
       role="status"
-      class="max-w-full text-xs"
+      class="mt-2 max-w-full text-xs"
     >
       <template v-if="controls.handoff.value">
         <p class="select-text wrap-anywhere">
@@ -68,54 +130,9 @@ async function run(action: () => Promise<unknown>) {
       </template>
     </div>
     <UButton
-      label="Reconnect to provider"
-      size="sm"
-      variant="outline"
-      :disabled="locked || !idle || !controls.reconnectSupported.value"
-      :loading="controls.pending.value === 'fresh'"
-      @click="run(() => controls.reconnect(current))"
-    />
-    <p class="side-note">
-      {{ controls.reconnectSupported.value ? 'Reset only the provider stream while idle. This doesn’t sign in or test the connection.' : noFresh }}
-    </p>
-    <UButton
-      label="Clear context…"
-      size="sm"
-      color="error"
-      variant="ghost"
-      class="-ms-2"
-      :loading="controls.pending.value === 'clear'"
-      :disabled="locked || !idle || !!session.scheduled.value.length || session.goal.value?.status === 'active'"
-      @click="run(() => clear(session, current))"
-    />
-    <p
-      v-if="session.scheduled.value.length"
-      class="side-note"
-    >
-      Scheduled input is separate. Wait for it or
-      <button
-        type="button"
-        class="underline"
-        @click="scheduledOpen.value = true"
-      >
-        review scheduled messages
-      </button> before clearing.
-    </p>
-    <p
-      v-else-if="session.goal.value?.status === 'active'"
-      class="side-note"
-    >
-      Pause the goal before clearing so work won’t start again.
-    </p>
-    <p
-      v-else-if="!idle"
-      class="side-note"
-    >
-      Wait for the current work to finish before clearing.
-    </p>
-    <UButton
       v-if="queued && session.streaming.value && session.queueSupported.value && !session.compacting.value && !session.shellRunning.value"
       label="Stop and take messages back"
+      class="mt-2"
       size="xs"
       variant="outline"
       color="neutral"
@@ -125,9 +142,9 @@ async function run(action: () => Promise<unknown>) {
     <p
       v-if="problem"
       role="alert"
-      class="text-xs wrap-anywhere text-error"
+      class="mt-2 text-xs wrap-anywhere text-error"
     >
       {{ problem }}
     </p>
-  </div>
+  </SideSection>
 </template>

@@ -147,6 +147,7 @@ function contextMenu(): MenuItems {
 <template>
   <div
     v-menu="contextMenu"
+    :data-call="call.id"
     class="flex min-w-0 flex-col"
     :class="{ 'working-call': running && !approval }"
   >

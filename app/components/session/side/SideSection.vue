@@ -2,17 +2,18 @@
 // A section of the Session view (plans/W12-focus.md §3.3): its name and a short summary, open or
 // folded to that one line. `open` is what it should be now: live work open, finished or reference
 // folded. When that changes (a to-do list finishing) the section follows; between changes, the
-// user's click wins.
+// user's click wins. `actions` is a menu at the end of that line.
 const props = defineProps<{ title: string, summary?: string, open?: boolean }>()
 const shown = ref(props.open ?? false)
 watch(() => props.open, v => (shown.value = v ?? false))
 </script>
 
 <template>
-  <section>
+  <section class="relative">
     <button
       type="button"
       class="side-sec fold"
+      :class="{ 'pe-8': $slots.actions }"
       :aria-expanded="shown"
       @click="shown = !shown"
     >
@@ -28,6 +29,12 @@ watch(() => props.open, v => (shown.value = v ?? false))
         :class="{ open: shown }"
       />
     </button>
+    <div
+      v-if="$slots.actions"
+      class="absolute end-0 top-0 flex h-[30px] items-center"
+    >
+      <slot name="actions" />
+    </div>
     <slot v-if="shown" />
   </section>
 </template>

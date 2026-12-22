@@ -61,13 +61,14 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W74 | Separate questions from the queue and draft, add light on Home and New session, a moving Search selection and clearer file drops. Built | [plans/W74-inspira-ui-flavor.md](plans/W74-inspira-ui-flavor.md) |
 | W75 | Faster questions and long code replies, steadier reading through Find and late layout, and draft focus restored across busy tabs. Built; remaining timing and memory targets in backlog §9 | [plans/W75-performance.md](plans/W75-performance.md) |
 | W76 | Configurable text attachments, fit estimates, preview and progressive reading, plus per-model input windows in Settings and the model picker. Built | [plans/W76-attachment-limits-and-model-context.md](plans/W76-attachment-limits-and-model-context.md) |
+| W77 | Composer: drafts that survive a reload, restart or closed tab, one tray for what goes with the message, file chips that open and send chosen lines, and any height. Built | [plans/W77-composer-drafts-and-tray.md](plans/W77-composer-drafts-and-tray.md) |
+| W78 | A calmer workspace: one fold button, a quieter Session view, a clearer tool-calls button, finished layers, and the checks a turn ran beside its changed files. Built | [plans/W78-calmer-workspace.md](plans/W78-calmer-workspace.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W77 | Composer: drafts that survive a reload, restart or closed tab, one tray for what goes with the message, file chips that open and send chosen lines, and any height. Agreed as proposed; in progress | [plans/W77-composer-drafts-and-tray.md](plans/W77-composer-drafts-and-tray.md) |
-| W78 | A calmer workspace: one fold button, a quieter Session view, a clearer tool-calls button, finished layers, and the checks a turn ran beside its changed files. Agreed as proposed | [plans/W78-calmer-workspace.md](plans/W78-calmer-workspace.md) |
+| W79 | What's new, and quick looks: a line where new work starts when you come back, file names in replies that open, and a look at a file or commit on hover. Proposed, waiting for agreement | [plans/W79-whats-new-and-quick-looks.md](plans/W79-whats-new-and-quick-looks.md) |
 
 ## Later
 

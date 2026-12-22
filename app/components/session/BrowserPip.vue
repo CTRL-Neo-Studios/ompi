@@ -159,7 +159,7 @@ const expand = (block: number) => openView('browser', `#${block}`)
   >
     <section
       v-if="page && area.right"
-      class="pip"
+      class="pip layer"
       :style="{ left: `${at.x}px`, top: `${at.y}px`, width: `${size.w}px`, height: `${size.h}px` }"
       :aria-label="`omp's browser: ${page.title || site || 'a page'}`"
     >
@@ -234,7 +234,7 @@ const expand = (block: number) => openView('browser', `#${block}`)
 </template>
 
 <style scoped>
-.pip { position: fixed; z-index: 20; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-bg); box-shadow: 0 8px 28px rgb(0 0 0 / .18); animation: pip-in .16s var(--ease-out); }
+.pip { position: fixed; z-index: 20; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-bg); box-shadow: var(--float-shadow); animation: pip-in .16s var(--ease-out); }
 .head { position: relative; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px; font-size: 12.5px; cursor: grab; user-select: none; }
 .head:active { cursor: grabbing; }
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ui-text-dimmed); transition: background .2s ease-out; }

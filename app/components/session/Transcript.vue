@@ -20,6 +20,7 @@ import { reviewSteps } from '~/utils/omp/insights'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { findMatches, firstFrom, occurrences, promptNear, stepMatch } from '~/utils/find'
 import { matchPattern, searchTerms } from '~/utils/search'
+import { vMenu } from '~/utils/menus'
 
 const props = defineProps<{
   session: Session
@@ -652,7 +653,7 @@ function locate(target: HTMLElement | Range, y: number) {
   noteInView()
   schedule()
 }
-async function jumpTo(r: { entryId: string, action?: string }, search?: string) {
+async function jumpTo(r: { entryId: string, action?: string, call?: string }, search?: string) {
   const el = scroller.value
   if (!props.active || !el) return
   revealHistory(r.entryId)
@@ -665,7 +666,13 @@ async function jumpTo(r: { entryId: string, action?: string }, search?: string) 
   if (mine !== going || !props.active || !el.isConnected) return
   const target = entryEl(r.entryId)
   if (!target) return
-  locate(target, readingLine(el))
+  const row = r.call ? target.querySelector<HTMLElement>(`[data-call="${CSS.escape(r.call)}"] > .tool-row`) : undefined
+  if (row?.ariaExpanded === 'false') {
+    row.click()
+    await nextTick()
+  }
+  locate(row ?? target, readingLine(el))
+  row?.focus({ preventScroll: true })
   if (search) {
     // A newly mounted result's Markdown can still be resolving at nextTick.
     await new Promise(resolve => requestAnimationFrame(resolve))
@@ -805,6 +812,7 @@ function toPrompt(dir: 1 | -1) {
 <template>
   <div
     ref="root"
+    v-menu="() => [toolCallsItem(session)]"
     role="log"
     :data-following="stuck"
     :aria-busy="session.streaming.value || undefined"

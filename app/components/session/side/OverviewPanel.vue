@@ -218,11 +218,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
       <TodoEditor :session="session" />
     </SideSection>
 
-    <SideSection
-      id="side-context"
-      title="Context"
-      open
-    >
+    <ContextActions :session="session">
       <div
         v-if="capacity"
         class="plain"
@@ -308,8 +304,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
       >
         No breakdown: {{ breakdown.unavailable }}
       </p>
-      <ContextActions :session="session" />
-    </SideSection>
+    </ContextActions>
 
     <!-- The agents have a view of their own (plans/W39-agent-hub.md); this is the way there. -->
     <button

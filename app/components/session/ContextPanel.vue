@@ -544,7 +544,9 @@ defineShortcuts(chordMap('Sidebar', {
             @click="ui.stageWide.value = !ui.stageWide.value"
           />
         </UTooltip>
+        <!-- Beside the conversation, the header's button folds it. Over it, that one is covered. -->
         <UTooltip
+          v-if="floating || ui.stageWide.value"
           text="Hide details"
           :kbds="kbds('details')"
         >

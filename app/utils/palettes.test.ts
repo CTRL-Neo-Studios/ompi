@@ -41,6 +41,17 @@ describe('built-in palettes', () => {
       for (const bg of [p.colors.panel, p.colors.ground]) expect(contrast(p.colors.muted, bg)).toBeGreaterThanOrEqual(4.5)
     }
   })
+
+  test('text on what floats reads as well as on the panel', () => {
+    for (const p of BUILT_IN) {
+      const v = paletteVars(p)
+      const onPanel = contrast(v['--ui-text-dimmed']!, p.colors.panel)
+      for (const bg of [v['--layer']!, v['--layer-top']!]) {
+        expect(contrast(p.colors.muted, bg)).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(v['--layer-dimmed']!, bg)).toBeGreaterThanOrEqual(onPanel)
+      }
+    }
+  })
 })
 
 describe('old appearance', () => {

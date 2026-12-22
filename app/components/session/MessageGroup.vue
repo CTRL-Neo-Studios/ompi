@@ -11,6 +11,7 @@ import { KIND_LABEL, kindOf, replyArtifacts } from '~/utils/omp/artifacts'
 import { THOUGHT, runSummary, underThought, workRuns, workingView } from '~/utils/omp/work'
 import type { Chunk, Segment } from '~/utils/omp/work'
 import { reviewFiles } from '~/utils/omp/insights'
+import { reviewChecks } from '~/utils/omp/checks'
 
 const props = defineProps<{
   session: Session
@@ -41,7 +42,7 @@ const unfinished = computed(() => !!props.live || !!props.going)
 
 const { settings } = useSettings()
 /** The header overrides the default visibility of routine work for this session. */
-const hidden = computed(() => props.session.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
+const hidden = computed(() => toolCallsHidden(props.session))
 const chunks = computed<Chunk[]>(() => {
   if (hidden.value) return workRuns(props.group.steps).filter(c => c.kind !== 'run' || (unfinished.value && c.to === props.group.steps.length))
   return settings.value.transcript.work && settings.value.transcript.tools !== 'expanded'
@@ -57,6 +58,17 @@ const working = (c: Run) => unfinished.value && c.to === props.group.steps.lengt
 const isOpen = (c: Run) => !!opened.value[runKey(c)] || (props.cutFrom >= props.group.start + c.from && props.cutFrom < props.group.start + c.to)
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
 const toggle = (c: Run) => (opened.value = { ...opened.value, [runKey(c)]: !isOpen(c) })
+
+// A check's command gone to (`TurnChanges`) comes out of its fold; the transcript opens its row.
+const ui = useUi()
+watch(ui.revealRequest, (r) => {
+  if (!r?.call || r.seq <= callHandled.seq) return
+  const at = props.group.steps.findIndex(s => stepKey(s) === r.entryId)
+  if (at < 0) return
+  callHandled.seq = r.seq
+  const run = chunks.value.find((c): c is Run => c.kind === 'run' && c.from <= at && at < c.to)
+  if (run) opened.value = { ...opened.value, [runKey(run)]: true }
+}, { immediate: true })
 
 /** What a chunk shows, in order: steps whole, and the earlier parts of a working run as their
  *  thought's line. */
@@ -109,6 +121,7 @@ const tiles = computed(() => (unfinished.value
     }))))
 const tilesAt = computed(() => visible.value.findLast(k => props.group.steps[k]!.kind === 'assistant') ?? -1)
 const changes = computed(() => !unfinished.value && props.reviewSteps ? reviewFiles(props.reviewSteps) : [])
+const checks = computed(() => (changes.value.length ? reviewChecks(props.reviewSteps!) : []))
 </script>
 
 <template>
@@ -171,6 +184,8 @@ const changes = computed(() => !unfinished.value && props.reviewSteps ? reviewFi
               <TurnChanges
                 v-if="r.step === tilesAt && changes.length"
                 :files="changes"
+                :checks="checks"
+                :session="session"
                 :cwd="session.target.cwd"
               />
             </MessageItem>
@@ -204,6 +219,8 @@ const changes = computed(() => !unfinished.value && props.reviewSteps ? reviewFi
     <TurnChanges
       v-if="tilesAt < 0 && changes.length"
       :files="changes"
+      :checks="checks"
+      :session="session"
       :cwd="session.target.cwd"
     />
     <template v-if="unfinished && !tailRun">

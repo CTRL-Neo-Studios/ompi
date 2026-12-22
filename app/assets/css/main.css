@@ -28,6 +28,8 @@
   --font-editor-code: var(--font-mono);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
 }
+/* Every popup's shadow, Nuxt UI's and ours. */
+@theme inline { --shadow-lg: var(--float-shadow); }
 
 /* The design's tokens (plans/mockups/ui-direction.html), mapped onto Nuxt UI's variables.
    `--ground` is the window behind the panel; `--ui-bg` is the panel. Hover and active fills are
@@ -66,6 +68,11 @@
   --ask-line: #e5cfa3;
   /* Lifts the main panel off the ground and the sidebars. */
   --panel-shadow: 0 1px 3px rgb(0 0 0 / .08), 0 2px 18px rgb(0 0 0 / .12);
+  /* What floats: wider, as it is further up. */
+  --float-shadow: 0 2px 6px rgb(0 0 0 / .06), 0 12px 32px rgb(0 0 0 / .14);
+  --layer: #fff;
+  --layer-top: #fff;
+  --layer-dimmed: #7c7c78;
 
   --ui-radius: 0.3125rem;
   --ui-container: var(--container-3xl);
@@ -101,13 +108,16 @@
   /* Tight: on a near-black ground a wide falloff reads as a dark gutter. The panel's own edge
      line does the rest. */
   --panel-shadow: 0 1px 4px rgb(0 0 0 / .4);
+  --float-shadow: 0 4px 16px rgb(0 0 0 / .4);
+  --layer: #202020;
+  --layer-top: #272727;
+  --layer-dimmed: #8b8b87;
 }
 
-/* What floats over the panel (menus, dialogs, tooltips, toasts) is one step lighter than it at
-   night, where a shadow barely shows. By day its shadow parts it. Mixed on the root from the
-   palette's own panel, so every palette gets the same step. */
-.dark { --layer: color-mix(in srgb, var(--ui-bg), var(--ui-text-highlighted) 4%); }
-.dark :is(.nav-surface, .layer) { --ui-bg: var(--layer); }
+/* What floats over the panel (menus, dialogs, tooltips, toasts), and a menu over a dialog. The
+   colours are the palette's (`paletteVars`): lighter each step at night, the panel's by day. */
+:is(.nav-surface, .layer) { --ui-bg: var(--layer); --ui-text-dimmed: var(--layer-dimmed); }
+body:has(> [data-slot="overlay"]) .nav-surface:not(.layer) { --ui-bg: var(--layer-top); }
 
 /* Charts' and drawings' series (`useSvgPalette`): a palette may give its own. */
 :root {
@@ -218,7 +228,7 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side.right.floating > .ctx {
   background: var(--ground);
   border-radius: 10px 0 0 10px;
-  box-shadow: -8px 0 32px rgb(0 0 0 / .12), 0 0 0 1px var(--ui-border);
+  box-shadow: var(--float-shadow), 0 0 0 1px var(--ui-border);
 }
 @media (prefers-reduced-motion: reduce) {
   .shell, .shell > .side { transition: none; }
@@ -617,6 +627,7 @@ html[data-preset="technical"] :is(.side-sec, .qhead, .rewind-point, .msg-head, [
 html[data-preset="technical"] .side-sec { color: var(--ui-text-muted); }
 
 /* No panes: the session has no box, and the sidebars get a little more room. */
+html[data-preset="technical"] { --float-shadow: 0 0 #0000; }
 html[data-preset="technical"] .shell > .panel { background: transparent; box-shadow: none; }
 html[data-preset="technical"] .shell > .panel::before { display: none; }
 html[data-preset="technical"] body:has(.shell > .panel.bare) { background: var(--ground); }

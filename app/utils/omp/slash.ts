@@ -103,7 +103,7 @@ export function routeSlash(text: string, restricted: boolean, fromOmp: readonly 
       if (fromOmp.some(c => (contextCommand(c.name) || c.aliases?.some(contextCommand))
         && (c.name.toLowerCase() === name || c.aliases?.some(a => a.toLowerCase() === name)))) return restrictedCommand
       if (name === 'handoff' && !fromOmp.some(c => c.name === token && c.source === 'builtin')) {
-        return refuse('This session does not offer /handoff. To save a local brief, use Save handoff in Session › Context.')
+        return refuse('This session does not offer /handoff. To save a local brief, use Save handoff in the menu of Session › Context.')
       }
       if (busy && name === 'reload') return refuse('Wait for the session to be idle before reloading.')
       if (!TUI_ONLY.has(name) && name !== 'precise' && name !== 'reload-plugins') break

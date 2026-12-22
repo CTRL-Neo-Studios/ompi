@@ -61,6 +61,8 @@ export default defineAppConfig({
         },
       },
     },
+    // Its thumb is stock `shadow-lg`, which is what floats over the window here (main.css).
+    switch: { slots: { thumb: 'shadow-sm' } },
     input: {
       defaultVariants: {
         variant: 'subtle',

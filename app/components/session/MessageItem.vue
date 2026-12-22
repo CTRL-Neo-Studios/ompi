@@ -187,6 +187,7 @@ const contextMenu = (): DropdownMenuItem[][] => {
       ...(!props.historical ? [{ label: 'Show in outline', icon: 'i-lucide-git-branch', onSelect: () => openView('outline', item.entryId) }] : []),
     ],
     ...menu.value,
+    [toolCallsItem(props.session)],
   ]
 }
 

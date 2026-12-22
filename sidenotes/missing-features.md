@@ -140,8 +140,10 @@ terminal UI (6 December 2026).
   integrations, SSH, secrets), gathered by ompi because omp's engine can't be loaded from an
   extension; a pick writes omp's own text (`^provider/id`, `pr://3`, `git://branch/main`…), and
   the sent message shows these as chips.
-- **Missing:** omp's full list of preludes; a mention as a chip while it is being written (W15.D3); `@~/` and
-  `@/` listing folders outside the project; line ranges (`@a.ts:12-40`), which omp
+- **Built as W77 ([plans/W77-composer-drafts-and-tray.md](../plans/W77-composer-drafts-and-tray.md)):**
+  a file's chip opens it, and lines chosen there go in its place.
+- **Missing:** omp's full list of preludes; `@~/` and
+  `@/` listing folders outside the project; typed line ranges (`@a.ts:12-40`), which omp
   doesn't resolve over RPC. omp reads mentions only in a message that starts a turn, so a steer's
   or a follow-up's mentions are paths only. Explicit attachments require agreement to send
   just paths on these routes. Restoring unread snapshots after a restart and suppressing
@@ -265,7 +267,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Run a command yourself | `!cmd` runs in your shell and adds the output to the conversation; `!!` keeps it out. `$code` and `$$` do the same in the Python kernel. | Built as W41: `!cmd` and `!!cmd` through omp's `bash`, shown as rows; a terminal of one's own in the sidebar. | `$code` and `$$`. |
 | Send later | `/schedule <2h30m, 14:05 or reset> <prompt>`; `list`; `cancel`. `reset` waits for the usage limit. | Built as W42: Send later by the send button (in 30 minutes, an hour, 2 hours, at a time, when the usage limit resets) through omp's scheduler; "1 message at 14:05" on the live line opens the list with Cancel; omp is kept running while one waits. | — |
 | Force a tool | `/force <tool> [prompt]` (RPC). | Sent as typed. | Optional: a tool picker for the next message. |
-| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | ↑ and ↓ in an empty composer recall this project's prompts from omp's own history (W35); Ctrl+R searches them with omp's search (W42). | A cleared draft back with Up. |
+| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | ↑ and ↓ in an empty composer recall this project's prompts from omp's own history (W35); Ctrl+R searches them with omp's search (W42). A cleared or closed draft comes first (W77). | — |
 | Double Escape | On an empty prompt: rewind, open the tree, or nothing (`doubleEscapeAction`). | Escape stops a turn or dismisses a request. | The shortcut. |
 | Model tags | `^opus`, `^slow:high` in a prompt name a model for a delegated step; `^` opens a picker. | Built as W42: `^` lists the models and writes `^provider/id`. | Thinking levels after the model. |
 | Issue and PR references | `#123` completes to an issue or PR; `pr://`, `issue://` in prompts. | Built as W42: `#` lists them (from `gh`), and a sent `pr://N` is a chip that opens the pull request in Git. | — |
@@ -679,7 +681,7 @@ Full tool and subagent recovery still needs an exclusive, fail-if-held restore p
 | Where | What the user still needs | What to respect |
 |---|---|---|
 | Model picker | Show available speeds and actual speed. | `get_state` distinguishes `fastModeSupported`, `fastModeEnabled` and `fastModeActive` (even always-fast), plus Slow support and state. |
-| Composer | Dictate into a draft. A live voice conversation is a separate action. | `dictationAvailable`, capture IDs and a final transcription event for dictation. With `live_connect` the client owns audio and must actually mute its microphone track. No microphone or account was tested. |
+| Composer | Dictate into a draft (drafts are saved since W77). A live voice conversation is a separate action. | `dictationAvailable`, capture IDs and a final transcription event for dictation. With `live_connect` the client owns audio and must actually mute its microphone track. No microphone or account was tested. |
 | Composer and questions | Respect large-paste preferences; edit a folded paste; paste a picture into an ask answer or note. | 19.8.4 adds `paste.autoFileThreshold` (2,000 lines by default, 0 disables). [ompi](../app/utils/omp/composer-extras.ts) uses a fixed 100-line menu threshold. Check the form response format before promising image answers. |
 | Loaded and Settings | Switch or reconnect an MCP server, see its source and sign-in state; manage registry and learned skills. | `/mcp` advertises these operations. Loaded points to a switch that Settings › MCP servers doesn't have; that editor manages only the user file. Loaded already switches individual skills. |
 

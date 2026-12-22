@@ -1,6 +1,6 @@
 # W77 — Composer: drafts that last, one tray, files you can open
 
-Written 22 December 2026. Status: agreed as proposed, in progress. Builds on [the composer](W42-composer.md), [mentions](W15-mentions.md), [queue recovery](W73-duplicate-session-and-better-queuing.md) and [attachment delivery](W76-attachment-limits-and-model-context.md).
+Written 22 December 2026. Status: built. [Results and limits](#results-and-limits). Builds on [the composer](W42-composer.md), [mentions](W15-mentions.md), [queue recovery](W73-duplicate-session-and-better-queuing.md) and [attachment delivery](W76-attachment-limits-and-model-context.md).
 
 **What I typed is safe, and I can see at a glance what this message will send.**
 
@@ -85,6 +85,22 @@ Seen in the test app on 22 December, or read in the code where it says so.
 - **Pictures are small enough to keep.** The largest of the 8,027 images and files in omp's store on this computer is 1.8 MB.
 - **A never-sent conversation without a project loses its empty folder at startup** and gets it back when it opens (`noproject::ensure`), so its draft can return.
 - **Reading a file for a preview** goes through the bridge, with omp's rights, as attachments do. The web view gets no command that reads any path.
+
+### Results and limits
+
+**Drafts.** One file per draft in `drafts/` in ompi's data folder, readable only by this user (`src-tauri/src/drafts.rs`, `useDrafts.ts`, `utils/drafts.ts`). Written 400 ms after a pause, at least every 2 s, and at once when a message is handed to omp and when omp has answered. Seen in the test app with a real omp and a local model: text, a file, a folded paste and a picture came back after a reload and after closing and reopening the tab in the Markdown editor. In the plain one, text came back in a conversation without a project whose folder had been deleted. ↑ offered cleared text once and forgot it when sent.
+
+**A stop between Send and omp's answer.** A message omp never got came back under Taken back as *Check delivery*, survived another reload, and returned to the composer with Edit. One omp did get wasn't offered. ompi compares the conversation and the queue with the text it handed over. Slash commands, `!commands`, messages to an agent and scheduled ones don't have this check: a stop in that moment brings their text back as an ordinary draft.
+
+**The tray** is `AttachmentPanel.vue`. Six chips, four in a narrow composer, then a count. With an image or an `@` mention beside a text file, W76's question about unknown cost still comes, now under the chips. Scheduled messages and a goal's or loop's controls are popovers of the live line.
+
+**Previews** read through the bridge (`files.peek`, bridge 30): the first 1 MiB of a text file, pictures up to 8 MiB, a folder's first 200 names, links followed. They need the session running, and show the file as it is now. Other kinds are named, not shown.
+
+**Chosen lines** follow the message as a code block that names the file. Changing the file before sending asks first, and what was sent was what had been shown. The first try let omp attach a second file, because a comment in those lines said `@other.txt`: omp reads every `@path` in a message, code included. An invisible joiner now goes before such an `@` in chosen lines. Folded pastes still behave as in omp's terminal.
+
+**Height.** One height for the app, kept across launches, 48 px to 70% of the window; the conversation stayed at its end while dragging.
+
+**Native window.** Production page, debug host, 60 Hz, one launch: key p95 17 / 13.7 ms at 200 turns and 15 / 15.7 ms while a reply streams (Markdown / plain; W76: 9–18.3), no frame over 34 ms while typing. Draft files were seen appearing on disk while the probe typed. Question scrolling measured 44 ms p95 once and 26–32 ms in three repeats, as in W75. Restoring was seen only in the browser test app, by reloading it, not by quitting the native one. The tray and previews were looked at in Digitization and Technical, not Clean or Minimal. Windows and a real Finder drop weren't tried.
 
 ## 9. Left out
 
