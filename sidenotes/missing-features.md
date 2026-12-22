@@ -129,10 +129,12 @@ terminal UI (6 December 2026).
   the project's files and folders with omp's own search, ranked as omp ranks them; ↑ ↓, Enter or
   Tab, a click; a folder opens inside. A sent message keeps its mentions in place as chips saying
   what omp did with each (lines, a folder's entries, too large, binary, not read in a steer).
-  Dropping a UTF-8 text file or using the paperclip includes the rest of the document beyond
-  omp’s preview when starting a turn, including on Edit and resend or Retry. The preview limit
-  is 50 KiB or 3,000 lines. A clipped mention without the rest says “partially attached”
-  instead of showing the whole file’s line count. The 5 MiB auto-read and model context limits still apply.
+  [W76](../plans/W76-attachment-limits-and-model-context.md#results-and-limits) separates explicit
+  UTF-8 text attachments from typed mentions. Settings → Appearance → Composer → Attachments
+  controls per-file limits and Full, Preview or progressive delivery. A full request still
+  needs room in the model and the combined 16 MiB text transfer budget. Unread ranges expire
+  on process exit or after 30 minutes idle. Ordinary typed mentions keep omp’s preview limits.
+  A clipped mention says “partially attached”, not the whole file’s line count.
 - **Built as W42 ([plans/W42-composer.md](../plans/W42-composer.md)):** the terminal's other
   kinds join the list with a scopes row (models, chats, git, pull requests and issues,
   integrations, SSH, secrets), gathered by ompi because omp's engine can't be loaded from an
@@ -141,7 +143,9 @@ terminal UI (6 December 2026).
 - **Missing:** omp's full list of preludes; a mention as a chip while it is being written (W15.D3); `@~/` and
   `@/` listing folders outside the project; line ranges (`@a.ts:12-40`), which omp
   doesn't resolve over RPC. omp reads mentions only in a message that starts a turn, so a steer's
-  or a follow-up's mentions, the paperclip's included, are paths only.
+  or a follow-up's mentions are paths only. Explicit attachments require agreement to send
+  just paths on these routes. Restoring unread snapshots after a restart and suppressing
+  omp’s own raw HTTP 400/413 diagnostic files are not supported.
 
 ### 6.2 Pasting images
 
@@ -645,7 +649,9 @@ with ompi through W67. §§3, 5, 7 and 8 above include the corrections. No app b
 ### Where a control could become a prompt through W67
 
 [W69](../plans/W69-command-safety-and-models.md) fixed the routes below, added Extended context
-and pinned favorites. Protected secret entry and Precise itself still require the terminal.
+and pinned favorites. [W76](../plans/W76-attachment-limits-and-model-context.md) adds exact
+profile-level model input overrides. These do not change server limits. Protected secret
+entry and Precise itself still require the terminal.
 
 - **Secrets and Precise.** `/secrets add` should open hidden input. `/precise` should turn
   on a mode that checks the agent's work. Both handlers are terminal-only; neither name was

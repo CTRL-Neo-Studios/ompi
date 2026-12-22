@@ -464,6 +464,10 @@ function wordsRow(name: string, a: Rec, d: Rec | undefined, output: string, runn
       const verbs = GITLAB[op] ?? (op.startsWith('pipeline_') ? ['Checking the pipeline', 'Checked the pipeline'] as [string, string] : undefined)
       return verbs && { verb: verbs[running ? 0 : 1], subject: ref === undefined || op.startsWith('pipeline_') ? '' : `${op.startsWith('mr_') ? '!' : '#'}${String(ref)}` }
     }
+    case 'read_attachment': {
+      const part = d?.documentRange as Rec | undefined
+      return { verb: both('Reading attachment', 'Read attachment'), subject: str(part?.path) ?? '' }
+    }
     case 'checkpoint':
       return { verb: both('Setting a checkpoint:', 'Set a checkpoint:'), subject: str(a.goal) ?? str(d?.goal) ?? '' }
     case 'rewind':

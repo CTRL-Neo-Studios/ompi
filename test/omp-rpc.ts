@@ -106,10 +106,11 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
     async bridge(op, args = {}) {
       const req = `b${++bridgeSeq}`
       const payload = Buffer.from(JSON.stringify({ req, op, ...args }), 'utf8').toString('base64url')
-      const reply = waitFor(f => f.method === 'notify' && typeof f.message === 'string' && f.message.startsWith(`ompi:{"req":"${req}"`))
+      const reply = waitFor(f => f.method === 'notify' && typeof f.message === 'string' && (f.message.startsWith(`ompi:{"req":"${req}"`) || f.message.startsWith(`ompi-files:{"req":"${req}"`)))
       const sent = await request({ type: 'prompt', message: `/ompi ${payload}` })
       if (sent.success !== true) throw new Error(`bridge prompt refused: ${JSON.stringify(sent)}`)
-      return JSON.parse(String((await reply).message).slice(5)) as Frame
+      const body = String((await reply).message)
+      return JSON.parse(body.slice(body.indexOf(':') + 1)) as Frame
     },
     async close() {
       proc.stdin.end()

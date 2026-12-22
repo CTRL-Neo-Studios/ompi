@@ -4,6 +4,7 @@ import { ProposeDetails } from './schema'
 import type { AudioBlock, ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
 import { turnText } from './memory'
 import { splitAttachments } from './mentions'
+import { DOCUMENT_MARKER, DocumentRange } from './documents'
 import type { FileRead } from './mentions'
 import { reviewOf, taskOutputs } from './review'
 import type { Review } from './review'
@@ -56,6 +57,7 @@ export type Item
     /** What omp did with each mentioned path (its `fileMention` message), by the path as
      *  written; absent when it read none, as for a steer. */
     read?: Record<string, FileRead>
+    documentMissing?: boolean
     siblings: Siblings
     time: string
   }
@@ -287,6 +289,12 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     else if (e.type === 'compaction') kept = e.firstKeptEntryId ? { from: e.firstKeptEntryId, by: e.id } : undefined
   }
   const items: Item[] = []
+  const documents = new Map<string, DocumentRange>()
+  let waiting: { id: string, user: Extract<Item, { kind: 'user' }> } | undefined
+  function advance(next: DocumentRange) {
+    const range = documents.get(next.id)
+    if (range?.mode === 'progressive' && range.end === next.start && range.size === next.size && range.path === next.path) range.end = next.end
+  }
   let seenMessage = false
   /** The last mode change on the path, and the last goal end shown (by goal and status). */
   let lastMode: string | undefined
@@ -298,12 +306,33 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       const m = e.message
       if (m.role === 'user') {
         seenMessage = true
-        const { text, files } = splitAttachments(textOf(m.content))
-        items.push({ kind: 'user', entryId: e.id, text, ...mediaOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp })
+        const raw = textOf(m.content)
+        const marker = DOCUMENT_MARKER.exec(raw)
+        const { text, files } = splitAttachments(marker ? raw.slice(0, marker.index) : raw)
+        const user: Extract<Item, { kind: 'user' }> = { kind: 'user', entryId: e.id, text, ...mediaOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp }
+        const paths = /(?:^|\n\n)File paths only: (\[.*\])$/.exec(text)
+        if (paths) {
+          try {
+            const list: unknown = JSON.parse(paths[1]!)
+            if (Array.isArray(list) && list.length && list.every(f => typeof f === 'string')) {
+              user.text = text.slice(0, paths.index)
+              user.files = list
+              user.read = Object.fromEntries(list.map(f => [f, { kind: 'file', pathOnly: true }]))
+            }
+          }
+          catch { /* Ordinary prose, not a path list. */ }
+        }
+        items.push(user)
+        waiting = marker ? { id: marker[1]!, user } : undefined
+        if (marker) user.documentMissing = true
+      }
+      else if (m.role === 'toolResult' && m.toolName === 'read_attachment' && !m.isError) {
+        const range = DocumentRange.safeParse(m.details?.documentRange)
+        if (range.success) advance(range.data)
       }
       else if (m.role === 'fileMention') {
         const user = items.at(-1)
-        if (user?.kind === 'user') user.read = Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }]))
+        if (user?.kind === 'user') user.read = { ...user.read, ...Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }])) }
       }
       else if (m.role === 'bashExecution') {
         seenMessage = true
@@ -332,6 +361,25 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     if (e.type === 'custom_message') {
       if (e.customType === 'async-result') continue
+      if (e.customType === 'ompi-document') {
+        if (waiting?.id === e.details.id) {
+          const { user } = waiting
+          delete user.documentMissing
+          const reads: Record<string, FileRead> = Object.assign(Object.create(null), user.read)
+          for (const file of e.details.files) {
+            if (e.details.continued) advance(file)
+            else if (file.start === 0) {
+              const range = { ...file }
+              documents.set(range.id, range)
+              if (!user.files.includes(file.path)) user.files.push(file.path)
+              reads[file.path] = { kind: 'file', document: range }
+            }
+          }
+          user.read = reads
+          waiting = undefined
+        }
+        continue
+      }
       if (e.customType === 'ompi-attachments') {
         const user = items.findLast(item => item.kind === 'user')
         for (const path of e.details.paths) {

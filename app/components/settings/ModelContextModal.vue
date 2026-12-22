@@ -149,7 +149,9 @@ async function save() {
           </template>
           <p>
             <template v-if="here">
-              <span class="text-default">Effective here:</span> {{ tokens(limit(here)) }}<template v-if="here.contextUsage"> · {{ here.contextUsage.tokens.toLocaleString() }} in use</template>
+              <span class="text-default">Effective here:</span> {{ tokens(limit(here)) }}<template v-if="here.contextUsage">
+                · {{ here.contextUsage.tokens.toLocaleString() }} in use
+              </template>
             </template>
             <template v-else>
               Not active here. Offline catalog: {{ loading ? 'Checking…' : tokens(offline) }}
@@ -222,7 +224,9 @@ async function save() {
             </UFormField>
           </div>
           <p class="text-xs text-muted">
-            Larger requests may cost more. <template v-if="!profile.ceiling">The server limit is unverified. </template>A local budget cannot raise the provider’s limit or prevent earlier compaction.
+            Larger requests may cost more. <template v-if="!profile.ceiling">
+              The server limit is unverified.
+            </template>A local budget cannot raise the provider’s limit or prevent earlier compaction.
           </p>
           <UAlert
             v-if="warning"

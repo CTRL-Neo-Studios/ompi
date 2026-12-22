@@ -1,6 +1,7 @@
 // The composer's `@` list (plans/W15-mentions.md §3.1): the mention being typed at the caret,
 // what picking a file puts in its place, and the list's order. omp resolves what is sent.
 import { sameFolder } from '../paths'
+import type { DocumentRange } from './documents'
 
 /** A file or folder the list offers, relative to the session's folder. */
 export interface FileHit {
@@ -112,7 +113,7 @@ export function splitAttachments(text: string): { text: string, files: string[] 
 
 /** What omp did with a mentioned file, from its `fileMention` message. */
 export type ReadKind = 'file' | 'partial' | 'folder' | 'picture' | 'audio' | 'tooLarge' | 'binary'
-export interface FileRead { kind: ReadKind, lines?: number }
+export interface FileRead { kind: ReadKind, lines?: number, document?: DocumentRange, pathOnly?: boolean }
 
 /** What omp attached for one mention (a `fileMention` file). Its text reads as a folder unless
  *  it opens with omp's numbered-lines header (`[notes.txt#0127]`) or the name has an extension.
@@ -134,6 +135,13 @@ export interface Chip { note: string, folder: boolean, warn?: boolean, title?: s
  *  the message mentioned, as in a steer or a follow-up (§6). */
 export function chipOf(read: FileRead | undefined, path: string): Chip {
   if (!read) return { note: 'not read', folder: /[\\/]$/.test(path), title: 'omp reads what a message mentions only when the message starts a turn, and only paths that exist. This one was sent while omp was working, or the path wasn\'t there.' }
+  if (read.pathOnly) return { note: 'Path only', folder: false, title: 'Only the path was sent, without file contents.' }
+  if (read.document) {
+    const { size, end, mode } = read.document
+    const note = end === size ? 'Full' : mode === 'preview' ? 'Preview' : 'Partial'
+    const extent = `${end.toLocaleString()} of ${size.toLocaleString()} bytes provided`
+    return { note: note === 'Partial' ? `Partial · ${end.toLocaleString()} B` : note, folder: false, title: extent, warn: end < size }
+  }
   const n = read.lines
   const folder = read.kind === 'folder'
   switch (read.kind) {

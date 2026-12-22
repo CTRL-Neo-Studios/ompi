@@ -97,13 +97,25 @@ watch(() => ui.revealRequest.value, (r) => {
   }
 }, { immediate: true })
 
-async function run(what: string, fn: () => Promise<void>) {
+async function run(what: string, fn: () => Promise<unknown>) {
   try {
     await fn()
   }
   catch (e) {
     toast.add({ title: `Couldn't ${what}`, description: errorText(e), color: 'error' })
   }
+}
+
+function canContinue(path: string) {
+  const file = props.item.kind === 'user' && props.item.read?.[path]?.document
+  return file && file.mode === 'progressive' && file.end < file.size
+}
+
+function continueReading(path: string) {
+  if (props.item.kind !== 'user') return
+  const range = props.item.read?.[path]?.document
+  const session = props.session
+  if (range) void run('continue reading', () => session.continueDocument(range.id, range.end, () => useTabs().activeSession.value === session))
 }
 
 async function saveEdit() {
@@ -115,8 +127,7 @@ async function saveEdit() {
     if (route.kind === 'refuse') return void toast.add({ title: route.reason, color: 'warning' })
     resending.value = true
     await run('resend the message', async () => {
-      await props.session.editUser(item.entryId, text, item.images, item.files)
-      editing.value = false
+      if (await props.session.editUser(item.entryId, text, item.images, item.files)) editing.value = false
     })
     resending.value = false
   }
@@ -452,15 +463,31 @@ async function arm(e: Event) {
     </div>
 
     <template v-else-if="item.kind === 'user'">
+      <span
+        v-if="item.documentMissing"
+        role="alert"
+        class="text-xs text-warning"
+      >Not attached · No document was recorded. Attach the file again.</span>
       <div
         v-if="item.files.length"
         class="flex flex-wrap justify-end gap-1"
       >
-        <MentionChip
+        <template
           v-for="f in item.files"
           :key="f"
-          :path="f"
-        />
+        >
+          <MentionChip :path="f" />
+          <UButton
+            v-if="!readOnly && canContinue(f)"
+            label="Continue reading"
+            size="xs"
+            variant="soft"
+            color="neutral"
+            :disabled="session.streaming.value || session.admitting.value || session.controlBusy.value"
+            title="Send the next part as a new turn. Unread ranges expire after 30 minutes idle or when the session closes."
+            @click="continueReading(f)"
+          />
+        </template>
       </div>
       <UBadge
         v-for="(clip, i) in item.audio"

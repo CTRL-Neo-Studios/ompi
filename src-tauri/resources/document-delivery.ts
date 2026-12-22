@@ -45,7 +45,9 @@ const ttl = 30 * 60_000
 export function documentDelivery(current: () => Destination) {
   const work = new Map<string, AbortController>()
   const readers = new Map<string, Reader>()
-  let active = new Set<string>()
+  const active = new Set<string>()
+  let rangesLeft = 0
+  let newestInspection = ''
   let inspected: { id: string, files: FileInfo[], destination: Destination } | undefined
   let pending: Pending | undefined
   let expiry: ReturnType<typeof setTimeout> | undefined
@@ -119,9 +121,9 @@ export function documentDelivery(current: () => Destination) {
     }
     clearTimeout(expiry)
     pending = undefined
-    for (const [key, reader] of batch.readers) retain(key, reader)
+    rangesLeft = 8
     for (const range of batch.files) {
-      const reader = readers.get(range.id)
+      const reader = batch.readers.get(range.id) ?? readers.get(range.id)
       if (!reader) continue
       reader.end = range.end
       if (range.end === range.size) release(range.id)
@@ -137,10 +139,12 @@ export function documentDelivery(current: () => Destination) {
     if (!Array.isArray(args.paths) || !args.paths.length || ![0, 5, 10, 25, 50].includes(Number(args.limit))) throw new Error('Invalid attachment selection.')
     const paths = args.paths.map(requireString)
     const destination = current()
+    newestInspection = id
+    inspected = undefined
     return run(id, async (signal) => {
       const files = await inspectDocuments(cwd, paths, Number(args.limit), signal)
       signal.throwIfAborted()
-      if (!sameDestination(destination, current())) throw new Error(changed)
+      if (id !== newestInspection || !sameDestination(destination, current())) throw new Error(changed)
       inspected = { id, files, destination }
       return { files, destination }
     })
@@ -151,15 +155,16 @@ export function documentDelivery(current: () => Destination) {
     const source = inspected
     if (!source || source.id !== args.inspection || (mode !== 'full' && mode !== 'preview' && mode !== 'progressive')) throw new Error('Check the attachments again before sending.')
     const files = source.files.filter(f => f.kind === 'text')
-    if (!files.length || source.files.some(f => f.kind === 'over')) throw new Error('Check the attachment size limit.')
+    if (!files.length || source.files.some(f => f.kind === 'over' || f.kind === 'binary')) throw new Error('Remove unavailable or over-limit attachments.')
     if (mode === 'full' && files.some(f => f.size > 5 * 1024 * 1024) && args.confirmed !== true) throw new Error('Confirm the large file before sending.')
     const bytes = files.reduce((n, f) => n + (mode === 'full' ? f.size : Math.min(8192, f.size)), 0)
     if (bytes > 16 * 1024 * 1024) throw new Error('Too much text for one request. Read progressively or send fewer files.')
     const needed = Number(args.tokens)
+    if (needed < Math.ceil(bytes / 3) + files.length * 128) throw new Error('Check the estimated input before sending.')
     const check = () => {
       const d = current()
       const left = available(d)
-      if (!sameDestination(source.destination, d) || !Number.isSafeInteger(needed) || needed < 0 || (left === undefined ? !args.confirmed : left < needed)
+      if (inspected !== source || !sameDestination(source.destination, d) || !Number.isSafeInteger(needed) || needed < 0 || (left === undefined ? args.confirmed !== true : left < needed)
         || (mode === 'progressive' && !d.progressive)) throw new Error(changed)
       return d
     }
@@ -193,7 +198,7 @@ export function documentDelivery(current: () => Destination) {
     const d = current()
     if (!reader || reader.sessionId !== d.sessionId || reader.reading || reader.end !== start) throw new Error(expired)
     const left = available(d)
-    if (!d.progressive || (left !== undefined && left < Math.min(8192, reader.size - start) + 128)) throw new Error('Not enough context for the next range. Choose a model with more available input.')
+    if (!d.progressive || (left !== undefined && left < Math.ceil(Math.min(8192, reader.size - start) / 3) + 128)) throw new Error('Not enough context for the next range. Choose a model with more available input.')
     reader.reading = true
     try {
       const chunk = await reader.snapshot.read(start, signal)
@@ -209,19 +214,22 @@ export function documentDelivery(current: () => Destination) {
   }
   async function read(key: string, sessionId: string, signal?: AbortSignal) {
     if (sessionId !== current().sessionId || !active.has(key)) throw new Error(expired)
+    if (rangesLeft <= 0) throw new Error('Range budget reached. Stop here and let the user choose Continue reading.')
+    rangesLeft--
     const result = await next(key, readers.get(key)!.end, signal)
     if (!active.has(key)) throw new Error(expired)
     const { range, reader, content } = result
     reader.end = range.end
     if (range.end === range.size) release(key)
     else retain(key, reader)
+    if (rangesLeft === 0 && range.end < range.size) content.push(text('Range budget reached. Stop here; the user can choose Continue reading.'))
     return { content, details: { documentRange: range } }
   }
   async function resume(args: Record<string, unknown>) {
     const id = requireString(args.id)
     return run(id, async (signal) => {
       const { range, reader, content } = await next(requireString(args.key), Number(args.start), signal)
-      return stage({ id, destination: current(), files: [range], content, readers: new Map(), continued: reader, tokens: range.end - range.start + 128 })
+      return stage({ id, destination: current(), files: [range], content, readers: new Map(), continued: reader, tokens: Math.ceil((range.end - range.start) / 3) + 128 })
     })
   }
   return { inspect, prepare, verify, consume, resume, read, cancel, clear, end: () => active.clear() }

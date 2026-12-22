@@ -50,7 +50,6 @@ import type { ProjectInfo } from '~/composables/useWorkspaces'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
 import { join } from '~/utils/paths'
-import { withAttachments } from '~/utils/omp/mentions'
 import { DOCUMENT_MARKER, Inspection, type Delivery, type DocumentPanel } from '~/utils/omp/documents'
 
 export interface SessionTarget {
@@ -1041,7 +1040,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     }
     catch (e) {
       if (delivery) void cancelDocument(delivery.id)
-      const item: TakenBack = { text: delivery ? withAttachments(unconfirmed.text, unconfirmed.files) : message, images, queue: 'followUp', unconfirmed }
+      const item: TakenBack = { text: delivery ? unconfirmed.text || unconfirmed.files.join(', ') : message, images, queue: 'followUp', unconfirmed }
       takenBack.value = [...takenBack.value, item]
       const restored = !drafting.value && !openAgent.value && useRecovered(item, 'edit')
       const warning = `${errorText(e)} ${restored ? 'Draft restored.' : 'Draft saved under Taken back.'} Check before resending.`

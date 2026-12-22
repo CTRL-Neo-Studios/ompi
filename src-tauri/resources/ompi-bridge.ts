@@ -862,7 +862,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
       },
     })
   }
-  pi.on?.('agent_end', e => {
+  pi.on?.('agent_end', (e) => {
     if ((e as { isTerminal?: boolean }).isTerminal !== false) documents.end()
   })
   pi.on?.('session_shutdown', documents.clear)
@@ -2114,13 +2114,15 @@ export default function ompiBridge(pi: ExtensionApi): void {
         req = typeof r === 'string' ? r : ''
         const fn = typeof op === 'string' ? ops[op] : undefined
         if (!fn) throw new Error(`unknown bridge op ${String(op)}`)
-        const respond = (body: object) => ctx.ui.notify('ompi:' + JSON.stringify({ req, ...body }), 'info')
-        // Release the ordered RPC command lane so Cancel can interrupt a large file scan.
+        // Release the ordered RPC lane so Cancel can interrupt a large scan. Acknowledge
+        // the command before prompt_result; the data follows on its own notification.
         if (op === 'files.inspect' || op === 'files.prepare') {
-          void fn(rest, ctx).then(result => respond({ ok: true, ...result }), e => respond({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+          ctx.ui.notify('ompi-files:pending', 'info')
+          const reply = (body: object) => ctx.ui.notify('ompi-files:' + JSON.stringify({ req, ...body }), 'info')
+          void fn(rest, ctx).then(result => reply({ ok: true, ...result }), e => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }))
           return
         }
-        respond({ ok: true, ...(await fn(rest, ctx)) })
+        ctx.ui.notify('ompi:' + JSON.stringify({ req, ok: true, ...(await fn(rest, ctx)) }), 'info')
       }
       catch (e) {
         ctx.ui.notify('ompi:' + JSON.stringify({ req, ok: false, error: e instanceof Error ? e.message : String(e) }), 'error')

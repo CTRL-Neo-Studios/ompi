@@ -97,7 +97,7 @@ async function scan(cwd: string, path: string, limit: number, signal: AbortSigna
       const bytes = await chunk(f, buffer, offset, size, signal)
       if (bytes.includes(0) || !isUtf8(bytes)) {
         const image = !offset && (IMAGE_HEADERS.some(header => bytes.subarray(0, header.length).equals(header))
-          || (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'))
+          || (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP'))
         kind = image ? 'native' : 'binary'
         break
       }
@@ -126,7 +126,9 @@ export async function inspectDocuments(cwd: string, paths: string[], limit: numb
 async function privateCopy() {
   const name = join(tmpdir(), `ompi-document-${randomUUID()}`)
   const f = await open(name, 'wx+', 0o600).catch(fileError)
-  try { await unlink(name) }
+  try {
+    await unlink(name)
+  }
   catch (e) {
     await f.close()
     fileError(e as NodeJS.ErrnoException)

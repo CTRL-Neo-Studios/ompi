@@ -430,6 +430,8 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== f.targetId) })
     case 'notify':
       if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
+      if (f.message === 'ompi-files:pending') return step({ ...s, bridgeResults: s.bridgeResults + 1 })
+      if (f.message.startsWith('ompi-files:')) return step(s, { type: 'bridge-reply', message: BRIDGE_PREFIX + f.message.slice('ompi-files:'.length) })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
       if (f.message.startsWith(SIDE_PREFIX)) return step(s, { type: 'sync' })
       if (f.message.startsWith(SCHEDULE_PREFIX)) {

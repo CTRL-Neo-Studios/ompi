@@ -21,10 +21,15 @@ const WRITE_FAILED: &str = "Cannot save the models file. Check the profile's per
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelWindow {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "count", skip_serializing_if = "Option::is_none")]
     context_window: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "count", skip_serializing_if = "Option::is_none")]
     max_context_window: Option<u64>,
+}
+
+// Only {} requests a reset; reject a present null (e.g. a JS NaN serialized to JSON).
+fn count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +49,20 @@ pub struct ModelOverride {
 }
 
 impl ModelOverride {
+    fn new(dir: &Path, provider: &str, model_id: &str, policy: Result<Option<u64>, &'static str>) -> Self {
+        Self {
+            provider: provider.into(),
+            model_id: model_id.into(),
+            file: dir.join("models.yml"),
+            revision: String::new(),
+            exact: ModelWindow::default(),
+            inherited: ModelWindow::default(),
+            rules: Vec::new(),
+            ceiling: policy.unwrap_or(None),
+            read_only: policy.err(),
+        }
+    }
+
     fn validate(&self, next: ModelWindow) -> Result<(), &'static str> {
         if let Some(reason) = self.read_only {
             return Err(reason);
@@ -107,6 +126,9 @@ fn inspect(doc: &Document, info: &mut ModelOverride) -> Result<(), &'static str>
     for (key, provider) in providers.as_mapping().ok_or(INVALID)?.iter() {
         let fields = provider.as_mapping().ok_or(INVALID)?;
         let selected = key.as_str().as_deref() == Some(info.provider.as_str());
+        if fields.is_empty() || fields.get("baseUrl").is_some_and(|n| n.as_str().is_none()) {
+            return Err(INVALID);
+        }
         if let Some(models) = fields.get("models") {
             let mut ids = HashSet::new();
             for model in models.as_sequence().ok_or(INVALID)?.iter() {
@@ -172,7 +194,9 @@ fn edit(mut doc: Document, info: &ModelOverride, next: ModelWindow) -> Result<St
         text.push_str(newline);
     }
     let parsed = Document::parse(&text).map_err(|_| UNSAFE)?;
-    if parsed.has_errors() || parsed.comment_ids().len() != comments {
+    let mut check = ModelOverride::new(Path::new(""), provider, id, Ok(info.ceiling));
+    inspect(&parsed, &mut check)?;
+    if check.exact != next || check.rules != info.rules || check.inherited != info.inherited || parsed.comment_ids().len() != comments {
         return Err(UNSAFE);
     }
     Ok(text)
@@ -245,23 +269,35 @@ fn persist(dir: &Path, current: Snapshot, text: &str) -> Result<(), &'static str
     Ok(())
 }
 
-// An isolated catalog lookup, not a provider request. Never copy the user's profile, credentials,
-// settings, URLs or extensions. A catalog maxContextWindow is not an override ceiling.
-async fn catalog_ceiling(omp: &omp::Omp, provider: &str, id: &str) -> Result<Option<u64>, &'static str> {
-    let home = tempfile::tempdir().map_err(|_| VERIFY)?;
-    let path = home.path().to_str().ok_or(VERIFY)?;
-    let mut env: HashMap<_, _> = omp.env.iter().filter(|(k, _)| matches!(k.as_str(), "PATH" | "SYSTEMROOT" | "SystemRoot" | "PATHEXT" | "COMSPEC")).map(|(k, v)| (k.clone(), v.clone())).collect();
+const LOOPBACK: &str = "http://127.0.0.1:1";
+
+// Never inherit the user's profile, credentials, settings, URLs or extensions.
+fn isolated(home: &Path, environment: &HashMap<String, String>) -> Result<HashMap<String, String>, &'static str> {
+    let path = home.to_str().ok_or(VERIFY)?;
+    let mut env = HashMap::new();
+    for key in ["PATH", "SYSTEMROOT", "SystemRoot", "PATHEXT", "COMSPEC"] {
+        if let Some(value) = environment.get(key) {
+            env.insert(key.into(), value.clone());
+        }
+    }
     for key in ["HOME", "USERPROFILE", "PI_CODING_AGENT_DIR"] {
         env.insert(key.into(), path.into());
     }
-    let local = "http://127.0.0.1:1";
     for key in ["HTTP_PROXY", "HTTPS_PROXY"] {
-        env.insert(key.into(), local.into());
+        env.insert(key.into(), LOOPBACK.into());
     }
-    let fixture = json!({"providers": { (provider): {"apiKey":"fixture", "baseUrl":local, "modelOverrides":{(id):{"contextWindow":MAX_SAFE}}}}});
+    Ok(env)
+}
+
+// Catalog maxContextWindow is not a ceiling. Ask this omp to resolve a synthetic override
+// against its own catalog. No chat, provider account or original config is involved.
+async fn catalog_ceiling(bin: &Path, environment: &HashMap<String, String>, provider: &str, id: &str) -> Result<Option<u64>, &'static str> {
+    let home = tempfile::tempdir().map_err(|_| VERIFY)?;
+    let env = isolated(home.path(), environment)?;
+    let fixture = json!({"providers": { (provider): {"apiKey":"fixture", "baseUrl":LOOPBACK, "modelOverrides":{(id):{"contextWindow":MAX_SAFE}}}}});
     fs::write(home.path().join("models.yml"), fixture.to_string()).map_err(|_| VERIFY)?;
     let args = ["models", "find", "--no-extensions", "--json", "--", id];
-    let ran = omp::exec(Path::new(&omp.info.path), &args, &env, Some(home.path()), None).await.map_err(|_| VERIFY)?;
+    let ran = omp::exec(bin, &args, &env, Some(home.path()), None).await.map_err(|_| VERIFY)?;
     if !ran.ok || ran.stderr.contains("validation failed") {
         return Err(VERIFY);
     }
@@ -306,20 +342,21 @@ pub async fn access(provider: &str, model_id: &str, save: Option<(&str, ModelWin
     if [provider, model_id].iter().any(|s| s.is_empty() || s.trim() != *s || s.contains('*') || s.chars().any(char::is_control) || *s == "__proto__") {
         return Err("Choose an exact provider and model ID.".into());
     }
-    let omp = omp::get().await?;
+    let profile_error = "Could not resolve the active omp profile.";
+    let omp = omp::get().await.map_err(|_| profile_error)?;
     let dir = PathBuf::from(&omp.info.agent_dir);
     if !dir.is_absolute() {
-        return Err("Could not resolve the active omp profile.".into());
+        return Err(profile_error.into());
     }
     let policy = if omp::parse_version(&omp.info.version).is_some_and(|v| v >= [19, 8, 9]) {
-        catalog_ceiling(&omp, provider, model_id).await
+        catalog_ceiling(Path::new(&omp.info.path), &omp.env, provider, model_id).await
     } else {
         Err("Window editing requires omp 19.8.9 or newer.")
     };
-    let info = ModelOverride {
-        provider: provider.into(), model_id: model_id.into(), file: dir.join("models.yml"), revision: String::new(),
-        exact: ModelWindow::default(), inherited: ModelWindow::default(), rules: Vec::new(), ceiling: policy.unwrap_or(None), read_only: policy.err(),
-    };
+    if save.is_some() && !std::sync::Arc::ptr_eq(&omp, &omp::get().await.map_err(|_| profile_error)?) {
+        return Err(CHANGED.into());
+    }
+    let info = ModelOverride::new(&dir, provider, model_id, policy);
     let update = save.map(|(revision, next)| (revision.to_owned(), next));
     tokio::task::spawn_blocking(move || transact(&dir, info, update.as_ref().map(|(r, n)| (r.as_str(), *n))))
         .await.map_err(|_| "Cannot access the models file.")?.map_err(String::from)
@@ -330,10 +367,7 @@ mod tests {
     use super::*;
 
     fn request() -> ModelOverride {
-        ModelOverride {
-            provider: "fixture".into(), model_id: "org/two:main".into(), file: PathBuf::new(), revision: String::new(),
-            exact: ModelWindow::default(), inherited: ModelWindow::default(), rules: Vec::new(), ceiling: None, read_only: None,
-        }
+        ModelOverride::new(Path::new(""), "fixture", "org/two:main", Ok(None))
     }
 
     const FIXED: ModelWindow = ModelWindow { context_window: Some(140000), max_context_window: None };
@@ -408,6 +442,9 @@ providers:
         fs::write(&file, source).unwrap();
         let info = transact(dir.path(), request(), None).unwrap();
         let save = |n| transact(dir.path(), request(), Some((&info.revision, n)));
+        for invalid in [json!({"contextWindow":null}), json!({"contextWindow":0.5}), json!({"maxTokens":200})] {
+            assert!(serde_json::from_value::<ModelWindow>(invalid).is_err());
+        }
         for bad in [
             ModelWindow { context_window: Some(0), ..FIXED },
             ModelWindow { context_window: Some(MAX_SAFE + 1), ..FIXED },
@@ -425,6 +462,78 @@ providers:
         fs::write(&file, "{}").unwrap();
         assert!(transact(dir.path(), request(), Some((&fixed.revision, PAIR))).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
+    }
+
+    #[test]
+    fn comments_only_and_a_failed_write_leave_no_data_behind() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        let file = dir.join("models.yml");
+        fs::write(&file, "# shared settings\n").unwrap();
+        let blank = transact(dir, request(), None).unwrap();
+        let updated = transact(dir, request(), Some((&blank.revision, FIXED))).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("# shared settings"));
+        let prior = fs::metadata(&file).unwrap().permissions();
+        let mut mode = prior.clone();
+        mode.set_readonly(true);
+        fs::set_permissions(&file, mode).unwrap();
+        let refused = transact(dir, request(), Some((&updated.revision, PAIR)));
+        fs::set_permissions(&file, prior).unwrap();
+        assert!(refused.is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_cannot_redirect_an_edit_outside_the_profile() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("agent");
+        fs::create_dir(&dir).unwrap();
+        let other = home.path().join("unrelated.yml");
+        fs::write(&other, "{}").unwrap();
+        let view = transact(&dir, request(), None).unwrap();
+        std::os::unix::fs::symlink(&other, &view.file).unwrap();
+        assert!(transact(&dir, request(), Some((&view.revision, PAIR))).is_err());
+        assert_eq!(fs::read_to_string(other).unwrap(), "{}");
+        assert!(view.file.is_symlink());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires installed omp 19.8.9+; uses only an isolated home and loopback addresses"]
+    async fn installed_omp_resolves_saved_windows_and_its_catalog_ceiling() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        let bin = PathBuf::from(std::env::var_os("OMPI_OMP").unwrap_or_else(|| "omp".into()));
+        let env = isolated(dir, &std::env::vars().collect()).unwrap();
+        let ceiling = catalog_ceiling(&bin, &env, "openai-codex", "gpt-6-astra").await.unwrap().unwrap();
+        assert!(ceiling > 0 && ceiling < MAX_SAFE);
+        assert!(catalog_ceiling(&bin, &env, "fixture", "org/two:main").await.unwrap().is_none());
+        fs::write(dir.join("models.yml"), r#"providers:
+  fixture:
+    apiKey: fixture
+    api: openai-completions
+    baseUrl: http://127.0.0.1:1/v1
+    models:
+      - id: org/two:main
+        contextWindow: 72000
+        maxContextWindow: 128000
+        maxTokens: 2048
+"#).unwrap();
+        let mut info = transact(dir, request(), None).unwrap();
+        for (window, off, on) in [(FIXED, 140000, 140000), (PAIR, 81000, 160000), (ModelWindow::default(), 72000, 128000)] {
+            info = transact(dir, request(), Some((&info.revision, window))).unwrap();
+            for (enabled, expected) in [(false, off), (true, on)] {
+                fs::write(dir.join("config.yml"), format!("extendedContext: {enabled}\n")).unwrap();
+                let ran = omp::exec(&bin, &["models", "--no-extensions", "--json"], &env, Some(dir), None).await.unwrap();
+                assert!(ran.ok && !ran.stderr.contains("validation failed"));
+                let response: Value = serde_json::from_str(&ran.stdout).unwrap();
+                let model = response["models"].as_array().unwrap().iter().find(|m| m["id"] == "org/two:main").unwrap();
+                assert_eq!(model["contextWindow"], expected);
+                assert_eq!(model["maxTokens"], 2048);
+            }
+        }
     }
 
     #[test]

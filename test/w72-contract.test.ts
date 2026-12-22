@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Restored, supportsQueue, Withdrawn } from '../app/utils/omp/queue'
-import { withAttachments } from '../app/utils/omp/mentions'
+import { documentPrompt, fileDecision, Inspection } from '../app/utils/omp/documents'
 import { parseEntries } from '../app/utils/omp/schema'
 import { buildItems, buildTree } from '../app/utils/omp/transcript'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
@@ -56,7 +56,8 @@ describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session co
       },
     })
     const model = { id: 'controlled', name: 'controlled', reasoning: false, input: ['text', 'image'], contextWindow: 65536, maxTokens: 2048 }
-    const fixture = { api: 'openai-completions', baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: 'fixture', models: [model] }
+    const wide = { ...model, id: 'wide', name: 'wide', contextWindow: 9_000_000 }
+    const fixture = { api: 'openai-completions', baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: 'fixture', models: [model, wide] }
     await Bun.write(join(home, 'agent/models.yml'), JSON.stringify({ providers: { fixture } }))
   })
   beforeEach(async () => {
@@ -74,15 +75,21 @@ describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session co
     omp = await startOmp({ omp: bin, model: 'fixture/controlled', isolatedHome: home, cwd, extensions: [BRIDGE] })
     const path = join(home, 'Downloads', 'creative writing handoff.txt')
     const paths = [path, 'lines.txt', 'small.txt']
-    const paragraph = withAttachments('', paths)
     const lines = Array.from({ length: 2047 }, (_, i) => `section-${String(i + 1).padStart(4, '0')}: the writing handoff`)
     lines[2046] += ' @other.txt'
     await Bun.write(path, lines.join('\n'))
     await Bun.write(join(cwd, 'lines.txt'), `${'a\n'.repeat(3000)}AFTER_LINE_LIMIT`)
     await Bun.write(join(cwd, 'small.txt'), 'SHORT_TEXT')
     await Bun.write(join(cwd, 'other.txt'), 'NOT_AN_ATTACHMENT')
-    expect(await omp.bridge('files.attach', { paths, paragraph })).toMatchObject({ ok: true })
-    await data('prompt', { message: withAttachments('Read this document. Full.', paths), streamingBehavior: 'followUp' })
+    const inspection = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const info = Inspection.parse(await omp.bridge('files.inspect', { id: inspection, limit: 0, paths }))
+    const text = 'Read this document. Full.'
+    const decision = fileDecision(info, { limit: 0, include: 'auto', overflow: 'ask' }, text, 0)
+    expect(decision.action).toBe('full')
+    expect(await omp.bridge('files.prepare', { id, inspection, tokens: decision.tokens, mode: 'full' })).toMatchObject({ ok: true })
+    expect(await omp.bridge('files.verify', { id })).toMatchObject({ ok: true })
+    await data('prompt', { message: documentPrompt(text, info, id) })
     await omp.waitFor(f => f.type === 'message_update')
     const sent = JSON.stringify(messages)
     expect(sent.match(/section-\d{4}/g)).toEqual(lines.map(line => line.slice(0, 12)))
@@ -94,8 +101,43 @@ describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session co
     const page = await data('get_entries')
     const entries = parseEntries(page.entries as Frame[])
     const user = buildItems(buildTree(entries), page.leafId as string).find(i => i.kind === 'user')
-    expect(user).toMatchObject({ text: 'Read this document. Full.', read: { [path]: { kind: 'file', lines: 2047 }, 'lines.txt': { kind: 'file', lines: 3001 } } })
+    expect(user).toMatchObject({ text, files: paths, read: { [path]: { document: { mode: 'full', end: Bun.file(path).size } }, 'lines.txt': { document: { end: 6016 } } } })
     expect(JSON.stringify(entries)).not.toContain('section-2047')
+  }, 30_000)
+
+  test('a full document above 5 MiB starts at zero, survives reopen and never becomes an auto-read preview', async () => {
+    await omp.close()
+    const cwd = mkdtempSync(join(home, 'large-'))
+    const open = (...args: string[]) => startOmp({ omp: bin, model: 'fixture/wide', isolatedHome: home, cwd, extensions: [BRIDGE], args })
+    omp = await open()
+    await data('negotiate_protocol', { protocolVersion: 2 })
+    const body = 'HEAD' + 'a'.repeat(5 * 1024 * 1024) + '尾\r\n/end'
+    await Bun.write(join(cwd, 'big.txt'), body)
+    const inspection = crypto.randomUUID()
+    const info = Inspection.parse(await omp.bridge('files.inspect', { id: inspection, paths: ['big.txt'], limit: 0 }))
+    const id = crypto.randomUUID()
+    const input = { id, inspection, mode: 'full', tokens: 2_000_000 }
+    expect(await omp.bridge('files.prepare', input)).toMatchObject({ ok: false })
+    expect(requests).toHaveLength(0)
+    expect(await omp.bridge('files.prepare', { ...input, confirmed: true })).toMatchObject({ ok: true })
+    await data('prompt', { message: documentPrompt('', info, id) })
+    await omp.waitFor(f => f.type === 'message_update')
+    const contents = (blocks: Frame[]) => blocks.map(b => b.text).join('')
+    const attached = messages.find(m => Array.isArray(m.content) && m.content.some(b => b.text?.startsWith('Complete file')))
+    expect(attached?.role).toBe('user')
+    expect(contents((attached?.content as Frame[]).slice(1)) === body).toBe(true)
+    await data('abort_and_restore_queue')
+    await omp.waitFor(f => f.type === 'agent_end')
+    const { sessionFile } = await data('get_state')
+    await omp.close()
+    await Bun.write(join(cwd, 'big.txt'), 'Changed after delivery')
+    omp = await open('--resume', String(sessionFile))
+    await data('negotiate_protocol', { protocolVersion: 2 })
+    const entries = (await data('get_entries')).entries as Frame[]
+    const saved = entries.find(e => e.customType === 'ompi-document')
+    expect(saved?.attribution).toBe('user')
+    expect(contents((saved?.content as Frame[]).slice(1)) === body).toBe(true)
+    expect(entries.some(e => (e.message as Frame)?.role === 'fileMention')).toBe(false)
   }, 30_000)
 
   test('promotion and withdrawal match the first duplicate, retaining the right images', async () => {

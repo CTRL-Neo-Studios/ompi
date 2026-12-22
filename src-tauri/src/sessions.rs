@@ -801,8 +801,16 @@ fn first_prompt(lines: impl Iterator<Item = std::io::Result<String>>) -> Option<
             serde_json::Value::Array(blocks) => blocks.iter().filter_map(|b| b.get("text")?.as_str()).collect::<Vec<_>>().join(" "),
             _ => continue,
         };
+        // The one-use document reference belongs to the bridge, not the sidebar or tab title.
+        let text = match text.rsplit_once("[ompi-document:") {
+            Some((prefix, id)) if (prefix.is_empty() || prefix.ends_with("\n\n")) && id.len() == 37
+                && id.ends_with(']') && id[..36].bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') => {
+                    if prefix.trim().is_empty() { "Attached document" } else { prefix }
+                }
+            _ => text.as_str(),
+        };
         // `/review` sends a long "## Code Review Request"; its Mode line says what is reviewed.
-        let one_line = review_mode(&text).map_or_else(|| text.split_whitespace().collect::<Vec<_>>().join(" "), |m| format!("Review: {}", m.strip_prefix("Reviewing ").unwrap_or(m)));
+        let one_line = review_mode(text).map_or_else(|| text.split_whitespace().collect::<Vec<_>>().join(" "), |m| format!("Review: {}", m.strip_prefix("Reviewing ").unwrap_or(m)));
         if one_line.is_empty() {
             continue;
         }
@@ -1493,6 +1501,15 @@ mod tests {
         let gone = d.path.join("sessions/-proj/t_s1.jsonl");
         assert_eq!(moved(&agent, &gone.to_string_lossy()).map(PathBuf::from), Some(f.clone()));
         assert_eq!(moved(&agent, &d.path.join("sessions/-proj/nope.jsonl").to_string_lossy()), None);
+    }
+
+    #[test]
+    fn document_references_are_not_session_titles() {
+        let marker = "[ompi-document:8286e9f8-7103-4e19-a9e1-64730fc4ff52]";
+        let prompt = |text: &str| first_prompt(std::iter::once(Ok(serde_json::json!({"type":"message","message":{"role":"user","content":text}}).to_string())));
+        assert_eq!(prompt(marker).as_deref(), Some("Attached document"));
+        assert_eq!(prompt(&format!("Review this.\n\n{marker}")).as_deref(), Some("Review this."));
+        assert_eq!(prompt("Explain [ompi-document:example]").as_deref(), Some("Explain [ompi-document:example]"));
     }
 
     #[test]

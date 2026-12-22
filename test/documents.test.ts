@@ -132,7 +132,9 @@ test('cancelling inspection or preparation cannot yield a snapshot, and a later 
   await expect(inspection).rejects.toThrow()
   await expect(pending).rejects.toThrow()
   const retry = await snapshotDocument(cwd, file, 'progressive', signal)
-  try { expect((await retry.read(retry.end)).text).toBe('text'.repeat(2048)) }
+  try {
+    expect((await retry.read(retry.end)).text).toBe('text'.repeat(2048))
+  }
   finally { await retry.close() }
 })
 

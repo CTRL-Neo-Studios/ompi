@@ -60,12 +60,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W73 | Duplicate saved sessions into new tabs, queue messages by default with Edit and Send now, keep the reading position through questions, and reveal answers and full-height, tighter live reasoning without a trailing glyph. Built | [plans/W73-duplicate-session-and-better-queuing.md](plans/W73-duplicate-session-and-better-queuing.md) |
 | W74 | Separate questions from the queue and draft, add light on Home and New session, a moving Search selection and clearer file drops. Built | [plans/W74-inspira-ui-flavor.md](plans/W74-inspira-ui-flavor.md) |
 | W75 | Faster questions and long code replies, steadier reading through Find and late layout, and draft focus restored across busy tabs. Built; remaining timing and memory targets in backlog §9 | [plans/W75-performance.md](plans/W75-performance.md) |
+| W76 | Configurable text attachments, fit estimates, preview and progressive reading, plus per-model input windows in Settings and the model picker. Built | [plans/W76-attachment-limits-and-model-context.md](plans/W76-attachment-limits-and-model-context.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W76 | Configurable text attachment limits, context estimates before sending, progressive reading and per-model input window overrides. Agreed as proposed | [plans/W76-attachment-limits-and-model-context.md](plans/W76-attachment-limits-and-model-context.md) |
+| — | Nothing waiting | — |
 
 ## Later
 

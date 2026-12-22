@@ -1140,10 +1140,26 @@ async function fileDrag() {
   const open = current?.open
   if (!s || s.drafting.value || !open?.file || open.file !== s.sessionFile.value) throw new Error('Expected an empty draft on a fixture')
   const position = new PhysicalPosition((x + width / 2) * scale, (y + height / 2) * scale)
-  const paths = [open.file, open.cwd]
+  const measure = current?.workload === 'attachment-input'
+  const paths = measure ? [open.file] : [open.file, open.cwd]
   router.dispatch({ type: 'enter', position, paths })
   if (router.hovered.value?.el() !== target) throw new Error('Drop missed the editor')
+  const start = performance.now()
   router.dispatch({ type: 'drop', position, paths })
+  if (measure) {
+    detail.feedbackMs = round(await painted(start, () => !!target.querySelector('[data-attachment]'), 'No attachment feedback'))
+    inputs.length = 0
+    const typing = type(48)
+    detail.estimateMs = round(await painted(start, () => !!target.querySelector('[data-attachment]:not([data-attachment="busy"], [data-attachment="error"])'), 'No attachment estimate'))
+    await typing
+    const remove = target.querySelector<HTMLButtonElement>('button[aria-label^="Remove "]')
+    if (!remove || !s.draft.files.value.includes(open.file)) throw new Error('Missing attached file or Remove control')
+    remove.click()
+    await painted(performance.now(), () => !s.draft.files.value.length && !target.querySelector('[data-attachment]'), 'Attachment did not clear')
+    detail.cleared = Date.now()
+    await sleep(3000)
+    return
+  }
   await waitFor(() => s.draft.files.value.includes(paths[0]!) && s.draft.text.value.includes(open.cwd), 'Missing attachment or folder path')
   s.draft.files.value = []
   composer().clear()
@@ -1691,6 +1707,7 @@ async function workload(name: string, seconds: number): Promise<void> {
       await Promise.all([stream('prose-200', seconds), type(Math.min(200, seconds * 12))])
       return
     case 'tab-switch': return tabSwitch()
+    case 'attachment-input':
     case 'file-drag': return fileDrag()
     case 'paste-50k': return paste()
     case 'slash-menu': return slashMenu()

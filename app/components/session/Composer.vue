@@ -15,7 +15,8 @@ import { isActive } from '~/utils/omp/agents'
 import type { Refusal } from '~/utils/omp/slash'
 import { recallStep } from '~/utils/omp/composer-side'
 import { canReloadKeep, needsArgs, routeSlash, shellCommand, slashSuggestions } from '~/utils/omp/slash'
-import { mentionText, placeMention, rankFiles, withAttachments } from '~/utils/omp/mentions'
+import { mentionText, placeMention, rankFiles } from '~/utils/omp/mentions'
+import AttachmentPanel from './AttachmentPanel.vue'
 import type { FileHit } from '~/utils/omp/mentions'
 import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
 import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
@@ -46,6 +47,7 @@ const tall = ref(false)
 const { draft } = props.session
 const { text, files, images, pastes, pasteAsk } = draft
 const expanded = computed(() => expandPastes(text.value.trim(), pastes.value))
+const attachmentPaths = computed(() => files.value.map(f => inside(props.session.target.cwd, f) || f))
 const imageUrls = computed(() => images.value.map(img => `data:${img.mimeType};base64,${img.data}`))
 const selected = ref(0)
 const root = useTemplateRef<HTMLElement>('root')
@@ -55,6 +57,11 @@ function focusInput() {
   if (!active()) return
   if (markdown.value) editor.value?.focus()
   else prompt.value?.textareaRef?.focus({ preventScroll: true })
+}
+function restoreInput() {
+  if (!active() || props.blocked) return
+  if (markdown.value) editor.value?.restoreFocus()
+  else focusInput()
 }
 // The living composer (plans/W59-living-composer.md): the field follows the caret, the selection,
 // keys and how runs end, in the composer whose session is in front.
@@ -73,8 +80,7 @@ watch(active, (on) => {
     if (!active() || props.blocked || !root.value?.offsetParent) return
     const focused = document.activeElement
     if (focused instanceof HTMLElement && focused !== document.body && focused.offsetParent && !focused.closest('.view-leave-active')) return
-    if (markdown.value) editor.value?.restoreFocus()
-    else focusInput()
+    restoreInput()
   })
 }, { flush: 'sync' })
 trackComposer(root, () => (markdown.value ? undefined : prompt.value?.textareaRef), active, props.session)
@@ -447,8 +453,16 @@ async function send(mode: 'send' | 'reload' | number | 'reset') {
       else if (await props.runCommand(route.name, route.args, () => active() && current()) === false) return
     }
     else {
-      const paths = files.value.map(f => inside(s.target.cwd, f) || f)
-      const message = withAttachments(expanded.value, paths)
+      const paths = attachmentPaths.value
+      const pathOnly = when !== undefined || agent.value || s.streaming.value || s.pendingPrompt.value || waiting.value || expanded.value.startsWith('/')
+      const reviewed = paths.length
+        ? await s.documentPanel.value?.review(paths, expanded.value, images.value.length, pathOnly ? 'paths' : 'direct')
+        : { message: expanded.value }
+      if (!reviewed || !active() || !current()) {
+        if (reviewed?.delivery) void s.cancelDocument(reviewed.delivery.id)
+        return
+      }
+      const { message, delivery } = reviewed
       const bang = shellCommand(text.value, attached)
       if (!message.trim() && !images.value.length) return
       if (when !== undefined) {
@@ -466,7 +480,7 @@ async function send(mode: 'send' | 'reload' | number | 'reset') {
       else if (message.startsWith('/')) await s.prompt(message, images.value)
       else {
         // Only ordinary main-composer messages use the safe follow-up policy.
-        const submitting = s.submitDraft(message, () => props.session === s && active(), paths)
+        const submitting = s.submitDraft(message, () => props.session === s && active(), delivery)
         tall.value = false
         void nextTick(() => {
           if (props.session === s && !s.openAgent.value) focusInput()
@@ -1074,6 +1088,13 @@ const placeholder = computed(() =>
         </div>
       </div>
 
+      <AttachmentPanel
+        :session="session"
+        :paths="attachmentPaths"
+        :text="expanded"
+        :images="images.length"
+        @resume-editing="restoreInput"
+      />
       <div
         v-if="files.length || images.length"
         class="mb-2 flex flex-wrap items-center gap-2 ps-1.5 pe-8"
