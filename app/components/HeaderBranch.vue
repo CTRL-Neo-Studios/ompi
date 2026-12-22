@@ -55,7 +55,7 @@ async function choose(path: string): Promise<void> {
       :title="`${root} · ${name}`"
     >
       <span class="truncate">{{ F.nameOf(root) }}</span>
-      <span class="head flex min-w-0 items-center gap-1">
+      <span class="flex min-w-0 items-center gap-1">
         <UIcon
           name="i-lucide-git-branch"
           class="size-3.5 shrink-0 text-dimmed"
@@ -102,13 +102,12 @@ async function choose(path: string): Promise<void> {
 </template>
 
 <style scoped>
-.branch { display: flex; flex-shrink: 0; max-width: clamp(7.5rem, 32cqi, 17rem); align-items: center; gap: 5px; padding: 2px 6px; border-radius: 6px; font-size: 13px; white-space: nowrap; color: var(--ui-text-muted); }
+.branch { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); flex-shrink: 0; max-width: clamp(7.5rem, 32cqi, 17rem); align-items: center; gap: 5px; padding: 2px 6px; border-radius: 6px; font-size: 13px; white-space: nowrap; color: var(--ui-text-muted); }
 .branch:hover, .branch.open { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
-.head { flex-shrink: 0; max-width: 55%; }
 .repo { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 13px; text-align: start; }
 .repo:hover, .repo:focus-visible { background: var(--ui-bg-elevated); }
 @container (width < 34rem) {
-  .branch { flex-direction: column; align-items: flex-start; gap: 0; max-width: 21cqi; font-size: 12px; line-height: 15px; }
+  .branch { grid-template-columns: minmax(0, max-content); justify-items: start; gap: 0; max-width: 21cqi; font-size: 12px; line-height: 15px; }
   .branch > span { max-width: 100%; }
 }
 </style>

@@ -110,13 +110,12 @@ async function saveEdit() {
   if (resending.value) return
   const item = props.item
   if (item.kind === 'user') {
-    const files = item.files.map(f => (/\s/.test(f) ? `@"${f}"` : `@${f}`)).join(' ')
-    const text = [draft.value[0] ?? '', files].filter(Boolean).join('\n\n')
+    const text = draft.value[0] ?? ''
     const route = routeSlash(text, true, props.session.commands.value)
     if (route.kind === 'refuse') return void toast.add({ title: route.reason, color: 'warning' })
     resending.value = true
     await run('resend the message', async () => {
-      await props.session.editUser(item.entryId, text, item.images)
+      await props.session.editUser(item.entryId, text, item.images, item.files)
       editing.value = false
     })
     resending.value = false
@@ -147,7 +146,7 @@ const menu = computed<DropdownMenuItem[][]>(() => {
   if (readOnly.value) return []
   return [
     [
-      ...(item.kind === 'user' && canEdit.value ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images)) }] : []),
+      ...(item.kind === 'user' && canEdit.value ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images, item.files)) }] : []),
       { label: 'Fork from here', icon: 'i-lucide-git-fork', onSelect: () => void run('fork', () => s.fork(item.entryId)) },
       ...(s.caps.value.label
         ? [{

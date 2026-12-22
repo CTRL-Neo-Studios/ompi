@@ -332,6 +332,14 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     if (e.type === 'custom_message') {
       if (e.customType === 'async-result') continue
+      if (e.customType === 'ompi-attachments') {
+        const user = items.findLast(item => item.kind === 'user')
+        for (const path of e.details.paths) {
+          const file = user?.read?.[path]
+          if (file?.kind === 'partial') file.kind = 'file'
+        }
+        continue
+      }
       if (e.customType === 'btw-inject') {
         seenMessage = true
         items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-message-circle-question', text: `btw → main: ${textOf(e.content)}` })

@@ -117,6 +117,7 @@ export const Entry = z.union([
   // The session's folder moved, by `/wt` or `/move` (plans/W16-worktrees.md §6).
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('btw-inject'), content: userContent }),
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-attachments'), details: z.object({ paths: z.array(z.string()) }) }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
   // A plugin the user turned on in Creator Mode, and whether it loaded (plans/W24-creator-mode.md

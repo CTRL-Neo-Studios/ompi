@@ -12,12 +12,13 @@
 
 import { basename as pathBase, dirname as pathDirname, isAbsolute, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { homedir } from 'node:os'
+import { isUtf8 } from 'node:buffer'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
-const VERSION = 27
+const VERSION = 28
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -571,6 +572,35 @@ const str = (v: unknown, name: string): string => {
   return v
 }
 
+// Match omp's @file preview (tools/streaming-output.ts) and auto-read safety bound.
+const PREVIEW_BYTES = 50 * 1024
+const PREVIEW_LINES = 3000
+const ATTACHMENT_BYTES = 5 * 1024 * 1024
+
+async function attachmentTail(cwd: string, path: string): Promise<string | undefined> {
+  if (IMAGE.test(path) || /\.(?:pdf|docx|pptx|xlsx|epub)$/i.test(path)) return
+  const file = pathResolve(cwd, path)
+  const info = await stat(file)
+  if (!info.isFile() || info.size <= PREVIEW_LINES || info.size > ATTACHMENT_BYTES) return
+  const bytes = await readFile(file)
+  if (bytes.length > ATTACHMENT_BYTES || bytes.includes(0) || !isUtf8(bytes)) return
+  // omp keeps whole rows. If the first row alone was clipped, supply it intact.
+  let start = 0
+  let line = 1
+  while (line <= PREVIEW_LINES) {
+    const end = bytes.indexOf(10, start)
+    if (end < 0 || end > PREVIEW_BYTES) {
+      if (bytes.length <= PREVIEW_BYTES) return
+      break
+    }
+    start = end + 1
+    line++
+  }
+  if (start >= bytes.length) return
+  // Numbered previews normalize CRLF, so may already include a few of these rows.
+  return `<file path=${JSON.stringify(path)} fromLine="${line}">\n${bytes.toString('utf8', start)}\n</file>`
+}
+
 export default function ompiBridge(pi: ExtensionApi): void {
   const main = (): AgentSession | undefined =>
     pi.pi?.AgentRegistry?.global?.()?.list?.().find(r => r.kind === 'main')?.session ?? undefined
@@ -1034,6 +1064,16 @@ export default function ompiBridge(pi: ExtensionApi): void {
     void loadHistory().then(m => m.HistoryStorage?.open().add(ev.prompt!, sm?.getCwd?.(), sm?.getSessionId?.())).catch(() => undefined)
   })
 
+  // Only the matching main-session turn receives this one-shot continuation.
+  let attachment: { sessionId: string, paragraph: string, message: NonNullable<BeforeAgentStart['message']> } | undefined
+  pi.on?.('before_agent_start', (e, ctx) => {
+    const pending = attachment
+    if (!pending || ctx?.sessionManager?.getSessionId?.() !== pending.sessionId) return
+    attachment = undefined
+    const { prompt } = e as { prompt?: string }
+    if (prompt === pending.paragraph || prompt?.endsWith(`\n\n${pending.paragraph}`)) return { message: pending.message }
+  })
+
   // Send later (plans/W42-composer.md §3.8): omp's own scheduler, which only its terminal
   // starts. Started here for the session in front, kept in the session file by omp; each change
   // goes to ompi as `ompi-schedule:` with the list.
@@ -1243,6 +1283,32 @@ export default function ompiBridge(pi: ExtensionApi): void {
         return { kind: 'image', old: await blob(`${staged ? 'HEAD' : ''}:${path}`), new: after }
       }
       return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
+    },
+
+    async 'files.attach'(a, ctx) {
+      attachment = undefined
+      const session = requireSession()
+      const cwd = sessionCwd(ctx)
+      const paragraph = str(a.paragraph, 'attachment list')
+      if (!Array.isArray(a.paths)) throw new Error('Expected attachment paths')
+      const paths: string[] = []
+      const tails: string[] = []
+      let size = 0
+      for (const value of a.paths) {
+        const path = str(value, 'attachment path')
+        const tail = await attachmentTail(cwd, path)
+        if (!tail) continue
+        size += Buffer.byteLength(tail)
+        if (size > ATTACHMENT_BYTES) throw new Error('Too much attached text. Send the files separately.')
+        paths.push(path)
+        tails.push(tail)
+      }
+      if (tails.length) {
+        const content = `The following file continuations complete the previews above through end of file. Each starts at the indicated source line, replacing any overlap.\n${tails.join('\n')}`
+        const sessionId = str(session.sessionManager?.getSessionId?.(), 'session')
+        attachment = { sessionId, paragraph, message: { customType: 'ompi-attachments', content, display: false, details: { paths } } }
+      }
+      return {}
     },
 
     /** Search each root, even when several contain `src/`. Only the working folder's results

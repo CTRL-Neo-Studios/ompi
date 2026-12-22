@@ -89,6 +89,17 @@ export function mentionPieces(text: string): Piece[] {
   return out
 }
 
+/** Preserve the attachment paragraph on edits and retries as well as the initial send. */
+export function withAttachments(text: string, paths: string[]): string {
+  if (!paths.length) return text
+  const paragraph = paths.map((path) => {
+    const quote = path.includes('"') ? '\'' : '"'
+    if (/[\r\n]/.test(path) || path.includes(quote)) throw new Error('Rename the file so its path can be quoted for omp.')
+    return `@${quote}${path}${quote}`
+  }).join(' ')
+  return text ? `${text}\n\n${paragraph}` : paragraph
+}
+
 /** The files the paperclip attached: the composer sends them as a last paragraph of mentions
  *  alone. Mentions written in the text stay in it. */
 export function splitAttachments(text: string): { text: string, files: string[] } {
@@ -100,7 +111,7 @@ export function splitAttachments(text: string): { text: string, files: string[] 
 }
 
 /** What omp did with a mentioned file, from its `fileMention` message. */
-export type ReadKind = 'file' | 'folder' | 'picture' | 'audio' | 'tooLarge' | 'binary'
+export type ReadKind = 'file' | 'partial' | 'folder' | 'picture' | 'audio' | 'tooLarge' | 'binary'
 export interface FileRead { kind: ReadKind, lines?: number }
 
 /** What omp attached for one mention (a `fileMention` file). Its text reads as a folder unless
@@ -111,6 +122,7 @@ export function readKind(f: { path: string, content: string, skippedReason?: str
   if (f.skippedReason === 'tooLarge' || f.skippedReason === 'binary') return f.skippedReason
   if (f.image) return 'picture'
   if (f.audio) return 'audio'
+  if (/\n\n\[(?:Showing lines 1-\d+ of \d+\. Use :\d+- to continue|Line 1 is [^\n]+exceeds [^\n]+limit\.[^\n]*)\]$/.test(f.content)) return 'partial'
   if (/^\[[^\]\n]+#[0-9A-Z]{4}\]/.test(f.content)) return 'file'
   return /[\\/]$/.test(f.path) || !/\.[^\\/.]+$/.test(f.path) ? 'folder' : 'file'
 }
@@ -128,6 +140,7 @@ export function chipOf(read: FileRead | undefined, path: string): Chip {
     case 'folder': return { note: n === undefined ? 'folder' : `folder, ${n} ${n === 1 ? 'entry' : 'entries'}`, folder }
     case 'picture': return { note: 'picture', folder }
     case 'audio': return { note: 'audio', folder }
+    case 'partial': return { note: 'partially attached', folder, warn: true, title: 'Only the beginning of this file was included in the message.' }
     case 'tooLarge': return { note: 'too large, not read', folder, warn: true }
     case 'binary': return { note: 'binary, not read', folder, warn: true }
     default: return { note: n === undefined ? 'read' : `${n} ${n === 1 ? 'line' : 'lines'}`, folder }

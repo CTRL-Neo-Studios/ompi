@@ -65,7 +65,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing waiting | — |
+| W76 | Configurable text attachment limits, context estimates before sending, progressive reading and per-model input window overrides. Agreed as proposed | [plans/W76-attachment-limits-and-model-context.md](plans/W76-attachment-limits-and-model-context.md) |
 
 ## Later
 

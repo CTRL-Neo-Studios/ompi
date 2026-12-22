@@ -1190,6 +1190,15 @@ describe('session lifecycle', () => {
     expect(h.count('get_state')).toBe(before + 1)
   })
 
+  test('resending an attachment keeps the quoted path even with no message text', async () => {
+    const u1 = { type: 'message', id: 'u1', parentId: null, timestamp: 't', message: { role: 'user', content: '@"draft @2.txt"' } }
+    const h = fakeHost({ entries: async () => ({ entries: [u1], leafId: 'u1' }) })
+    const s = createSession(target, 'write', 'attachment-retry', h.api)
+    await s.ensureRunning()
+    await s.editUser('u1', '', [], ['draft @2.txt'])
+    expect(h.prompts).toEqual([{ type: 'prompt', message: '@"draft @2.txt"' }])
+  })
+
   test('editing a message mid-turn waits for the turn to end before moving in the tree', async () => {
     const u1 = { type: 'message', id: 'u1', parentId: null, timestamp: 't', message: { role: 'user', content: 'first question' } }
     const h = fakeHost({ entries: async () => ({ entries: [u1], leafId: 'u1' }) })

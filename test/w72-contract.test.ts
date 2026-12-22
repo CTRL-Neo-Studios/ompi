@@ -5,7 +5,10 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Restored, supportsQueue, Withdrawn } from '../app/utils/omp/queue'
-import { type OmpProcess, startOmp } from './omp-rpc'
+import { withAttachments } from '../app/utils/omp/mentions'
+import { parseEntries } from '../app/utils/omp/schema'
+import { buildItems, buildTree } from '../app/utils/omp/transcript'
+import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 import type { Frame } from './recording'
 
 const bin = process.env.OMPI_OMP ?? 'omp'
@@ -24,6 +27,7 @@ describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session co
   let server: Bun.Server<unknown>
   let omp: OmpProcess
   let requests: string[]
+  let messages: Frame[]
   const start = (...args: string[]) => startOmp({ omp: bin, model: 'fixture/controlled', isolatedHome: home, cwd: home, args })
   const data = async (type: string, fields?: Frame) => {
     const reply = await omp.request({ type, ...fields })
@@ -44,6 +48,7 @@ describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session co
       async fetch(req) {
         if (new URL(req.url).pathname !== '/v1/chat/completions' || req.method !== 'POST') return new Response(null, { status: 404 })
         const body = await req.json() as { messages: Frame[] }
+        messages = body.messages
         requests.push(JSON.stringify(body.messages.at(-1)))
         // Hold the response until omp aborts, without relying on a sleep to hit a streaming turn.
         const stream = new ReadableStream({ start: controller => controller.enqueue(chunk) })
@@ -62,6 +67,36 @@ describe.skipIf(!home || !supportsQueue(cli('--version')))('queue and session co
     await omp.close()
   }, 20_000)
   afterAll(() => server.stop(true))
+
+  test('a dropped text document reaches the provider through its last line, without expanding mentions in it', async () => {
+    await omp.close()
+    const cwd = mkdtempSync(join(home, 'project-'))
+    omp = await startOmp({ omp: bin, model: 'fixture/controlled', isolatedHome: home, cwd, extensions: [BRIDGE] })
+    const path = join(home, 'Downloads', 'creative writing handoff.txt')
+    const paths = [path, 'lines.txt', 'small.txt']
+    const paragraph = withAttachments('', paths)
+    const lines = Array.from({ length: 2047 }, (_, i) => `section-${String(i + 1).padStart(4, '0')}: the writing handoff`)
+    lines[2046] += ' @other.txt'
+    await Bun.write(path, lines.join('\n'))
+    await Bun.write(join(cwd, 'lines.txt'), `${'a\n'.repeat(3000)}AFTER_LINE_LIMIT`)
+    await Bun.write(join(cwd, 'small.txt'), 'SHORT_TEXT')
+    await Bun.write(join(cwd, 'other.txt'), 'NOT_AN_ATTACHMENT')
+    expect(await omp.bridge('files.attach', { paths, paragraph })).toMatchObject({ ok: true })
+    await data('prompt', { message: withAttachments('Read this document. Full.', paths), streamingBehavior: 'followUp' })
+    await omp.waitFor(f => f.type === 'message_update')
+    const sent = JSON.stringify(messages)
+    expect(sent.match(/section-\d{4}/g)).toEqual(lines.map(line => line.slice(0, 12)))
+    expect(sent).toContain('AFTER_LINE_LIMIT')
+    expect(sent.match(/SHORT_TEXT/g)).toHaveLength(1)
+    expect(sent).not.toContain('NOT_AN_ATTACHMENT')
+    await data('abort_and_restore_queue')
+    await omp.waitFor(f => f.type === 'agent_end')
+    const page = await data('get_entries')
+    const entries = parseEntries(page.entries as Frame[])
+    const user = buildItems(buildTree(entries), page.leafId as string).find(i => i.kind === 'user')
+    expect(user).toMatchObject({ text: 'Read this document. Full.', read: { [path]: { kind: 'file', lines: 2047 }, 'lines.txt': { kind: 'file', lines: 3001 } } })
+    expect(JSON.stringify(entries)).not.toContain('section-2047')
+  }, 30_000)
 
   test('promotion and withdrawal match the first duplicate, retaining the right images', async () => {
     await data('negotiate_protocol', { protocolVersion: 2 })

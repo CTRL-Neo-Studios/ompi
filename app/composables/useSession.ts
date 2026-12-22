@@ -50,6 +50,7 @@ import type { ProjectInfo } from '~/composables/useWorkspaces'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
 import { join } from '~/utils/paths'
+import { withAttachments } from '~/utils/omp/mentions'
 
 export interface SessionTarget {
   cwd: string
@@ -936,13 +937,13 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
-  async function prompt(message: string, images?: ImageBlock[], followUp = false, current?: () => boolean): Promise<void> {
+  async function prompt(message: string, images?: ImageBlock[], followUp = false, current?: () => boolean, files?: string[]): Promise<void> {
     if (!message.trim() && !images?.length) return
     checkMessage(message)
-    return admit(message, followUp, () => submit(message, images, followUp, current), !!current)
+    return admit(message, followUp, () => submit(message, images, followUp, current, files), !!current)
   }
 
-  async function submit(message: string, images: ImageBlock[] | undefined, followUp: boolean, current?: () => boolean): Promise<void> {
+  async function submit(message: string, images: ImageBlock[] | undefined, followUp: boolean, current?: () => boolean, files?: string[]): Promise<void> {
     const id = state.value?.sessionId
     const h = need()
     if (artifactSaves.size) {
@@ -953,6 +954,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (edited.size && caps.value.modes) {
       const names = [...edited]
       await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
+      sameRun(h, id)
+    }
+    if (files?.length && !streaming.value && !pendingPrompt.value && !admission?.stopped && (!current || current())) {
+      // Only explicit attachments, never paths discovered in pasted prose.
+      await bridge.call('files.attach', { paths: files, paragraph: message.slice(message.lastIndexOf('\n') + 1) }, z.object({ ok: z.literal(true) }))
       sameRun(h, id)
     }
     if (admission?.stopped) return
@@ -982,7 +988,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   /** Send a message. A session that isn't running starts again first, as Restart does. */
-  async function sendPrompt(message: string, images?: ImageBlock[], current?: () => boolean): Promise<void> {
+  async function sendPrompt(message: string, images?: ImageBlock[], current?: () => boolean, files?: string[]): Promise<void> {
     if (readOnly.value) throw new Error(readOnly.value.message)
     const first = atStart.value && !submitting.value
     if (first) submitting.value = true
@@ -999,7 +1005,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           if (current) admitting.value = false
         }
       }
-      await prompt(message, images, !!current, current)
+      await prompt(message, images, !!current, current, files)
     }
     finally {
       if (first) submitting.value = false
@@ -1014,7 +1020,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   }
 
   /** Release the editor immediately, retaining the exact input until omp confirms receipt. */
-  async function submitDraft(message: string, active: () => boolean) {
+  async function submitDraft(message: string, active: () => boolean, files?: string[]) {
     checkMessage(message)
     const h = handle.value
     const id = state.value?.sessionId
@@ -1025,7 +1031,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     const images = draft.images.value
     clearDraft()
     try {
-      await sendPrompt(message, images, current)
+      await sendPrompt(message, images, current, files)
     }
     catch (e) {
       const item: TakenBack = { text: message, images, queue: 'followUp', unconfirmed }
@@ -2086,9 +2092,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       if (isUser && leaf === id) throw new Error('That branch has no reply yet.')
       await goto(leaf)
     },
-    async editUser(entryId: string, text: string, images?: ImageBlock[]): Promise<void> {
+    async editUser(entryId: string, text: string, images?: ImageBlock[], files: string[] = []): Promise<void> {
       await ready()
-      checkMessage(text)
+      const message = withAttachments(text, files)
+      checkMessage(message)
       if (!tree.value.byId.has(entryId)) return
       const h = need()
       const id = state.value?.sessionId
@@ -2098,7 +2105,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       const result = await goto(entryId)
       sameRun(h, id)
       if (result.cancelled) throw new Error('Rewinding was cancelled.')
-      await prompt(text, images)
+      await prompt(message, images, false, undefined, files)
     },
     async editAssistant(entryId: string, texts: string[]): Promise<void> {
       await ready()

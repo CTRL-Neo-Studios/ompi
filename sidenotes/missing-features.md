@@ -129,7 +129,10 @@ terminal UI (6 December 2026).
   the project's files and folders with omp's own search, ranked as omp ranks them; ↑ ↓, Enter or
   Tab, a click; a folder opens inside. A sent message keeps its mentions in place as chips saying
   what omp did with each (lines, a folder's entries, too large, binary, not read in a steer).
-  The paperclip and dropping still attach files as chips above the text.
+  Dropping a UTF-8 text file or using the paperclip includes the rest of the document beyond
+  omp’s preview when starting a turn, including on Edit and resend or Retry. The preview limit
+  is 50 KiB or 3,000 lines. A clipped mention without the rest says “partially attached”
+  instead of showing the whole file’s line count. The 5 MiB auto-read and model context limits still apply.
 - **Built as W42 ([plans/W42-composer.md](../plans/W42-composer.md)):** the terminal's other
   kinds join the list with a scopes row (models, chats, git, pull requests and issues,
   integrations, SSH, secrets), gathered by ompi because omp's engine can't be loaded from an

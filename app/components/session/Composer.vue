@@ -15,7 +15,7 @@ import { isActive } from '~/utils/omp/agents'
 import type { Refusal } from '~/utils/omp/slash'
 import { recallStep } from '~/utils/omp/composer-side'
 import { canReloadKeep, needsArgs, routeSlash, shellCommand, slashSuggestions } from '~/utils/omp/slash'
-import { mentionText, placeMention, rankFiles } from '~/utils/omp/mentions'
+import { mentionText, placeMention, rankFiles, withAttachments } from '~/utils/omp/mentions'
 import type { FileHit } from '~/utils/omp/mentions'
 import { MENTION_SCOPES, mentionRows, mentionToken } from '~/utils/omp/mention-kinds'
 import type { MentionRow, MentionScope } from '~/utils/omp/mention-kinds'
@@ -203,8 +203,6 @@ const waiting = computed(() => {
   const q = props.session.queue.value
   return !!(q?.steering.length || q?.followUp.length)
 })
-
-const mention = (p: string) => (/[\s"']/.test(p) ? `@"${p.replaceAll('"', '')}"` : `@${p}`)
 
 const preview = shallowRef<{ title: string, kind: 'paste' | 'image', content: string }>()
 function showPreview(kind: 'paste' | 'image', id: number) {
@@ -449,8 +447,8 @@ async function send(mode: 'send' | 'reload' | number | 'reset') {
       else if (await props.runCommand(route.name, route.args, () => active() && current()) === false) return
     }
     else {
-      const paths = files.value.map(f => mention(inside(s.target.cwd, f) || f))
-      const message = [expanded.value, paths.join(' ')].filter(Boolean).join('\n\n')
+      const paths = files.value.map(f => inside(s.target.cwd, f) || f)
+      const message = withAttachments(expanded.value, paths)
       const bang = shellCommand(text.value, attached)
       if (!message.trim() && !images.value.length) return
       if (when !== undefined) {
@@ -468,7 +466,7 @@ async function send(mode: 'send' | 'reload' | number | 'reset') {
       else if (message.startsWith('/')) await s.prompt(message, images.value)
       else {
         // Only ordinary main-composer messages use the safe follow-up policy.
-        const submitting = s.submitDraft(message, () => props.session === s && active())
+        const submitting = s.submitDraft(message, () => props.session === s && active(), paths)
         tall.value = false
         void nextTick(() => {
           if (props.session === s && !s.openAgent.value) focusInput()
