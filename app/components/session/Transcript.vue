@@ -21,6 +21,7 @@ import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { findMatches, firstFrom, occurrences, promptNear, stepMatch } from '~/utils/find'
 import { matchPattern, searchTerms } from '~/utils/search'
 import { vMenu } from '~/utils/menus'
+import { newLine } from '~/utils/whats-new'
 
 const props = defineProps<{
   session: Session
@@ -337,8 +338,34 @@ function noteInView() {
     noting = false
     const el = scroller.value
     noteGroup(el && props.active ? blockInView(readingLine(el))?.dataset.group : undefined)
+    if (el && props.active) noteNews(el)
   })
 }
+// What is new since the user left (plans/W79 §2): a line above it, and while that is above the
+// view the button beside the arrow (`SessionTab`) that goes there. Two seconds with the line in
+// view is having been there; coming back can last a tenth of a second.
+const news = computed(() => newsOf(props.session))
+/** A line this small is lost in the header's blur, which reaches past the reading line. */
+const NEWS_CLEAR = 28
+const newsAbove = ref(false)
+let seeing: ReturnType<typeof setTimeout> | undefined
+function noteNews(el: HTMLElement) {
+  const n = news.value
+  const at = n && !n.seen ? indexOf(n.group) : -1
+  const line = at >= start.value ? root.value?.querySelector('[data-news]')?.getBoundingClientRect() : undefined
+  newsAbove.value = at >= 0 && (line ? line.top < readingLine(el) + NEWS_CLEAR / 2 : at < start.value)
+  const inView = !!line && !newsAbove.value && line.top < el.getBoundingClientRect().bottom
+  if (!inView) {
+    clearTimeout(seeing)
+    seeing = undefined
+  }
+  else seeing ??= setTimeout(() => {
+    seeing = undefined
+    if (document.hasFocus()) newsSeen(props.session)
+  }, 2000)
+}
+watch(news, noteInView, { flush: 'post' })
+onBeforeUnmount(() => clearTimeout(seeing))
 function noteAnchor(el: HTMLElement) {
   anchor = readingTarget(el)
 }
@@ -510,7 +537,8 @@ async function toNewest() {
   if (end.value < g.length) await change(el, () => seat(g.length - 1, g.length))
   else keepAnchor()
 }
-defineExpose({ toNewest, away, find: openFind, prompt: toPrompt })
+const toNews = () => news.value && revealEntry(news.value.entryId)
+defineExpose({ toNewest, away, newsAbove, toNews, find: openFind, prompt: toPrompt })
 
 /** Mount the block at `index`, keeping what is in view where it is. A block never mounted is
  *  mounted with every block down to those in the document, which go to the spacer below. */
@@ -664,14 +692,16 @@ async function jumpTo(r: { entryId: string, action?: string, call?: string }, se
   await extendTo(i)
   await nextTick()
   if (mine !== going || !props.active || !el.isConnected) return
-  const target = entryEl(r.entryId)
+  const line = news.value?.entryId === r.entryId ? root.value?.querySelector<HTMLElement>('[data-news]') : undefined
+  const target = line ?? entryEl(r.entryId)
   if (!target) return
+  if (line) newsSeen(props.session)
   const row = r.call ? target.querySelector<HTMLElement>(`[data-call="${CSS.escape(r.call)}"] > .tool-row`) : undefined
   if (row?.ariaExpanded === 'false') {
     row.click()
     await nextTick()
   }
-  locate(row ?? target, readingLine(el))
+  locate(row ?? target, readingLine(el) + (line ? NEWS_CLEAR : 0))
   row?.focus({ preventScroll: true })
   if (search) {
     // A newly mounted result's Markdown can still be resolving at nextTick.
@@ -855,6 +885,13 @@ function toPrompt(dir: 1 | -1) {
       class="relative w-full px-[13px]"
       :class="{ 'mt-4': b.role === 'user' }"
     >
+      <p
+        v-if="news?.group === b.id"
+        data-news
+        class="mb-5 flex items-center gap-3 text-xs text-muted before:h-px before:flex-1 before:bg-(--ui-border-accented) after:h-px after:flex-1 after:bg-(--ui-border-accented)"
+      >
+        {{ newLine(news) }}
+      </p>
       <p
         v-if="b === blocks[0] && 'steps' in b && historical.has(b)"
         class="mb-1 text-xs text-dimmed"

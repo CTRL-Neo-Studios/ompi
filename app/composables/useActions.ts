@@ -121,6 +121,7 @@ export function useActions(scope: Ref<string>) {
           { label: 'Change model…', icon: 'i-lucide-cpu', kbds: kbds('model'), onSelect: () => u.modelPickerRequest.value++ },
           { label: 'Go to message…', icon: 'i-lucide-text-search', kbds: kbds('goToMessage'), children: promptItems(s.items.value) },
           { label: 'Show the outline', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') },
+          ...(newsOf(s) ? [{ label: 'Go to what\'s new', icon: 'i-lucide-arrow-up', onSelect: () => revealEntry(newsOf(s)!.entryId) }] : []),
           toolCallsItem(s),
           // The page omp acted in last, live in its sidebar tab (plans/W34-browser-pip.md §3.4); else the Browser view.
           {

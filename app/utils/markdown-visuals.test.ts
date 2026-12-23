@@ -40,6 +40,17 @@ describe('markdown visuals', () => {
     ])
   })
 
+  test('names of files and commits are marked, a link to a file too; web links, words and fences are not', async () => {
+    const md = 'See `src/a.ts:42`, [the store](src/my%20store.ts#L3), `fb2a07e`, [docs](https://x.dev/a.ts), [here](#top) and `npm`.\n\n```\nsrc/b.ts\n```\n'
+    expect(await marked(md, ['names', 'href'])).toEqual([
+      ['code', { names: 'src/a.ts:42' }],
+      ['code', { names: 'src/my store.ts#L3', href: 'src/my%20store.ts#L3' }],
+      ['code', { names: 'fb2a07e' }],
+      ['a', { href: 'https://x.dev/a.ts' }],
+      ['a', { href: '#top' }],
+    ])
+  })
+
   test('inline code that may name an artifact is marked with the name; paths, words and fences are not', async () => {
     const md = 'See `local://artifacts/sales.csv`, `trip-plan.md`, `src/app.vue`, `local://artifacts/a/b.md` and `npm`.\n\n```\nnotes.md\n```\n'
     expect(await marked(md, ['artifact'])).toEqual([

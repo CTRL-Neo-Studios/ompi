@@ -63,6 +63,7 @@ const chipFor = (path: string) => (props.item.kind === 'user' ? mentionChip(prop
 provide(MENTION_CHIPS, chipFor)
 // What the user wrote stays as written: only omp's words name artifacts by their titles.
 if (props.item.kind === 'user') keepArtifactNames()
+else provideFileLinks(props.session)
 const hasChip = (path: string) => !!chipFor(path)
 async function forgetMemory(id: string): Promise<void> {
   try {

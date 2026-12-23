@@ -20,6 +20,13 @@ export const Peek = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('other'), size }),
 ])
 export type Peek = z.infer<typeof Peek>
+/** What `files.look` shows of a file, for a card: lines from `first` on, of `count`. */
+export const FileLook = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), text: z.string(), first: size, count: size, cut: z.boolean() }),
+  z.object({ kind: z.literal('picture'), data: z.string(), mimeType: z.string(), size }),
+  z.object({ kind: z.literal('other'), size }),
+])
+export type FileLook = z.infer<typeof FileLook>
 /** Lines chosen in a preview, as they were shown. */
 export interface Lines { path: string, from: number, to: number, stamp: string, text: string }
 export type Delivery = { id: string, message: string, handle: number, sessionId: string }

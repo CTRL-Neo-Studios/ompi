@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { inspectDocuments, peekDocument, snapshotDocument } from '../src-tauri/resources/documents'
+import { existingFiles, inspectDocuments, lookAt, peekDocument, snapshotDocument } from '../src-tauri/resources/documents'
 
 const root = mkdtempSync(join(tmpdir(), 'ompi-documents-'))
 const cwd = mkdtempSync(join(root, 'working-'))
@@ -14,6 +14,23 @@ async function inspect(path: string, data: string | Buffer) {
   const [file] = await inspectDocuments(cwd, [path], 0, signal)
   return file!
 }
+
+test('a look is a dozen lines around the one named, and says how long the file is', async () => {
+  const dir = mkdtempSync(join(root, 'look-'))
+  writeFileSync(join(dir, 'a.ts'), Array.from({ length: 40 }, (_, i) => `line ${i + 1}\n`).join(''))
+  const at = async (line?: number) => {
+    const l = await lookAt(dir, 'a.ts', line)
+    return l.kind === 'text' ? [l.first, l.text.split('\n').at(0), l.text.split('\n').length, l.count] : l
+  }
+  expect(await at()).toEqual([1, 'line 1', 12, 40])
+  expect(await at(20)).toEqual([17, 'line 17', 12, 40])
+  // Shorter than when it was named.
+  expect(await at(900)).toEqual([29, 'line 29', 12, 40])
+  writeFileSync(join(dir, 'a.ts'), 'x'.repeat(5000))
+  expect(await lookAt(dir, 'a.ts', 1)).toMatchObject({ text: 'x'.repeat(300), first: 1, count: 1 })
+  await expect(lookAt(root, dir)).rejects.toThrow('folder')
+  expect(await existingFiles([join(dir, 'a.ts'), dir, join(dir, 'gone.ts')])).toEqual([true, false, false])
+})
 
 test('a preview is bounded, follows a link, and names what it cannot show', async () => {
   const dir = mkdtempSync(join(root, 'peek-'))

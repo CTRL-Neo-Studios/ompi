@@ -16,6 +16,7 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { background, errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import { baseName } from '~/utils/paths'
+import { sinceLabel } from '~/utils/whats-new'
 import { UPopover } from '#components'
 import { Bare } from '~/utils/bare'
 
@@ -144,7 +145,7 @@ async function onTuiCommand(name: string, args: string, current: () => boolean) 
 const island = useTemplateRef<HTMLElement>('island')
 const dock = useTemplateRef<HTMLElement>('dock')
 const scroller = shallowRef<HTMLElement | null>(null)
-const transcript = useTemplateRef<{ toNewest: () => Promise<void>, away: boolean, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
+const transcript = useTemplateRef<{ toNewest: () => Promise<void>, away: boolean, newsAbove: boolean, toNews: () => void, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
 const pageAway = ref(false)
 onMounted(() => (scroller.value = island.value?.closest<HTMLElement>('.overflow-y-auto') ?? null))
 useEventListener(scroller, 'scroll', () => {
@@ -680,19 +681,35 @@ watch(
             ref="island"
             class="island"
           >
-            <Transition name="to-end">
-              <UButton
-                v-show="transcript?.away ?? pageAway"
-                icon="i-lucide-arrow-down"
-                color="neutral"
-                variant="outline"
-                size="sm"
-                class="to-end absolute left-1/2 rounded-full"
-                :class="strip ? '-top-[68px]' : '-top-10'"
-                aria-label="Scroll to bottom"
-                @click="scrollToEnd"
-              />
-            </Transition>
+            <div
+              class="pointer-events-none absolute inset-x-0 flex justify-center gap-2 *:pointer-events-auto"
+              :class="strip ? '-top-[68px]' : '-top-10'"
+            >
+              <Transition name="to-end">
+                <UButton
+                  v-if="transcript?.newsAbove && newsOf(session)"
+                  icon="i-lucide-arrow-up"
+                  color="neutral"
+                  variant="outline"
+                  size="sm"
+                  class="rounded-full"
+                  :label="sinceLabel(newsOf(session)!.since)"
+                  @click="transcript.toNews()"
+                />
+              </Transition>
+              <Transition name="to-end">
+                <UButton
+                  v-show="transcript?.away ?? pageAway"
+                  icon="i-lucide-arrow-down"
+                  color="neutral"
+                  variant="outline"
+                  size="sm"
+                  class="to-end rounded-full"
+                  aria-label="Scroll to bottom"
+                  @click="scrollToEnd"
+                />
+              </Transition>
+            </div>
             <!-- omp's page, live, over the conversation while a turn works in it (W34). -->
             <BrowserPip
               :session="session"
@@ -749,9 +766,8 @@ watch(
 }
 /* The live line begins 36px into the blur, regardless of the editor's height. */
 .live-backdrop { background: linear-gradient(transparent, var(--blur-tint) 36px); }
-.to-end { translate: -50% 0; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
-.to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
+.to-end-enter-from, .to-end-leave-to { opacity: 0; translate: 0 4px; }
 .crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
 .crew .part { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; text-align: left; white-space: nowrap; transition: color .15s ease-out; }
 .crew .part.lead { flex: 0 1 auto; min-width: auto; }

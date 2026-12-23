@@ -13,6 +13,7 @@ const ui = useUi()
 const newSessionHere = useNewSessionHere()
 const { settings } = useSettings()
 useNotifier()
+useWhatsNew()
 const updater = useUpdater()
 onMounted(() => void updater.offerAtLaunch())
 
@@ -342,6 +343,7 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
       </UContextMenu>
       <UsageDialog />
       <SearchPalette />
+      <LookCard />
     </UDashboardGroup>
   </UApp>
 </template>

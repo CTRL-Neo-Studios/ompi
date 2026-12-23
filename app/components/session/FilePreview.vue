@@ -9,7 +9,8 @@ import type { Lines, Peek } from '~/utils/omp/documents'
 import { revealItem } from '~/utils/menus'
 import { baseName, isAbsolute, join } from '~/utils/paths'
 
-const props = defineProps<{ session: Session, path: string, choose?: boolean }>()
+/** `line` to `lineTo`: shown and selected when it opens. */
+const props = defineProps<{ session: Session, path: string, choose?: boolean, line?: number, lineTo?: number }>()
 const emit = defineEmits<{ close: [lines?: Lines] }>()
 
 const absolute = computed(() => (isAbsolute(props.path) ? props.path : join(props.session.target.cwd, props.path)))
@@ -37,6 +38,16 @@ watch(at, async (path) => {
 const lines = computed(() => (peek.value?.kind === 'text' ? peek.value.text.split(/\r\n?|\n/) : []))
 /** A last line end makes no line of its own, as editors number them. */
 const count = computed(() => Math.max(1, lines.value.length - (lines.value.at(-1) === '' ? 1 : 0)))
+/** Where the named lines are, for the editor. A line past the end is the last. */
+const position = computed(() => {
+  if (!props.line || at.value !== props.path || peek.value?.kind !== 'text') return undefined
+  const text = peek.value.text.replace(/\r\n?/g, '\n')
+  const starts = [0, ...[...text.matchAll(/\n/g)].map(m => m.index + 1)]
+  const from = Math.min(props.line, count.value)
+  const anchor = starts[from - 1]!
+  const end = starts[Math.min(Math.max(props.lineTo ?? 0, from), count.value)] ?? text.length + 1
+  return { selection: { anchor, head: Math.max(anchor, end - 1) }, scroll: { from: anchor, offset: 80 } }
+})
 const range = computed(() => {
   if (!from.value) return undefined
   const clamp = (n: number) => Math.min(count.value, Math.max(1, Math.round(n)))
@@ -103,6 +114,7 @@ const note = computed(() => {
           :name="baseName(at)"
           readonly
           :wrap="false"
+          :position="position"
           @select="selected"
         />
       </div>

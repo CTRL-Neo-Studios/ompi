@@ -13,13 +13,13 @@
 import { basename as pathBase, dirname as pathDirname, isAbsolute, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { homedir } from 'node:os'
 import { documentDelivery } from './document-delivery'
-import { peekDocument } from './documents'
+import { existingFiles, lookAt, peekDocument } from './documents'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
-const VERSION = 30
+const VERSION = 31
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -68,9 +68,12 @@ const RUN_MS = 5 * 60_000
 
 /** Run `program` in `cwd`; never throws on a non-zero exit. What it printed is cut to fit one
  *  bridge reply (`cut`). A program that isn't installed throws "<program> isn't installed". */
-function runQuiet(program: 'git' | 'gh', args: string[], cwd: string): Promise<{ code: number, out: string, err: string, cut: boolean }> {
+function runQuiet(program: 'git' | 'gh', args: string[], cwd: string, input?: string): Promise<{ code: number, out: string, err: string, cut: boolean }> {
   return new Promise((done, fail) => {
-    const p = spawn(program, args, { cwd, env: QUIET_ENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const p = spawn(program, args, { cwd, env: QUIET_ENV, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true })
+    // git can be gone before it has read all of it; its exit says why.
+    p.stdin?.on('error', () => {})
+    p.stdin?.end(input)
     const out: Buffer[] = []
     const err: Buffer[] = []
     let outBytes = 0
@@ -1303,6 +1306,22 @@ export default function ompiBridge(pi: ExtensionApi): void {
     },
     async 'files.peek'(a, ctx) {
       return { peek: await peekDocument(sessionCwd(ctx), str(a.path, 'path')) }
+    },
+    /** A few lines of a file for a card (plans/W79 §4). */
+    async 'files.look'(a, ctx) {
+      return { look: await lookAt(sessionCwd(ctx), str(a.path, 'path'), typeof a.line === 'number' && a.line > 0 ? Math.floor(a.line) : undefined) }
+    },
+    /** What names in a reply are (plans/W79 §3, §5): which absolute paths are files, and the full
+     *  hash of each name that is a commit here. ompi chooses the paths. */
+    async 'files.which'(a, ctx) {
+      const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 500) : [])
+      const names = list(a.commits).filter(n => /^[0-9a-f]{7,40}$/.test(n))
+      const [files, found] = await Promise.all([
+        existingFiles(list(a.paths)),
+        // No repository, or no git: none is a commit.
+        names.length ? runQuiet('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], gitCwd(ctx), `${names.join('\n')}\n`).then(r => r.out.split('\n'), () => []) : [],
+      ])
+      return { files, commits: names.map((_, i) => /^([0-9a-f]{40,64}) commit$/.exec(found[i] ?? '')?.[1] ?? null) }
     },
     async 'files.verify'(a) {
       if (requireSession().isStreaming) throw new Error('Wait for the current turn to finish.')

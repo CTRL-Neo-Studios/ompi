@@ -4,6 +4,7 @@
 // artifacts a reply names in code, which open them (plans/W19-artifact-fold.md §3.3).
 import type { ComarkPlugin, Node } from 'comark'
 import { artifactOfUrl } from '~/utils/omp/artifacts'
+import { commitName, fileName } from '~/utils/omp/file-names'
 
 /** Starts the text of an inline code span that holds maths, then `i` (inline) or `d` (display). */
 const MATH = '\u2063'
@@ -73,8 +74,9 @@ const FILE = /^[^\s/\\]+\.[A-Za-z0-9]{1,5}$/
 /** Marks what `OmpPre`, `OmpCode` and `OmpTable` draw: a fence's source as `drawing`
  *  (```svg) or `diagram` (```mermaid), maths as `math` with `display`, a table's numbers as
  *  `chart`, inline code that may name an artifact as `artifact` (`OmpCode` links it if the
- *  session has one by that name). Runs after highlighting and the security pass, so "Show code"
- *  stays highlighted. */
+ *  session has one by that name), or a file or commit as `names`, a link to a file too (it would
+ *  go nowhere: `linkAction` blocks it). Runs after highlighting and the security pass, so "Show
+ *  code" stays highlighted. */
 export function visualsPlugin(): ComarkPlugin {
   const mark = (nodes: Node[], inPre = false): void => {
     for (const n of nodes) {
@@ -94,6 +96,18 @@ export function visualsPlugin(): ComarkPlugin {
         else {
           const name = artifactOfUrl(text) ?? (FILE.test(text) ? text : undefined)
           if (name) props.artifact = name
+          if (fileName(text) || commitName(text)) props.names = text
+        }
+      }
+      else if (n[0] === 'a' && typeof props.href === 'string' && !/^(?:[a-z][\w+.-]+:|#|\/\/)/i.test(props.href)) {
+        let text = props.href
+        try {
+          text = decodeURIComponent(text)
+        }
+        catch { /* a % of its own */ }
+        if (fileName(text)) {
+          n[0] = 'code'
+          n[1] = { names: text, href: props.href }
         }
       }
       else if (n[0] === 'table') {

@@ -152,6 +152,28 @@ export async function peekDocument(cwd: string, path: string): Promise<Peek> {
   finally { await f.close() }
 }
 
+/** Which of these absolute paths are files now. */
+export const existingFiles = (paths: string[]): Promise<boolean[]> =>
+  Promise.all(paths.map(p => stat(p).then(s => s.isFile(), () => false)))
+
+const LOOK_LINES = 12
+const LOOK_PICTURE = MiB
+export type Look = { kind: 'text', text: string, first: number, count: number, cut: boolean } | Exclude<Peek, { kind: 'text' | 'folder' }>
+/** A few lines around `line` (the start without one) for a card, or a small picture. A line past
+ *  the end shows the end: the file got shorter. */
+export async function lookAt(cwd: string, path: string, line = 1): Promise<Look> {
+  const peek = await peekDocument(cwd, path)
+  if (peek.kind === 'folder') throw new Error('It’s a folder now.')
+  if (peek.kind === 'picture' && peek.size > LOOK_PICTURE) return { kind: 'other', size: peek.size }
+  if (peek.kind !== 'text') return peek
+  const lines = peek.text.split(/\r\n?|\n/)
+  if (lines.length > 1 && !lines.at(-1)) lines.pop()
+  const first = Math.max(1, Math.min(line - 3, lines.length - LOOK_LINES + 1))
+  // One line of a minified file can be the whole of it.
+  const text = lines.slice(first - 1, first - 1 + LOOK_LINES).map(l => l.slice(0, 300)).join('\n')
+  return { kind: 'text', text, first, count: lines.length, cut: peek.cut }
+}
+
 export async function inspectDocuments(cwd: string, paths: string[], limit: number, signal: AbortSignal): Promise<FileInfo[]> {
   if (![0, 5, 10, 25, 50].includes(limit)) throw new Error('Invalid text attachment limit.')
   const files: FileInfo[] = []

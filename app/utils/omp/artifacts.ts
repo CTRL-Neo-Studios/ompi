@@ -38,14 +38,18 @@ export function titleOf(name: string): string {
 /** Shiki's name for a file's language, where the extension isn't it already. */
 const LANGS: Record<string, string> = { htm: 'html', md: 'markdown', yml: 'yaml', sh: 'bash', zsh: 'bash', mjs: 'js', cjs: 'js', mts: 'ts', cts: 'ts' }
 
+export function languageOf(name: string): string {
+  const ext = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+  return LANGS[ext] ?? ext
+}
+
 /** `text` as a Markdown code block in its file's language, fenced with more backticks than any
  *  run inside it, so the block can never close early. */
 export function sourceBlock(name: string, text: string): string {
-  const ext = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
   let longest = 0
   for (const m of text.matchAll(/`+/g)) longest = Math.max(longest, m[0].length)
   const fence = '`'.repeat(Math.max(3, longest + 1))
-  return `${fence}${LANGS[ext] ?? ext}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`
+  return `${fence}${languageOf(name)}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`
 }
 
 /** Lines the user added (in `mine`, not in `before`) that omp's next version (`theirs`) left out

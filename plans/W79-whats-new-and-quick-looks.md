@@ -1,6 +1,6 @@
 # W79 — What's new, and quick looks
 
-Written 22 December 2026. Status: proposed, not agreed, not built. Follows [What earns space](W12-focus.md), [notifications](W60-top-row-and-notifications.md), [the workspace proposals](workspace-refinements.md) §5 (Peek) and [W78](W78-calmer-workspace.md), which left both out.
+Written 22 December 2026. Status: built, see [Results and limits](#results-and-limits). Follows [What earns space](W12-focus.md), [notifications](W60-top-row-and-notifications.md), [the workspace proposals](workspace-refinements.md) §5 (Peek) and [W78](W78-calmer-workspace.md), which left both out.
 
 **Come back and see where new work starts. Point at a file and see it.** Two parts that don't depend on each other; either can ship alone.
 
@@ -103,6 +103,37 @@ The card's manners, for files and commits:
 **Order:** W79.1 needs no bridge change and helps on half of all turns. W79.2 comes before W79.3, because a look needs a link. W79.4 is small once W79.3 is there.
 
 **Risks:** `files.which` reads the disk for names a model wrote, so it is limited to the project and what omp touched, and to one call per finished reply. Links in every reply add work to the busiest view in the app; W79.5 stops the release if scrolling gets slower.
+
+### Probe results (W79.0, 22 December)
+
+- **Leaving is always reported** in a WKWebView window of its own: `blur` when another app comes forward, `blur` and `visibilitychange` when it is minimised, hidden or covered. Timers keep running. Here means focused and visible, both.
+- **Coming back can last a tenth of a second.** Focus arrived and went again as another app took it. A new part that wasn't looked at must survive leaving again.
+- **Looking up names is free**: 50 names in this repository in 0.1 ms, 0.8 ms the first time. git confirms 21 commits in one call in 5 ms.
+- **Not tried:** the lock screen, display sleep and moving to another Space, which would have interrupted the user.
+
+### Results and limits
+
+**New since you left.** `useWhatsNew.ts` notes the last entry and the time as a session stops being in front; `utils/whats-new.ts` works out what came. It counts as new until you've been at it: two seconds in view, or its button. Until then leaving again keeps it, with whatever else comes added. A loop's own prompts don't clear it, only your message does.
+
+**Links.** `utils/omp/file-names.ts` says which file a name can mean, `useFileLinks.ts` asks the bridge (31) about the names in mounted replies, up to 500 at once. A short name shared by two touched files, or by one at the top and one deeper, is no link; nor is one whose only match is gone. Outside the project only files omp touched count. A link in Markdown that names no file reads as plain text.
+
+**Looks.** One card for the window (`LookCard.vue`). It opens once it has something to show. An open menu or dialog, scrolling, a press or another window closes it or keeps it shut. A session put to sleep isn't started for a look.
+
+Changed from the plan:
+
+- The line lands 28 px lower than other jumps: the header's blur hid it at first.
+- `files.look` is a call of its own rather than a range on `files.peek`: it shows lines around one, says how long the file is, and cuts very long lines.
+- Commits use the same call as files to find out which names are real.
+
+Limits:
+
+- A question that is the first thing to come has no line. It is on screen by itself.
+- Reloading or quitting ompi forgets when you left.
+- A name with an unusual form (no folder and no extension, like `Makefile`) isn't a link.
+- Names in an agent's own thread, plans and side answers aren't links, only those in replies.
+- A picture over 1 MiB shows its size in the look, not itself. A click still opens it.
+
+**Checked** in a browser against omp 19.8 with a scripted model: away for less and more than a minute, at the end and further up, one reply and three, left mid-reply, a failure, a question, another tab, a return of 0.1 s; fourteen names of which the right six became links; looks by mouse and keyboard, on a sent file, over a menu, while scrolling, and Escape with a turn running; three layouts by day and two by night, 780×560, reduced motion. Rewind is a unit test. **Native**, in turn with the last commit (W77), four runs each on conversations with 120 file names: scrolling 29–40 ms p95 against 29–31, tab switch 41–46 against 46–47, opening 200 turns 27–36 against 26–35. One scrolling run of 40 aside, no difference. **Not checked:** the lock screen, display sleep and Spaces, a project of several folders on screen (its rules are tested), Windows.
 
 ## 8. Left out
 

@@ -3,6 +3,7 @@
 // §3.2): the name, and what omp did with it. Its menu reveals it or copies the path.
 import { MENTION_CHIPS } from '~/composables/useSessionHere'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
+import { vLook } from '~/utils/looks'
 import { baseName, isAbsolute, join } from '~/utils/paths'
 import { LazyFilePreview } from '#components'
 
@@ -18,6 +19,8 @@ const folder = computed(() => {
   const p = placeFor(session, absolute.value)
   return p?.folder && p.rest ? p.folder : undefined
 })
+/** What omp did with it goes in the card; a folder has none. */
+const look = computed(() => (session && !chip.value?.folder ? { kind: 'file' as const, session, path: absolute.value, note: chip.value?.title } : undefined))
 const overlay = useOverlay()
 // As it is now, which may not be what omp read then.
 const open = () => session && void overlay.create(LazyFilePreview, { destroyOnClose: true }).open({ session, path: props.path })
@@ -25,11 +28,12 @@ const open = () => session && void overlay.create(LazyFilePreview, { destroyOnCl
 
 <template>
   <button
+    v-look="look"
     v-menu="() => [[{ label: 'Open', icon: 'i-lucide-eye', onSelect: open }, revealItem(absolute), copyItem('Copy path', path)]]"
     type="button"
     class="mention"
     :class="{ warn: chip?.warn }"
-    :title="`${path}: ${chip?.title ?? chip?.note ?? ''}`"
+    :title="look ? undefined : `${path}: ${chip?.title ?? chip?.note ?? ''}`"
     aria-haspopup="dialog"
     @click="open"
   >

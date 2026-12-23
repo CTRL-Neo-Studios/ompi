@@ -552,6 +552,7 @@ async function send(mode: 'send' | 'reload' | number | 'reset') {
       else if (message.startsWith('/')) await s.prompt(message, images.value)
       else {
         // Only ordinary main-composer messages use the safe follow-up policy.
+        clearNews(s)
         const submitting = s.submitDraft(message, () => props.session === s && active(), delivery)
         tall.value = false
         void nextTick(() => {

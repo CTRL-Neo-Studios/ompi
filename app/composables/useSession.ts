@@ -50,7 +50,7 @@ import type { ProjectInfo } from '~/composables/useWorkspaces'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
 import { join } from '~/utils/paths'
-import { DOCUMENT_MARKER, Inspection, Peek, type Delivery, type DocumentPanel } from '~/utils/omp/documents'
+import { DOCUMENT_MARKER, Inspection, FileLook, Peek, type Delivery, type DocumentPanel } from '~/utils/omp/documents'
 
 export interface SessionTarget {
   cwd: string
@@ -1765,6 +1765,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     cancelDocument,
     /** A bounded, read-only look at a file or folder (plans/W77 §5). */
     peekFile: afterStart(async (path: string) => (await bridge.call('files.peek', { path }, z.object({ peek: Peek }))).peek),
+    /** A few lines of a file, and which names are files or commits (plans/W79 §3, §4). */
+    lookFile: afterStart(async (path: string, line?: number) => (await bridge.call('files.look', { path, line }, z.object({ look: FileLook }))).look),
+    whichFiles: afterStart((paths: string[], commits: string[]) => bridge.call('files.which', { paths, commits }, z.object({ files: z.array(z.boolean()), commits: z.array(z.string().nullable()) }))),
     inspectDocuments: afterStart((id: string, paths: string[], limit: number) =>
       bridge.call('files.inspect', { id, paths, limit }, Inspection, 120_000)),
     prepareDocuments: afterStart((id: string, inspection: string, mode: string, tokens: number, confirmed: boolean) =>
