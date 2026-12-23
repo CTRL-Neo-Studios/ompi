@@ -140,4 +140,4 @@ Limits:
 - **Hover on tool rows, issues, web links and sessions.** Rows open already, web pages would mean fetching them, and tabs have their own card.
 - **Pinning a look into the side panel** (Peek → Dock in the workspace proposals). A good next step if the looks get used.
 - **What's new across all sessions.** The bell's list and the dots do that.
-- **Focus mode**, dictation and saved prompts: separate items.
+- **Focus mode** and saved prompts: [W80](W80-focus-and-saved-prompts.md).

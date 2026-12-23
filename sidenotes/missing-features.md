@@ -276,7 +276,6 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Templates answered aside | A prompt template with `side: true` is answered outside the transcript. | Templates show in the `/` menu; no aside handling. | The aside answer. |
 | Talking to agents | `@agent message` from the main prompt; `@` also finds live omp sessions on the machine (`task.crossInstance`). | An opened agent can be steered while it runs. | `@agent` from the main composer; a picker of live sessions. |
 | Find in the transcript | A key searches the transcript; others jump to the previous or next prompt you sent. | Built as W42: ⌘F finds in the conversation ("3 of 4", Enter and ⇧Enter); ⌥⌘↑ and ⌥⌘↓ jump between your prompts. | Filling the field from the selection. |
-| Dictation | Record and transcribe (`dictation_start`, `dictation_stop`; `stt.*`, local or cloud models). | No microphone control. | Record into a draft, cancel and review before sending; model and language settings. |
 | Live voice | `/live` in the terminal; RPC `live_start` or `live_connect`, `live_mute`, `live_stop`. | The slash command says "TUI only". | A separate call with mute, end and transcript. |
 | Replies read aloud | `speech.*` (which messages, voice, speed). | Raw keys. | A switch in the session; voice and speed. |
 | How steering is delivered | `steeringMode`, `followUpMode`, `interruptMode` (at once, or after tools finish). | Raw keys. | A labelled setting. |
@@ -345,7 +344,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Limiting providers and models | `disabledProviders`, `enabledModels`, `modelProviderOrder`. | Raw keys. | Switches and an order. |
 | Refresh the model list | `omp models refresh`; it also reports `models.yml` errors. | Read once per app run. | Refresh; the errors. |
 | Sign-in expiring | A warning in the last 7 days of a Claude sign-in. | Nothing. | The warning, with "sign in again". |
-| Roles | Roles for image, speech and dictation too; ordered lists and `@role` aliases; saved globally or per project; new custom roles. | 13 roles, one model each, saved globally. | Those. Also `off` for the default thinking level and `auto` per role. |
+| Roles | Roles for image and speech too; ordered lists and `@role` aliases; saved globally or per project; new custom roles. | 13 roles, one model each, saved globally. | Those. Also `off` for the default thinking level and `auto` per role. |
 | Cycle models | A key steps through `cycleOrder`. | Nothing. | The shortcut and the order. |
 | Presets in a session | `/modelpreset switch <name>` (RPC); `--preset` at start. | Presets are saved and applied in Settings, for new sessions. | Applying one to the open session. |
 | Fallback chains | `retry.fallbackChains` per role, model or provider; usage-aware fallback with a reserve and a confirmation. | Raw keys. | A list per role; the settings as a group. Not checked: whether the confirmation arrives as a dialog. |
@@ -681,7 +680,7 @@ Full tool and subagent recovery still needs an exclusive, fail-if-held restore p
 | Where | What the user still needs | What to respect |
 |---|---|---|
 | Model picker | Show available speeds and actual speed. | `get_state` distinguishes `fastModeSupported`, `fastModeEnabled` and `fastModeActive` (even always-fast), plus Slow support and state. |
-| Composer | Dictate into a draft (drafts are saved since W77). A live voice conversation is a separate action. | `dictationAvailable`, capture IDs and a final transcription event for dictation. With `live_connect` the client owns audio and must actually mute its microphone track. No microphone or account was tested. |
+| Composer | A live voice conversation. | With `live_connect` the client owns audio and must actually mute its microphone track. No microphone or account was tested. |
 | Composer and questions | Respect large-paste preferences; edit a folded paste; paste a picture into an ask answer or note. | 19.8.4 adds `paste.autoFileThreshold` (2,000 lines by default, 0 disables). [ompi](../app/utils/omp/composer-extras.ts) uses a fixed 100-line menu threshold. Check the form response format before promising image answers. |
 | Loaded and Settings | Switch or reconnect an MCP server, see its source and sign-in state; manage registry and learned skills. | `/mcp` advertises these operations. Loaded points to a switch that Settings › MCP servers doesn't have; that editor manages only the user file. Loaded already switches individual skills. |
 

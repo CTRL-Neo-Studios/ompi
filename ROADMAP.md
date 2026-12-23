@@ -69,7 +69,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing planned | |
+| W80 | Focus mode and saved prompts: one switch that leaves only the conversation, and prompts kept as omp's own files. Proposed, waiting for agreement | [plans/W80-focus-and-saved-prompts.md](plans/W80-focus-and-saved-prompts.md) |
 
 ## Later
 

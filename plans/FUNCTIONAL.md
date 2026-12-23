@@ -473,5 +473,5 @@ All four were settled by the user on 5 December 2026.
 
 - File undo for rewind.
 - A provider login flow (`login`, `logout` exist over RPC but no UI is designed for them).
-- Subagent views, goals, todos, dictation, live voice: omp exposes them; the mockup does not use them.
+- Subagent views, goals, todos, live voice: omp exposes them; the mockup does not use them.
 - Anything visual. That is `plans/UI-OVERHAUL.md`.
