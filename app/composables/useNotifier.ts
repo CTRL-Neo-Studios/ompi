@@ -5,6 +5,7 @@
 import { reactive, watch } from 'vue'
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification'
 import { errorText, logError } from '~/utils/background'
+import { focusing } from './useFocusMode'
 import { host } from '~/utils/omp/host'
 import type { HostStatus } from '~/utils/omp/types'
 import { finishedUnseen, notificationFor } from '~/utils/notify'
@@ -98,6 +99,7 @@ export function useNotifier(): void {
       focused: document.hasFocus(),
       frontHandle: tabs.activeSession.value?.handle.value,
       prefs: settings.value.notifications,
+      quiet: focusing.value,
       titleOf: file => (file ? ws.sessionByFile(file)?.title ?? undefined : undefined),
     })
     if (note) say(s, note)

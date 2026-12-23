@@ -32,6 +32,9 @@ export interface UiState {
   composerHeight: Ref<number>
   /** The left sidebar (⌘B) is hidden, as the user last set it. */
   sidebarCollapsed: Ref<boolean>
+  /** Focus mode, and what the pointer brought back in it (`useFocusMode`). */
+  focus: Ref<boolean>
+  peek: Ref<'top' | 'left' | undefined>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
    *  the entry whose turn the outline picks out, or the artifact to open; `lines`, the lines of
    *  the file Git shows to pick out (a review's finding); `quiet`, open an artifact's tab without
@@ -72,6 +75,8 @@ export function useUi(): UiState {
     pinDetails: useLocalStorage('ompi:right-sidebar', false),
     composerHeight: useLocalStorage('ompi:composer-height', 0),
     sidebarCollapsed: useLocalStorage('ompi:left-sidebar-hidden', false),
+    focus: ref(false),
+    peek: ref(),
     viewRequest: ref(),
     modelPickerRequest: ref(0),
     composerInsert: ref(),

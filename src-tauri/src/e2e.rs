@@ -481,6 +481,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             let scope: Scope = arg(&args, "scope")?;
             to_value(commands::set_scope(&s.data, &s.runs, arg(&args, "runKey")?, scope, arg(&args, "planning")?)?)
         }
+        "browser_allow" => to_value(commands::allow_browser(&s.data, &s.runs, arg(&args, "runKey")?)?),
         "workspace_rules_set" => {
             let rules: BTreeMap<String, Policy> = arg(&args, "rules")?;
             to_value(commands::set_workspace_rules(&s.data, &arg::<String>(&args, "workspaceId")?, &rules)?)

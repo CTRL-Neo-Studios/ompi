@@ -33,7 +33,7 @@ async function show(visible: boolean): Promise<void> {
       class="side-note"
     >
       omp's pages show live in ompi: in a small window over the conversation while it works in
-      one, and in a tab of this sidebar each, where you can use them.
+      one, which you can enlarge, and in a tab of this sidebar each. You can use them in both.
     </p>
     <p
       v-else

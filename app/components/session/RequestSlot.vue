@@ -65,6 +65,11 @@ const callByDialog = computed(() => {
   const byId = new Map(calls.map(c => [c.id, c]))
   return new Map([...approvalsByCall(s.dialogs.value, calls)].map(([callId, d]) => [d.id, byId.get(callId)]))
 })
+/** The project a lasting rule is kept in. A conversation without one has nowhere to keep it. */
+const keeper = computed(() => {
+  const w = ws.byId(props.session.target.workspaceId)
+  return w && w.id !== NO_PROJECT ? w : undefined
+})
 const approval = computed(() => {
   const r = shown.value
   if (r?.kind !== 'approval') return undefined
@@ -74,7 +79,8 @@ const approval = computed(() => {
   const v = approvalView(r.dialog, call ? toolCallView(call).subject : undefined, apps)
   // A file in another of the project's folders says which (plans/W66 §3.3); the whole path is on hover.
   const detail = v.detail.replace(/^(File|Path): (.+)$/gm, (_, k: string, p: string) => `${k}: ${placedPath(props.session, p, home.value)}`)
-  return { ...v, detail, fullDetail: v.detail }
+  const holds = (a: ApprovalAction) => !a.always || !!keeper.value
+  return { ...v, actions: v.actions.filter(holds), remember: v.remember.filter(holds), detail, fullDetail: v.detail }
 })
 const { home } = useWorkspaces()
 /** The Remember… menu (Ask and remember's grants, plans/W11). */
@@ -87,18 +93,18 @@ const rememberItems = computed(() => {
 /** "Always allow <tool> here": a workspace rule, then this call approved once. */
 async function alwaysAllow(d: ApprovalDialog) {
   const tool = approvalTool(d)
-  const w = ws.byId(props.session.target.workspaceId)
-  if (tool && w) {
-    const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
-    await ws.setPrefs(w.id, { rules })
-    await host.setWorkspaceRules(w.id, rules)
-  }
+  const w = keeper.value
+  if (!tool || !w) return
+  const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
+  await ws.setPrefs(w.id, { rules })
+  await host.setWorkspaceRules(w.id, rules)
   await props.session.answer(d, approveOnce(d))
-  if (tool) toast.add({ title: `${tool} is always allowed in ${w?.name ?? 'this workspace'}`, icon: 'i-lucide-shield-check' })
+  toast.add({ title: `${tool} is always allowed in ${w.name}`, icon: 'i-lucide-shield-check' })
 }
 
 function act(d: ApprovalDialog, a: ApprovalAction) {
-  if (a.always) void alwaysAllow(d).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
+  if (a.session) void props.session.allowBrowser().then(() => props.session.answer(d, approveOnce(d))).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
+  else if (a.always) void alwaysAllow(d).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
   else if (a.answer) void reply(d, choose(a.answer))
 }
 

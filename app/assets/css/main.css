@@ -240,6 +240,26 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell.no-left > .side:first-child,
 .shell.no-right > .side.right { opacity: 0; pointer-events: none; }
 
+/* Focus mode (plans/W80-focus-mode.md): the tabs and the header are clear until the pointer or the
+   keyboard is there. The row itself stays, to drag the window by, and the header's blur does, for
+   what scrolls under it. */
+.shell > .top-tabs-cell > *, [data-header] > :not(:first-child) { transition: opacity .15s ease-out; }
+.shell.focus-mode:not(.peek-top) > .top-tabs-cell:not(:focus-within) > *,
+.shell.focus-mode:not(.peek-top) [data-header]:not(:focus-within) > :not(:first-child) { opacity: 0; pointer-events: none; }
+.shell > .focus-exit { grid-row: 1; grid-column: 1 / -1; place-self: center end; margin-inline-end: 10px; color: var(--ui-text-dimmed); transition: opacity .15s ease-out; }
+.shell:is(.peek-top, :has(> .top-tabs-cell:focus-within)) > .focus-exit { opacity: 0; pointer-events: none; }
+.shell.peek-left > .side:first-child {
+  z-index: 32;
+  width: 256px;
+  padding-inline-start: 8px;
+  opacity: 1;
+  pointer-events: auto;
+  background: var(--ground);
+  border-radius: 0 10px 10px 0;
+  box-shadow: var(--float-shadow), 0 0 0 1px var(--ui-border);
+}
+@media (prefers-reduced-motion: reduce) { .shell > :is(.top-tabs-cell > *, .focus-exit), [data-header] > * { transition: none; } }
+
 /* Printing a document (plans/W14-artifacts.md §3.2): paper gets the copy the stage puts in the
    body, in the light theme's colours, and nothing of the app. */
 .print-root { display: none; color: var(--ui-text); }
@@ -607,6 +627,7 @@ ol[data-slot="viewport"] { margin-top: 44px; }
 html[data-os="windows"] {
   .shell { grid-template-rows: 32px minmax(0, 1fr); }
   .shell > .top-tabs-cell { padding-right: 140px; }
+  .shell > .focus-exit { margin-inline-end: 150px; }
   /* The toasts' list only (an `ol`); menus and the palette have a `viewport` slot too. */
   ol[data-slot="viewport"] { margin-top: 32px; }
 }

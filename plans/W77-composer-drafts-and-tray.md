@@ -104,4 +104,4 @@ Seen in the test app on 22 December, or read in the code where it says so.
 
 ## 9. Left out
 
-A code-block button, `/skill:` in mid-sentence, lists at the caret and saved prompts ([W80](W80-focus-and-saved-prompts.md)). Each stands alone and can follow. Taken-back messages keep their question on close.
+A code-block button, `/skill:` in mid-sentence, and lists at the caret. Each stands alone and can follow. Taken-back messages keep their question on close.

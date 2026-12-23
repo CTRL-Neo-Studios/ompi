@@ -202,7 +202,8 @@ export function useActions(scope: Ref<string>) {
       items: [
         { label: 'Settings', icon: 'i-lucide-settings', kbds: kbds('settings'), onSelect: () => tabs.open({ kind: 'settings' }) },
         { label: 'Usage', icon: 'i-lucide-gauge', onSelect: () => (u.usageOpen.value = true) },
-        { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: kbds('sidebar'), onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
+        { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: kbds('sidebar'), onSelect: toggleSessions },
+        ...(tabs.active.value?.kind === 'session' ? [{ label: u.focus.value ? 'Leave focus mode' : 'Focus mode', icon: 'i-lucide-focus', kbds: kbds('focus'), onSelect: () => (u.focus.value = !u.focus.value) }] : []),
         ...(tabs.active.value?.kind === 'session' ? [{ label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: kbds('details'), onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) }] : []),
         { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],

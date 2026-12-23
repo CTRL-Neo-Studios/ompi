@@ -277,6 +277,7 @@ export const host = {
    *  length when read. */
   sessionPage: (file: string, before?: number, maxBytes?: number) => invoke<unknown>('session_page', { file, before, maxBytes }),
   setScope: (runKey: string, scope: Scope, planning: boolean) => invoke('scope_set', { runKey, scope, planning }),
+  allowBrowser: (runKey: string) => invoke('browser_allow', { runKey }),
   setWorkspaceRules: (workspaceId: string, rules: Record<string, Policy>) => invoke('workspace_rules_set', { workspaceId, rules }),
 
   /** Fire-and-forget frame; replies arrive on the attached channel. */
@@ -305,4 +306,4 @@ export const host = {
 }
 
 /** What a session needs from the host; tests pass a fake. */
-export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession'>>
+export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession' | 'allowBrowser'>>

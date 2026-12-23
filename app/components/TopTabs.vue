@@ -317,6 +317,26 @@ function onWheel(e: WheelEvent): void {
       </div>
     </div>
     <div class="ends">
+      <UTooltip
+        :text="ui.focus.value ? 'Leave focus mode' : 'Focus mode'"
+        :kbds="kbds('focus')"
+        :content="{ side: 'bottom' }"
+      >
+        <button
+          type="button"
+          class="icon"
+          :class="{ on: focusing }"
+          :disabled="tabs.active.value?.kind !== 'session'"
+          aria-label="Focus mode"
+          :aria-pressed="focusing"
+          @click="ui.focus.value = !ui.focus.value"
+        >
+          <UIcon
+            name="i-lucide-focus"
+            class="size-4"
+          />
+        </button>
+      </UTooltip>
       <UPopover
         v-model:open="bellOpen"
         :content="{ align: 'end', side: 'bottom', sideOffset: 6 }"
@@ -467,6 +487,7 @@ function onWheel(e: WheelEvent): void {
    inset from the row's edge, and the tabs' 14 px fade after them. */
 .ends { display: flex; flex: none; align-items: center; gap: 2px; padding-inline: 8px; }
 .icon { position: relative; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; color: var(--ui-text-dimmed); transition: color .15s ease-out; }
+.icon:disabled { opacity: .4; pointer-events: none; }
 .icon:hover, .icon.on { background: var(--ui-bg-elevated); color: var(--ui-text-highlighted); }
 .icon:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
 .bell .unread { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--ui-primary); }

@@ -65,10 +65,13 @@ export function useLivePages() {
   }
 }
 
-/** What reaches over a live page: menus, listboxes, tooltips, toasts, and modal dialogs anywhere. */
-const OVER = '[role=menu],[role=listbox],[role=dialog],[role=alertdialog],[role=tooltip],[data-state=delayed-open],[data-state=instant-open],li[role=status]'
+/** What reaches over a live page: menus, listboxes, tooltips, toasts, and modal dialogs anywhere.
+ *  What is inert is out of sight: an answered request's card stays in the page, and behind a page
+ *  at full width the whole conversation does. */
+const OVER = '[role=menu],[role=listbox],[role=dialog],[role=alertdialog],[role=tooltip],[data-state=delayed-open],[data-state=instant-open],ol[data-slot=viewport] li,.peek-left > .side:first-child'
 function covered(box: DOMRect): boolean {
   for (const el of document.querySelectorAll(OVER)) {
+    if (el.closest('[inert]')) continue
     if (el.getAttribute('aria-modal') === 'true') return true
     const r = el.getBoundingClientRect()
     if (r.width && r.height && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) return true

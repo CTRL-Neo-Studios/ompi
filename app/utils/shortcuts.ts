@@ -26,6 +26,7 @@ export const SHORTCUTS = {
   prevView: { chord: 'ctrl_shift_tab', label: 'The tab shown longest ago', group: 'App' },
   sidebar: { chord: 'meta_b', label: 'Show or hide sessions', group: 'App' },
   details: { chord: 'meta_\\', label: 'Show or hide details', group: 'App' },
+  focus: { chord: 'meta_shift_b', label: 'Focus mode: only the conversation', group: 'App' },
   terminal: { chord: 'ctrl_`', label: 'Show or hide the terminal', group: 'App' },
   settings: { chord: 'meta_,', label: 'Settings', group: 'App' },
   goToMessage: { chord: 'meta_g', label: 'Go to a message in this session', group: 'App' },

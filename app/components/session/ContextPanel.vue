@@ -452,7 +452,8 @@ function fold(): void {
 function stripKeys(e: KeyboardEvent): void {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
   const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.icon')]
-  const i = all.indexOf(document.activeElement as HTMLElement)
+  // From the strip itself (it has the focus when the panel opens over the conversation), the one lit.
+  const i = document.activeElement === e.currentTarget ? all.findIndex(b => b.classList.contains('on')) : all.indexOf(document.activeElement as HTMLElement)
   if (i < 0) return
   e.preventDefault()
   const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length
@@ -462,7 +463,8 @@ function stripKeys(e: KeyboardEvent): void {
 // Keys for the sidebar the user sees (Settings › Shortcuts); they work while typing.
 const root = useTemplateRef<HTMLElement>('root')
 watch(() => props.floating, (over) => {
-  if (over && !root.value?.contains(document.activeElement)) root.value?.querySelector<HTMLElement>('.icon.on')?.focus()
+  // Not one of its icons: its tooltip would open over the panel, and stop a live page there.
+  if (over && !root.value?.contains(document.activeElement)) root.value?.querySelector<HTMLElement>('.strip')?.focus({ preventScroll: true })
 }, { flush: 'post' })
 const here = () => !folded.value && hasTabs.value
 const whileHere = (fn: () => void) => ({ usingInput: true, handler: () => here() && fn() })
@@ -725,6 +727,7 @@ defineShortcuts(chordMap('Sidebar', {
     <nav
       class="strip"
       role="toolbar"
+      tabindex="-1"
       aria-orientation="vertical"
       aria-label="What the panel shows"
       @keydown="stripKeys"
@@ -853,7 +856,7 @@ defineShortcuts(chordMap('Sidebar', {
 /* The strip (W58 §3.3): on the ground, no border; the views at the top, the tabs under them
    scroll when there are more than the height holds. */
 .strip, .strip-tabs { display: flex; flex-direction: column; align-items: center; gap: 2px; overflow-y: auto; scrollbar-width: none; }
-.strip { flex: none; width: 40px; padding: 5px 0; }
+.strip { flex: none; width: 40px; padding: 5px 0; outline: none; }
 .strip-tabs { flex: 1; min-height: 32px; width: 100%; }
 .icon { position: relative; display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--ui-text-muted); transition: background-color .15s ease-out, color .15s ease-out; }
 .icon.group-start { margin-top: 10px; }

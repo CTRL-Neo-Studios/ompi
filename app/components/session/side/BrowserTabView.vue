@@ -55,7 +55,7 @@ const external = computed(() => /^https?:\/\//i.test(url.value))
       :block="page.block"
       :on="!!active"
       by="side"
-      class="shot aspect-[16/10]"
+      class="shot aspect-[16/10] max-h-[calc(100dvh-10rem)]"
     />
     <template v-else>
       <div

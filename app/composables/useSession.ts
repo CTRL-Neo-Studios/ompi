@@ -1834,6 +1834,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       scope.value = next
       await api.setScope(runKey, next, planning.value)
     },
+    /** Use the browser without asking while this process runs. */
+    allowBrowser: async (): Promise<void> => void await api.allowBrowser?.(runKey),
     setPlanning: afterStart(setPlanning),
     /** Pending editors flush before their tab closes. A failed save keeps the tab open. */
     artifactSaves,

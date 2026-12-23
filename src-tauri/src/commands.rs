@@ -25,6 +25,9 @@ pub struct Runs(Mutex<HashMap<String, RunScope>>);
 pub struct RunScope {
     pub scope: Scope,
     pub planning: bool,
+    /// The browser is allowed for this process, as omp's own session answers are.
+    #[serde(skip)]
+    pub browser: bool,
 }
 
 #[derive(Serialize)]
@@ -651,7 +654,7 @@ fn iso_of(ms: i64) -> String {
 fn reattach(host: &Host, runs: &Runs, args: &OpenArgs) -> Option<OpenResult> {
     let handle = host.live_handle(&args.run_key)?;
     let omp_version = host.omp_version(handle)?;
-    let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning });
+    let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning, browser: false });
     Some(OpenResult::Open(Opened { handle, omp_version, reattached: true, run }))
 }
 
@@ -714,7 +717,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     let ws = overlays::workspace_path(&ctx.data, &args.workspace_id)?;
     overlays::write_atomic(&ws, &overlays::workspace_body(&args.rules))?;
     let run = overlays::run_path(&ctx.data, &args.run_key)?;
-    overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning))?;
+    overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning, false))?;
     // omp's pages in ompi's window, unless the setting is off (plans/W34-browser-pip.md, W34.D7).
     let mut env = omp.env.clone();
     // The bridge's `ompi_report` tool appends here: what omp found missing or wrong in ompi.
@@ -742,7 +745,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         extensions: vec![ctx.bridge],
         owned_files: vec![run],
     };
-    let run = RunScope { scope: args.scope, planning: args.planning };
+    let run = RunScope { scope: args.scope, planning: args.planning, browser: false };
     let handle = match host.open(ctx.events, spawn).await {
         Ok(handle) => handle,
         Err(error) => {
@@ -914,9 +917,25 @@ pub async fn omp_blob(hash: String) -> Res<String> {
 }
 
 pub fn set_scope(data: &Path, runs: &Runs, run_key: String, scope: Scope, planning: bool) -> Res<()> {
-    overlays::write_atomic(&overlays::run_path(data, &run_key)?, &overlays::run_body(scope, planning))?;
-    runs.0.lock().insert(run_key, RunScope { scope, planning });
+    let browser = runs.0.lock().get(&run_key).is_some_and(|r| r.browser);
+    write_run(data, runs, run_key, RunScope { scope, planning, browser })
+}
+
+fn write_run(data: &Path, runs: &Runs, run_key: String, run: RunScope) -> Res<()> {
+    overlays::write_atomic(&overlays::run_path(data, &run_key)?, &overlays::run_body(run.scope, run.planning, run.browser))?;
+    runs.0.lock().insert(run_key, run);
     Ok(())
+}
+
+/// Allow the browser for a session that is running (`overlays::run_body`).
+pub fn allow_browser(data: &Path, runs: &Runs, run_key: String) -> Res<()> {
+    let run = runs.0.lock().get(&run_key).copied().ok_or("This session isn't running.")?;
+    write_run(data, runs, run_key, RunScope { browser: true, ..run })
+}
+
+#[tauri::command]
+pub fn browser_allow(app: AppHandle, runs: State<'_, Runs>, run_key: String) -> Res<()> {
+    allow_browser(&app_data(&app)?, runs.inner(), run_key)
 }
 
 #[tauri::command]

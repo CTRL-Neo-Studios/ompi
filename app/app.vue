@@ -14,6 +14,7 @@ const newSessionHere = useNewSessionHere()
 const { settings } = useSettings()
 useNotifier()
 useWhatsNew()
+useEdges()
 const updater = useUpdater()
 onMounted(() => void updater.offerAtLaunch())
 
@@ -62,7 +63,8 @@ defineShortcuts({
     reopenView: always(() => tabs.reopenClosed()),
     nextView: always(() => tabs.cycle(1)),
     prevView: always(() => tabs.cycle(-1)),
-    sidebar: always(() => (ui.sidebarCollapsed.value = !ui.sidebarCollapsed.value)),
+    sidebar: always(toggleSessions),
+    focus: always(() => tabs.activeSession.value && (ui.focus.value = !ui.focus.value)),
     details: always(() => hasDetails.value && (ui.sidePanelOpen.value = !ui.sidePanelOpen.value)),
     // The session's terminal (plans/W41-terminal.md): shown, or the sidebar closed again.
     terminal: always(() => {
@@ -88,13 +90,23 @@ const wideForLeft = useMediaQuery('(min-width: 720px)')
 const hasDetails = computed(() => tabs.active.value?.kind === 'session')
 const showRight = computed(() => hasDetails.value && ui.sidePanelOpen.value)
 // Snapshot before any openView request to the newly activated session, even in the same tick.
+// In focus mode it starts closed, and what happens to it there isn't kept.
 const inspectors = new WeakMap<Session, { open: boolean, wide: boolean }>()
-watch(tabs.activeSession, (session, previous) => {
-  if (previous) inspectors.set(previous, { open: ui.sidePanelOpen.value, wide: ui.stageWide.value })
-  const saved = session && inspectors.get(session)
-  ui.sidePanelOpen.value = saved?.open ?? (!!session && ui.pinDetails.value)
+const keepInspector = (s: Session) => inspectors.set(s, { open: ui.sidePanelOpen.value, wide: ui.stageWide.value })
+function showInspector(s: Session | undefined): void {
+  const saved = s && !ui.focus.value ? inspectors.get(s) ?? { open: ui.pinDetails.value, wide: false } : undefined
+  ui.sidePanelOpen.value = saved?.open ?? false
   ui.stageWide.value = saved?.wide ?? false
+}
+watch(tabs.activeSession, (session, previous) => {
+  if (previous && !ui.focus.value) keepInspector(previous)
+  showInspector(session)
 }, { immediate: true, flush: 'sync' })
+watch(ui.focus, (on) => {
+  const s = tabs.activeSession.value
+  if (on && s) keepInspector(s)
+  showInspector(s)
+}, { flush: 'sync' })
 
 /** Session views shown, each with its strip and side panel, kept so the panel keeps its state
  *  across switches. */
@@ -137,8 +149,8 @@ const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
 const stageWide = computed(() => showRight.value && ui.stageWide.value && viewNow.value === 'artifact')
 // If the split won't fit, float over the unchanged transcript instead of shrinking either pane.
 const canDock = computed(() => !viewNow.value || panelMax.value >= viewMin(viewNow.value))
-const floating = computed(() => showRight.value && !stageWide.value && !canDock.value)
-const showLeft = computed(() => leftFits.value && (wideForRight.value || !showRight.value || floating.value))
+const floating = computed(() => showRight.value && !stageWide.value && (focusing.value || !canDock.value))
+const showLeft = computed(() => !focusing.value && leftFits.value && (wideForRight.value || !showRight.value || floating.value))
 const panelPx = computed(() => {
   const v = viewNow.value
   if (!v) return undefined
@@ -243,20 +255,20 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
         <div
           ref="shell"
           class="shell"
-          :class="{ 'no-left': !showLeft, 'no-right': !hasDetails, 'stage-wide': stageWide, resizing }"
-          :style="panelPx ? { '--right': `${showRight && !floating ? panelPx + STRIP : STRIP}px`, '--right-inner': `${panelPx + STRIP}px` } : undefined"
+          :class="{ 'no-left': !showLeft, 'no-right': !hasDetails || (focusing && !showRight), 'stage-wide': stageWide, resizing, 'focus-mode': focusing, [`peek-${ui.peek.value}`]: focusing && ui.peek.value }"
+          :style="panelPx ? { '--right': `${showRight && !floating ? panelPx + STRIP : focusing ? 8 : STRIP}px`, '--right-inner': `${panelPx + STRIP}px` } : undefined"
           @pointerdown.capture="onPointerDown"
           @contextmenu.capture="onContextMenu"
         >
           <AppSidebar
             class="side"
-            :inert="!showLeft || floating"
+            :inert="!(focusing && ui.peek.value === 'left') && (!showLeft || floating)"
           />
 
           <main
             ref="panel"
             class="panel"
-            :class="{ bare: !showLeft && !showRight }"
+            :class="{ bare: !showLeft && (!showRight || focusing) }"
             :inert="stageWide || floating"
           >
             <!-- Technical's window field. Clean and Digitization draw inside the composer. -->
@@ -301,7 +313,7 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
             class="side right"
             :class="{ floating }"
             aria-label="Conversation details"
-            :inert="!hasDetails"
+            :inert="!hasDetails || (focusing && !showRight)"
           >
             <button
               v-if="floating"
@@ -339,6 +351,21 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
           <!-- The top row (plans/W58-shell.md §3.2), across the whole window from the window's
              buttons (plans/W62 §3.1); its empty part drags the window. -->
           <TopTabs class="top-tabs-cell" />
+          <UTooltip
+            v-if="focusing"
+            text="Leave focus mode"
+            :kbds="kbds('focus')"
+          >
+            <UButton
+              icon="i-lucide-minimize"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              class="focus-exit"
+              aria-label="Leave focus mode"
+              @click="ui.focus.value = false"
+            />
+          </UTooltip>
         </div>
       </UContextMenu>
       <UsageDialog />

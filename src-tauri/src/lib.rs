@@ -187,6 +187,7 @@ pub fn run() {
             commands::drafts_bytes,
             commands::drafts_clear,
             commands::scope_set,
+            commands::browser_allow,
             commands::workspace_rules_set,
             commands::omp_config_list,
             commands::omp_config_set,

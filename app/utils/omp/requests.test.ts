@@ -83,6 +83,14 @@ describe('approval cards', () => {
     expect(approvalView(approval(['Approve', 'Deny'], 'Allow tool: edit'), 'notes.md').detail).toBe('notes.md')
   })
 
+  test('the browser can be allowed for the session, which omp\'s card leaves out for it', () => {
+    const labels = (d: ApprovalDialog) => approvalView(d).actions.map(a => a.label)
+    expect(labels(approval(['Approve', 'Deny'], 'Allow tool: browser\nopen'))).toEqual(['Allow once', 'Allow for this session', 'Always allow here', 'Deny'])
+    // A command omp insists on asking about every time stays so.
+    expect(labels(approval(['Approve', 'Deny']))).toEqual(['Allow once', 'Always allow here', 'Deny'])
+    expect(labels(approval(['Approve', 'Approve browser for this session', 'Deny'], 'Allow tool: browser\nopen')).filter(l => l === 'Allow for this session')).toHaveLength(1)
+  })
+
   test('Ask and remember: Allow once, then each grant named in the Remember menu, then Deny (W7\'s choices)', () => {
     const folder = '/private/var/folders/w/notes'
     const v = approvalView(approval([`Approve Directory: ${folder}`, 'Approve File', `Always Approve Directory: ${folder}`, 'Always Approve File', 'Approve Once', 'Deny'], `Allow tool: write\nReason: target not yet approved\nPath: notes/hello.txt\nFolder: ${folder}`))
