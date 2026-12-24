@@ -144,6 +144,7 @@ const Breakdown = z.object({
   autoCompactBufferTokens: z.number().catch(0),
   freeTokens: z.number().catch(0),
   categories: z.array(z.object({ label: z.string(), tokens: z.number() })).catch([]),
+  tools: z.array(z.object({ name: z.string(), tokens: z.number(), calls: z.number() })).optional().catch(undefined),
   unavailable: z.string().optional(),
 })
 
@@ -2250,7 +2251,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await api.request(need(), { type: 'set_label', entryId, ...(label ? { label } : {}) })
       await syncEntries()
     },
-    contextBreakdown: afterStart(() => bridge.call('context', {}, Breakdown)),
+    /** `detail`: with tool output by tool. */
+    contextBreakdown: afterStart((detail?: boolean) => bridge.call('context', { detail }, Breakdown)),
     async refreshModelOverrides(file: string): Promise<boolean> {
       if (handle.value === undefined || streaming.value || admitting.value || controlBusy.value || pendingPrompt.value) return false
       return withControl(async () => {

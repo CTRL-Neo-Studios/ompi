@@ -168,6 +168,23 @@ const VERBS: Record<string, [string, string, string?]> = {
   wait: ['Waiting', 'Waited'],
 }
 
+/** All of a tool's calls together, where its verb needs an object. */
+const CALLS: Record<string, string> = {
+  read: 'Read files',
+  write: 'Wrote files',
+  edit: 'Edited files',
+  bash: 'Ran commands',
+  ask_in_terminal: 'Asked in the terminal',
+  grep: 'Searched text',
+  glob: 'Found files',
+  find: 'Looked for code',
+  web_search: 'Searched the web',
+  browser: 'Used the browser',
+  task: 'Ran tasks',
+  ask: 'Asked you',
+}
+export const callsLabel = (name: string): string => CALLS[name] ?? VERBS[name]?.[1] ?? name
+
 /** Tools whose row names what they read, looked for or opened: that is clearer than why. Any
  *  other call that came with an intent says the intent (plans/W32-work-rows.md W32.D2). */
 const NAMES_TARGET = new Set(['read', 'grep', 'glob', 'find', 'web_search', 'browser', 'task', 'ask'])

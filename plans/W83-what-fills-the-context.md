@@ -1,6 +1,6 @@
 # W83 — What fills the context
 
-Written 24 December 2026. Status: proposed. Follows [making room in the context](W82-keys-and-context.md).
+Written 24 December 2026. Status: agreed, and built the same day (§10). Follows [making room in the context](W82-keys-and-context.md).
 
 **Say what in the conversation takes the room, so you know what is worth dropping.** Today 90 to 97% of it is one row called “Messages”.
 
@@ -113,3 +113,19 @@ Nothing new shows on its own.
 - **Dropping one tool's output, or one file.** omp drops by age, not by tool.
 - **Warnings when one tool takes much.** The live line near full is enough.
 - **Windows:** nothing here is different there, and it will not have been seen there.
+
+## 10. Results and limits
+
+**Built as planned, but for two texts.**
+
+- **Make room doesn't say what a drop would free.** §4's “Up to about 209k tokens” was wrong. On copies of ten more sessions the drop freed more than that in seven, because it takes the thinking around the output with it: 53k listed and 130k freed in one, 112k listed and 73k freed in another. It now says how much tool output there is: “Tool output is about 209k tokens now.”
+- **“Everything else”** instead of “Your messages, replies, thinking”, which didn't fit the column. Resting on it says what it holds.
+
+**Seen in the interface, with a scripted model on omp 19.8.14:** the split after each turn; Tool output to Make room; a drop, 48.9k to 19.8k; two compactions, counted, and the newest gone to; a reload; 780 px wide. A to-do list made from code showed while that step was still running, 6 s before the turn ended.
+
+**On copies of your sessions:** the split added up in all ten. Asking for it took 56 to 72 ms, there and back.
+
+- During a turn the rows are hidden, as before: omp is asked only between turns.
+- “2 times or more” shows when a very long conversation isn't loaded whole.
+- The line after dropping thinking is tested, not seen: the scripted model doesn't think.
+- W82's line after dropping old tool output keeps omp's own figures. They were close in §1, but for one session.

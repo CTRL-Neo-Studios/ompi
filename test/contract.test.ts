@@ -6,7 +6,7 @@
 //   OMPI_CONTRACT=1 OMPI_CONTRACT_MODEL=ollama/gemma4:latest OMPI_OMP=/path/to/omp bun test test/contract.test.ts
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { parseFrame } from '../app/utils/omp/frames'
@@ -17,6 +17,8 @@ import { labels } from '../app/utils/omp/transcript'
 import { GitDiff, GitStatus, RunResult, Worktrees, hunkPatch } from '../app/utils/omp/git'
 import { SessionStats, StatsReport, UsageReport } from '../app/utils/omp/usage'
 import { Roster } from '../app/utils/omp/roster'
+import { messagesSplit } from '../app/utils/omp/sidebar'
+import type { ContextBreakdown } from '../app/utils/omp/types'
 import { BRIDGE, type OmpProcess, startOmp } from './omp-rpc'
 
 /** A plugin's extension that answers its view (Creator Mode). */
@@ -88,7 +90,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 32, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 33, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -109,6 +111,41 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     const keys = KeyProviders.parse(await omp.bridge('keyProviders')).providers
     expect(keys.find(k => k.id === 'openai')?.env).toBe('OPENAI_API_KEY')
   })
+
+  test('tool output comes by tool when asked for, as totals and never as text (plans/W83)', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-context-')))
+    const file = join(dir, 's.jsonl')
+    const at = new Date().toISOString()
+    let parentId: string | null = null
+    const entry = (id: string, message: object) => {
+      const e = { type: 'message', id, parentId, timestamp: at, message: { timestamp: Date.now(), ...message } }
+      parentId = id
+      return e
+    }
+    const call = (id: string, name: string, text: string) => [
+      entry(`a-${id}`, { role: 'assistant', content: [{ type: 'toolCall', id, name, arguments: { path: 'x' } }], api: 'openai-completions', provider: 'ollama', model: 'x', stopReason: 'toolUse', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }),
+      entry(`r-${id}`, { role: 'toolResult', toolCallId: id, toolName: name, content: [{ type: 'text', text }], isError: false }),
+    ]
+    writeFileSync(file, [
+      { type: 'session', version: 3, id: Bun.randomUUIDv7(), timestamp: at, cwd: dir },
+      entry('u1', { role: 'user', content: 'look around' }),
+      ...call('c1', 'read', 'SECRET_TEXT word '.repeat(400)),
+      ...call('c2', 'read', 'more words '.repeat(100)),
+      ...call('c3', 'bash', 'a line '.repeat(50)),
+    ].map(e => JSON.stringify(e)).join('\n') + '\n')
+    const seeded = await startOmp({ omp: process.env.OMPI_OMP, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', cwd: dir, extensions: [BRIDGE], args: ['--session', file] })
+    try {
+      expect(await seeded.bridge('context')).not.toHaveProperty('tools')
+      const b = await seeded.bridge('context', { detail: true }) as unknown as ContextBreakdown
+      expect(b.tools).toMatchObject([{ name: 'read', calls: 2 }, { name: 'bash', calls: 1 }])
+      expect(JSON.stringify(b)).not.toContain('SECRET_TEXT')
+      expect(messagesSplit(b)).toMatchObject({ output: b.tools!.reduce((n, t) => n + t.tokens, 0) })
+    }
+    finally {
+      await seeded.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   test('the bridge gives omp its comments, terminal and report tools, always loaded (plans/W14-artifacts.md §3.3)', async () => {
     const state = JSON.stringify(await data({ type: 'get_state' }))

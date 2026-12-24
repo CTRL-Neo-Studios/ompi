@@ -253,7 +253,9 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
         const m = e.data.marker
         if (!m) return undefined
         const only = (kind: string) => e.data.ops.every(o => o.kind === kind)
-        const what = only('images') ? 'pictures' : only('thinking') ? 'thinking' : 'old tool output'
+        // omp's count of freed thinking can be far off what its provider counts (plans/W83 §1).
+        if (only('thinking')) return { icon: 'i-lucide-shrink', text: 'Dropped thinking · the model no longer sees it' }
+        const what = only('images') ? 'pictures' : 'old tool output'
         return { icon: 'i-lucide-shrink', text: `Dropped ${what} · ${k(m.tokensBefore)} → ${k(Math.max(0, m.tokensBefore - m.tokensFreed))} tokens · the model no longer sees it` }
       }
       if (e.customType !== 'memory_recall') return undefined

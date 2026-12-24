@@ -37,3 +37,27 @@ export function contextDots(parts: readonly { tokens: number }[], window: number
 export function contextParts(b: ContextBreakdown): { label: string, tokens: number }[] {
   return b.categories.filter(c => c.tokens > 0)
 }
+
+export interface MessagesSplit {
+  output: number
+  /** The five largest tools. */
+  tools: { name: string, tokens: number, calls: number }[]
+  others?: { count: number, tokens: number }
+  /** Messages, replies and thinking: what is left. omp's own figure for thinking can be far off
+   *  what its provider counts (plans/W83-what-fills-the-context.md §1), so it isn't shown. */
+  rest: number
+}
+
+/** What Messages hold: tool output by tool, and the rest. Nothing when omp's estimate of the
+ *  output doesn't fit in them. */
+export function messagesSplit(b: ContextBreakdown): MessagesSplit | undefined {
+  const messages = b.categories.find(c => c.label === 'Messages')?.tokens ?? 0
+  const all = (b.tools ?? []).filter(t => t.tokens > 0).sort((x, y) => y.tokens - x.tokens)
+  const sum = (list: typeof all) => list.reduce((n, t) => n + t.tokens, 0)
+  const output = sum(all)
+  if (!output || output > messages) return undefined
+  // One more tool is a row of its own rather than "1 more tool".
+  const tools = all.slice(0, all.length === 6 ? 6 : 5)
+  const left = all.slice(tools.length)
+  return { output, tools, ...(left.length && { others: { count: left.length, tokens: sum(left) } }), rest: messages - output }
+}

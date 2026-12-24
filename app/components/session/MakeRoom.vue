@@ -3,10 +3,12 @@
 // Context, and from the live line's context part.
 import type { Session } from '~/composables/useSession'
 import { roomDrops, roomMethods } from '~/utils/omp/room'
+import { messagesSplit } from '~/utils/omp/sidebar'
 import { errorText } from '~/utils/background'
 import { openView } from '~/composables/useUi'
 
-const props = defineProps<{ session: Session, fromLine?: boolean }>()
+/** `drop`: opened to drop this. */
+const props = defineProps<{ session: Session, fromLine?: boolean, drop?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const toast = useToast()
 
@@ -14,14 +16,23 @@ const toast = useToast()
 const AUTO = 'automatic'
 const methods = computed(() => [{ value: AUTO, label: 'Automatic', description: 'The first that works, in the order set in Settings.', note: true }, ...roomMethods(props.session.commands.value)])
 const drops = computed(() => roomDrops(props.session.commands.value))
-const how = ref<'summary' | 'drop'>('summary')
+const how = ref<'summary' | 'drop'>(drops.value.some(d => d.value === props.drop) ? 'drop' : 'summary')
 const method = ref(AUTO)
 const keep = ref('')
-const what = ref<string>()
+const what = ref(props.drop)
 watchEffect(() => (what.value ??= drops.value[0]?.value))
 const picked = computed(() => methods.value.find(m => m.value === method.value))
 const dropped = computed(() => drops.value.find(d => d.value === what.value))
 const wait = computed(() => !props.session.roomFree.value)
+
+// How much tool output there is, not what a drop frees: that can be more, with the thinking around
+// it, or less (plans/W83-what-fills-the-context.md §10). Thinking and pictures have no figure that holds.
+const output = ref<number>()
+if (props.session.caps.value.context) {
+  void props.session.contextBreakdown(true).then(b => (output.value = messagesSplit(b)?.output), () => undefined)
+}
+const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 0 })
+const dropHelp = computed(() => (what.value === 'elide' && output.value ? `${dropped.value?.description} Tool output is about ${tokens.format(output.value).toLowerCase()} tokens now.` : dropped.value?.description))
 
 async function go() {
   const room = how.value === 'drop' && what.value
@@ -80,7 +91,7 @@ async function go() {
       v-else
       label="What to drop"
       size="sm"
-      :help="dropped?.description"
+      :help="dropHelp"
     >
       <USelect
         v-model="what"

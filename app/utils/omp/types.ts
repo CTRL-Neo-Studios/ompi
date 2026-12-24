@@ -205,5 +205,7 @@ export interface ContextBreakdown {
   autoCompactBufferTokens: number
   freeTokens: number
   categories: { label: string, tokens: number }[]
+  /** Tool output by tool, largest first, when asked for. omp's estimates. */
+  tools?: { name: string, tokens: number, calls: number }[]
   unavailable?: string
 }

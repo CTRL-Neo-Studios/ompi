@@ -4,6 +4,7 @@
 import { z } from 'zod'
 import { AgentProgress } from './agents'
 import { Dialog, Goal, Message, SlashCommand, ToolResult } from './schema'
+import { TodoPhase } from './todos'
 
 const ui = z.discriminatedUnion('method', [
   z.object({ method: z.literal('cancel'), id: z.string(), targetId: z.string() }),
@@ -35,6 +36,8 @@ const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool_execution_start'), toolCallId: z.string(), toolName: z.string(), args: z.record(z.string(), z.unknown()).catch({}), intent: z.string().optional() }),
   z.object({ type: z.literal('tool_execution_update'), toolCallId: z.string(), toolName: z.string(), partialResult: ToolResult }),
   z.object({ type: z.literal('tool_execution_end'), toolCallId: z.string(), toolName: z.string(), result: ToolResult, isError: z.boolean().optional() }),
+  // The list changed outside the `todo` tool's own result: from code omp ran, `/todo`, `set_todos`.
+  z.object({ type: z.literal('todo_updated'), phases: z.array(TodoPhase) }),
   z.object({ type: z.literal('prompt_result'), id: z.string().optional(), agentInvoked: z.boolean() }),
   z.object({ type: z.literal('session_settled') }),
   z.object({ type: z.literal('queue_update'), steering: z.array(z.string()), followUp: z.array(z.string()) }),

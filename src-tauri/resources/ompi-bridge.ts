@@ -19,7 +19,7 @@ import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
-const VERSION = 32
+const VERSION = 33
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -618,8 +618,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
 
   // Loaded on first use. Dynamic on purpose: a static import of this omp internal would stop
   // the whole bridge from loading if a future omp moves it. omp only resolves literal specifiers.
-  let contextModule: Promise<{ computeSessionContextBreakdown?(s: AgentSession, o: object): ContextBreakdown }> | undefined
+  let contextModule: Promise<{ computeSessionContextBreakdown?(s: AgentSession): ContextBreakdown }> | undefined
   const loadContext = () => (contextModule ??= import('@oh-my-pi/pi-coding-agent/session/context-usage-runtime'))
+  let contextViewModule: Promise<{ buildSessionContextView?(s: AgentSession, b: ContextBreakdown): { categories: { id: string, children?: { label: string, tokens: number, entries: unknown[] }[] }[] } }> | undefined
+  const loadContextView = () => (contextViewModule ??= import('@oh-my-pi/pi-coding-agent/session/context-view'))
   // omp's registry of the browser tabs its `eval` prelude manages. Module state: this import
   // resolves to the instance omp itself uses.
   let tabsModule: Promise<{ listTabs?(): BrowserTab[], releaseTab?(name: string): Promise<boolean> }> | undefined
@@ -2090,18 +2092,22 @@ export default function ompiBridge(pi: ExtensionApi): void {
       }
     },
 
-    async context() {
+    // `detail`: tool output by tool as well (plans/W83-what-fills-the-context.md). Totals only:
+    // omp's view holds the conversation's text, which stays here.
+    async context(args) {
       const s = requireSession()
       try {
         const mod = await loadContext()
         if (!mod.computeSessionContextBreakdown) throw new Error('the context breakdown is unavailable in this omp version')
-        const b = mod.computeSessionContextBreakdown(s, { snapcompactSavings: false })
+        const b = mod.computeSessionContextBreakdown(s)
+        const view = args.detail ? await loadContextView().then(m => m.buildSessionContextView?.(s, b), () => undefined) : undefined
         return {
           contextWindow: b.contextWindow,
           usedTokens: b.usedTokens,
           autoCompactBufferTokens: b.autoCompactBufferTokens ?? 0,
           freeTokens: b.freeTokens ?? 0,
           categories: (b.categories ?? []).map(c => ({ label: c.label, tokens: c.tokens })),
+          tools: view?.categories.find(c => c.id === 'tool-output')?.children?.map(t => ({ name: t.label, tokens: t.tokens, calls: t.entries.length })),
         }
       }
       catch (e) {

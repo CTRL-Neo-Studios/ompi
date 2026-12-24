@@ -1022,7 +1022,8 @@ mod tests {
         let file = format!("{agent}/sessions/-old/a.jsonl");
         assert_eq!(resume_path(&agent, &file, true), None);
         assert_eq!(resume_path(&agent, &file, false).as_deref(), Some(file.as_str()));
-        let moved = format!("{agent}/sessions/-proj/a.jsonl");
+        // Joined one by one: Windows gives it back with its own separator.
+        let moved = Path::new(&agent).join("sessions").join("-proj").join("a.jsonl").to_string_lossy().into_owned();
         std::fs::write(&moved, r#"{"type":"session","id":"a"}"#).unwrap();
         assert_eq!(resume_path(&agent, &file, false), Some(moved));
     }
@@ -1076,7 +1077,7 @@ mod tests {
     fn copy_preserves_every_branch_and_activates_the_saved_position_only() {
         let (d, agent) = store();
         let source = d.path.join("sessions/-proj/source session.jsonl");
-        let copy = d.path.join("sessions/-proj/now_new.jsonl");
+        let copy = d.path.join("sessions").join("-proj").join("now_new.jsonl");
         let fork = r#"{"type":"session","id":"new","cwd":"/p","parentSession":"s","forkTrigger":"fork"}"#;
         let goal = r#"{"type":"mode_change","id":"g","parentId":"a","mode":"goal"}"#;
         let clear = r#"{"type":"reset_boundary","id":"r","parentId":"a"}"#;

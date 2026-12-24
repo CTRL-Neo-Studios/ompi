@@ -189,6 +189,11 @@ describe('session reducer', () => {
     expect(fromState.state.todos).toEqual(info.todoPhases!)
     const failed = run(frames([{ type: 'tool_execution_end', toolCallId: 'c', toolName: 'todo', isError: true, result: { content: [], details: { phases: [] } } }]), fromState.state)
     expect(failed.state.todos).toEqual(fromState.state.todos)
+    // Changed outside the tool: shown at once, an emptied list too; one that can't be read is left.
+    const outside = run(frames([{ type: 'todo_updated', phases: [{ name: 'P', tasks: [{ content: 'a', status: 'completed' }] }] }]), fromState.state)
+    expect(outside.state.todos).toEqual([{ name: 'P', tasks: [{ content: 'a', status: 'completed' }] }])
+    expect(run(frames([{ type: 'todo_updated', phases: [] }]), outside.state).state.todos).toEqual([])
+    expect(run(frames([{ type: 'todo_updated' }]), outside.state).state.todos).toEqual(outside.state.todos)
     const older = run([{ type: 'state', info: { ...info, todoPhases: undefined } }], fromState.state)
     expect(older.state.todos).toEqual(fromState.state.todos)
     // A dropped task leaves the count; the current task is the one in progress, else the next.

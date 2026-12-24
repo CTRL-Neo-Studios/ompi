@@ -61,7 +61,7 @@ export interface SessionCore {
   live: LiveTurn
   /** Agents the task tool started, as the frames report them (see `agents.ts`). */
   agents: AgentsState
-  /** The agent's to-do list: `get_state`'s, then each `todo` result's. */
+  /** The agent's to-do list: `get_state`'s, then each `todo` result's and `todo_updated`'s. */
   todos: TodoPhase[]
   /** Background jobs, as the bridge last reported them (`jobs.ts`). */
   jobs: Jobs
@@ -309,7 +309,7 @@ function ended(s: SessionCore): SessionCore {
 
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
   const agents = agentsOnFrame(before.agents, f, at)
-  const todos = f.type === 'tool_execution_end' && f.toolName === 'todo' && !f.isError ? todosOf(f.result.details) : undefined
+  const todos = f.type === 'todo_updated' ? f.phases : f.type === 'tool_execution_end' && f.toolName === 'todo' && !f.isError ? todosOf(f.result.details) : undefined
   const out = f.type === 'tool_execution_update' ? jobOutput(f.partialResult) : undefined
   const jobLines = out && out.line !== before.jobLines[out.jobId] ? { ...before.jobLines, [out.jobId]: out.line } : undefined
   const s = agents || todos || jobLines ? { ...before, ...(agents && { agents }), ...(todos && { todos }), ...(jobLines && { jobLines }) } : before
