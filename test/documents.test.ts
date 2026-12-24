@@ -174,8 +174,9 @@ test('cancelling inspection or preparation cannot yield a snapshot, and a later 
   const inspection = inspectDocuments(cwd, [file.path], 5, controller.signal)
   const pending = snapshotDocument(cwd, file, 'progressive', controller.signal)
   controller.abort()
-  await expect(inspection).rejects.toThrow()
-  await expect(pending).rejects.toThrow()
+  // Not `rejects` one by one: either may stop first, and Bun fails a test for a rejection nobody
+  // listens to yet.
+  expect((await Promise.allSettled([inspection, pending])).map(r => r.status)).toEqual(['rejected', 'rejected'])
   const retry = await snapshotDocument(cwd, file, 'progressive', signal)
   try {
     expect((await retry.read(retry.end)).text).toBe('text'.repeat(2048))

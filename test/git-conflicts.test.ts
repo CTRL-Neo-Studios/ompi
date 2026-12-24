@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,6 +7,9 @@ import { checkFinish, conflictSources } from '../app/utils/omp/conflicts'
 import { mergeBaseLocally, reviewResolution } from '../app/utils/omp/pull-finish'
 import { operationArgs, runner } from '../app/utils/omp/repo'
 import { listConflicts, readConflict, saveConflict } from '../src-tauri/resources/git-conflicts'
+
+// Many git calls each, which take seconds on CI's Windows.
+setDefaultTimeout(30_000)
 
 // `.native`: Windows' temp folder can come in its short form (RUNNER~1), and git answers the long one.
 const sandbox = realpathSync.native(mkdtempSync(join(tmpdir(), 'ompi-conflicts-')))
@@ -125,7 +128,7 @@ test('pull: worktrees are isolated; replaying two commits on the same path needs
   expect(git(root, 'show', 'HEAD~:f')).toBe('combined\n')
   expect(git(root, 'show', 'HEAD:f')).toBe('local2\n')
   expect(rev(remote, 'main')).toBe(upstream)
-}, 15_000)
+})
 
 test('cherry-pick, revert and stash pop expose the actual three stages; resolving does not drop the stash', async () => {
   const root = init()
@@ -259,7 +262,7 @@ test('whole-file choices are literal, include clean hunks, handle absent sides a
   expect(rev(root, 'HEAD^{tree}')).toBe(tree)
   expect(rev(root, 'HEAD^2')).toBe(rev(root, 'topic'))
   expect(git(root, 'diff', '--name-only')).toBe('other\n')
-}, 15_000)
+})
 
 test('an external edit survives stale choices and reopening; a failed add retries the saved bytes without another write', async () => {
   const root = merge('f')
