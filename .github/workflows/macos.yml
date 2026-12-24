@@ -1,7 +1,8 @@
-# macOS, the main target, apart from ci.yml. GitHub often has no Mac free: the job then waits 15
-# minutes and is cancelled ("not acquired by Runner"), which says nothing about the code. Re-run it
-# then. Any other failure is a real one.
-name: CI (macOS)
+# The tests on macOS, the main target. GitHub often has no Mac free: the job then waits 15 minutes
+# and is cancelled ("not acquired by Runner"), which says nothing about the code. Re-run it then.
+# Any other failure is a real one. Lint and types are checked in linux.yml. A check runs even after
+# another failed (`!cancelled()`), so one can't hide the next.
+name: macOS tests
 
 on:
   push:
@@ -9,7 +10,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-macos-${{ github.ref }}
+  group: macos-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,16 +26,8 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Lint
-        run: bun run lint
-
-      - name: Typecheck
-        if: ${{ !cancelled() }}
-        run: bun run typecheck
-
       # The Rust crate embeds ../dist at compile time, so the front end is built first.
       - name: Build front end
-        if: ${{ !cancelled() }}
         run: bun run generate
 
       - name: TypeScript tests

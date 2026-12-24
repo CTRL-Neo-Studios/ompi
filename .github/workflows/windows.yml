@@ -1,21 +1,20 @@
-name: CI
+# The tests on Windows (plans/W27-windows.md), and a real omp through the host. The contract tests
+# run against omp's newest release, so one of its updates can fail them. The probe's other steps
+# (what omp sends, the built app and its window) keep what they saw in the `windows-probe` artifact
+# and don't fail the run. Lint and types are checked in linux.yml. A check runs even after another
+# failed (`!cancelled()`), so one can't hide the next.
+name: Windows tests
 
 on:
   push:
-    branches: [dev, main, w27]
+    branches: [dev, main]
   pull_request:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 
-# macOS has a workflow of its own (macos.yml): GitHub often has no Mac free, which fails the whole
-# run it is part of. Checks run on after a failed one (`!cancelled()`), so one can't hide the next.
 jobs:
-  # Windows (plans/W27-windows.md): the same checks, required, and a real omp through the host.
-  # The contract tests run against omp's newest release, so one of its updates can fail them. The
-  # probe's other steps (what omp sends, the built app and its window) keep what they saw in the
-  # `windows-probe` artifact and don't fail the run.
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -33,16 +32,8 @@ jobs:
 
       - run: New-Item -ItemType Directory probe | Out-Null
 
-      - name: Lint
-        run: bun run lint
-
-      - name: Typecheck
-        if: ${{ !cancelled() }}
-        run: bun run typecheck
-
       # The Rust crate embeds ../dist at compile time, so the front end is built first.
       - name: Build front end
-        if: ${{ !cancelled() }}
         run: bun run generate
 
       - name: TypeScript tests
