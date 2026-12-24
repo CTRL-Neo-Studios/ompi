@@ -19,9 +19,10 @@ export interface OmpProcess {
 export const BRIDGE = join(import.meta.dir, '../src-tauri/resources/ompi-bridge.ts')
 
 export async function startOmp(opts: { omp?: string, model?: string, extensions?: string[], args?: string[], cwd?: string, env?: Record<string, string>, isolatedHome?: string } = {}): Promise<OmpProcess> {
-  const work = opts.cwd ?? realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-cwd-')))
+  // `.native`: Windows' temp folder can come in its short form (RUNNER~1), and omp answers the long one.
+  const work = opts.cwd ?? realpathSync.native(mkdtempSync(join(tmpdir(), 'ompi-contract-cwd-')))
   // With a disposable home, keep the default session root so `omp session lease` sees the same writers.
-  const sessions = opts.isolatedHome ? null : realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-sessions-')))
+  const sessions = opts.isolatedHome ? null : realpathSync.native(mkdtempSync(join(tmpdir(), 'ompi-contract-sessions-')))
   const env = opts.isolatedHome
     ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: opts.isolatedHome, USERPROFILE: opts.isolatedHome, PI_CODING_AGENT_DIR: join(opts.isolatedHome, 'agent') }
     : process.env
@@ -94,7 +95,13 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
     return reply
   }
 
-  const ready = await waitFor(f => f.type === 'ready', 60_000)
+  const errors = new Response(proc.stderr).text()
+  const ready = await Promise.race([
+    waitFor(f => f.type === 'ready', 60_000),
+    proc.exited.then(async (code) => {
+      throw new Error(`omp ended (${code}) before it was ready:\n${(await errors).slice(0, 2000)}`)
+    }),
+  ])
   let bridgeSeq = 0
 
   return {

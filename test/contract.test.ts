@@ -27,8 +27,13 @@ const VIEW_ECHO = join(import.meta.dir, 'fixtures/view-echo.ts')
 const enabled = !!process.env.OMPI_CONTRACT
 const MIN = [19, 4, 0]
 
+/** A temporary folder by its long name: Windows' own can come in its short form (RUNNER~1). */
+const tempDir = (name: string) => realpathSync.native(mkdtempSync(join(tmpdir(), name)))
+
 describe.skipIf(!enabled)('contract with the installed omp', () => {
   let omp: OmpProcess
+  /** Folders omp may still be in: Windows deletes them only once it has ended. */
+  const leftovers: string[] = []
   const data = async (command: Record<string, unknown>) => {
     const r = await omp.request(command)
     expect(r).toMatchObject({ type: 'response', command: command.type, success: true })
@@ -42,12 +47,14 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     const supported = parts[0]! > MIN[0]! || (parts[0] === MIN[0] && (parts[1]! > MIN[1]! || (parts[1] === MIN[1] && parts[2]! >= MIN[2]!)))
     if (!supported) throw new Error(`omp ${version} is older than ompi's minimum ${MIN.join('.')}`)
     // As ompi starts omp: the report tool writes here.
-    const reports = join(realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-reports-'))), 'reports.jsonl')
+    const reports = join(tempDir('ompi-contract-reports-'), 'reports.jsonl')
     omp = await startOmp({ omp: bin, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', extensions: [BRIDGE, VIEW_ECHO], env: { OMPI_REPORTS: reports } })
   }, 90_000)
 
   afterAll(async () => {
-    if (omp) expect(await omp.close()).toBe(0)
+    const code = await omp?.close()
+    for (const dir of leftovers) rmSync(dir, { recursive: true, force: true })
+    if (omp) expect(code).toBe(0)
   }, 30_000)
 
   test('ready offers protocol v2 and frame limits', () => {
@@ -113,7 +120,9 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   })
 
   test('tool output comes by tool when asked for, as totals and never as text (plans/W83)', async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-context-')))
+    // omp ends when it can't restore a session's model, so the session has one this machine has.
+    const { provider, id: model } = (await data({ type: 'get_state' })).model as { provider: string, id: string }
+    const dir = tempDir('ompi-contract-context-')
     const file = join(dir, 's.jsonl')
     const at = new Date().toISOString()
     let parentId: string | null = null
@@ -123,7 +132,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       return e
     }
     const call = (id: string, name: string, text: string) => [
-      entry(`a-${id}`, { role: 'assistant', content: [{ type: 'toolCall', id, name, arguments: { path: 'x' } }], api: 'openai-completions', provider: 'ollama', model: 'x', stopReason: 'toolUse', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }),
+      entry(`a-${id}`, { role: 'assistant', content: [{ type: 'toolCall', id, name, arguments: { path: 'x' } }], api: 'openai-completions', provider, model, stopReason: 'toolUse', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }),
       entry(`r-${id}`, { role: 'toolResult', toolCallId: id, toolName: name, content: [{ type: 'text', text }], isError: false }),
     ]
     writeFileSync(file, [
@@ -133,7 +142,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
       ...call('c2', 'read', 'more words '.repeat(100)),
       ...call('c3', 'bash', 'a line '.repeat(50)),
     ].map(e => JSON.stringify(e)).join('\n') + '\n')
-    const seeded = await startOmp({ omp: process.env.OMPI_OMP, model: process.env.OMPI_CONTRACT_MODEL ?? 'ollama/gemma4:latest', cwd: dir, extensions: [BRIDGE], args: ['--session', file] })
+    const seeded = await startOmp({ omp: process.env.OMPI_OMP, cwd: dir, extensions: [BRIDGE], args: ['--session', file] })
     try {
       expect(await seeded.bridge('context')).not.toHaveProperty('tools')
       const b = await seeded.bridge('context', { detail: true }) as unknown as ContextBreakdown
@@ -157,7 +166,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   test('Creator Mode turns its offer tool on and off, and plugin views reach their extension (plans/W24)', async () => {
     const tools = async () => JSON.stringify(await data({ type: 'get_state' }))
     expect(await tools()).not.toContain('offer_plugin')
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-made-')))
+    const root = tempDir('ompi-contract-made-')
     try {
       expect(await omp.bridge('mode.set', { name: 'Creator', creator: root })).toMatchObject({ ok: true, mode: 'Creator' })
       expect(await tools()).toContain('offer_plugin')
@@ -178,7 +187,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     // Off here (a protocol host's default): applying `off` again touches no memory files.
     const status = await omp.bridge('memory.status')
     expect(status).toMatchObject({ ok: true, status: { backend: 'off', active: false } })
-    expect((status.cacheDirs as string[]).map(d => d.split('/').pop())).toEqual(['fastembed', 'fastembed-runtime'])
+    expect((status.cacheDirs as string[]).map(d => basename(d))).toEqual(['fastembed', 'fastembed-runtime'])
     expect(await omp.bridge('memory.apply', { values: { 'memory.backend': 'off' } })).toMatchObject({ ok: true, status: { backend: 'off' } })
     expect(await omp.bridge('memory.apply', { values: { 'no.such.setting': 1 } })).toMatchObject({ ok: false, error: 'omp has no setting no.such.setting' })
     // What the Memory view calls; with memory off they answer without touching any memory files.
@@ -204,7 +213,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   }, 60_000)
 
   test('the bridge gives the session its project\'s folders and words (plans/W56-projects.md §3.3–3.6)', async () => {
-    const lib = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-lib-')))
+    const lib = tempDir('ompi-contract-lib-')
     const gone = `${lib}-gone`
     await Bun.write(`${lib}/strings.ts`, 'export const shout = 1\n')
     await Bun.write(`${lib}/shared/lib.ts`, 'export const lib = 1\n')
@@ -255,6 +264,10 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: false })
     const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c commit.gpgsign=false ${args}`.cwd(omp.cwd).quiet()
     await git('init')
+    // omp commits as the machine's git user, which CI has none of; Windows' git rewrites line ends.
+    await git('config', 'user.name', 't')
+    await git('config', 'user.email', 't@t')
+    await git('config', 'core.autocrlf', 'false')
     await Bun.write(`${omp.cwd}/a.txt`, 'one\ntwo\n')
     await Bun.write(`${omp.cwd}/b.txt`, 'keep\n')
     await git('add', '.')
@@ -324,21 +337,21 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   }, 60_000)
 
   test('the bridge lists a repository\'s worktrees and removes one, keeping its branch', async () => {
-    const wt = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-wt-')))
+    const wt = tempDir('ompi-contract-wt-')
     rmSync(wt, { recursive: true })
     const git = (...args: string[]) => Bun.$`git ${args}`.cwd(omp.cwd).quiet()
     try {
       await git('worktree', 'add', '-q', '-b', 'side', wt)
       await Bun.write(`${wt}/side.txt`, 'new\n')
       const list = async () => Worktrees.parse(await omp.bridge('git.worktrees')).worktrees
-      expect((await list()).map(w => ({ ...w, path: realpathSync(w.path) }))).toEqual([
+      expect((await list()).map(w => ({ ...w, path: realpathSync.native(w.path) }))).toEqual([
         { path: omp.cwd, branch: 'main', head: expect.any(String), main: true, changed: 0 },
         { path: wt, branch: 'side', head: expect.any(String), main: false, changed: 1 },
       ])
       expect(await omp.bridge('git.worktreeRemove', { path: omp.cwd })).toMatchObject({ ok: false, error: 'the main checkout can\'t be removed' })
       expect(await omp.bridge('git.worktreeRemove', { path: wt })).toMatchObject({ ok: false, error: 'it has uncommitted changes' })
       expect(await omp.bridge('git.worktreeRemove', { path: wt, force: true })).toMatchObject({ ok: true })
-      expect((await list()).map(w => realpathSync(w.path))).toEqual([omp.cwd])
+      expect((await list()).map(w => realpathSync.native(w.path))).toEqual([omp.cwd])
       expect((await git('branch', '--list', 'side').text()).trim()).toBe('side')
     }
     finally {
@@ -387,7 +400,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(await omp.bridge('models.cycle')).toMatchObject({ ok: true, tiers: expect.any(Array) })
     expect(await omp.bridge('modes')).toMatchObject({ ok: true })
     expect(await omp.bridge('loop.check', { command: 'exit 1' })).toMatchObject({ ok: true, code: 1 })
-    expect(await omp.bridge('loop.check', { command: 'echo done' })).toMatchObject({ ok: true, code: 0, out: 'done\n' })
+    expect(await omp.bridge('loop.check', { command: 'echo done' })).toMatchObject({ ok: true, code: 0, out: expect.stringMatching(/^done\r?\n$/) })
   })
 
   test('services, language servers and the usage reset through the agent\'s own tools (plans/W44)', async () => {
@@ -399,28 +412,23 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
   })
 
   test('after /move the bridge works in the new folder, and the move\'s entry parses', async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-contract-move-')))
-    let moved: string | undefined
-    try {
-      const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=other -c commit.gpgsign=false ${args}`.cwd(dir).quiet()
-      await git('init')
-      await git('commit', '--allow-empty', '-m', 'base')
-      // omp moves a session with no message yet without a word: it reads as if it started there.
-      await data({ type: 'bash', command: 'true', excludeFromContext: true })
-      const from = omp.frames.length
-      await data({ type: 'prompt', message: `/move ${dir}` })
-      await omp.waitFor(f => f.type === 'command_output' && omp.frames.indexOf(f) >= from)
-      expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: true, root: dir, branch: 'other' })
-      // omp files the moved session under the folder in its own store, outside `--session-dir`.
-      moved = SessionState.parse(await data({ type: 'get_state' })).sessionFile
-      const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
-      // Not at the end: omp may write other entries after the move's own.
-      expect(entries.findLast(e => e.type === 'custom_message' && e.customType === 'session-move')).toMatchObject({ details: { cwd: dir } })
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-      if (moved && basename(dirname(moved)).endsWith(basename(dir))) rmSync(dirname(moved), { recursive: true, force: true })
-    }
+    const dir = tempDir('ompi-contract-move-')
+    leftovers.push(dir)
+    const git = (...args: string[]) => Bun.$`git -c user.name=t -c user.email=t@t -c init.defaultBranch=other -c commit.gpgsign=false ${args}`.cwd(dir).quiet()
+    await git('init')
+    await git('commit', '--allow-empty', '-m', 'base')
+    // omp moves a session with no message yet without a word: it reads as if it started there.
+    await data({ type: 'bash', command: 'true', excludeFromContext: true })
+    const from = omp.frames.length
+    await data({ type: 'prompt', message: `/move ${dir}` })
+    await omp.waitFor(f => f.type === 'command_output' && omp.frames.indexOf(f) >= from)
+    // omp files the moved session under the folder in its own store, outside `--session-dir`.
+    const moved = SessionState.parse(await data({ type: 'get_state' })).sessionFile
+    if (moved && basename(dirname(moved)).endsWith(basename(dir))) leftovers.push(dirname(moved))
+    expect(await omp.bridge('git.status')).toMatchObject({ ok: true, repo: true, root: dir, branch: 'other' })
+    const entries = parseEntries(EntriesPage.parse(await data({ type: 'get_entries' })).entries)
+    // Not at the end: omp may write other entries after the move's own.
+    expect(entries.findLast(e => e.type === 'custom_message' && e.customType === 'session-move')).toMatchObject({ details: { cwd: dir } })
   }, 60_000)
 
   test('every frame omp sent is one ompi can parse or deliberately ignores', () => {
