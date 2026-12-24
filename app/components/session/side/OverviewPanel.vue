@@ -93,17 +93,7 @@ watch(() => [props.session.settled.value, props.session.handle.value, props.sess
   if (props.session.caps.value.git) repo.value = await props.session.gitStatus().catch(() => repo.value)
 }, { immediate: true })
 
-const compactNote = ref('')
-async function compact() {
-  const note = compactNote.value.trim()
-  compactNote.value = ''
-  try {
-    await props.session.prompt(note ? `/compact ${note}` : '/compact')
-  }
-  catch (e) {
-    toast.add({ title: 'Couldn\'t compact', description: errorText(e), color: 'error' })
-  }
-}
+const roomOpen = ref(false)
 
 // The Advisor's model and spend while it is on (plans/W43-modes.md §3.4).
 const advisor = computed(() => props.session.modes.value.advisor)
@@ -304,6 +294,24 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
       >
         No breakdown: {{ breakdown.unavailable }}
       </p>
+      <UPopover
+        v-model:open="roomOpen"
+        :content="{ align: 'start' }"
+      >
+        <UButton
+          label="Make room…"
+          size="sm"
+          variant="outline"
+          class="mt-2 self-start"
+          :disabled="session.handle.value === undefined || session.compacting.value"
+        />
+        <template #content>
+          <MakeRoom
+            :session="session"
+            @close="roomOpen = false"
+          />
+        </template>
+      </UPopover>
     </ContextActions>
 
     <!-- The agents have a view of their own (plans/W39-agent-hub.md); this is the way there. -->
@@ -320,25 +328,6 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
         class="size-3"
       />
     </button>
-
-    <SideSection title="Compact context">
-      <div class="flex flex-col gap-1.5">
-        <UInput
-          v-model="compactNote"
-          placeholder="What to keep (optional)"
-          size="sm"
-          @keydown.enter="compact"
-        />
-        <UButton
-          label="Compact now"
-          size="sm"
-          variant="outline"
-          class="self-start"
-          :disabled="session.streaming.value || session.handle.value === undefined"
-          @click="compact"
-        />
-      </div>
-    </SideSection>
 
     <!-- The project's folders and words (plans/W56-projects.md §3.5): reference, folded. -->
     <SideSection

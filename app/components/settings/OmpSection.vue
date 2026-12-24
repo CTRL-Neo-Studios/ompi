@@ -5,6 +5,7 @@
 // `omp config set` and shows what omp stored; omp validates, and its refusal is shown as it is.
 import type { DropdownMenuItem } from '@nuxt/ui'
 import ExtendedContext from './ExtendedContext.vue'
+import MethodOrder from './MethodOrder.vue'
 import { errorText } from '~/utils/background'
 import { configArg, configGroup } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
@@ -149,6 +150,28 @@ function commitThreshold() {
   void set(THRESHOLD, n)
 }
 
+const ORDER = 'compaction.methodOrder'
+const order = computed(() => {
+  const v = config.value?.[ORDER]?.value
+  return Array.isArray(v) ? v.filter((m): m is string => typeof m === 'string') : []
+})
+const KEEP = 'compaction.keepRecentTokens'
+const kept = computed(() => {
+  const v = config.value?.[KEEP]?.value
+  return typeof v === 'number' ? v : undefined
+})
+/** Typed in thousands. */
+function commitKept() {
+  const draft = drafts.value[KEEP]
+  if (draft === undefined) return
+  const n = Math.round(Number(draft) * 1000)
+  const { [KEEP]: _, ...rest } = drafts.value
+  drafts.value = rest
+  if (draft.trim() === '' || n === kept.value) return
+  if (!(n >= 1000 && n <= 500_000)) return void toast.add({ title: 'Choose from 1 to 500 thousand tokens', color: 'error' })
+  void set(KEEP, n)
+}
+
 // ── All settings ──
 type Row = [key: string, entry: OmpConfigEntry]
 const query = ref('')
@@ -261,7 +284,7 @@ const sections = computed<{ group?: string, count?: number, rows: Row[] }[]>(() 
           <SettingRow
             id="compaction-idle"
             label="Compact while idle"
-            description="Summarise between turns once the conversation passes the threshold."
+            description="In omp’s own terminal. ompi’s sessions never compact while you’re away."
           >
             <USwitch
               :model-value="flag('compaction.idleEnabled')"
@@ -281,6 +304,52 @@ const sections = computed<{ group?: string, count?: number, rows: Row[] }[]>(() 
               aria-label="Compact mid-turn"
               @update:model-value="v => set('compaction.midTurnEnabled', v)"
             />
+          </SettingRow>
+          <SettingRow
+            id="compaction-keep"
+            label="Keep recent messages"
+            description="How much of the newest conversation stays word for word."
+          >
+            <UInput
+              :model-value="drafts[KEEP] ?? (kept === undefined ? '' : String(kept / 1000))"
+              type="number"
+              :min="1"
+              :max="500"
+              class="w-36"
+              :ui="{ base: 'pe-20' }"
+              :disabled="saving.has(KEEP)"
+              aria-label="Recent messages kept, thousands of tokens"
+              @update:model-value="v => (drafts[KEEP] = String(v ?? ''))"
+              @change="commitKept"
+              @keydown.enter="blur"
+            >
+              <template #trailing>
+                <span class="text-sm text-dimmed">k tokens</span>
+              </template>
+            </UInput>
+          </SettingRow>
+          <SettingRow
+            id="compaction-methods"
+            label="Ways to compact"
+            description="omp takes the first that works for the model, from the top."
+            stacked
+          >
+            <div class="w-full">
+              <MethodOrder
+                :order="order"
+                :disabled="saving.has(ORDER)"
+                @change="next => set(ORDER, JSON.stringify(next))"
+              />
+              <UButton
+                label="Back to omp’s order"
+                size="xs"
+                color="neutral"
+                variant="link"
+                class="mt-1 px-0"
+                :disabled="saving.has(ORDER)"
+                @click="reset(ORDER)"
+              />
+            </div>
           </SettingRow>
         </div>
       </div>

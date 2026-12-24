@@ -37,6 +37,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
 mod engine;
+mod keys;
 mod more;
 mod pointer;
 
@@ -52,14 +53,15 @@ const USER: &str = "ompiUser";
 /// isn't told apart; a flag passed with omp's events would be exact.
 const OMP_ECHO: Duration = Duration::from_millis(700);
 
-/// ompi's script in each page: it tells ompi of the user's clicks and keys (see `USER`), and
-/// counts the keys and moves the page got, for `noticed`, and holds the last key, to know if the
-/// page took it. First in the page, so no handler of its own can stop an event before it. Added
-/// again whenever omp's `scripts` replace the page's scripts.
+/// ompi's script in each page and frame: it tells ompi of clicks and keys (see `USER`), holds the
+/// last key, to know if the page took it, and counts the moves; a frame tells of its own. First in
+/// the page, so no handler of its own can stop an event before it. Added again whenever omp's
+/// `scripts` replace the page's scripts.
 fn own_script(mtm: MainThreadMarker, ucc: &WKUserContentController) {
-    let source = format!("for (const t of ['pointerdown', 'keydown']) addEventListener(t, e => {{ if (e.isTrusted) webkit.messageHandlers.{USER}.postMessage('1') }}, true); globalThis.ompiGot = {{ keydown: 0, mousemove: 0 }}; for (const t in ompiGot) addEventListener(t, e => {{ if (e.isTrusted) {{ ompiGot[t]++; if (t === 'keydown') globalThis.ompiKey = e }} }}, true)");
+    // ⌘ and Shift going down are keys to the page, not to omp: a shortcut is one key.
+    let source = format!("const say = m => webkit.messageHandlers.{USER}.postMessage(m); addEventListener('pointerdown', e => {{ if (e.isTrusted) say('click') }}, true); addEventListener('keydown', e => {{ if (!e.isTrusted) return; const mod = /^(Meta|Shift|Alt|Control|CapsLock)$/.test(e.key); if (!mod) globalThis.ompiKey = e; say(mod ? 'modifier' : 'key') }}, true); globalThis.ompiMoves = 0; addEventListener('mousemove', e => {{ if (e.isTrusted) self === top ? ompiMoves++ : say('move') }}, true)");
     let script = unsafe {
-        WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(WKUserScript::alloc(mtm), &ns(&source), WKUserScriptInjectionTime::AtDocumentStart, true, &world(mtm, "isolated"))
+        WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(WKUserScript::alloc(mtm), &ns(&source), WKUserScriptInjectionTime::AtDocumentStart, false, &world(mtm, "isolated"))
     };
     unsafe { ucc.addUserScript(&script) };
 }
@@ -87,6 +89,10 @@ struct Slot {
     pointer: Option<(f64, f64)>,
     /// Who had the keyboard before omp's keys took it: it goes back once the page has answered.
     restore: Option<Retained<NSResponder>>,
+    /// How many keys the page and its frames have had.
+    keys: u64,
+    /// How many moves the page's frames have had.
+    moves: u64,
     /// Downloads, file choosers, sign-in and certificates (`more.rs`).
     more: more::More,
     /// Crashes and a hung process (`engine.rs`).
@@ -111,6 +117,8 @@ thread_local! {
     static GIVEN_BACK: RefCell<Option<(Instant, Retained<NSResponder>)>> = const { RefCell::new(None) };
     /// `take_keyboard` is giving it to a page.
     static TAKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `give_back` is taking it from one.
+    static GIVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn is(a: &NSResponder, web: &WKWebView) -> bool {
@@ -150,30 +158,13 @@ fn driven(event: &NSEvent) -> bool {
     DRIVEN.with(|d| d.borrow().contains(&at))
 }
 
-/// The edit a key omp pressed means in the page, as the Edit menu would do it for the user.
-fn edit_action(step: &Value) -> Option<objc2::runtime::Sel> {
-    if step["type"] != "key" || step["action"] == "up" {
-        return None;
-    }
-    let mods = flags(&step["mods"]);
-    let key = step["key"].as_str()?.to_lowercase();
-    Some(match (key.as_str(), mods == NSEventModifierFlags::Command, mods == NSEventModifierFlags::Command | NSEventModifierFlags::Shift) {
-        ("a", true, _) => objc2::sel!(selectAll:),
-        ("c", true, _) => objc2::sel!(copy:),
-        ("x", true, _) => objc2::sel!(cut:),
-        ("v", true, _) => objc2::sel!(paste:),
-        ("z", true, _) => objc2::sel!(undo:),
-        ("z", _, true) => objc2::sel!(redo:),
-        _ => return None,
-    })
-}
-
 define_class!(
     // A page's view. WebKit sends a key the page didn't handle back through the app, to the menu
     // and whoever has the keyboard: omp's keys opened About ompi (a press with no characters) and
     // Emoji & Symbols (a plain "e" matched fn-E), would have quit on ⌘Q, and typed into ompi's
     // composer. The page keeps the keyboard until it has answered (`input`), so WebKit hands omp's
-    // keys back to this view, where they stop; ompi does what an edit key means itself.
+    // keys back to this view, where they stop, and the app's entrance is closed to them before that
+    // (`keys::guard`); ompi does what an edit key means itself.
     #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "OmpiTernWebView"]
@@ -216,6 +207,17 @@ define_class!(
                 }
             }
             took
+        }
+
+        // Told that the keyboard is gone, WebKit clears the page's selection: between two of omp's
+        // keys the page read its caret as 0, and text omp had selected was lost. It isn't told,
+        // but for a password, where it has macOS keep the keyboard to itself until it is.
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> Bool {
+            if GIVING.get() && !keys::secret() {
+                return Bool::YES;
+            }
+            unsafe { msg_send![super(self), resignFirstResponder] }
         }
 
         #[unsafe(method(performKeyEquivalent:))]
@@ -384,6 +386,9 @@ impl MacHost {
                 rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
             }
             "input" => {
+                if let Some(f) = keys::refusal(&req["events"]) {
+                    return Err(f);
+                }
                 // Where the pointer goes before anything is pressed: a hover, or the way to a click.
                 let held = on_main(&self.app, move |_| with_slot(block, |s| Ok(s.button.is_some()))).await??;
                 let mut moves = req["events"].as_array_mut().map(std::mem::take).unwrap_or_default();
@@ -395,31 +400,35 @@ impl MacHost {
                         return if heard { Ok(json!({})) } else { Err(Fail::new("failed", "the page didn't notice the pointer move; click it, or run a script in the page, instead")) };
                     }
                 }
-                let presses = rest.iter().filter(|e| e["type"] == "key" && e["action"] != "up" && key_of(e["key"].as_str().unwrap_or_default(), None).is_some()).count() as u64;
-                let before = if presses > 0 { self.got(block, "keydown").await? } else { None };
-                let edit = rest.iter().rev().find_map(edit_action);
+                let presses = keys::presses(&rest);
+                let before = self.keys(block).await?;
+                let meaning = rest.iter().rev().find_map(keys::meaning);
                 req["events"] = Value::Array(rest);
                 let app = self.app.clone();
                 let wheel = on_main(&self.app, move |mtm| input(mtm, &app, block, &req)).await??;
-                // WebKit hands keys on one by one, each only while the page has the keyboard: given
-                // back sooner, "hello" was "hel".
-                if presses > 0 && before.is_none() {
-                    // shortcut: keys in a frame are given a fixed time, as only the frame gets them;
-                    // count them there if some are ever lost.
-                    tokio::time::sleep(Duration::from_millis(60 + 15 * presses)).await;
-                }
-                self.noticed(block, "keydown", before.map(|n| n + presses), Duration::from_millis(1500 + 15 * presses)).await?;
-                if let Some(action) = edit {
+                // The page answers once it is done with what it was sent.
+                let done = || self.ask(block, "function () { return true; }".into());
+                if presses == 0 {
+                    let _ = done().await;
+                } else {
+                    // WebKit hands keys on one by one, each only while the page has the keyboard:
+                    // given back sooner, "hello" was "hel".
+                    let took = self.answered(block, before + presses, Duration::from_millis(1500 + 15 * presses)).await?;
                     // WebKit leaves ⌘ keys to the menu, which is the user's. A page that took the
                     // key (an editor's own undo) has done its own.
-                    if self.ask(block, "function () { return !!globalThis.ompiKey?.defaultPrevented; }".into()).await?["value"] != json!(true) {
+                    if let Some((action, loads)) = meaning.filter(|_| !took) {
                         on_main(&self.app, move |_| {
                             if let Ok(web) = web_of(block) {
+                                if loads {
+                                    engine::before_load(block, &web);
+                                }
                                 let _: Bool = unsafe { msg_send![&*web, tryToPerform: action, with: None::<&AnyObject>] };
                             }
                         })
                         .await?;
-                        self.got(block, "keydown").await?;
+                        if !loads {
+                            let _ = done().await;
+                        }
                     }
                 }
                 let app = self.app.clone();
@@ -774,6 +783,16 @@ define_class!(
             let body = unsafe { message.body() };
             let Some(text) = body.downcast_ref::<NSString>().map(|s| s.to_string()) else { return };
             if name == USER {
+                if text == "move" {
+                    let _ = with_slot(block, |s| {
+                        s.moves += 1;
+                        Ok(())
+                    });
+                    return;
+                }
+                if text == "key" {
+                    keys::heard(block, unsafe { message.frameInfo() });
+                }
                 // The user clicked or typed in the page, not omp (W34.D4: the PiP says so).
                 let omp = with_slot(block, |s| Ok(s.driven.is_some_and(|t| t.elapsed() < OMP_ECHO))).unwrap_or(true);
                 if !omp {
@@ -898,7 +917,7 @@ fn make_view(mtm: MainThreadMarker, app: &AppHandle, block: u64, url: &str, view
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             block,
-            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, button: None, pointer: None, restore: None, more: Default::default(), engine: Default::default(), url: String::new(), title: String::new() },
+            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, button: None, pointer: None, restore: None, keys: 0, moves: 0, more: Default::default(), engine: Default::default(), url: String::new(), title: String::new() },
         )
     });
     put(app, block, None)?;
@@ -1229,74 +1248,11 @@ fn encode(image: &NSImage, pixels: (f64, f64), png: bool, quality: f64) -> Optio
     Some(json!({ "data": base64::engine::general_purpose::STANDARD.encode(data.to_vec()), "width": rep.pixelsWide(), "height": rep.pixelsHigh() }))
 }
 
-/// A modifier key's macOS key code and flag.
-fn modifier(key: &str) -> Option<(u16, NSEventModifierFlags)> {
-    Some(match key {
-        "Meta" => (55, NSEventModifierFlags::Command),
-        "Shift" => (56, NSEventModifierFlags::Shift),
-        "CapsLock" => (57, NSEventModifierFlags::CapsLock),
-        "Alt" => (58, NSEventModifierFlags::Option),
-        "Control" => (59, NSEventModifierFlags::Control),
-        _ => return None,
-    })
-}
-
-/// A key's macOS key code (from its DOM `code`) and the characters AppKit gives it; `None` for a
-/// key with no characters.
-fn key_of(key: &str, code: Option<&str>) -> Option<(u16, String)> {
-    const F: fn(u32) -> String = |c| char::from_u32(c).map(String::from).unwrap_or_default();
-    const FN: [u16; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
-    if let Some(n) = key.strip_prefix('F').and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=12).contains(n)) {
-        return Some((FN[n - 1], F(0xF703 + n as u32)));
-    }
-    let special = match key {
-        "Enter" => Some((36, "\r".to_owned())),
-        "Tab" => Some((48, "\t".to_owned())),
-        " " => Some((49, " ".to_owned())),
-        "Backspace" => Some((51, "\u{7f}".to_owned())),
-        "Escape" => Some((53, "\u{1b}".to_owned())),
-        "Delete" => Some((117, F(0xF728))),
-        "ArrowLeft" => Some((123, F(0xF702))),
-        "ArrowRight" => Some((124, F(0xF703))),
-        "ArrowDown" => Some((125, F(0xF701))),
-        "ArrowUp" => Some((126, F(0xF700))),
-        "Home" => Some((115, F(0xF729))),
-        "End" => Some((119, F(0xF72B))),
-        "PageUp" => Some((116, F(0xF72C))),
-        "PageDown" => Some((121, F(0xF72D))),
-        _ => None,
-    };
-    if special.is_some() {
-        return special;
-    }
-    const LETTERS: [u16; 26] = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6];
-    const DIGITS: [u16; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
-    let kc = match code {
-        Some(c) if c.len() == 4 && c.starts_with("Key") => LETTERS.get((c.as_bytes()[3].wrapping_sub(b'A')) as usize).copied(),
-        Some(c) if c.len() == 6 && c.starts_with("Digit") => DIGITS.get((c.as_bytes()[5].wrapping_sub(b'0')) as usize).copied(),
-        _ => None,
-    };
-    (key.chars().count() == 1).then(|| (kc.unwrap_or(0), key.to_owned()))
-}
-
-fn flags(mods: &Value) -> NSEventModifierFlags {
-    let mut f = NSEventModifierFlags::empty();
-    for m in mods.as_array().into_iter().flatten().filter_map(Value::as_str) {
-        f |= match m {
-            "shift" => NSEventModifierFlags::Shift,
-            "ctrl" => NSEventModifierFlags::Control,
-            "alt" => NSEventModifierFlags::Option,
-            "meta" => NSEventModifierFlags::Command,
-            _ => NSEventModifierFlags::empty(),
-        };
-    }
-    f
-}
-
 /// `input`: trusted mouse and key events sent to the web view, text inserted as typed. The view
 /// takes the keyboard while keys go in, then hands it back. Wheel steps come back to be
 /// scrolled by script: `(x, y, dx, dy)`.
-fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Result<Vec<(f64, f64, f64, f64)>, Fail> {
+fn input(mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Result<Vec<(f64, f64, f64, f64)>, Fail> {
+    keys::guard(mtm)?;
     let web = web_of(block)?;
     let (_, vh) = with_slot(block, |s| Ok(s.viewport))?;
     let window = main_window(app)?;
@@ -1305,7 +1261,7 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
     DRIVEN.with(|d| {
         let mut d = d.borrow_mut();
         d.push_back(now.to_bits());
-        if d.len() > 32 {
+        if d.len() > 256 {
             d.pop_front();
         }
     });
@@ -1319,7 +1275,7 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
     let mut held = with_slot(block, |s| Ok(s.button))?;
     let mut points = None;
     for step in req["events"].as_array().into_iter().flatten() {
-        let mods = flags(&step["mods"]);
+        let mods = keys::flags(&step["mods"]);
         match step["type"].as_str() {
             Some("mouse") => {
                 let (x, y) = (step["x"].as_f64().unwrap_or(0.0), step["y"].as_f64().unwrap_or(0.0));
@@ -1385,15 +1341,14 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
                 // A modifier is a flag change to AppKit, not a key press. As a key press it had no
                 // characters, and an unhandled press with none matches the first menu item with no
                 // shortcut of its own, About ompi, so a page pressing ⌘ opened the About window.
-                if let Some((code, flag)) = modifier(key) {
+                if let Some((code, flag)) = keys::modifier(key) {
                     let now_flags = if down { mods.union(flag) } else { mods.difference(flag) };
                     let Some(ev) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::FlagsChanged, NSPoint::new(0.0, 0.0), now_flags, now, number, None, &ns(""), &ns(""), false, code) else { continue };
                     let _: () = unsafe { msg_send![&*web, flagsChanged: &*ev] };
                     continue;
                 }
-                // shortcut: a key AppKit gives no characters (Insert, F13…) is dropped, for the same
-                // reason; map it in `key_of` if a page needs one.
-                let Some((code, chars)) = key_of(key, step["code"].as_str()) else { continue };
+                // One with no characters was refused before (`keys::refusal`).
+                let Some((code, chars)) = keys::key_of(key, step["code"].as_str()) else { continue };
                 let text = step["text"].as_str().map(str::to_owned).unwrap_or(chars);
                 let ty = if down { NSEventType::KeyDown } else { NSEventType::KeyUp };
                 let Some(ev) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(ty, NSPoint::new(0.0, 0.0), mods, now, number, None, &ns(&text), &ns(&text), false, code) else { continue };
@@ -1435,7 +1390,9 @@ fn give_back(app: &AppHandle, block: u64) {
     let Some(previous) = with_slot(block, |s| Ok(s.restore.take())).ok().flatten().map(|p| next.unwrap_or(p)).or_else(robbed) else { return };
     let (Ok(window), Ok(web)) = (main_window(app), web_of(block)) else { return };
     if window.firstResponder().is_some_and(|r| is(&r, &web)) {
+        GIVING.set(true);
         window.makeFirstResponder(Some(&previous));
+        GIVING.set(false);
         GIVEN_BACK.set(Some((Instant::now(), previous)));
     }
 }
@@ -1469,26 +1426,5 @@ mod tests {
         assert!(!host_allowed(&allow, "https://evil-example.com/"));
         assert!(host_allowed(&allow, "about:blank"));
         assert!(host_allowed(&[], "https://anything.test/"));
-    }
-
-    #[test]
-    fn keys_have_their_macos_codes() {
-        assert_eq!(key_of("Enter", Some("Enter")), Some((36, "\r".to_owned())));
-        assert_eq!(key_of("a", Some("KeyA")), Some((0, "a".to_owned())));
-        assert_eq!(key_of("Z", Some("KeyZ")), Some((6, "Z".to_owned())));
-        assert_eq!(key_of("7", Some("Digit7")), Some((26, "7".to_owned())));
-        assert_eq!(key_of("ArrowUp", None).map(|k| k.0), Some(126));
-        assert_eq!(key_of("F1", Some("F1")), Some((122, "\u{F704}".to_owned())));
-    }
-
-    #[test]
-    fn no_key_press_goes_in_without_characters() {
-        // An empty press reached the menu as About ompi; modifiers go in as flag changes.
-        for k in ["Meta", "Shift", "Alt", "Control", "CapsLock"] {
-            assert!(modifier(k).is_some(), "{k}");
-            assert_eq!(key_of(k, None), None, "{k}");
-        }
-        assert_eq!(key_of("Insert", Some("Insert")), None);
-        assert_eq!(key_of("F13", None), None);
     }
 }

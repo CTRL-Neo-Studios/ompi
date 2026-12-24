@@ -137,7 +137,7 @@ export function useActions(scope: Ref<string>) {
             icon: 'i-lucide-shield',
             children: SCOPES.map(sc => ({ label: sc.label, description: sc.description, icon: sc.icon, onSelect: () => s.setScope(sc.value) })),
           },
-          { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
+          { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.makeRoom({ how: 'summary' }) },
           { label: 'Clear context…', suffix: '/clear', icon: 'i-lucide-history', disabled: !s.context.idle.value || s.controlBusy.value, onSelect: () => clearContext(s, () => tabs.activeSession.value === s) },
           { label: 'Reconnect to provider', suffix: '/fresh', icon: 'i-lucide-refresh-cw', disabled: !s.context.idle.value || s.controlBusy.value || !s.context.reconnectSupported.value, onSelect: () => s.context.reconnect(() => tabs.activeSession.value === s) },
           { label: 'Show what this session loads', icon: 'i-lucide-layers', onSelect: () => openView('loaded') },

@@ -13,6 +13,8 @@ import { parseFrame } from '~/utils/omp/frames'
 import { Jobs, jobsOf } from '~/utils/omp/jobs'
 import { createTodoEditor } from '~/utils/omp/todo-edit'
 import { createContextActions } from '~/utils/omp/context-actions'
+import { nothingToDo, roomCommand } from '~/utils/omp/room'
+import type { Room } from '~/utils/omp/room'
 import { Inventory } from '~/utils/omp/inventory'
 import { host } from '~/utils/omp/host'
 import { OwnershipError } from '~/utils/omp/ownership'
@@ -722,11 +724,13 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   // An optimistic prompt isn't a conversation until omp accepts it or starts the turn.
   const atStart = computed(() => !openAgent.value && setupOnly.value && !live.value.messages.length
     && !streaming.value && (!pendingPrompt.value || submitting.value) && !(phase.value === 'starting' && target.file))
+  /** How to make room in the context once the turn in progress ends (plans/W82 §4). */
+  const roomNext = shallowRef<Room>()
   let loopTimer: ReturnType<typeof setTimeout> | undefined
   let loopBusy = false
-  watch(() => [loop.value, core.value.activity, core.value.settled, drafting.value, core.value.dialogs.length, core.value.pendingPrompt, queue.value, controlBusy.value, admitting.value] as const, () => {
+  watch(() => [loop.value, core.value.activity, core.value.settled, drafting.value, core.value.dialogs.length, core.value.pendingPrompt, queue.value, controlBusy.value, admitting.value, compacting.value, roomNext.value] as const, () => {
     clearTimeout(loopTimer)
-    if (controlBusy.value || admitting.value) return
+    if (controlBusy.value || admitting.value || compacting.value || roomNext.value) return
     const l = loop.value
     const q = queue.value
     if (!l || l.paused || loopBusy || core.value.activity !== 'idle' || !core.value.settled || drafting.value || core.value.dialogs.length || core.value.pendingPrompt || q?.steering.length || q?.followUp.length) return
@@ -1627,9 +1631,44 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
   })
 
+  // A background job keeps omp from settling, and may run for long: it doesn't stand in the way.
+  const roomFree = computed(() => handle.value !== undefined && context.idle.value && (settled.value || jobs.value.running.length > 0)
+    && !queue.value?.steering.length && !queue.value?.followUp.length && !controlBusy.value && !admitting.value && !submitting.value && !shellRunning.value)
+  async function roomNow(room: Room): Promise<void> {
+    try {
+      await api.request(need(), roomCommand(room), undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
+    }
+    catch (e) {
+      const text = errorText(e)
+      const nothing = nothingToDo(text)
+      if (nothing) return notify('info', nothing)
+      // The user's own Stop.
+      if (!/cancelled|aborted/i.test(text)) throw e
+    }
+  }
+  /** Make room in the context now, or once the turn in progress ends: omp would cut it off. */
+  async function makeRoom(room: Room): Promise<void> {
+    need()
+    if (roomFree.value) return roomNow(room)
+    roomNext.value = room
+  }
+  watch(() => roomFree.value ? roomNext.value : undefined, (room) => {
+    if (!room) return
+    roomNext.value = undefined
+    void roomNow(room).catch((e: unknown) => notify('error', `Couldn't make room: ${errorText(e)}`))
+  })
+  // Another process has another context; and omp compacting by itself has made the room.
+  watch(handle, () => (roomNext.value = undefined))
+  watch(compacting, (on) => {
+    if (on && roomNext.value?.how === 'summary') roomNext.value = undefined
+  })
+
   return {
     target,
     handle,
+    makeRoom,
+    roomFree,
+    roomNext,
     readOnly,
     reviewRecovery,
     provisional,

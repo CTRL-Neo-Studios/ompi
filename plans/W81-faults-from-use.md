@@ -125,7 +125,7 @@ The last full comparison was 19.8.4 (W68). The contract tests run against 19.8.1
 | Hover and moves did nothing | They arrive, also in a page that is small, cropped, out of sight or behind another app. If one can't, omp gets an error |
 | WebKit re-reported the user's pointer whenever ompi moved the page, which closed omp's menu | Not while the user's hand is still |
 | Letters were lost: “hello” arrived as “he”, “hel” or “hell” in 24 of 24 tries, also before this item | 24 of 24 whole. ompi waits until the page has had every key |
-| ⌘A, ⌘C, ⌘X, ⌘V and ⌘Z from omp did nothing on macOS 27, also before this item | They work. A page's own handling of the key wins. A key no page takes can still reach ompi's menu and macOS: [W82](W82-keys-and-context.md) |
+| ⌘A, ⌘C, ⌘X, ⌘V and ⌘Z from omp did nothing on macOS 27, also before this item | They work. A page's own handling of the key wins. A key no page takes could still reach ompi's menu and macOS until [W82](W82-keys-and-context.md) |
 | A page could take the keyboard back after omp's click, and an approval card closing took it in the middle of omp's typing | The keyboard goes to whoever asked once omp's keys are in |
 
 - The probe settled the open question: WebKit looks at whether the window is in front only when told to. ompi says so until the page has noticed the move. The page then stays awake until ompi next comes to the front or leaves it, because telling WebKit any sooner ends the hover.

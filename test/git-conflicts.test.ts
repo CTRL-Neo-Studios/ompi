@@ -8,7 +8,8 @@ import { mergeBaseLocally, reviewResolution } from '../app/utils/omp/pull-finish
 import { operationArgs, runner } from '../app/utils/omp/repo'
 import { listConflicts, readConflict, saveConflict } from '../src-tauri/resources/git-conflicts'
 
-const sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'ompi-conflicts-')))
+// `.native`: Windows' temp folder can come in its short form (RUNNER~1), and git answers the long one.
+const sandbox = realpathSync.native(mkdtempSync(join(tmpdir(), 'ompi-conflicts-')))
 afterAll(() => rmSync(sandbox, { recursive: true, force: true }))
 
 // Don't inherit a caller's index, signing settings, hooks, aliases or remote URL rewrites.

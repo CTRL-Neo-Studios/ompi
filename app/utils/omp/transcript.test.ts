@@ -127,6 +127,23 @@ describe('transcript', () => {
     expect(items[2]).toMatchObject({ advice: [{ severity: 'concern' }, { severity: 'nit', advisor: 'style' }] })
   })
 
+  test('content dropped without a summary says what and how much; omp’s own quiet pruning says nothing', () => {
+    const drop = (id: string, parentId: string, kinds: string[], marker?: object) => ({ type: 'custom', customType: 'shake-delta-v1', id, parentId, timestamp: 't', data: { at: 1, ops: kinds.map(kind => ({ kind, entryId: 'x' })), marker } })
+    const marker = { method: 'shake', trigger: 'shake', tokensBefore: 76_407, tokensFreed: 35_820 }
+    const entries = parseEntries([
+      msg('u1', null, 'user', 'x'),
+      drop('s1', 'u1', ['thinking', 'toolResult'], marker),
+      drop('s2', 's1', ['thinking'], { ...marker, tokensBefore: 40_578, tokensFreed: 5400 }),
+      drop('s3', 's2', ['images'], { ...marker, tokensFreed: 80_000 }),
+      drop('s4', 's3', ['toolResult']),
+    ])
+    expect(buildItems(buildTree(entries), 's4').slice(1).map(i => i.kind === 'event' && i.text)).toEqual([
+      'Dropped old tool output · 76.4k → 40.6k tokens · the model no longer sees it',
+      'Dropped thinking · 40.6k → 35.2k tokens · the model no longer sees it',
+      'Dropped pictures · 76.4k → 0 tokens · the model no longer sees it',
+    ])
+  })
+
   test('compaction names its method and opens to its summary; fallbacks, rules and late problems are rows; a 429 marks the turn limited', () => {
     const entries = parseEntries([
       msg('u1', null, 'user', 'x'),

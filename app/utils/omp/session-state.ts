@@ -13,6 +13,7 @@ import type { AgentsState } from './agents'
 import type { Frame } from './frames'
 import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
+import { nothingToDo } from './room'
 import { ProposeDetails } from './schema'
 import type { Dialog, Goal, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
 import { todosOf } from './todos'
@@ -193,7 +194,9 @@ const FORGOTTEN = /^Remembered approvals forgotten/
  *  §3.1), and it is there after a reload, which this text isn't. Refusals still show. */
 const MOVED = /^Moved to (worktree )?\//
 /** The saved compaction divider already shows the token counts and opens the summary. */
-const COMPACTION_REPORT = /^(?:Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlit|Shaken|Smolscanned|Compacted)\. Tokens: \d+ → \d+(?: \(saved \d+\))?\.$/
+const COMPACTION_REPORT = /^(?:Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlit|Shaken|Smolscanned|Compacted)\. Tokens: \d+ (?:→|->) \d+(?: \(saved \d+\))?\.$/
+/** The same of `/shake`: its line has the figures (plans/W82 §4). */
+const DROP_REPORT = /^(?:Shaken|Shook|Spotlit|Spotlight-compacted):? /
 /** omp's answer to `/share`, worked or failed. */
 export const SHARED = /^(Share URL: |Failed to share session: )/
 /** omp's answer to `/computer`: the switch shows it (plans/W36 §3.1). */
@@ -359,6 +362,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       if (computer) return step({ ...s, computer: computer[1] === 'enabled' })
       const text = stripAnsi(f.text)
       if (COMPACTION_REPORT.test(text.trim())) return step(s)
+      // omp says nothing else of a drop, not even that there is an entry to read.
+      if (DROP_REPORT.test(text)) return step(s, { type: 'sync' }, { type: 'refresh-state' })
+      const nothing = nothingToDo(text)
+      if (nothing) return step(notice(s, 'info', nothing))
       const seq = s.seq + 1
       return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text }] })
     }
@@ -398,10 +405,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return step({ ...s, compacting: true })
     case 'auto_compaction_end': {
       const next = { ...s, compacting: false }
-      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : next, { type: 'reload' })
+      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : next, { type: 'reload' }, { type: 'refresh-state' })
     }
     case 'manual_compaction_end':
-      return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' } as const] : []))
+      return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' }, { type: 'refresh-state' }] as const : []))
     // A side question (plans/W42 §3.7): omp's record each time its state changes, the answer's
     // text in between. Only the question asked here is followed.
     case 'btw_record':

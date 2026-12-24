@@ -156,6 +156,8 @@ const index = computed<Entry[]>(() => [
   { section: 'omp', row: 'compaction-threshold', label: 'Compact at', words: 'omp compaction threshold percent context window summarise summarize' },
   { section: 'omp', row: 'compaction-idle', label: 'Compact while idle', words: 'omp compaction context idle' },
   { section: 'omp', row: 'compaction-mid-turn', label: 'Compact mid-turn', words: 'omp compaction context tool loop' },
+  { section: 'omp', row: 'compaction-keep', label: 'Keep recent messages', words: 'omp compaction context keepRecentTokens tokens' },
+  { section: 'omp', row: 'compaction-methods', label: 'Ways to compact', words: 'omp compaction methodOrder snapcompact handoff spotlight shake smolscan summary provider order' },
   { section: 'omp', row: 'omp-all', label: 'All omp settings', words: 'omp config advanced every key' },
   ...shortcutGroups().flatMap(g => g.items.map(s => ({ section: 'shortcuts' as const, row: `shortcut-${s.id}`, label: s.label, words: 'shortcut key keyboard', value: s.keys.join(' ') }))),
   { section: 'about', row: 'ompi-version', label: 'Check for updates', words: 'ompi update version install upgrade' },

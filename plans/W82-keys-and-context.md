@@ -1,6 +1,6 @@
 # W82 — omp's keys, and making room in the context
 
-Written 23 December 2026. Status: proposed. Follows [omp's browser](W34-browser-pip.md), [faults from use](W81-faults-from-use.md) and [session controls](W72-queue-and-session-control.md).
+Written 23 December 2026. Status: agreed, and built the same day (§9). Follows [omp's browser](W34-browser-pip.md), [faults from use](W81-faults-from-use.md) and [session controls](W72-queue-and-session-control.md).
 
 **Keep every key omp presses inside its page, make the rest of its shortcuts work, and choose how a conversation makes room.** The two halves don't depend on each other. W82.0 comes before both.
 
@@ -115,3 +115,25 @@ Settings › omp settings › Context gets the four that change what you notice.
 - **What each file uses in the context, thresholds per model, compactions counted.**
 - **To-dos changed by agents, shown live.** Still in the backlog.
 - **Windows.** omp's browser in ompi is macOS only. The context half works there.
+
+## 9. Results and limits
+
+**Keys stay in the page.** The test copy had a menu of its own, holding harmless items only. With the second lock switched off, 12 of 60 presses sent at once reached that menu, and so did a key whose page closed while it was thinking. With it on, none did, in front and behind another app, over more than a thousand presses. System shortcuts were never sent: unit tests hold that part.
+
+**Shortcuts.** All 59 tried in Nuxt UI's `defineShortcuts` fire (the plan's list, without the system ones and with the menu key), in 11 ms at most. On a page that takes 0.3 s for each of ⌘ and ⇧, ⌘⇧P arrives 10 times of 10.
+
+| Found while building | Now |
+|---|---|
+| The caret read as 0 because WebKit clears a page's selection when it loses the keyboard. Text omp had selected was lost to a toolbar button too | ompi takes the keyboard back without telling the page, except in a password field. Pages no longer hear a blur and a focus around each key either |
+| A move over a frame arrived, but omp got an error after 1.4 s (a fault of W81) | Frames report their own moves. 2 to 4 ms |
+| omp now writes its report of a compaction with another arrow, so ompi showed it a second time, raw | Known in both forms |
+| After compacting, the header and the live line kept the old figures until the next turn | Read again at once |
+
+**Make room.** As planned, with a scripted model: dropping thinking and tool output, no pictures to drop (dropping one was tried with omp alone), Automatic, Summary with a note that starts with “handoff”, a handoff that fails, Stop, during a turn, taken back, after a reload, and 780 px wide. Dropping old tool output took 115k to 30k tokens. “After this turn” doesn't wait for background jobs, which may run for hours.
+
+**Settings: two, not four.** The two about compacting while idle would do nothing in ompi, whose sessions never do that (W35.D5). The switch for it was there already without saying so. It now says that it is for omp's own terminal.
+
+**Not checked:** your own ⌘ keys after this change, the provider's own method (326 of your 345) from the new form, Spotlight and Key turns, Windows.
+
+- A page sees `Insert` under WebKit's name for its place, `Help`, and the menu key with none. Their `key` is right.
+- While the page isn't told that it lost the keyboard, its caret keeps blinking next to yours.

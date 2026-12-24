@@ -111,6 +111,11 @@ export const Entry = z.union([
   // `firstKeptEntryId`: the first entry the model still sees as it is; empty when omp kept none.
   // `method` and `tokensAfter` when omp knows them (plans/W44 §3.9).
   z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0), tokensAfter: z.number().optional().catch(undefined), method: z.string().optional().catch(undefined), firstKeptEntryId: z.string().catch('') }),
+  // Heavy content dropped without a summary, by `/shake` or while idle (plans/W82 §4).
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('shake-delta-v1'), data: z.object({
+    ops: z.array(z.object({ kind: z.string() })).catch([]),
+    marker: z.object({ tokensBefore: z.number(), tokensFreed: z.number() }).optional().catch(undefined),
+  }) }),
   // A stream rule omp injected, dropping the partial reply and trying again (plans/W44 §3.9).
   z.object({ ...base, type: z.literal('ttsr_injection'), injectedRules: z.array(z.string()).catch([]) }),
   z.object({ ...base, type: z.literal('branch_summary'), summary: z.string().catch('') }),

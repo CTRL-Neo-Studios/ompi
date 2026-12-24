@@ -192,13 +192,13 @@ pub(super) fn moving() -> bool {
 
 /// Put `imp` in front of `object`'s own method, once. Only on a class of the window library's own:
 /// on AppKit's it would reach every window and view.
-fn wrap(object: &AnyObject, sel: Sel, imp: Imp, original: &OnceLock<Imp>) -> Result<(), Fail> {
+pub(super) fn wrap(object: &AnyObject, sel: Sel, imp: Imp, original: &OnceLock<Imp>) -> Result<(), Fail> {
     if original.get().is_some() {
         return Ok(());
     }
     let class: &AnyClass = unsafe { msg_send![object, class] };
     let name = class.name().to_string_lossy();
-    let method = class.instance_method(sel).filter(|_| !name.starts_with("NS")).ok_or_else(|| Fail::new("failed", format!("ompi can't move the pointer in a {name}")))?;
+    let method = class.instance_method(sel).filter(|_| !name.starts_with("NS")).ok_or_else(|| Fail::new("failed", format!("ompi can't act in the page through a {name}")))?;
     let _ = original.set(method.implementation());
     unsafe { ffi::class_replaceMethod(class as *const AnyClass as *mut AnyClass, sel, imp, ffi::method_getTypeEncoding(method)) };
     Ok(())
@@ -233,23 +233,23 @@ impl MacHost {
         rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
     }
 
-    /// How many `event`s the page has had so far; `None` for the keys of a frame in it.
-    pub(super) async fn got(&self, block: u64, event: &str) -> Result<Option<u64>, Fail> {
-        Ok(self.ask(block, format!("function () {{ return '{event}' === 'keydown' && /^I?FRAME$/.test(document.activeElement?.tagName) ? null : globalThis.ompiGot?.{event}; }}")).await?["value"].as_u64())
+    /// How many moves the page and its frames have had so far.
+    async fn moves(&self, block: u64) -> Result<Option<u64>, Fail> {
+        let own = self.ask(block, "function () { return globalThis.ompiMoves; }".into()).await?["value"].as_u64();
+        let inside = on_main(&self.app, move |_| with_slot(block, |s| Ok(s.moves))).await??;
+        Ok(own.map(|n| n + inside))
     }
 
-    /// Wait until the page has had `event` `until` times, for `within` at most: whether it has.
-    /// With no count to wait for, until it has answered once.
-    pub(super) async fn noticed(&self, block: u64, event: &str, until: Option<u64>, within: Duration) -> Result<bool, Fail> {
+    /// Wait until the page has had `until` moves, for `within` at most: whether it has.
+    async fn noticed(&self, block: u64, until: Option<u64>, within: Duration) -> bool {
         let start = Instant::now();
         loop {
-            // A page that went elsewhere on the key counts from nothing again.
-            let got = self.got(block, event).await.unwrap_or(None);
+            let got = self.moves(block).await.unwrap_or(None);
             if until.is_none() || got.is_none() || got >= until {
-                return Ok(got.is_some());
+                return got.is_some();
             }
             if start.elapsed() > within {
-                return Ok(false);
+                return false;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -257,17 +257,10 @@ impl MacHost {
 
     /// Send `moves` and wait until the page has noticed: whether it did.
     async fn heard(&self, block: u64, moves: &[Value], within: Duration) -> Result<bool, Fail> {
-        let before = self.got(block, "mousemove").await?;
+        let before = self.moves(block).await?;
         let (app, req) = (self.app.clone(), json!({ "events": moves }));
         on_main(&self.app, move |mtm| input(mtm, &app, block, &req)).await??;
-        if self.noticed(block, "mousemove", before.map(|n| n + 1), within).await? {
-            return Ok(true);
-        }
-        let last = moves.last().unwrap_or(&Value::Null);
-        // A move over a frame is the frame's own event: the page only shows it as hovered.
-        let (x, y) = (last["x"].as_f64().unwrap_or(0.0), last["y"].as_f64().unwrap_or(0.0));
-        let look = format!("function () {{ const e = document.elementFromPoint({x}, {y}); return !!e && /^I?FRAME$/.test(e.tagName) && e.matches(':hover'); }}");
-        Ok(self.ask(block, look).await?["value"] == json!(true))
+        Ok(self.noticed(block, before.map(|n| n + 1), within).await)
     }
 
     /// Move the pointer in the page, waking the page when it doesn't notice: whether it did.

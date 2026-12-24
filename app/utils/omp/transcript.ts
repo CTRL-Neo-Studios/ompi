@@ -234,10 +234,11 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
     case 'thinking_level_change':
       return e.thinkingLevel ? { icon: 'i-lucide-brain', text: `Thinking: ${e.thinkingLevel}` } : undefined
     case 'compaction': {
-      const tokens = e.tokensAfter === undefined ? `${k(e.tokensBefore)} tokens before` : `${k(e.tokensBefore)} → ${k(e.tokensAfter)} tokens`
+      // 0 before: a model that doesn't report its usage.
+      const tokens = e.tokensAfter === undefined ? e.tokensBefore && `${k(e.tokensBefore)} tokens before` : e.tokensBefore ? `${k(e.tokensBefore)} → ${k(e.tokensAfter)} tokens` : `${k(e.tokensAfter)} tokens now`
       return {
         icon: 'i-lucide-shrink',
-        text: `${(e.method && COMPACTED[e.method]) || 'Context compacted'} · ${tokens} · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}`,
+        text: `${(e.method && COMPACTED[e.method]) || 'Context compacted'}${tokens ? ` · ${tokens}` : ''} · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}`,
         ...(e.summary.trim() && { more: { label: 'Read the summary', text: e.summary, markdown: true } }),
       }
     }
@@ -248,6 +249,13 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
     case 'ttsr_injection':
       return e.injectedRules.length ? { icon: 'i-lucide-scroll-text', text: `${e.injectedRules.length === 1 ? 'Rule' : 'Rules'} applied: ${e.injectedRules.join(', ')} · omp dropped the reply and tried again` } : undefined
     case 'custom': {
+      if (e.customType === 'shake-delta-v1') {
+        const m = e.data.marker
+        if (!m) return undefined
+        const only = (kind: string) => e.data.ops.every(o => o.kind === kind)
+        const what = only('images') ? 'pictures' : only('thinking') ? 'thinking' : 'old tool output'
+        return { icon: 'i-lucide-shrink', text: `Dropped ${what} · ${k(m.tokensBefore)} → ${k(Math.max(0, m.tokensBefore - m.tokensFreed))} tokens · the model no longer sees it` }
+      }
       if (e.customType !== 'memory_recall') return undefined
       const n = e.data.memories.length
       return n ? { icon: 'i-lucide-brain-circuit', text: `Started with ${n} ${n === 1 ? 'memory' : 'memories'}`, memories: e.data.memories.map(m => ({ id: m.id, text: turnText(m.text) })) } : undefined

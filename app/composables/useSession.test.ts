@@ -731,6 +731,45 @@ describe('live context', () => {
   })
 })
 
+describe('making room in the context', () => {
+  const working = async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'room', h.api)
+    await s.ensureRunning()
+    h.frame({ type: 'agent_start' })
+    await settle()
+    return { h, s, compacts: () => h.requests.filter(r => r.type === 'compact' || String(r.message ?? '').startsWith('/shake')) }
+  }
+
+  test('waits for the turn, which omp would cut off, then runs once', async () => {
+    const { h, s, compacts } = await working()
+    await s.makeRoom({ how: 'summary', keep: 'handoff notes' })
+    expect(compacts()).toEqual([])
+    expect(s.roomNext.value).toBeDefined()
+    h.frame({ type: 'agent_end', messages: [] })
+    h.frame({ type: 'session_settled' })
+    await settle()
+    expect(compacts()).toEqual([{ type: 'compact', customInstructions: 'handoff notes' }])
+    expect(s.roomNext.value).toBeUndefined()
+  })
+
+  test('taken back, or made by omp itself, it does not run; a drop still does', async () => {
+    const { h, s, compacts } = await working()
+    await s.makeRoom({ how: 'summary' })
+    s.roomNext.value = undefined
+    await s.makeRoom({ how: 'summary' })
+    h.frame({ type: 'auto_compaction_start', reason: 'threshold' })
+    await settle()
+    expect(s.roomNext.value).toBeUndefined()
+    await s.makeRoom({ how: 'drop', what: 'images' })
+    h.frame({ type: 'auto_compaction_end' })
+    h.frame({ type: 'agent_end', messages: [] })
+    h.frame({ type: 'session_settled' })
+    await settle()
+    expect(compacts()).toMatchObject([{ message: '/shake images' }])
+  })
+})
+
 describe('session lifecycle', () => {
   test('a start that fails part-way closes its process, and Restart starts again', async () => {
     const h = fakeHost({ hello: new Error('bridge extension did not load') })
@@ -1452,7 +1491,8 @@ describe('saved history and explicit interruption recovery', () => {
     }
     const s = createSession(source, 'write', 'blocked', h.api)
     await s.ensureRunning()
-    await settle()
+    // Older pages load in the background, a frame each.
+    while (!s.items.value.length) await settle()
     expect(s.items.value.map(i => i.entryId)).toContain('u')
     expect(s.handle.value).toBeUndefined()
     await expect(s.prompt('do not send')).rejects.toThrow('Held by another process')

@@ -261,6 +261,7 @@ const live = computed(() => (session.value.openAgent.value
       changed: turnChanged.value.length,
       compacting: compacting.value,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
+      room: !!session.value.roomNext.value,
     })))
 const strip = computed(() => live.value.length > 0)
 /** What the first part is about, after its count: the agent or job in front, the task in hand,
@@ -286,26 +287,29 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
   jobs: { icon: '', title: 'Show the jobs' },
   services: { icon: 'i-lucide-server', title: 'Show the services' },
   changes: { icon: 'i-lucide-file-diff', title: 'Show the changed files' },
-  context: { icon: 'i-lucide-gauge', title: 'Show the context' },
+  context: { icon: 'i-lucide-gauge', title: 'Make room in the context' },
+  room: { icon: 'i-lucide-shrink', title: 'Show the context' },
 }
+const roomOpen = ref(false)
 // Gone parts close their popover, so the next one doesn't open by itself.
-watch([() => session.value.scheduled.value.length, () => !!session.value.goal.value || !!session.value.loop.value], ([later, mode]) => {
+watch([() => session.value.scheduled.value.length, () => !!session.value.goal.value || !!session.value.loop.value, () => live.value.some(p => p.kind === 'context') && !compacting.value], ([later, mode, context]) => {
+  if (!context) roomOpen.value = false
   if (!later) session.value.scheduledOpen.value = false
   if (!mode) session.value.modeOpen.value = false
 })
 /** The parts whose details open in place, over the line (plans/W77 §4). */
-const popup = (kind: LiveKind) => kind === 'scheduled' ? session.value.scheduledOpen : kind === 'goal' || kind === 'loop' ? session.value.modeOpen : undefined
+const popup = (kind: LiveKind) => kind === 'scheduled' ? session.value.scheduledOpen : kind === 'goal' || kind === 'loop' ? session.value.modeOpen : kind === 'context' && !compacting.value ? roomOpen : undefined
 function openPart(kind: LiveKind) {
   if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
-  if (kind === 'scheduled' || kind === 'goal' || kind === 'loop') return // a popover of its own
+  if (popup(kind)) return // a popover of its own
   if (kind === 'git' || kind === 'terminal') return openView(kind)
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')
   // The panel may mount now; each session has one, so the section is the one that is shown.
   // ponytail: finds the section in the page until W12.1 opens views by name.
   void nextTick(() => requestAnimationFrame(() => {
-    const el = [...document.querySelectorAll<HTMLElement>(`#side-${kind}`)].find(el => el.offsetParent)
+    const el = [...document.querySelectorAll<HTMLElement>(`#side-${kind === 'room' ? 'context' : kind}`)].find(el => el.offsetParent)
     el?.querySelector<HTMLElement>('.fold[aria-expanded="false"]')?.click()
     el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }))
@@ -648,6 +652,12 @@ watch(
                     v-if="p.kind === 'scheduled'"
                     :session="session"
                   />
+                  <MakeRoom
+                    v-else-if="p.kind === 'context'"
+                    :session="session"
+                    from-line
+                    @close="roomOpen = false"
+                  />
                   <ModeDetails
                     v-else
                     :session="session"
@@ -663,6 +673,16 @@ watch(
                 variant="outline"
                 class="shrink-0"
                 @click="background(() => session.abort(), m => toast.add({ title: 'Couldn’t stop compacting', description: m, color: 'error' }))"
+              />
+              <UButton
+                v-if="p.kind === 'room'"
+                icon="i-lucide-x"
+                aria-label="Don’t make room after this turn"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                class="shrink-0"
+                @click="session.roomNext.value = undefined"
               />
               <!-- Stop: omp's interrupt releases held keys and buttons and the controls (W36.D4). -->
               <UButton

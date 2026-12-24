@@ -2,7 +2,7 @@
 // work in progress, each part shown only while it is true, in a fixed order.
 import type { TodoSummary } from './todos'
 
-export type LiveKind = 'computer' | 'terminal' | 'goal' | 'loop' | 'git' | 'agents' | 'todo' | 'jobs' | 'services' | 'scheduled' | 'changes' | 'context'
+export type LiveKind = 'computer' | 'terminal' | 'goal' | 'loop' | 'git' | 'agents' | 'todo' | 'jobs' | 'services' | 'scheduled' | 'changes' | 'context' | 'room'
 export interface LivePart { kind: LiveKind, text: string }
 
 export interface LiveInput {
@@ -29,6 +29,8 @@ export interface LiveInput {
   /** Context used, and where omp compacts (both in percent of the window); `compactAt` is absent
    *  when omp doesn't compact on its own or it isn't known. */
   context?: { percent: number, compactAt?: number }
+  /** Room is made in the context once this turn ends (plans/W82 §4). */
+  room?: boolean
 }
 
 /** How close to the compaction point context counts as live (W12.D3); with no point, a fixed bar. */
@@ -56,7 +58,8 @@ export function liveParts(s: LiveInput): LivePart[] {
   if (s.scheduled?.count) parts.push({ kind: 'scheduled', text: s.scheduled.count === 1 ? `1 message at ${s.scheduled.next}` : `${s.scheduled.count} messages, the next at ${s.scheduled.next}` })
   if (s.changed) parts.push({ kind: 'changes', text: `${plural(s.changed, 'file')} changed` })
   const c = s.context
-  if (!s.compacting && c && c.percent >= (c.compactAt === undefined ? NO_POINT : c.compactAt - NEAR)) {
+  if (s.room) parts.push({ kind: 'room', text: 'Makes room after this turn' })
+  else if (!s.compacting && c && c.percent >= (c.compactAt === undefined ? NO_POINT : c.compactAt - NEAR)) {
     parts.push({ kind: 'context', text: c.compactAt === undefined ? `Context ${c.percent}%` : `Context ${c.percent}%, compacts at ${c.compactAt}%` })
   }
   return parts

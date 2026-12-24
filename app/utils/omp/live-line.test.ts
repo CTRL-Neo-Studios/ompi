@@ -21,6 +21,10 @@ describe('live line', () => {
     expect(liveParts({ ...active, context: { percent: 96 } }).map(p => p.text)).toEqual(lines)
   })
 
+  test('waiting to make room takes the context slot', () => {
+    expect(liveParts({ changed: 1, room: true, context: { percent: 96 } }).map(p => p.kind)).toEqual(['changes', 'room'])
+  })
+
   test('context counts from ten points before the compaction point, or from 85% without one', () => {
     expect(liveParts({ changed: 0, context: { percent: 59, compactAt: 70 } })).toEqual([])
     expect(liveParts({ changed: 0, context: { percent: 60, compactAt: 70 } })).toHaveLength(1)
