@@ -88,7 +88,7 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
 
   test('the bridge loads and reports probed capabilities', async () => {
     const hello = await omp.bridge('hello')
-    expect(hello).toMatchObject({ ok: true, version: 31, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
+    expect(hello).toMatchObject({ ok: true, version: 32, capabilities: { plan: true, editAssistant: true, context: true, modes: true, browser: true, jobs: true, inventory: true, keyProviders: true, memory: true, git: true, files: true, plugins: true, creator: true, predict: true, recap: true, history: true, agents: true, schedule: true, keywords: true, goal: true, advisor: true, prewalk: true, tiers: true, tools: true }, plan: { enabled: false } })
     expect(hello.capabilities).not.toHaveProperty('goto')
     const breakdown = await omp.bridge('context')
     expect(breakdown).toMatchObject({ ok: true, contextWindow: expect.any(Number), usedTokens: expect.any(Number) })
@@ -110,9 +110,10 @@ describe.skipIf(!enabled)('contract with the installed omp', () => {
     expect(keys.find(k => k.id === 'openai')?.env).toBe('OPENAI_API_KEY')
   })
 
-  test('the bridge gives omp its comments and report tools, always loaded (plans/W14-artifacts.md §3.3)', async () => {
+  test('the bridge gives omp its comments, terminal and report tools, always loaded (plans/W14-artifacts.md §3.3)', async () => {
     const state = JSON.stringify(await data({ type: 'get_state' }))
     expect(state).toContain('artifact_comments')
+    expect(state).toContain('ask_in_terminal')
     expect(state).toContain('ompi_report')
   })
 

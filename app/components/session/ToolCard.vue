@@ -212,6 +212,10 @@ function contextMenu(): MenuItems {
         v-if="approval"
         class="shrink-0 text-warning"
       >needs your approval</span>
+      <span
+        v-else-if="running && call.name === 'ask_in_terminal'"
+        class="shrink-0 text-warning"
+      >waiting for you in the terminal</span>
       <UIcon
         v-if="hasBody"
         name="i-lucide-chevron-right"

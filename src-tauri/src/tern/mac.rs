@@ -11,8 +11,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSEvent,
-    NSEventModifierFlags, NSEventType, NSGraphicsContext, NSImage, NSImageCompressionFactor, NSPasteboard, NSPasteboardTypeString, NSView,
+    NSAppearance, NSAppearanceCustomization, NSApplication, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSEvent,
+    NSEventModifierFlags, NSEventType, NSGraphicsContext, NSImage, NSImageCompressionFactor, NSPasteboard, NSPasteboardTypeString, NSResponder, NSView,
     NSWindow, NSWindowOrderingMode,
 };
 use objc2_foundation::{
@@ -38,6 +38,7 @@ use tokio::sync::oneshot;
 
 mod engine;
 mod more;
+mod pointer;
 
 /// The isolated world omp's page kit runs in, named so every call and script share it.
 const ISOLATED: &str = "omp";
@@ -51,10 +52,12 @@ const USER: &str = "ompiUser";
 /// isn't told apart; a flag passed with omp's events would be exact.
 const OMP_ECHO: Duration = Duration::from_millis(700);
 
-/// ompi's script in each page: it tells ompi of the user's clicks and keys (see `USER`). Added
+/// ompi's script in each page: it tells ompi of the user's clicks and keys (see `USER`), and
+/// counts the keys and moves the page got, for `noticed`, and holds the last key, to know if the
+/// page took it. First in the page, so no handler of its own can stop an event before it. Added
 /// again whenever omp's `scripts` replace the page's scripts.
 fn own_script(mtm: MainThreadMarker, ucc: &WKUserContentController) {
-    let source = format!("for (const t of ['pointerdown', 'keydown']) addEventListener(t, e => {{ if (e.isTrusted) webkit.messageHandlers.{USER}.postMessage('1') }}, true)");
+    let source = format!("for (const t of ['pointerdown', 'keydown']) addEventListener(t, e => {{ if (e.isTrusted) webkit.messageHandlers.{USER}.postMessage('1') }}, true); globalThis.ompiGot = {{ keydown: 0, mousemove: 0 }}; for (const t in ompiGot) addEventListener(t, e => {{ if (e.isTrusted) {{ ompiGot[t]++; if (t === 'keydown') globalThis.ompiKey = e }} }}, true)");
     let script = unsafe {
         WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(WKUserScript::alloc(mtm), &ns(&source), WKUserScriptInjectionTime::AtDocumentStart, true, &world(mtm, "isolated"))
     };
@@ -78,8 +81,12 @@ struct Slot {
     allow: Vec<String>,
     /// When omp last sent input: the page's own report of a click or key soon after is omp's.
     driven: Option<Instant>,
+    /// The mouse button omp holds down, from one `input` to the next.
+    button: Option<&'static str>,
+    /// Where omp left the pointer, until the user takes over.
+    pointer: Option<(f64, f64)>,
     /// Who had the keyboard before omp's keys took it: it goes back once the page has answered.
-    restore: Option<Retained<objc2_app_kit::NSResponder>>,
+    restore: Option<Retained<NSResponder>>,
     /// Downloads, file choosers, sign-in and certificates (`more.rs`).
     more: more::More,
     /// Crashes and a hung process (`engine.rs`).
@@ -100,6 +107,29 @@ thread_local! {
     static DRIVEN: RefCell<std::collections::VecDeque<u64>> = const { RefCell::new(std::collections::VecDeque::new()) };
     /// `input` is handing a key to the web view itself, not WebKit handing one back.
     static DELIVERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// When the keyboard last went back from a page, and to whom (`give_back`).
+    static GIVEN_BACK: RefCell<Option<(Instant, Retained<NSResponder>)>> = const { RefCell::new(None) };
+    /// `take_keyboard` is giving it to a page.
+    static TAKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn is(a: &NSResponder, web: &WKWebView) -> bool {
+    std::ptr::eq(a as *const _ as *const AnyObject, web as *const _ as *const AnyObject)
+}
+
+/// Who a page took the keyboard from after it had gone back to them.
+fn robbed() -> Option<Retained<NSResponder>> {
+    GIVEN_BACK.with(|g| g.borrow().as_ref().filter(|(at, _)| at.elapsed() < OMP_ECHO).map(|(_, r)| r.clone()))
+}
+
+/// The keyboard to the page for omp's keys: who had it before.
+fn take_keyboard(window: &NSWindow, web: &WKWebView) -> Option<Retained<NSResponder>> {
+    let previous = window.firstResponder().and_then(|r| if is(&r, web) { robbed().or(Some(r)) } else { Some(r) });
+    TAKING.set(true);
+    window.makeFirstResponder(Some(web));
+    TAKING.set(false);
+    pointer::hold(window, web);
+    previous
 }
 
 /// Hand `event` to the web view as omp's key.
@@ -120,10 +150,13 @@ fn driven(event: &NSEvent) -> bool {
     DRIVEN.with(|d| d.borrow().contains(&at))
 }
 
-/// The edit a ⌘ key omp pressed means in the page, as the Edit menu would do it for the user.
-fn edit_action(event: &NSEvent) -> Option<objc2::runtime::Sel> {
-    let mods = event.modifierFlags() & NSEventModifierFlags::DeviceIndependentFlagsMask;
-    let key = event.charactersIgnoringModifiers()?.to_string().to_lowercase();
+/// The edit a key omp pressed means in the page, as the Edit menu would do it for the user.
+fn edit_action(step: &Value) -> Option<objc2::runtime::Sel> {
+    if step["type"] != "key" || step["action"] == "up" {
+        return None;
+    }
+    let mods = flags(&step["mods"]);
+    let key = step["key"].as_str()?.to_lowercase();
     Some(match (key.as_str(), mods == NSEventModifierFlags::Command, mods == NSEventModifierFlags::Command | NSEventModifierFlags::Shift) {
         ("a", true, _) => objc2::sel!(selectAll:),
         ("c", true, _) => objc2::sel!(copy:),
@@ -140,9 +173,8 @@ define_class!(
     // and whoever has the keyboard: omp's keys opened About ompi (a press with no characters) and
     // Emoji & Symbols (a plain "e" matched fn-E), would have quit on ⌘Q, and typed into ompi's
     // composer. The page keeps the keyboard until it has answered (`input`), so WebKit hands omp's
-    // keys back to this view, which keeps them: an edit key does its edit in the page, the rest
-    // stop here.
-    #[unsafe(super(WKWebView, NSView, objc2_app_kit::NSResponder, NSObject))]
+    // keys back to this view, where they stop; ompi does what an edit key means itself.
+    #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "OmpiTernWebView"]
     struct TernWebView;
@@ -150,13 +182,46 @@ define_class!(
     unsafe impl NSObjectProtocol for TernWebView {}
 
     impl TernWebView {
+        // WebKit drops a move outside this when the page has the keyboard.
+        #[unsafe(method(visibleRect))]
+        fn visible_rect(&self) -> NSRect {
+            if pointer::moving() { self.bounds() } else { unsafe { msg_send![super(self), visibleRect] } }
+        }
+
+        // A page asks for the keyboard when it is clicked, omp's clicks included, and that can come
+        // after the keyboard has gone back: it would get what the user types next. It goes back
+        // again, unless the user clicked the page.
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> Bool {
+            let took: Bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if TAKING.get() {
+                return took;
+            }
+            if pointer::clicked() {
+                GIVEN_BACK.set(None);
+            }
+            if robbed().is_some() {
+                let slot = VIEWS.with(|v| v.borrow().iter().find(|(_, s)| is(&s.web, self)).map(|(b, s)| (*b, s.delegate.ivars().app.clone())));
+                if let Some((block, app)) = slot {
+                    // Once AppKit is done with this change. omp's next keys may have come by then:
+                    // they give it back themselves, when the page has had them.
+                    tauri::async_runtime::spawn(async move {
+                        on_main(&app.clone(), move |_| {
+                            if with_slot(block, |s| Ok(s.restore.is_none())).unwrap_or(false) {
+                                give_back(&app, block);
+                            }
+                        })
+                        .await
+                    });
+                }
+            }
+            took
+        }
+
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> Bool {
             if !driven(event) {
                 return unsafe { msg_send![super(self), performKeyEquivalent: event] };
-            }
-            if let Some(action) = edit_action(event) {
-                let _: Bool = unsafe { msg_send![self, tryToPerform: action, with: None::<&AnyObject>] };
             }
             Bool::YES
         }
@@ -238,7 +303,7 @@ impl MacHost {
         let _ = self.app.emit("tern:block", json!({ "block": block, "handle": super::handle_of(pane), "open": open, "url": url, "title": title }));
     }
 
-    async fn run(self: Arc<Self>, conn: u64, req: Value) -> Answer {
+    async fn run(self: Arc<Self>, conn: u64, mut req: Value) -> Answer {
         let op = req["op"].as_str().unwrap_or_default().to_owned();
         if op == "open" {
             return self.open(conn, &req).await;
@@ -319,12 +384,43 @@ impl MacHost {
                 rx.await.map_err(|_| Fail::new("failed", "the page went away"))?
             }
             "input" => {
+                // Where the pointer goes before anything is pressed: a hover, or the way to a click.
+                let held = on_main(&self.app, move |_| with_slot(block, |s| Ok(s.button.is_some()))).await??;
+                let mut moves = req["events"].as_array_mut().map(std::mem::take).unwrap_or_default();
+                let rest = moves.split_off(if held { 0 } else { moves.iter().take_while(|e| e["type"] == "mouse" && e["action"] == "move").count() });
+                if !moves.is_empty() {
+                    let heard = self.point(block, &moves).await?;
+                    if rest.is_empty() {
+                        // Said, not left out: omp would go on as if a menu had opened.
+                        return if heard { Ok(json!({})) } else { Err(Fail::new("failed", "the page didn't notice the pointer move; click it, or run a script in the page, instead")) };
+                    }
+                }
+                let presses = rest.iter().filter(|e| e["type"] == "key" && e["action"] != "up" && key_of(e["key"].as_str().unwrap_or_default(), None).is_some()).count() as u64;
+                let before = if presses > 0 { self.got(block, "keydown").await? } else { None };
+                let edit = rest.iter().rev().find_map(edit_action);
+                req["events"] = Value::Array(rest);
                 let app = self.app.clone();
                 let wheel = on_main(&self.app, move |mtm| input(mtm, &app, block, &req)).await??;
-                // The page answers in order: once a script has run, every key before it has been
-                // handled or handed back, and the keyboard can go back where it was.
-                if let Ok(Ok(rx)) = on_main(&self.app, move |mtm| eval(mtm, block, &json!({ "function": "function () { return true; }", "args": [], "world": "isolated" }))).await {
-                    let _ = rx.await;
+                // WebKit hands keys on one by one, each only while the page has the keyboard: given
+                // back sooner, "hello" was "hel".
+                if presses > 0 && before.is_none() {
+                    // shortcut: keys in a frame are given a fixed time, as only the frame gets them;
+                    // count them there if some are ever lost.
+                    tokio::time::sleep(Duration::from_millis(60 + 15 * presses)).await;
+                }
+                self.noticed(block, "keydown", before.map(|n| n + presses), Duration::from_millis(1500 + 15 * presses)).await?;
+                if let Some(action) = edit {
+                    // WebKit leaves ⌘ keys to the menu, which is the user's. A page that took the
+                    // key (an editor's own undo) has done its own.
+                    if self.ask(block, "function () { return !!globalThis.ompiKey?.defaultPrevented; }".into()).await?["value"] != json!(true) {
+                        on_main(&self.app, move |_| {
+                            if let Ok(web) = web_of(block) {
+                                let _: Bool = unsafe { msg_send![&*web, tryToPerform: action, with: None::<&AnyObject>] };
+                            }
+                        })
+                        .await?;
+                        self.got(block, "keydown").await?;
+                    }
                 }
                 let app = self.app.clone();
                 on_main(&self.app, move |_| give_back(&app, block)).await?;
@@ -681,6 +777,10 @@ define_class!(
                 // The user clicked or typed in the page, not omp (W34.D4: the PiP says so).
                 let omp = with_slot(block, |s| Ok(s.driven.is_some_and(|t| t.elapsed() < OMP_ECHO))).unwrap_or(true);
                 if !omp {
+                    let _ = with_slot(block, |s| {
+                        s.pointer = None;
+                        Ok(())
+                    });
                     let _ = self.ivars().app.emit("tern:user", json!({ "block": block }));
                 }
                 return;
@@ -798,7 +898,7 @@ fn make_view(mtm: MainThreadMarker, app: &AppHandle, block: u64, url: &str, view
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             block,
-            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, restore: None, more: Default::default(), engine: Default::default(), url: String::new(), title: String::new() },
+            Slot { container, web: web.clone(), delegate, viewport, place: None, policy: "default".into(), held: None, frames: HashMap::new(), allow: Vec::new(), driven: None, button: None, pointer: None, restore: None, more: Default::default(), engine: Default::default(), url: String::new(), title: String::new() },
         )
     });
     put(app, block, None)?;
@@ -853,6 +953,9 @@ fn put(app: &AppHandle, block: u64, place: Option<Place>) -> Result<(), Fail> {
     let height = content.frame().size.height;
     let revealed = with_slot(block, |s| {
         let revealed = place.is_some() && s.place.is_none();
+        if let Some(at) = s.pointer {
+            pointer::moving_page(&window, &s.web, at);
+        }
         let (vw, vh) = s.viewport;
         let viewport = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(vw, vh));
         let (mut frame, bounds, radius) = place.and_then(|p| page_slice(p, s.viewport))
@@ -1213,12 +1316,14 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
     let mut wheel = Vec::new();
     let mut previous = None;
     let mut keys = false;
-    let mut held: Option<&str> = None;
+    let mut held = with_slot(block, |s| Ok(s.button))?;
+    let mut points = None;
     for step in req["events"].as_array().into_iter().flatten() {
         let mods = flags(&step["mods"]);
         match step["type"].as_str() {
             Some("mouse") => {
                 let (x, y) = (step["x"].as_f64().unwrap_or(0.0), step["y"].as_f64().unwrap_or(0.0));
+                points = Some((x, y));
                 let at = web.convertPoint_toView(NSPoint::new(x, if web.isFlipped() { y } else { vh - y }), None);
                 let button = step["button"].as_str().unwrap_or("left");
                 let action = step["action"].as_str().unwrap_or("move");
@@ -1246,8 +1351,7 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
                 let Some(ev) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(ty, at, mods, now, number, None, 0, clicks, pressure) else { continue };
                 // A click takes the keyboard, as it does for the user.
                 if action == "down" && !keys {
-                    previous = window.firstResponder();
-                    window.makeFirstResponder(Some(&web));
+                    previous = take_keyboard(&window, &web);
                     keys = true;
                 }
                 unsafe {
@@ -1261,7 +1365,7 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
                         NSEventType::LeftMouseDragged => msg_send![&*web, mouseDragged: &*ev],
                         NSEventType::RightMouseDragged => msg_send![&*web, rightMouseDragged: &*ev],
                         NSEventType::OtherMouseDragged => msg_send![&*web, otherMouseDragged: &*ev],
-                        _ => msg_send![&*web, mouseMoved: &*ev],
+                        _ => pointer::send(&window, &web, &ev)?,
                     }
                 }
             }
@@ -1273,8 +1377,7 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
             )),
             Some("key") => {
                 if !keys {
-                    previous = window.firstResponder();
-                    window.makeFirstResponder(Some(&web));
+                    previous = take_keyboard(&window, &web);
                     keys = true;
                 }
                 let key = step["key"].as_str().unwrap_or_default();
@@ -1298,8 +1401,7 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
             }
             Some("text") => {
                 if !keys {
-                    previous = window.firstResponder();
-                    window.makeFirstResponder(Some(&web));
+                    previous = take_keyboard(&window, &web);
                     keys = true;
                 }
                 let text = ns(step["text"].as_str().unwrap_or_default());
@@ -1309,10 +1411,15 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
             _ => {}
         }
     }
+    with_slot(block, |s| {
+        s.button = held;
+        s.pointer = points.or(s.pointer);
+        Ok(())
+    })?;
     // The keyboard goes back where it was once the page has answered (`give_back`), unless the
     // user had it in this page. Kept from the first `input` of a run, so a second doesn't keep
     // the page as where to go back to.
-    if keys && !previous.as_deref().is_some_and(|p| std::ptr::eq(p as *const _ as *const AnyObject, &*web as *const _ as *const AnyObject)) {
+    if keys && !previous.as_deref().is_some_and(|p| is(p, &web)) {
         with_slot(block, |s| {
             s.restore = s.restore.take().or(previous);
             Ok(())
@@ -1324,11 +1431,12 @@ fn input(_mtm: MainThreadMarker, app: &AppHandle, block: u64, req: &Value) -> Re
 /// The keyboard back to who had it before omp's keys, unless someone has taken it from the page
 /// since.
 fn give_back(app: &AppHandle, block: u64) {
-    let Ok(Some(previous)) = with_slot(block, |s| Ok(s.restore.take())) else { return };
+    let next = pointer::release();
+    let Some(previous) = with_slot(block, |s| Ok(s.restore.take())).ok().flatten().map(|p| next.unwrap_or(p)).or_else(robbed) else { return };
     let (Ok(window), Ok(web)) = (main_window(app), web_of(block)) else { return };
-    let page_has_it = window.firstResponder().is_some_and(|r| std::ptr::eq(&*r as *const _ as *const AnyObject, &*web as *const _ as *const AnyObject));
-    if page_has_it {
+    if window.firstResponder().is_some_and(|r| is(&r, &web)) {
         window.makeFirstResponder(Some(&previous));
+        GIVEN_BACK.set(Some((Instant::now(), previous)));
     }
 }
 

@@ -6,6 +6,7 @@ import type { Part, ToolView } from './transcript'
 
 const ICONS: Record<string, string> = {
   bash: 'i-lucide-square-terminal',
+  ask_in_terminal: 'i-lucide-square-terminal',
   read: 'i-lucide-file-text',
   write: 'i-lucide-file-plus',
   edit: 'i-lucide-file-pen',
@@ -152,6 +153,7 @@ const VERBS: Record<string, [string, string, string?]> = {
   write: ['Writing', 'Wrote'],
   edit: ['Editing', 'Edited'],
   bash: ['Running', 'Ran'],
+  ask_in_terminal: ['Running', 'Ran'],
   grep: ['Searching for', 'Searched for'],
   glob: ['Finding', 'Found'],
   find: ['Finding', 'Found'],
@@ -521,7 +523,8 @@ export function toolCallView(call: ToolView): ToolCallView {
   const views = evalCell ? recs(evalCell.views).flatMap(v => cellView(v) ?? []) : []
   const cellText = evalCell && (str(evalCell.output) ?? output)
   const code = evalCell && (str(evalCell.code) ?? str(a.code))
-  const exit = call.name === 'bash' ? details?.exitCode : evalCell?.exitCode
+  const shell = call.name === 'bash' || call.name === 'ask_in_terminal'
+  const exit = shell ? details?.exitCode : evalCell?.exitCode
   const problems = problemsOf(details)
   const errors = problems.filter(m => /\berror\b/i.test(m)).length
   const warnings = problems.filter(m => /\bwarn(ing)?\b/i.test(m)).length
@@ -544,7 +547,7 @@ export function toolCallView(call: ToolView): ToolCallView {
     artifact: artifacts[0],
     // A search names what it looked for, not where.
     subject: own?.subject ?? ran?.subject ?? (artifacts.length ? artifacts.map(titleOf).join(', ') : undefined) ?? (call.name === 'grep' ? str(a.pattern) : undefined) ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
-    command: call.name === 'bash' ? str(a.command) : undefined,
+    command: shell ? str(a.command) : undefined,
     content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content ?? comment?.content ?? own?.content,
     diff: lines,
     // A commit opens to its hashes and paths; the draft omp printed around them is for the model.
@@ -555,7 +558,7 @@ export function toolCallView(call: ToolView): ToolCallView {
       ...(call.name === 'generate_image' ? recs(details?.images).flatMap(i => (str(i.data) && str(i.mimeType) ? [imageBlock(str(i.data)!, str(i.mimeType)!)] : [])) : []),
     ],
     // A picture says what the call was for; its raw arguments under it would only be noise.
-    rawArgs: ['bash', 'write', 'edit', 'artifact_comments', 'eval', 'web_search'].includes(call.name) || memory || jobs || commit || github || (words && !KEEP_ARGS[call.name]) || call.result?.content.some(b => b.type === 'image') ? undefined : a,
+    rawArgs: shell || ['write', 'edit', 'artifact_comments', 'eval', 'web_search'].includes(call.name) || memory || jobs || commit || github || (words && !KEEP_ARGS[call.name]) || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
     commits: commit?.commits,
     pull: github?.pull,

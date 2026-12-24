@@ -64,7 +64,11 @@ const events = z.discriminatedUnion('type', [
   // Agents the task tool started (`set_subagent_subscription`), and the messages between them.
   z.object({ type: z.literal('subagent_lifecycle'), payload: z.object({ id: z.string(), index: z.number().catch(0), agent: z.string().catch('task'), status: z.string(), description: z.string().optional(), sessionFile: z.string().optional(), parentToolCallId: z.string().optional() }) }),
   z.object({ type: z.literal('subagent_progress'), payload: z.object({ progress: AgentProgress, sessionFile: z.string().optional(), parentToolCallId: z.string().optional() }) }),
-  z.object({ type: z.literal('irc_message'), message: z.object({ details: z.object({ from: z.string(), to: z.string(), body: z.string() }), timestamp: z.number().optional() }) }),
+  // One to the main conversation comes in the shape omp saves it in, with no receiver.
+  z.object({ type: z.literal('irc_message'), message: z.object({ details: z.union([
+    z.object({ from: z.string(), to: z.string(), body: z.string() }),
+    z.object({ from: z.string(), message: z.string() }),
+  ]), timestamp: z.number().optional() }) }),
 ])
 
 export type Frame

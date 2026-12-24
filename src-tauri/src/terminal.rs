@@ -31,22 +31,36 @@ fn size(cols: u16, rows: u16) -> PtySize {
 }
 
 /// The user's shell, as a login shell so its profile sets PATH as in a terminal app (an app
-/// started from the Finder gets launchd's bare environment). PowerShell on Windows.
-fn shell() -> CommandBuilder {
+/// started from the Finder gets launchd's bare environment). PowerShell on Windows. With
+/// `command`, the shell runs that and ends with it (omp's `ask_in_terminal`, plans/W81 §4).
+fn shell(command: Option<&str>) -> CommandBuilder {
     #[cfg(windows)]
     let mut cmd = CommandBuilder::new("powershell.exe");
+    #[cfg(windows)]
+    if let Some(c) = command {
+        cmd.args(["-Command", c]);
+    }
     #[cfg(not(windows))]
-    let mut cmd = CommandBuilder::new_default_prog();
+    let mut cmd = match command {
+        None => CommandBuilder::new_default_prog(),
+        Some(c) => {
+            let mut cmd = CommandBuilder::new(CommandBuilder::new_default_prog().get_shell());
+            // Interactive too: many set PATH in the file only an interactive shell reads.
+            cmd.args(["-l", "-i", "-c", c]);
+            cmd
+        }
+    };
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "ompi");
     cmd
 }
 
-/// Open a terminal; `output` gets its bytes, then `{"exit":code}`.
-pub fn open(state: &Terminals, cwd: &str, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<u32, String> {
+/// Open a terminal, for `command` alone if there is one; `output` gets its bytes, then
+/// `{"exit":code}`.
+pub fn open(state: &Terminals, cwd: &str, cols: u16, rows: u16, command: Option<&str>, output: Channel<InvokeResponseBody>) -> Result<u32, String> {
     let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| e.to_string())?;
-    let mut cmd = shell();
+    let mut cmd = shell(command);
     if std::path::Path::new(cwd).is_dir() {
         cmd.cwd(cwd);
     }
@@ -107,8 +121,8 @@ pub fn busy(state: &Terminals, ids: &[u32]) -> Vec<Option<String>> {
 }
 
 #[tauri::command]
-pub fn terminal_open(state: State<'_, Terminals>, cwd: String, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<u32, String> {
-    open(&state, &cwd, cols, rows, output)
+pub fn terminal_open(state: State<'_, Terminals>, cwd: String, cols: u16, rows: u16, command: Option<String>, output: Channel<InvokeResponseBody>) -> Result<u32, String> {
+    open(&state, &cwd, cols, rows, command.as_deref(), output)
 }
 
 #[tauri::command]
@@ -154,6 +168,35 @@ fn foreground(_t: &Term) -> Option<String> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// omp's command runs on a terminal of its own, takes an answer, and says how it ended.
+    #[test]
+    fn a_command_asks_and_ends_with_its_code() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let output = Channel::new(move |body| {
+            let _ = tx.send(match body {
+                InvokeResponseBody::Raw(b) => String::from_utf8_lossy(&b).into_owned(),
+                InvokeResponseBody::Json(j) => j,
+            });
+            Ok(())
+        });
+        let state = Terminals::default();
+        let id = open(&state, "/tmp", 80, 24, Some("test -t 0 && printf 'Name? ' && read name && echo \"got $name\" && exit 3"), output).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let (mut seen, mut answered) = (String::new(), false);
+        while !seen.contains(r#"{"exit":"#) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "never ended: {seen:?}");
+            if let Ok(chunk) = rx.recv_timeout(left) {
+                seen.push_str(&chunk);
+            }
+            if !answered && seen.contains("Name? ") {
+                write(&state, id, "Ada\r").unwrap();
+                answered = true;
+            }
+        }
+        assert!(seen.contains("got Ada") && seen.ends_with(r#"{"exit":3}"#), "{seen:?}");
+    }
 
     /// A shell on a pseudo-terminal answers, says what runs in front of it, and ends.
     #[test]

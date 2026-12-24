@@ -126,11 +126,12 @@ export const host = {
   /** System Settings at the pane that grants `pane`. */
   computerOpenPane: (pane: 'screen' | 'accessibility') => invoke('computer_open_pane', { pane }),
   /** Start the user's shell on a terminal in `cwd` (plans/W41-terminal.md). `onOutput` gets its
-   *  bytes, then `{ exit }` once the shell has ended. Resolves with the terminal's id. */
-  terminalOpen: (cwd: string, cols: number, rows: number, onOutput: (m: Uint8Array | { exit: number }) => void) => {
+   *  bytes, then `{ exit }` once the shell has ended. Resolves with the terminal's id. With
+   *  `command`, the shell runs that and ends with it. */
+  terminalOpen: (cwd: string, cols: number, rows: number, onOutput: (m: Uint8Array | { exit: number }) => void, command?: string) => {
     const output = new Channel<ArrayBuffer | { exit: number }>()
     output.onmessage = m => onOutput(m instanceof ArrayBuffer ? new Uint8Array(m) : m)
-    return invoke<number>('terminal_open', { cwd, cols, rows, output })
+    return invoke<number>('terminal_open', { cwd, cols, rows, command: command ?? null, output })
   },
   terminalWrite: (id: number, data: string) => invoke('terminal_write', { id, data }),
   terminalResize: (id: number, cols: number, rows: number) => invoke('terminal_resize', { id, cols, rows }),

@@ -353,7 +353,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
                 let _ = out.send(frame);
                 Ok(())
             });
-            to_value(crate::terminal::open(&s.terminals, &arg::<String>(&args, "cwd")?, arg(&args, "cols")?, arg(&args, "rows")?, channel)?)
+            to_value(crate::terminal::open(&s.terminals, &arg::<String>(&args, "cwd")?, arg(&args, "cols")?, arg(&args, "rows")?, arg::<Option<String>>(&args, "command")?.as_deref(), channel)?)
         }
         "terminal_write" => to_value(crate::terminal::write(&s.terminals, arg(&args, "id")?, &arg::<String>(&args, "data")?)?),
         "terminal_resize" => to_value(crate::terminal::resize(&s.terminals, arg(&args, "id")?, arg(&args, "cols")?, arg(&args, "rows")?)?),

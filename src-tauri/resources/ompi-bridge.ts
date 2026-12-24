@@ -19,7 +19,7 @@ import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
-const VERSION = 31
+const VERSION = 32
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -151,6 +151,8 @@ const creatorInstructions = (root: string) => `The user wants to change their ow
 4. If the user turns it on, end your turn: ompi starts this session again so the plugin loads, then tells you whether it did. Then try what you made, and say in a line or two how to use it. To change a plugin, edit its files and offer it again.`
 const OFFER_ON = 'Turn it on'
 const OFFER_NOT_NOW = 'Not now'
+/** The title of a terminal command's question: ompi runs it (`app/utils/terminal.ts`). */
+const TERMINAL_PREFIX = 'ompi-terminal:'
 /** The title of the offer's question: ompi draws its own card for it (`app/utils/omp/requests.ts`). */
 const OFFER_PREFIX = 'ompi-offer:'
 /** What a plugin's extension sends its view, or asks to open (plans/W24 §3.4), to ompi. */
@@ -408,6 +410,7 @@ interface CommandContext {
   ui: {
     notify(message: string, type?: 'info' | 'warning' | 'error'): void
     select?(title: string, options: string[]): Promise<string | undefined>
+    input?(title: string, placeholder?: string, options?: { signal?: AbortSignal }): Promise<string | undefined>
   }
   cwd?: string
   navigateTree(targetId: string, options?: { summarize?: boolean }): Promise<{ cancelled: boolean }>
@@ -473,6 +476,7 @@ interface ToolDefinition {
   parameters: unknown
   loadMode?: 'essential' | 'discoverable'
   approval?: 'read' | 'write' | 'exec'
+  formatApprovalDetails?(params: Record<string, unknown>): string[]
   execute(toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: unknown, ctx?: CommandContext): Promise<{ content: { type: 'text', text: string }[], details?: unknown }>
 }
 
@@ -930,6 +934,36 @@ export default function ompiBridge(pi: ExtensionApi): void {
     })
   }
 
+  // A command only a person can answer (plans/W81-faults-from-use.md §4). omp gives its own `bash`
+  // no terminal while an app drives it, so ompi opens one of its own and says how it ended.
+  if (Type) {
+    pi.registerTool?.({
+      name: 'ask_in_terminal',
+      label: 'Ask in terminal',
+      description: 'Run a command that needs a person at a real terminal: it asks questions with no flag to answer them ahead (drizzle-kit\'s renamed-or-new prompt, an interactive sign-in or wizard). It opens in ompi\'s terminal, where the user answers it; you get its exit code and the end of what it printed. bash has no terminal here, not even with `pty`. Try a non-interactive flag with bash first, and never use this for anything bash can run.',
+      parameters: Type.Object({
+        command: Type.String(),
+        reason: Type.String({ description: 'One line for the user: what the command will ask them.' }),
+      }),
+      loadMode: 'essential',
+      approval: 'exec',
+      formatApprovalDetails: p => [`Command: ${String(p.command)}`],
+      async execute(id, p, signal, _update, ctx) {
+        const command = str(p.command, 'command')
+        const cwd = main()?.sessionManager?.getCwd?.() ?? ctx?.cwd ?? process.cwd()
+        const answer = await ctx?.ui.input?.(TERMINAL_PREFIX + JSON.stringify({ id, command, reason: typeof p.reason === 'string' ? p.reason : '', cwd }), undefined, { signal })
+        if (signal?.aborted) throw new Error('Stopped before the command ended.')
+        if (answer === undefined) throw new Error('The command didn\'t run: nobody can answer it from here.')
+        const end = JSON.parse(answer) as { exit?: number, output?: string, ended?: string, error?: string }
+        if (end.error !== undefined) throw new Error(`ompi couldn't open a terminal: ${end.error}`)
+        if (end.ended === 'stopped') throw new Error('The user stopped the command. Ask before running it again.')
+        if (end.ended === 'closed') throw new Error('The user closed the terminal before the command ended. Ask before running it again.')
+        if (end.ended) throw new Error('ompi\'s window was loaded again while the command waited, which ended it. Check what it already did, then run it again if needed.')
+        return { content: [{ type: 'text', text: `${end.output || '(no output)'}\n\nExit code: ${end.exit}` }], details: { exitCode: end.exit } }
+      },
+    })
+  }
+
   // Reports to ompi's developer: what omp found that works in its terminal but not in ompi, or
   // what ompi should have. One JSON line each in ompi's data folder (`OMPI_REPORTS`), with the
   // time and session, so a report can be read beside ompi's log.
@@ -938,7 +972,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     pi.registerTool?.({
       name: 'ompi_report',
       label: 'Report to ompi',
-      description: 'You run inside ompi, a desktop app for omp, which does not yet do everything omp\'s terminal does. When something you expected to work from omp\'s docs or tools doesn\'t work here (a command, tool, browser op or setting answers "unsupported", "TUI only", "ompi\'s browser doesn\'t do … yet"; ompi shows something wrong; a feature is missing), or you have a suggestion for ompi, report it once with this tool, then work around it or carry on. It fixes nothing and needs no answer. kind: "missing" (works in omp, not in ompi), "bug" (ompi does it wrong), "suggestion". details: what you did, the exact error text, what you expected.',
+      description: 'You run inside ompi, a desktop app for omp, which does not yet do everything omp\'s terminal does. When something you expected to work from omp\'s docs or tools doesn\'t work here (a command, tool, browser op or setting answers "unsupported", "TUI only", "ompi\'s browser doesn\'t do … yet"; ompi shows something wrong; a feature is missing), or you have a suggestion for ompi, report it once with this tool, then work around it or carry on. It fixes nothing and needs no answer. Not for what omp\'s own browser refuses "on the Tern backend": that is omp\'s limit, and its message says what to use instead. kind: "missing" (works in omp, not in ompi), "bug" (ompi does it wrong), "suggestion". details: what you did, the exact error text, what you expected.',
       parameters: Type.Object({
         kind: Type.Union([Type.Literal('missing'), Type.Literal('bug'), Type.Literal('suggestion')]),
         title: Type.String({ description: 'One line.' }),

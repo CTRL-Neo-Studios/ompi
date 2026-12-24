@@ -65,12 +65,13 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W78 | A calmer workspace: one fold button, a quieter Session view, a clearer tool-calls button, finished layers, and the checks a turn ran beside its changed files. Built | [plans/W78-calmer-workspace.md](plans/W78-calmer-workspace.md) |
 | W79 | What's new, and quick looks: a line where new work starts when you come back, file names in replies that open, and a look at a file or commit on hover. Built | [plans/W79-whats-new-and-quick-looks.md](plans/W79-whats-new-and-quick-looks.md) |
 | W80 | Focus mode: one switch that leaves only the conversation, with the tabs and sessions a rest of the pointer away. omp's browser window enlarges in place and stays live at full width. Built | [plans/W80-focus-mode.md](plans/W80-focus-mode.md) |
+| W81 | Faults from your own use: omp hovers, types whole words and uses ⌘ shortcuts in its browser, and commands that ask questions open in the terminal for you to answer. Checked on omp 19.8.12. Built | [plans/W81-faults-from-use.md](plans/W81-faults-from-use.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing planned | |
+| W82 | omp's keys and room in the context: no key omp presses in its browser reaches ompi or macOS (it can ask to log you out today), the rest of an app's shortcuts work, and you choose how a conversation makes room. Proposed | [plans/W82-keys-and-context.md](plans/W82-keys-and-context.md) |
 
 ## Later
 

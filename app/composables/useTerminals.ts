@@ -8,7 +8,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import type { Session } from '~/composables/useSession'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import { host } from '~/utils/omp/host'
-import { lastCommand } from '~/utils/terminal'
+import { lastCommand, screenTail } from '~/utils/terminal'
 import { folderNames } from '~/utils/folders'
 import { baseName, sameFolder } from '~/utils/paths'
 
@@ -30,11 +30,17 @@ export interface Term {
   lastOutput: number
   /** The cursor stopped after text on its line, as after "Continue? [y/N] ". */
   openLine: boolean
+  /** The one command it was opened for (`useTerminalAsks`), and who hears how that ended: with
+   *  its code and what the terminal shows, or nothing when the terminal was closed first. */
+  command?: string
+  ended?: (end?: { exit: number, output: string }) => void
 }
 
 const bySession = shallowReactive(new Map<Session, Term[]>())
 /** Sessions whose Terminal view is on screen: the live line leaves their terminals to it. */
 const onScreen = shallowReactive(new Set<Session>())
+/** The terminal each session's view shows, by id. */
+const picked = shallowReactive(new Map<Session, number>())
 let poll: ReturnType<typeof setInterval> | undefined
 /** How long a command with an unended line stays quiet before it counts as waiting. */
 const QUIET_MS = 1500
@@ -78,7 +84,8 @@ async function readBusy(): Promise<void> {
   const names = await host.terminalBusy(all.map(t => t.id)).catch(() => [])
   const now = Date.now()
   all.forEach((t, i) => {
-    t.busy = names[i] ?? undefined
+    // A shell can turn into its one command, which then isn't in front of it.
+    t.busy = names[i] ?? t.command?.trim().split(/\s/)[0]
     t.waiting = !!t.busy && t.openLine && now - t.lastOutput > QUIET_MS
   })
 }
@@ -86,8 +93,9 @@ async function readBusy(): Promise<void> {
 export function useTerminals() {
   const of = (s: Session): Term[] => bySession.get(s) ?? []
 
-  /** A terminal for the session: in its folder, or in another of its project's (`cwd`). */
-  async function open(s: Session, cwd = s.target.cwd): Promise<Term> {
+  /** A terminal for the session: in its folder, or in another of its project's (`cwd`). With
+   *  `run`, one for that command alone. */
+  async function open(s: Session, cwd = s.target.cwd, run?: Pick<Term, 'command' | 'ended'>): Promise<Term> {
     followTheme()
     const xterm = new Terminal({
       allowTransparency: true,
@@ -100,7 +108,7 @@ export function useTerminals() {
     })
     const fit = new FitAddon()
     xterm.loadAddon(fit)
-    const term = reactive({ id: 0, cwd, title: '', xterm: markRaw(xterm), fit: markRaw(fit), waiting: false, marks: markRaw<IMarker[]>([]), lastOutput: 0, openLine: false }) as Term
+    const term = reactive({ id: 0, cwd, title: '', xterm: markRaw(xterm), fit: markRaw(fit), waiting: false, marks: markRaw<IMarker[]>([]), lastOutput: 0, openLine: false, ...run }) as Term
     term.id = await host.terminalOpen(cwd, xterm.cols, xterm.rows, (m) => {
       if (m instanceof Uint8Array) {
         // The shell's own escapes (titles, bracketed paste) follow a newline: the cursor, not the
@@ -113,8 +121,12 @@ export function useTerminals() {
       term.exited = m.exit
       term.busy = undefined
       term.waiting = false
-      xterm.write(`\r\n\x1B[2m[The shell ended${m.exit ? ` with ${m.exit}` : ''}. Close this terminal, or open a new one.]\x1B[0m\r\n`)
-    })
+      // Once everything before it is on the screen.
+      xterm.write('', () => {
+        term.ended?.({ exit: m.exit, output: screenTail(xterm.buffer.normal) })
+        xterm.write(`\r\n\x1B[2m[The ${run ? 'command' : 'shell'} ended${m.exit ? ` with ${m.exit}` : ''}. Close this terminal, or open a new one.]\x1B[0m\r\n`)
+      })
+    }, run?.command)
     xterm.onData((data) => {
       // A command entered at the shell, not a key inside a full-screen program.
       if (data.includes('\r') && xterm.buffer.active.type === 'normal') {
@@ -128,7 +140,7 @@ export function useTerminals() {
     // Named as the project names its folders (plans/W66 §3.1); 'Terminal' in a project of one.
     const paths = s.target.project?.()?.folders.map(f => f.path) ?? []
     const at = paths.findIndex(p => sameFolder(p) === sameFolder(cwd))
-    const name = paths.length > 1 || cwd !== s.target.cwd ? (at >= 0 ? folderNames(paths)[at]! : baseName(cwd) || cwd) : 'Terminal'
+    const name = run?.command ?? (paths.length > 1 || cwd !== s.target.cwd ? (at >= 0 ? folderNames(paths)[at]! : baseName(cwd) || cwd) : 'Terminal')
     term.title = name
     for (let n = 2; list.some(t => t.title === term.title); n++) term.title = `${name} ${n}`
     bySession.set(s, [...list, term])
@@ -139,6 +151,7 @@ export function useTerminals() {
   function close(s: Session, term: Term): void {
     void host.terminalClose(term.id).catch(() => undefined)
     term.xterm.dispose()
+    if (term.exited === undefined) term.ended?.()
     const rest = of(s).filter(t => t !== term)
     if (rest.length) bySession.set(s, rest)
     else bySession.delete(s)
@@ -171,9 +184,11 @@ export function useTerminals() {
    *  doesn't see. */
   function live(s: Session): { name: string, waiting: boolean } | undefined {
     if (onScreen.has(s)) return undefined
-    const t = of(s).find(t => t.waiting) ?? of(s).find(t => t.busy)
+    // A command omp asked for has its card.
+    const own = of(s).filter(t => !t.command)
+    const t = own.find(t => t.waiting) ?? own.find(t => t.busy)
     return t?.busy ? { name: t.busy, waiting: t.waiting } : undefined
   }
 
-  return { of, open, close, closeAll, textFor, live, onScreen }
+  return { of, open, close, closeAll, textFor, live, onScreen, picked }
 }

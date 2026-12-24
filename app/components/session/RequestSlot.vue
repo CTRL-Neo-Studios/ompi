@@ -18,6 +18,7 @@ import { toolTexts, windowApps } from '~/utils/omp/computer'
 import { host } from '~/utils/omp/host'
 import { OFFER_NOT_NOW, OFFER_PREFIX } from '~/utils/omp/plugins'
 import { errorText } from '~/utils/background'
+import { terminalAsk } from '~/utils/terminal'
 
 const props = defineProps<{ session: Session, active: boolean, rewind?: { text: string } }>()
 const emit = defineEmits<{ rewindConfirm: [], rewindCancel: [] }>()
@@ -31,24 +32,30 @@ type Request
     | { key: string, kind: 'dialog', dialog: Dialog }
     | { key: string, kind: 'offer', dialog: Extract<Dialog, { method: 'select' }> }
     | { key: string, kind: 'plan' }
+    | { key: string, kind: 'terminal' }
 
+const terminal = useTerminalAsks(props.session)
 const queue = computed<Request[]>(() => {
   const out: Request[] = []
   if (props.rewind) out.push({ key: 'rewind', kind: 'rewind', text: props.rewind.text })
   for (const d of props.session.dialogs.value) {
     if (d.method === 'select' && d.title.startsWith(OFFER_PREFIX)) out.push({ key: d.id, kind: 'offer', dialog: d })
+    else if (terminalAsk(d)) continue
     else if (isApproval(d)) out.push({ key: d.id, kind: 'approval', dialog: d })
     else if (d.method === 'ask' || d.method === 'form') out.push({ key: d.id, kind: 'questions', dialog: d })
     else out.push({ key: d.id, kind: 'dialog', dialog: d })
   }
   if (props.session.pendingPlan.value) out.push({ key: `plan:${props.session.pendingPlan.value.planFilePath}`, kind: 'plan' })
+  // Last, as one card: these already run, and can take long.
+  if (terminal.asks.value.length) out.push({ key: `terminal:${terminal.asks.value[0]!.id}`, kind: 'terminal' })
   return out
 })
 const current = computed(() => queue.value[0])
 /** Other cards stay drawn while folding. Questions release their controls immediately. */
 const shown = shallowRef<Request>()
 watch(current, (r) => {
-  if (r || shown.value?.kind === 'questions') shown.value = r
+  // A terminal's card draws the commands themselves, which are gone by then.
+  if (r || shown.value?.kind === 'questions' || shown.value?.kind === 'terminal') shown.value = r
 }, { immediate: true })
 const open = computed(() => !!current.value)
 
@@ -172,12 +179,13 @@ function primary(): boolean {
     if (!a) return false
     act(r.dialog, a)
   }
+  else if (r.kind === 'terminal') terminal.show(terminal.asks.value[0]!)
   else if (r.kind === 'dialog' && view.value?.kind === 'confirm') void reply(r.dialog, confirm(true))
   else if (r.kind === 'dialog' && view.value?.kind === 'text') void reply(r.dialog, typedText(typed.value))
   else return false
   return true
 }
-/** Esc: deny, cancel or close. Plan review has no dismissing action. */
+/** Esc: deny, cancel or close. Plan review has no dismissing action, nor has a command that runs. */
 function dismiss(): boolean {
   const r = current.value
   if (!r) return false
@@ -260,7 +268,7 @@ watch(() => current.value?.key, async (k) => {
         class="ask"
         :class="{ calm: shown.kind !== 'approval', questions: shown.kind === 'questions' && questionsForm, ping }"
         role="dialog"
-        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : shown.kind === 'offer' ? 'omp made a plugin' : 'Question from omp'"
+        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : shown.kind === 'offer' ? 'omp made a plugin' : shown.kind === 'terminal' ? 'Waiting for you in the terminal' : 'Question from omp'"
         @keydown="onKey"
       >
         <p
@@ -275,6 +283,12 @@ watch(() => current.value?.key, async (k) => {
           :key="shown.key"
           :session="session"
           :dialog="shown.dialog"
+        />
+        <TerminalAskCard
+          v-else-if="shown.kind === 'terminal'"
+          :asks="terminal.asks.value"
+          @show="terminal.show"
+          @stop="terminal.stop"
         />
         <template v-else-if="shown.kind === 'rewind'">
           <div class="what">
