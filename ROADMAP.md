@@ -3,7 +3,7 @@
 The order of work, and the only place it is kept. "Continue" means the top of **Next**.
 
 - **Backlog:** everything not built, unordered, without IDs: `sidenotes/missing-features.md`.
-- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`, `sidenotes/artifact-tabs.md`.
+- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`, `sidenotes/artifact-tabs.md`, `sidenotes/studio-identity.md`.
 - **Item:** a piece of work agreed on. It gets the next `W` number when it is agreed, including
   requests that arrive mid-stream; the number is never reused or changed.
 - **Parts of an item** carry its ID: `W5.1` is its first phase, `W5.D2` its second decision.

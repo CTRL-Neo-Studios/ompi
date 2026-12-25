@@ -1,11 +1,16 @@
 # W27.0's probe of the built app's window (plans/W27-windows.md), run by CI's Windows job.
 # Starts the debug build, takes a picture, clicks where decorum draws the close button, and
-# says whether the app closed. Twice: omp on PATH only, as a user has it after omp's installer;
-# then with OMPI_OMP_PATH set. Pictures, the log and what it prints go to -Out.
+# says whether the app closed. First with omp on PATH only, as a user has it after omp's
+# installer; then with OMPI_OMP_PATH set. Pictures, the log and what it prints go to -Out.
+#
+# With the pointer left on the window's buttons by the click before, the page has kept its old
+# size after the window shrank. So the second run leaves it there, the third puts it away first,
+# and the fourth resizes as a user does, from the snap layouts menu. Each prints the size of the
+# window and of the web view in it, now and some seconds later.
 param([string]$Out = 'probe')
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
-using System; using System.Runtime.InteropServices;
+using System; using System.Text; using System.Runtime.InteropServices;
 public static class W {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -13,6 +18,19 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool paint);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
+  static string Size(IntPtr h) { R r; GetClientRect(h, out r); return r.Rt + "x" + r.B; }
+  public static string Sizes(IntPtr h) {
+    var all = new StringBuilder("window " + Size(h));
+    EnumChildWindows(h, (c, l) => {
+      var name = new StringBuilder(256); GetClassName(c, name, 256);
+      all.Append(", " + name + " " + Size(c)); return true;
+    }, IntPtr.Zero);
+    return all.ToString();
+  }
 }
 '@
 $exe = 'src-tauri\target\debug\ompi.exe'
@@ -24,7 +42,9 @@ function Shot($name) {
   $bmp.Save((Join-Path $Out "$name.png"))
 }
 
-function Run($name) {
+function Run($name, [switch]$Away, [switch]$Snap) {
+  # On the desktop, between the shrunk window and the taskbar.
+  if ($Away) { [W]::SetCursorPos(500, 706) | Out-Null }
   $p = Start-Process $exe -PassThru
   for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
   # The page loads and omp is looked for.
@@ -36,10 +56,35 @@ function Run($name) {
   Start-Sleep 1
   [W]::SetForegroundWindow($h) | Out-Null
   Shot $name
+  "$name after 1 s: $([W]::Sizes($h))"
+  Start-Sleep 6
+  Shot "$name-later"
+  "$name after 7 s: $([W]::Sizes($h))"
   $r = New-Object W+R
   [W]::GetWindowRect($h, [ref]$r) | Out-Null
   "$name window: handle $h, title '$($p.MainWindowTitle)', $($r.L),$($r.T) to $($r.Rt),$($r.B)"
-  # decorum's close button is the last one in a 32 px bar at the window's top right.
+  if ($Snap) {
+    # Resting on maximize, the middle of three 46 px buttons, opens the menu. There, a number
+    # picks a layout and the next one a place in it.
+    [W]::SetCursorPos($r.Rt - 77, $r.T + 22) | Out-Null
+    Start-Sleep 2
+    Shot "$name-menu"
+    [System.Windows.Forms.SendKeys]::SendWait('1')
+    Start-Sleep -Milliseconds 500
+    [System.Windows.Forms.SendKeys]::SendWait('1')
+    Start-Sleep 2
+    Shot "$name-snapped"
+    "$name snapped, after 2 s: $([W]::Sizes($h))"
+    Start-Sleep 6
+    Shot "$name-snapped-later"
+    "$name snapped, after 8 s: $([W]::Sizes($h))"
+    # Windows then offers other windows for the rest of the screen.
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep 1
+    [W]::SetForegroundWindow($h) | Out-Null
+    [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  }
+  # decorum's close button is the last one in the bar at the window's top right.
   [W]::SetCursorPos($r.Rt - 20, $r.T + 16) | Out-Null
   Start-Sleep -Milliseconds 400
   Shot "$name-hover"
@@ -60,4 +105,6 @@ Run 'path-only'
 $env:OMPI_OMP_PATH = (Get-Command omp -ErrorAction SilentlyContinue).Source
 "OMPI_OMP_PATH=$env:OMPI_OMP_PATH"
 Run 'omp-path-set'
+Run 'pointer-away' -Away
+Run 'snap' -Away -Snap
 Copy-Item (Join-Path $env:LOCALAPPDATA 'dev.ctrlneo.ompi.app\logs\ompi.log') $Out -ErrorAction SilentlyContinue
