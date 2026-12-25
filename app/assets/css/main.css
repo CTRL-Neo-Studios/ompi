@@ -619,17 +619,19 @@ div[data-tauri-decorum-tb] {
 
 /* Room for the window's controls, in the top row (plans/W58-shell.md §3.2). macOS: the traffic
    lights, at the row's left end, before its buttons (plans/W62 §3.1). Windows (`data-os`,
-   plugins/os.client.ts): the row lies under decorum's 32 px bar, whose three buttons take its
-   right end; the row's empty part drags the window (plans/W27-windows.md §3.5). */
+   plugins/os.client.ts): the row lies under decorum's bar, whose three buttons take its right
+   end; the row's empty part drags the window (plans/W27-windows.md §3.5). decorum's bar is 32 px
+   high and its buttons widen with the window, over Settings: here they are as high as the row,
+   and as wide as Windows' own. */
 html:not([data-os="windows"]) .shell > .top-tabs-cell { padding-left: 72px; }
-/* Toasts start under the top row, so they never cover its bell and Settings (plans/W60 §3.1). */
+/* Toasts start under the top row, so they never cover its bell and Settings (plans/W60 §3.1).
+   Their list only (an `ol`); menus and the palette have a `viewport` slot too. */
 ol[data-slot="viewport"] { margin-top: 44px; }
 html[data-os="windows"] {
-  .shell { grid-template-rows: 32px minmax(0, 1fr); }
+  div[data-tauri-decorum-tb] { height: 44px !important; }
+  .decorum-tb-btn { flex: none; width: 46px; height: 44px; }
   .shell > .top-tabs-cell { padding-right: 140px; }
   .shell > .focus-exit { margin-inline-end: 150px; }
-  /* The toasts' list only (an `ol`); menus and the palette have a `viewport` slot too. */
-  ol[data-slot="viewport"] { margin-top: 32px; }
 }
 
 /* ── Technical ───────────────────────────────────────────────────────────────────────────────
