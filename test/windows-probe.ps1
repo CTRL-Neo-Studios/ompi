@@ -3,12 +3,11 @@
 # says whether the app closed. First with omp on PATH only, as a user has it after omp's
 # installer; then with OMPI_OMP_PATH set. Pictures, the log and what it prints go to -Out.
 #
-# With the pointer left on the window's buttons by the click before, the page kept its old size
-# after this script shrank the window; put away first, it didn't, nor from the snap layouts menu
-# (both seen 25 December 2026). So the second run leaves it there, then moves it by a pixel; the
-# third rests it on the page instead; the last resizes as a user does, with the pointer on
-# maximize: a layout from the menu, Win and an arrow key, a click. Each prints the size of the
-# window and of the web view in it.
+# The page has kept its old size when this script resized the window while the snap layouts menu
+# was open for it (5 of 7 runs, December 2026). The last run resizes as a user does: a layout
+# clicked in that menu, Win and an arrow key once it is closed, a click on maximize. Then it does
+# what the script did, three times, and says what puts the page right. Each prints the size of
+# the window and of the web view in it, and whether ompi is in front.
 param([string]$Out = 'probe')
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -17,6 +16,7 @@ public static class W {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool paint);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
@@ -32,7 +32,7 @@ public static class W {
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
   static string Size(IntPtr h) { R r; GetClientRect(h, out r); return r.Rt + "x" + r.B; }
   public static string Sizes(IntPtr h) {
-    var all = new StringBuilder("window " + Size(h));
+    var all = new StringBuilder((GetForegroundWindow() == h ? "in front, " : "not in front, ") + "window " + Size(h));
     EnumChildWindows(h, (c, l) => {
       var name = new StringBuilder(256); GetClassName(c, name, 256);
       all.Append(", " + name + " " + Size(c)); return true;
@@ -62,8 +62,19 @@ function ToMaximize($h) {
   [W]::SetCursorPos($r.Rt - 77, $r.T + 22) | Out-Null
 }
 
-function Run($name, [int[]]$Pointer, [switch]$Nudge, [switch]$User) {
-  if ($Pointer) { [W]::SetCursorPos($Pointer[0], $Pointer[1]) | Out-Null }
+# The menu closed, the pointer on the desktop between the window and the taskbar, and the window
+# back at the size where its right end shows.
+function Reset($h) {
+  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+  [W]::SetCursorPos(500, 706) | Out-Null
+  Start-Sleep 1
+  [W]::MoveWindow($h, 0, 0, 1000, 700, $true) | Out-Null
+  [W]::SetForegroundWindow($h) | Out-Null
+  Start-Sleep 2
+}
+
+function Run($name, [switch]$User) {
+  if ($User) { [W]::SetCursorPos(500, 706) | Out-Null }
   $p = Start-Process $exe -PassThru
   for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
   # The page loads and omp is looked for.
@@ -82,51 +93,56 @@ function Run($name, [int[]]$Pointer, [switch]$Nudge, [switch]$User) {
   $r = New-Object W+R
   [W]::GetWindowRect($h, [ref]$r) | Out-Null
   "$name window: handle $h, title '$($p.MainWindowTitle)', $($r.L),$($r.T) to $($r.Rt),$($r.B)"
-  if ($Nudge) {
-    $at = [System.Windows.Forms.Cursor]::Position
-    [W]::SetCursorPos($at.X + 1, $at.Y) | Out-Null
-    Start-Sleep 2
-    Shot "$name-nudged"
-    "$name pointer moved by a pixel: $([W]::Sizes($h))"
-  }
   if ($User) {
-    # Resting on maximize opens the menu; there, a number picks the layout.
+    # Resting on maximize opens the menu. The left half of the first layout in its second row.
     ToMaximize $h
     Start-Sleep 2
     Shot "$name-menu"
-    [System.Windows.Forms.SendKeys]::SendWait('1')
+    [W]::SetCursorPos($r.Rt - 204, $r.T + 155) | Out-Null
+    Start-Sleep 1
+    Click
     Start-Sleep 3
     Shot "$name-snapped"
-    "$name snapped from the menu: $([W]::Sizes($h))"
-    # Windows then offers other windows for the rest of the screen.
+    "$name layout clicked: $([W]::Sizes($h))"
+    # The menu takes the keys while it is open: closed first, the pointer still on the button.
+    Reset $h
+    ToMaximize $h
+    Start-Sleep 2
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep 1
-    # The menu open again, and the arrow keys used instead: right half, then left.
-    foreach ($arrow in 0x27, 0x25) {
-      [W]::SetForegroundWindow($h) | Out-Null
-      [W]::SetCursorPos(500, 706) | Out-Null
-      Start-Sleep 1
-      ToMaximize $h
-      Start-Sleep 2
-      [W]::WinAnd($arrow)
-      Start-Sleep 3
-      Shot "$name-arrow-$arrow"
-      "$name Win and arrow ${arrow}: $([W]::Sizes($h))"
-      [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-      Start-Sleep 1
-    }
+    [W]::WinAnd(0x27)
+    Start-Sleep 3
+    Shot "$name-arrow"
+    "$name Win and right arrow: $([W]::Sizes($h))"
     # Clicked before the menu opens, then again where the button is now.
+    Reset $h
     foreach ($click in 'maximized', 'restored') {
-      [W]::SetForegroundWindow($h) | Out-Null
-      [W]::SetCursorPos(500, 706) | Out-Null
-      Start-Sleep 1
       ToMaximize $h
       Start-Sleep -Milliseconds 200
       Click
       Start-Sleep 3
       Shot "$name-$click"
       "$name clicked, ${click}: $([W]::Sizes($h))"
+      [W]::SetCursorPos(500, 706) | Out-Null
+      Start-Sleep 1
     }
+    foreach ($i in 1..3) {
+      Reset $h
+      ToMaximize $h
+      Start-Sleep 2
+      [W]::MoveWindow($h, 0, 0, 980, 690, $true) | Out-Null
+      Start-Sleep 3
+      Shot "$name-forced-$i"
+      "$name forced ${i}, by the script under the menu: $([W]::Sizes($h))"
+      [W]::SetCursorPos(600, 600) | Out-Null
+      Start-Sleep 2
+      "$name forced ${i}, pointer moved: $([W]::Sizes($h))"
+      Click
+      Start-Sleep 2
+      "$name forced ${i}, page clicked: $([W]::Sizes($h))"
+    }
+    Reset $h
+    "$name forced, then resized again: $([W]::Sizes($h))"
     [W]::GetWindowRect($h, [ref]$r) | Out-Null
   }
   # decorum's close button is the last one in the bar at the window's top right.
@@ -148,8 +164,6 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 Run 'path-only'
 $env:OMPI_OMP_PATH = (Get-Command omp -ErrorAction SilentlyContinue).Source
 "OMPI_OMP_PATH=$env:OMPI_OMP_PATH"
-Run 'omp-path-set' -Nudge
-Run 'pointer-on-page' -Pointer 600, 400
-# On the desktop, between the shrunk window and the taskbar.
-Run 'user' -Pointer 500, 706 -User
+Run 'omp-path-set'
+Run 'user' -User
 Copy-Item (Join-Path $env:LOCALAPPDATA 'dev.ctrlneo.ompi.app\logs\ompi.log') $Out -ErrorAction SilentlyContinue
