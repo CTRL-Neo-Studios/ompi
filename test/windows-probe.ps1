@@ -3,10 +3,12 @@
 # says whether the app closed. First with omp on PATH only, as a user has it after omp's
 # installer; then with OMPI_OMP_PATH set. Pictures, the log and what it prints go to -Out.
 #
-# With the pointer left on the window's buttons by the click before, the page has kept its old
-# size after the window shrank. So the second run leaves it there, the third puts it away first,
-# and the fourth resizes as a user does, from the snap layouts menu. Each prints the size of the
-# window and of the web view in it, now and some seconds later.
+# With the pointer left on the window's buttons by the click before, the page kept its old size
+# after this script shrank the window; put away first, it didn't, nor from the snap layouts menu
+# (both seen 25 December 2026). So the second run leaves it there, then moves it by a pixel; the
+# third rests it on the page instead; the last resizes as a user does, with the pointer on
+# maximize: a layout from the menu, Win and an arrow key, a click. Each prints the size of the
+# window and of the web view in it.
 param([string]$Out = 'probe')
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -18,6 +20,12 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool paint);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  // Win and an arrow key: 1 marks the key as one of the arrows, 2 lets it go.
+  public static void WinAnd(byte arrow) {
+    keybd_event(0x5B, 0, 1, IntPtr.Zero); keybd_event(arrow, 0, 1, IntPtr.Zero);
+    keybd_event(arrow, 0, 3, IntPtr.Zero); keybd_event(0x5B, 0, 3, IntPtr.Zero);
+  }
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   delegate bool Each(IntPtr h, IntPtr l);
@@ -42,9 +50,20 @@ function Shot($name) {
   $bmp.Save((Join-Path $Out "$name.png"))
 }
 
-function Run($name, [switch]$Away, [switch]$Snap) {
-  # On the desktop, between the shrunk window and the taskbar.
-  if ($Away) { [W]::SetCursorPos(500, 706) | Out-Null }
+function Click {
+  [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+  [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+
+# The middle of maximize, the second of three 46 px buttons.
+function ToMaximize($h) {
+  $r = New-Object W+R
+  [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  [W]::SetCursorPos($r.Rt - 77, $r.T + 22) | Out-Null
+}
+
+function Run($name, [int[]]$Pointer, [switch]$Nudge, [switch]$User) {
+  if ($Pointer) { [W]::SetCursorPos($Pointer[0], $Pointer[1]) | Out-Null }
   $p = Start-Process $exe -PassThru
   for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
   # The page loads and omp is looked for.
@@ -63,33 +82,58 @@ function Run($name, [switch]$Away, [switch]$Snap) {
   $r = New-Object W+R
   [W]::GetWindowRect($h, [ref]$r) | Out-Null
   "$name window: handle $h, title '$($p.MainWindowTitle)', $($r.L),$($r.T) to $($r.Rt),$($r.B)"
-  if ($Snap) {
-    # Resting on maximize, the middle of three 46 px buttons, opens the menu. There, a number
-    # picks a layout and the next one a place in it.
-    [W]::SetCursorPos($r.Rt - 77, $r.T + 22) | Out-Null
+  if ($Nudge) {
+    $at = [System.Windows.Forms.Cursor]::Position
+    [W]::SetCursorPos($at.X + 1, $at.Y) | Out-Null
+    Start-Sleep 2
+    Shot "$name-nudged"
+    "$name pointer moved by a pixel: $([W]::Sizes($h))"
+  }
+  if ($User) {
+    # Resting on maximize opens the menu; there, a number picks the layout.
+    ToMaximize $h
     Start-Sleep 2
     Shot "$name-menu"
     [System.Windows.Forms.SendKeys]::SendWait('1')
-    Start-Sleep -Milliseconds 500
-    [System.Windows.Forms.SendKeys]::SendWait('1')
-    Start-Sleep 2
+    Start-Sleep 3
     Shot "$name-snapped"
-    "$name snapped, after 2 s: $([W]::Sizes($h))"
-    Start-Sleep 6
-    Shot "$name-snapped-later"
-    "$name snapped, after 8 s: $([W]::Sizes($h))"
+    "$name snapped from the menu: $([W]::Sizes($h))"
     # Windows then offers other windows for the rest of the screen.
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep 1
-    [W]::SetForegroundWindow($h) | Out-Null
+    # The menu open again, and the arrow keys used instead: right half, then left.
+    foreach ($arrow in 0x27, 0x25) {
+      [W]::SetForegroundWindow($h) | Out-Null
+      [W]::SetCursorPos(500, 706) | Out-Null
+      Start-Sleep 1
+      ToMaximize $h
+      Start-Sleep 2
+      [W]::WinAnd($arrow)
+      Start-Sleep 3
+      Shot "$name-arrow-$arrow"
+      "$name Win and arrow ${arrow}: $([W]::Sizes($h))"
+      [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+      Start-Sleep 1
+    }
+    # Clicked before the menu opens, then again where the button is now.
+    foreach ($click in 'maximized', 'restored') {
+      [W]::SetForegroundWindow($h) | Out-Null
+      [W]::SetCursorPos(500, 706) | Out-Null
+      Start-Sleep 1
+      ToMaximize $h
+      Start-Sleep -Milliseconds 200
+      Click
+      Start-Sleep 3
+      Shot "$name-$click"
+      "$name clicked, ${click}: $([W]::Sizes($h))"
+    }
     [W]::GetWindowRect($h, [ref]$r) | Out-Null
   }
   # decorum's close button is the last one in the bar at the window's top right.
   [W]::SetCursorPos($r.Rt - 20, $r.T + 16) | Out-Null
   Start-Sleep -Milliseconds 400
   Shot "$name-hover"
-  [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
-  [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+  Click
   Start-Sleep 3
   "$name closed by its button: $($p.HasExited)"
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
@@ -104,7 +148,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 Run 'path-only'
 $env:OMPI_OMP_PATH = (Get-Command omp -ErrorAction SilentlyContinue).Source
 "OMPI_OMP_PATH=$env:OMPI_OMP_PATH"
-Run 'omp-path-set'
-Run 'pointer-away' -Away
-Run 'snap' -Away -Snap
+Run 'omp-path-set' -Nudge
+Run 'pointer-on-page' -Pointer 600, 400
+# On the desktop, between the shrunk window and the taskbar.
+Run 'user' -Pointer 500, 706 -User
 Copy-Item (Join-Path $env:LOCALAPPDATA 'dev.ctrlneo.ompi.app\logs\ompi.log') $Out -ErrorAction SilentlyContinue
