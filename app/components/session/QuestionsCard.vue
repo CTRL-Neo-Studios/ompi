@@ -10,15 +10,15 @@ import type { DeckState } from '~/utils/omp/questions'
 import { answeredCount, deckAnswer, deckCurrent, deckUndo, dragVerdict, isAnswered, pickedText, questionSteps } from '~/utils/omp/questions'
 
 const props = defineProps<{ form: HtmlForm }>()
-const emit = defineEmits<{ submit: [input: FormInput, notes: Record<number, string | undefined>], cancel: [] }>()
+const emit = defineEmits<{ submit: [input: FormInput, notes: Record<number, string | undefined>], cancel: [], focusControl: [field?: HTMLElement] }>()
 
 const steps = computed(() => questionSteps(props.form))
 const input = ref<FormInput>(initialInput(props.form))
 const notes = ref<Record<number, string | undefined>>({})
 const noting = ref<Record<number, boolean>>({})
 const at = ref(0)
-/** Which way the last move went, for the slide. */
-const dx = ref(8)
+const heading = useTemplateRef<HTMLElement>('heading')
+const { height: headingHeight } = useElementSize(heading, undefined, { box: 'border-box' })
 const phase = ref<'questions' | 'deck'>(steps.value.length ? 'questions' : 'deck')
 const deck = ref<DeckState>({ input: input.value, history: [] })
 const tried = ref(false)
@@ -47,6 +47,11 @@ const multi = computed(() => field.value?.kind === 'choice' && isArrayChoice(fie
 function choose(o: number) {
   const s = step.value
   if (!s || field.value?.kind !== 'choice') return
+  if (o >= field.value.options.length) {
+    if (field.value.other && o === field.value.options.length) toggleOther()
+    return
+  }
+  if (field.value.options[o]?.disabled) return
   // A second press on a picked radio clears it, as in the mockup.
   if (!multi.value && isOn(o)) input.value = { ...input.value, checked: { ...input.value.checked, [s.field]: [] } }
   else input.value = pick(props.form, input.value, s.field, o)
@@ -61,7 +66,6 @@ const typeText = (v: string | number) => step.value && (input.value = { ...input
 function go(to: number) {
   if (to < 0) return
   if (to >= steps.value.length) return finishQuestions()
-  dx.value = to >= at.value ? 8 : -8
   at.value = to
 }
 
@@ -144,7 +148,16 @@ function onKey(e: KeyboardEvent) {
   if (typing(e)) return
   if (/^[1-9]$/.test(e.key)) {
     e.preventDefault()
-    choose(Number(e.key) - 1)
+    const index = Number(e.key) - 1
+    const body = heading.value?.parentElement
+    const option = body?.querySelectorAll<HTMLButtonElement>('.qopt')[index]
+    if (!body || !option || option.disabled) return
+    choose(index)
+    const row = option.getBoundingClientRect()
+    const box = body.getBoundingClientRect()
+    const top = body.classList.contains('pinned') ? heading.value!.getBoundingClientRect().bottom : box.top
+    if (row.top < top) body.scrollTop += row.top - top
+    else if (row.bottom > box.bottom - 24) body.scrollTop += row.bottom - box.bottom + 24
   }
   else if (e.key === 'ArrowLeft') go(at.value - 1)
   else if (e.key === 'ArrowRight' && !last.value) go(at.value + 1)
@@ -154,19 +167,34 @@ function onKey(e: KeyboardEvent) {
 defineExpose({ onKey })
 
 const textInput = useTemplateRef<{ inputRef?: HTMLInputElement, textareaRef?: HTMLTextAreaElement }>('textInput')
+const noteInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('noteInput')
+watch(otherOn, async (on) => {
+  if (!on) return
+  await nextTick()
+  emit('focusControl', textInput.value?.inputRef)
+})
 watch([at, phase], () => nextTick(() => {
-  const el = textInput.value?.inputRef ?? textInput.value?.textareaRef
-  el?.focus()
+  emit('focusControl', textInput.value?.inputRef ?? textInput.value?.textareaRef ?? noteInput.value?.inputRef)
 }))
+async function addNote(field: number) {
+  noting.value[field] = true
+  await nextTick()
+  emit('focusControl', noteInput.value?.inputRef)
+}
 </script>
 
 <template>
-  <div class="flex flex-col">
+  <div class="flex min-h-0 flex-col">
     <template v-if="phase === 'questions' && step">
-      <div class="qhead">
+      <div
+        v-if="steps.length > 1"
+        class="qhead"
+      >
+        <span class="shrink-0">Question {{ at + 1 }} of {{ steps.length }}</span>
         <div
           class="pips"
-          role="tablist"
+          role="group"
+          :aria-label="`${count} of ${steps.length} answered`"
         >
           <button
             v-for="(s, i) in steps"
@@ -174,23 +202,22 @@ watch([at, phase], () => nextTick(() => {
             type="button"
             class="pip"
             :class="{ now: i === at, done: i !== at && isAnswered(form, input, s.field) }"
-            role="tab"
-            :aria-selected="i === at"
-            :aria-label="`Question ${i + 1}`"
+            :aria-current="i === at ? 'step' : undefined"
+            :aria-label="`Question ${i + 1}${isAnswered(form, input, s.field) ? ', answered' : ''}`"
             :title="`Question ${i + 1}`"
             @click="go(i)"
           >
             <i />
           </button>
         </div>
-        <span>Question {{ at + 1 }}</span>
-        <span class="num ms-auto">{{ count }} of {{ steps.length }} answered</span>
       </div>
 
       <div
         :key="at"
-        class="q"
-        :style="{ '--dx': `${dx}px` }"
+        v-fade-edges
+        class="q overflow-y-auto"
+        :class="{ pinned: headingHeight <= 54 }"
+        :style="{ '--heading': `${headingHeight}px` }"
       >
         <p
           v-if="step.section"
@@ -203,8 +230,15 @@ watch([at, phase], () => nextTick(() => {
           :blocks="step.context"
           class="mt-1 text-sm text-muted"
         />
-        <p class="qtext">
+        <p
+          ref="heading"
+          class="qtext"
+        >
           {{ step.question }}
+          <span
+            v-if="multi || field?.required"
+            class="ms-1 text-xs font-normal text-muted"
+          >{{ [multi && 'Select any that apply', field?.required && 'Required'].filter(Boolean).join(' · ') }}</span>
         </p>
 
         <template v-if="field?.kind === 'choice'">
@@ -219,10 +253,7 @@ watch([at, phase], () => nextTick(() => {
               :aria-pressed="isOn(j)"
               @click="choose(j)"
             >
-              <kbd
-                v-if="j < 9"
-                class="num"
-              >{{ j + 1 }}</kbd>
+              <kbd class="num">{{ j < 9 ? j + 1 : '' }}</kbd>
               <span class="min-w-0 flex-1">
                 <FormSpans :spans="o.label" />
                 <span
@@ -230,10 +261,13 @@ watch([at, phase], () => nextTick(() => {
                   class="block text-xs text-muted"
                 >{{ o.description }}</span>
               </span>
-              <UIcon
-                name="i-lucide-check"
-                class="tick size-4"
-              />
+              <span class="size-4 shrink-0">
+                <UIcon
+                  v-if="isOn(j)"
+                  name="i-lucide-check"
+                  class="size-4"
+                />
+              </span>
             </button>
             <button
               v-if="field.other"
@@ -243,15 +277,15 @@ watch([at, phase], () => nextTick(() => {
               :aria-pressed="otherOn"
               @click="toggleOther"
             >
-              <kbd
-                v-if="field.options.length < 9"
-                class="num"
-              >{{ field.options.length + 1 }}</kbd>
+              <kbd class="num">{{ field.options.length < 9 ? field.options.length + 1 : '' }}</kbd>
               <span class="flex-1">{{ OTHER_LABEL }}</span>
-              <UIcon
-                name="i-lucide-check"
-                class="tick size-4"
-              />
+              <span class="size-4 shrink-0">
+                <UIcon
+                  v-if="otherOn"
+                  name="i-lucide-check"
+                  class="size-4"
+                />
+              </span>
             </button>
           </div>
           <UInput
@@ -259,6 +293,7 @@ watch([at, phase], () => nextTick(() => {
             ref="textInput"
             :model-value="input.other[step.field]"
             placeholder="Your answer"
+            aria-label="Your answer"
             class="mb-2.5 w-full"
             @update:model-value="typeOther"
           />
@@ -268,17 +303,17 @@ watch([at, phase], () => nextTick(() => {
           >
             <UInput
               v-if="noting[step.field] || notes[step.field]"
+              ref="noteInput"
               v-model="notes[step.field]"
               :placeholder="`Note for ${pickedText(form, input, step.field)}`"
               :aria-label="`Note for ${pickedText(form, input, step.field)}`"
               size="sm"
               class="w-full"
-              autofocus
             />
             <button
               v-else
               type="button"
-              @click="noting[step.field] = true"
+              @click="addNote(step.field)"
             >
               Add a note
             </button>
@@ -310,16 +345,33 @@ watch([at, phase], () => nextTick(() => {
             @update:model-value="typeText"
           />
         </template>
-
-        <p
-          v-if="tried && errors.get(step.field)"
-          class="mb-2 text-xs text-warning"
-        >
-          {{ errors.get(step.field) }} Submit again to answer anyway.
-        </p>
       </div>
+      <p
+        v-if="tried && errors.get(step.field)"
+        role="alert"
+        class="py-1 text-xs text-warning"
+      >
+        {{ errors.get(step.field) }} Submit again to answer anyway.
+      </p>
 
       <div class="qfoot">
+        <UButton
+          label="Cancel"
+          size="sm"
+          color="neutral"
+          variant="ghost"
+          @click="emit('cancel')"
+        >
+          <template #trailing>
+            <kbd class="text-xs opacity-60">esc</kbd>
+          </template>
+        </UButton>
+        <span class="flex-1" />
+        <UIcon
+          name="i-lucide-chevron-down"
+          class="more size-4 text-muted"
+          aria-hidden="true"
+        />
         <UButton
           v-if="at > 0"
           label="Back"
@@ -334,17 +386,6 @@ watch([at, phase], () => nextTick(() => {
         >
           <template #trailing>
             <kbd class="opacity-60">↵</kbd>
-          </template>
-        </UButton>
-        <span class="flex-1" />
-        <UButton
-          label="Cancel"
-          size="sm"
-          variant="ghost"
-          @click="emit('cancel')"
-        >
-          <template #trailing>
-            <kbd class="text-xs opacity-60">esc</kbd>
           </template>
         </UButton>
       </div>
@@ -406,23 +447,24 @@ watch([at, phase], () => nextTick(() => {
       </div>
       <div class="qfoot">
         <UButton
-          v-if="deck.history.length || steps.length"
-          :label="deck.history.length ? 'Undo' : 'Back'"
-          size="sm"
-          variant="outline"
-          @click="undo"
-        />
-        <span class="flex-1" />
-        <UButton
           label="Cancel"
           size="sm"
           variant="ghost"
+          color="neutral"
           @click="emit('cancel')"
         >
           <template #trailing>
             <kbd class="text-xs opacity-60">esc</kbd>
           </template>
         </UButton>
+        <span class="flex-1" />
+        <UButton
+          v-if="deck.history.length || steps.length"
+          :label="deck.history.length ? 'Undo' : 'Back'"
+          size="sm"
+          variant="outline"
+          @click="undo"
+        />
       </div>
     </template>
   </div>
@@ -430,31 +472,35 @@ watch([at, phase], () => nextTick(() => {
 
 <style scoped>
 .qhead { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--ui-text-dimmed); }
-.pips { display: flex; gap: 2px; }
-.pip { padding: 6px 2px; }
+.pips { display: flex; gap: 2px; overflow-x: auto; }
+.pip { padding: 8px 3px; }
+.pip:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: -2px; }
 .pip i { display: block; width: 16px; height: 3px; border-radius: 2px; background: var(--ui-bg-accented); transition: background-color .2s ease-out, height .15s ease-out; }
 .pip.done i { background: var(--ui-text-dimmed); }
 .pip.now i { background: var(--ui-text-highlighted); height: 5px; }
 .pip:hover i { background: var(--ui-text-muted); }
-.q { animation: slide .18s var(--ease-out); }
-@keyframes slide { from { opacity: 0; transform: translateX(var(--dx)); } }
-.qtext { font-weight: 500; margin: 4px 0 10px; color: var(--ui-text-highlighted); }
-.qopts { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
-.qopt { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--ui-border); border-radius: 8px; text-align: left; transition: background-color .15s ease-out, border-color .15s ease-out; }
+.q { max-height: 15rem; overflow-wrap: anywhere; scroll-padding-block: 8px 26px; }
+.qtext { padding: 2px 2px 8px; font-size: 15px; font-weight: 600; color: var(--ui-text-highlighted); }
+.q.pinned { scroll-padding-top: calc(var(--heading) + 4px); --fade-top: 0px; }
+.q:focus-within { --fade-bottom: 0px; }
+.q.pinned .qtext { position: sticky; top: 0; z-index: 1; background: var(--ui-bg); }
+.qopts { display: flex; flex-direction: column; margin-bottom: 6px; }
+.qopt { display: flex; align-items: center; gap: 8px; padding: 6px 10px; min-height: 34px; border-radius: 7px; text-align: left; }
 .qopt:enabled:hover { background: var(--ui-bg-elevated); }
-.qopt:disabled { opacity: .5; }
-.qopt kbd { width: 1em; font-size: 12px; color: var(--ui-text-dimmed); }
-.qopt .tick { visibility: hidden; }
-.qopt.on { background: var(--ui-bg-accented); border-color: var(--ui-text-dimmed); }
-.qopt.on .tick { visibility: visible; }
+.qopt:focus-visible { outline: 2px solid var(--ui-border-inverted); outline-offset: -2px; }
+.qopt:disabled { opacity: .55; }
+.qopt kbd { flex: none; width: 1.5em; font-size: 12px; color: var(--ui-text-muted); }
+.qopt.on, .qopt.on:enabled:hover { color: var(--ui-text-highlighted); background: color-mix(in srgb, var(--ui-primary) 10%, var(--ui-bg)); }
 .qnote { margin: -4px 0 10px; }
 .qnote button { font-size: 13px; color: var(--ui-text-muted); padding: 2px 0; }
 .qnote button:hover { color: var(--ui-text-highlighted); }
-.qfoot { display: flex; gap: 6px; align-items: center; }
+.qfoot { position: relative; flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--ui-border); padding-top: 10px; }
+.more { display: none; position: absolute; top: -18px; left: calc(50% - 8px); pointer-events: none; }
+.q[data-fade~="bottom"] ~ .qfoot .more { display: block; }
 .deck { position: relative; height: 132px; margin: 6px 0 12px; }
 .deck::before { content: ''; position: absolute; inset: 8px 12px -5px; border: 1px solid var(--ui-border); border-radius: 12px; }
 .cardq { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 24px; text-align: center; font-size: 16px; font-weight: 500; background: var(--ui-bg); border: 1px solid var(--ui-border); border-radius: 12px; cursor: grab; touch-action: none; user-select: none; animation: rise .18s var(--ease-out); transition: transform .2s var(--ease-out), opacity .2s ease-out; }
 .cardq.drag { cursor: grabbing; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
-@media (prefers-reduced-motion: reduce) { .q, .cardq { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cardq { animation: none; } }
 </style>

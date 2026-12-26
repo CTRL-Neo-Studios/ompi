@@ -72,12 +72,16 @@ pub fn workspace_body(rules: &BTreeMap<String, Policy>) -> String {
 /// draws (plans/W17-review.md, W17.D8); off, they report in free text.
 /// `tools.intentTracing` is on so each call comes with a sentence of what it is for, which its
 /// row says (plans/W32-work-rows.md W32.D2): omp turns it on by itself only in its terminal.
-pub fn run_body(scope: Scope, planning: bool) -> String {
+/// `browser`: the user allowed it for this session, which omp's own card doesn't offer for it.
+/// Planning still asks.
+pub fn run_body(scope: Scope, planning: bool, browser: bool) -> String {
     let mode = if planning && scope == Scope::Yolo { Scope::Write } else { scope };
     let mut tools = serde_json::json!({ "approvalMode": mode, "intentTracing": true });
     if planning {
         let gated: BTreeMap<&str, Policy> = PLAN_GATED_TOOLS.iter().map(|t| (*t, Policy::Prompt)).collect();
         tools["approval"] = serde_json::to_value(gated).expect("map serializes");
+    } else if browser {
+        tools["approval"] = serde_json::json!({ "browser": Policy::Allow });
     }
     // The recap turns omp's idle scheduler on, which also compacts when idle: off, as ompi's
     // sessions have always been (plans/W35-empty-composer.md, W35.D5). A goal goes on by itself
@@ -108,17 +112,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_session_can_allow_the_browser_but_planning_asks() {
+        let approval = |planning, browser| serde_json::from_str::<serde_json::Value>(&run_body(Scope::AlwaysAsk, planning, browser)).unwrap()["tools"]["approval"].clone();
+        assert_eq!(approval(false, true), serde_json::json!({ "browser": "allow" }));
+        assert_eq!(approval(true, true)["browser"], "prompt");
+        assert!(approval(false, false).is_null());
+    }
+
+    #[test]
     fn planning_clamps_full_access() {
-        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, true)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, true, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "write");
         assert_eq!(v["tools"]["approval"]["eval"], "prompt");
         assert!(v["tools"]["approval"].get("bash").is_none(), "an override would prompt `propose` too");
-        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAsk, true)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAsk, true, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "always-ask", "planning never loosens a stricter scope");
-        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, false)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, false, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "yolo");
         assert!(v["tools"].get("approval").is_none());
-        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAskCached, true)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAskCached, true, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "always-ask-cached", "omp's own name for Ask and remember");
         assert_eq!(v["task"]["structured"], true, "reviewers yield findings as data");
         assert_eq!(v["tools"]["intentTracing"], true, "each call says what it is for");

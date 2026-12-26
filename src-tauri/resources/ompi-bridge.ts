@@ -12,12 +12,14 @@
 
 import { basename as pathBase, dirname as pathDirname, isAbsolute, join as pathJoin, resolve as pathResolve, sep as pathSep } from 'node:path'
 import { homedir } from 'node:os'
+import { documentDelivery } from './document-delivery'
+import { existingFiles, lookAt, peekDocument } from './documents'
 import { realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
-const VERSION = 27
+const VERSION = 33
 /** omp's composer prediction prompt (`prompts/system/composer-prediction-user.md`) as omp renders
  *  it for one suggestion, word for word (plans/W35-empty-composer.md, W35.D2). */
 const PREDICTION_PROMPT = `<composer-prediction>
@@ -66,9 +68,12 @@ const RUN_MS = 5 * 60_000
 
 /** Run `program` in `cwd`; never throws on a non-zero exit. What it printed is cut to fit one
  *  bridge reply (`cut`). A program that isn't installed throws "<program> isn't installed". */
-function runQuiet(program: 'git' | 'gh', args: string[], cwd: string): Promise<{ code: number, out: string, err: string, cut: boolean }> {
+function runQuiet(program: 'git' | 'gh', args: string[], cwd: string, input?: string): Promise<{ code: number, out: string, err: string, cut: boolean }> {
   return new Promise((done, fail) => {
-    const p = spawn(program, args, { cwd, env: QUIET_ENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const p = spawn(program, args, { cwd, env: QUIET_ENV, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true })
+    // git can be gone before it has read all of it; its exit says why.
+    p.stdin?.on('error', () => {})
+    p.stdin?.end(input)
     const out: Buffer[] = []
     const err: Buffer[] = []
     let outBytes = 0
@@ -146,6 +151,8 @@ const creatorInstructions = (root: string) => `The user wants to change their ow
 4. If the user turns it on, end your turn: ompi starts this session again so the plugin loads, then tells you whether it did. Then try what you made, and say in a line or two how to use it. To change a plugin, edit its files and offer it again.`
 const OFFER_ON = 'Turn it on'
 const OFFER_NOT_NOW = 'Not now'
+/** The title of a terminal command's question: ompi runs it (`app/utils/terminal.ts`). */
+const TERMINAL_PREFIX = 'ompi-terminal:'
 /** The title of the offer's question: ompi draws its own card for it (`app/utils/omp/requests.ts`). */
 const OFFER_PREFIX = 'ompi-offer:'
 /** What a plugin's extension sends its view, or asks to open (plans/W24 §3.4), to ompi. */
@@ -247,6 +254,7 @@ interface MemoryBackend {
   clear(agentDir: string, cwd: string, session: AgentSession): Promise<void>
 }
 
+interface ActiveModel { id: string, provider: string, contextWindow: number }
 interface AgentSession {
   sessionManager?: SessionManager
   getPlanModeState?(): PlanModeState | undefined
@@ -270,7 +278,17 @@ interface AgentSession {
   /** The session's extension-package lanes, so plugin modules are listed too. */
   effectiveExtensionRoots?: unknown
   /** Where each provider's credential comes from (`auth/cascade.ts`). */
-  modelRegistry?: { authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } } }
+  model?: ActiveModel
+  isStreaming?: boolean
+  agent?: { setModel?(model: ActiveModel): void }
+  getContextUsage?(): { contextWindow: number, tokens: number } | undefined
+  modelRegistry?: {
+    authStorage?: { keys?: { source?(provider: string): { kind: string } | undefined } }
+    modelsConfigPath?(): string
+    reapplyModelPolicies?(): Promise<void>
+    find?(provider: string, id: string): ActiveModel | undefined
+    fitContextWindow?(model: ActiveModel, settings: unknown): ActiveModel
+  }
   /** `/reload keep` in omp 19.7.1+, and its predecessor. */
   reloadContext?(keepCache: boolean): Promise<boolean>
   refreshSkillsAndCommands?(): Promise<void>
@@ -388,9 +406,11 @@ interface AgentRef {
 }
 
 interface CommandContext {
+  sessionManager?: SessionManager
   ui: {
     notify(message: string, type?: 'info' | 'warning' | 'error'): void
     select?(title: string, options: string[]): Promise<string | undefined>
+    input?(title: string, placeholder?: string, options?: { signal?: AbortSignal }): Promise<string | undefined>
   }
   cwd?: string
   navigateTree(targetId: string, options?: { summarize?: boolean }): Promise<{ cancelled: boolean }>
@@ -436,6 +456,7 @@ interface ExtensionApi {
   on?(event: 'tool_call', handler: (event: ToolCall, ctx: CommandContext) => Promise<ToolCallResult | undefined>): void
   on?(event: 'before_agent_start', handler: (event: { systemPrompt: string[] }, ctx?: { sessionManager?: { getSessionId?(): string } }) => BeforeAgentStart | undefined): void
   on?(event: 'tool_execution_end' | 'agent_end', handler: (event: unknown, ctx: CommandContext) => void): void
+  on?(event: 'session_shutdown' | 'session_switch' | 'session_clear', handler: () => void): void
   on?(event: 'session_start', handler: (event: unknown, ctx: CommandContext) => Promise<void>): void
 }
 
@@ -455,6 +476,7 @@ interface ToolDefinition {
   parameters: unknown
   loadMode?: 'essential' | 'discoverable'
   approval?: 'read' | 'write' | 'exec'
+  formatApprovalDetails?(params: Record<string, unknown>): string[]
   execute(toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: unknown, ctx?: CommandContext): Promise<{ content: { type: 'text', text: string }[], details?: unknown }>
 }
 
@@ -489,7 +511,7 @@ function foldComments(log: string): CommentThread[] {
 
 interface BeforeAgentStart {
   systemPrompt?: string[]
-  message?: { customType: string, content: string, display: boolean, details?: unknown }
+  message?: { customType: string, content: string | { type: 'text', text: string }[], display: boolean, attribution?: 'user', details?: unknown }
 }
 
 interface ToolCall {
@@ -596,8 +618,10 @@ export default function ompiBridge(pi: ExtensionApi): void {
 
   // Loaded on first use. Dynamic on purpose: a static import of this omp internal would stop
   // the whole bridge from loading if a future omp moves it. omp only resolves literal specifiers.
-  let contextModule: Promise<{ computeSessionContextBreakdown?(s: AgentSession, o: object): ContextBreakdown }> | undefined
+  let contextModule: Promise<{ computeSessionContextBreakdown?(s: AgentSession): ContextBreakdown }> | undefined
   const loadContext = () => (contextModule ??= import('@oh-my-pi/pi-coding-agent/session/context-usage-runtime'))
+  let contextViewModule: Promise<{ buildSessionContextView?(s: AgentSession, b: ContextBreakdown): { categories: { id: string, children?: { label: string, tokens: number, entries: unknown[] }[] }[] } }> | undefined
+  const loadContextView = () => (contextViewModule ??= import('@oh-my-pi/pi-coding-agent/session/context-view'))
   // omp's registry of the browser tabs its `eval` prelude manages. Module state: this import
   // resolves to the instance omp itself uses.
   let tabsModule: Promise<{ listTabs?(): BrowserTab[], releaseTab?(name: string): Promise<boolean> }> | undefined
@@ -823,6 +847,37 @@ export default function ompiBridge(pi: ExtensionApi): void {
   // them here. Each change is one line appended to the log ompi appends to as well, so neither
   // loses the other's. Always loaded, so omp needn't search for it (W14 §6 (d)).
   const Type = pi.typebox?.Type
+  const documents = documentDelivery(() => {
+    const s = requireSession()
+    const usage = s.getContextUsage?.()
+    return {
+      sessionId: str(s.sessionManager?.getSessionId?.(), 'session'),
+      provider: str(s.model?.provider, 'model provider'),
+      modelId: str(s.model?.id, 'model'),
+      window: usage?.contextWindow ?? s.model?.contextWindow ?? 0,
+      used: usage?.tokens,
+      progressive: !!pi.getActiveTools?.().includes('read_attachment'),
+    }
+  })
+  if (Type) {
+    pi.registerTool?.({
+      name: 'read_attachment',
+      label: 'Read attachment',
+      description: 'Read the next ordered byte range of a progressive attachment for this turn. Use only the supplied id, one call at a time. Stop at EOF.',
+      parameters: Type.Object({ id: Type.String() }),
+      approval: 'read',
+      loadMode: 'essential',
+      async execute(_call, p, signal, _update, ctx) {
+        return documents.read(str(p.id, 'attachment id'), str(ctx?.sessionManager?.getSessionId?.(), 'session'), signal)
+      },
+    })
+  }
+  pi.on?.('agent_end', (e) => {
+    if ((e as { isTerminal?: boolean }).isTerminal !== false) documents.end()
+  })
+  pi.on?.('session_shutdown', documents.clear)
+  pi.on?.('session_switch', documents.clear)
+  pi.on?.('session_clear', documents.clear)
   if (Type) {
     pi.registerTool?.({
       name: 'artifact_comments',
@@ -881,6 +936,36 @@ export default function ompiBridge(pi: ExtensionApi): void {
     })
   }
 
+  // A command only a person can answer (plans/W81-faults-from-use.md §4). omp gives its own `bash`
+  // no terminal while an app drives it, so ompi opens one of its own and says how it ended.
+  if (Type) {
+    pi.registerTool?.({
+      name: 'ask_in_terminal',
+      label: 'Ask in terminal',
+      description: 'Run a command that needs a person at a real terminal: it asks questions with no flag to answer them ahead (drizzle-kit\'s renamed-or-new prompt, an interactive sign-in or wizard). It opens in ompi\'s terminal, where the user answers it; you get its exit code and the end of what it printed. bash has no terminal here, not even with `pty`. Try a non-interactive flag with bash first, and never use this for anything bash can run.',
+      parameters: Type.Object({
+        command: Type.String(),
+        reason: Type.String({ description: 'One line for the user: what the command will ask them.' }),
+      }),
+      loadMode: 'essential',
+      approval: 'exec',
+      formatApprovalDetails: p => [`Command: ${String(p.command)}`],
+      async execute(id, p, signal, _update, ctx) {
+        const command = str(p.command, 'command')
+        const cwd = main()?.sessionManager?.getCwd?.() ?? ctx?.cwd ?? process.cwd()
+        const answer = await ctx?.ui.input?.(TERMINAL_PREFIX + JSON.stringify({ id, command, reason: typeof p.reason === 'string' ? p.reason : '', cwd }), undefined, { signal })
+        if (signal?.aborted) throw new Error('Stopped before the command ended.')
+        if (answer === undefined) throw new Error('The command didn\'t run: nobody can answer it from here.')
+        const end = JSON.parse(answer) as { exit?: number, output?: string, ended?: string, error?: string }
+        if (end.error !== undefined) throw new Error(`ompi couldn't open a terminal: ${end.error}`)
+        if (end.ended === 'stopped') throw new Error('The user stopped the command. Ask before running it again.')
+        if (end.ended === 'closed') throw new Error('The user closed the terminal before the command ended. Ask before running it again.')
+        if (end.ended) throw new Error('ompi\'s window was loaded again while the command waited, which ended it. Check what it already did, then run it again if needed.')
+        return { content: [{ type: 'text', text: `${end.output || '(no output)'}\n\nExit code: ${end.exit}` }], details: { exitCode: end.exit } }
+      },
+    })
+  }
+
   // Reports to ompi's developer: what omp found that works in its terminal but not in ompi, or
   // what ompi should have. One JSON line each in ompi's data folder (`OMPI_REPORTS`), with the
   // time and session, so a report can be read beside ompi's log.
@@ -889,7 +974,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
     pi.registerTool?.({
       name: 'ompi_report',
       label: 'Report to ompi',
-      description: 'You run inside ompi, a desktop app for omp, which does not yet do everything omp\'s terminal does. When something you expected to work from omp\'s docs or tools doesn\'t work here (a command, tool, browser op or setting answers "unsupported", "TUI only", "ompi\'s browser doesn\'t do … yet"; ompi shows something wrong; a feature is missing), or you have a suggestion for ompi, report it once with this tool, then work around it or carry on. It fixes nothing and needs no answer. kind: "missing" (works in omp, not in ompi), "bug" (ompi does it wrong), "suggestion". details: what you did, the exact error text, what you expected.',
+      description: 'You run inside ompi, a desktop app for omp, which does not yet do everything omp\'s terminal does. When something you expected to work from omp\'s docs or tools doesn\'t work here (a command, tool, browser op or setting answers "unsupported", "TUI only", "ompi\'s browser doesn\'t do … yet"; ompi shows something wrong; a feature is missing), or you have a suggestion for ompi, report it once with this tool, then work around it or carry on. It fixes nothing and needs no answer. Not for what omp\'s own browser refuses "on the Tern backend": that is omp\'s limit, and its message says what to use instead. kind: "missing" (works in omp, not in ompi), "bug" (ompi does it wrong), "suggestion". details: what you did, the exact error text, what you expected.',
       parameters: Type.Object({
         kind: Type.Union([Type.Literal('missing'), Type.Literal('bug'), Type.Literal('suggestion')]),
         title: Type.String({ description: 'One line.' }),
@@ -1031,7 +1116,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
     const sm = main()?.sessionManager
     // Agents' sessions load the bridge too: their assignments aren't the user's prompts.
     if (ctx?.sessionManager?.getSessionId?.() !== sm?.getSessionId?.()) return
-    void loadHistory().then(m => m.HistoryStorage?.open().add(ev.prompt!, sm?.getCwd?.(), sm?.getSessionId?.())).catch(() => undefined)
+    const raw = ev.prompt.replace(/(?:^|\n\n)\[ompi-document:[a-f0-9-]{36}\]$/, '')
+    if (raw) void loadHistory().then(m => m.HistoryStorage?.open().add(raw, sm?.getCwd?.(), sm?.getSessionId?.())).catch(() => undefined)
+    const sessionId = sm?.getSessionId?.()
+    const message = sessionId && documents.consume(ev.prompt, sessionId)
+    if (message) return { message }
   })
 
   // Send later (plans/W42-composer.md §3.8): omp's own scheduler, which only its terminal
@@ -1243,6 +1332,59 @@ export default function ompiBridge(pi: ExtensionApi): void {
         return { kind: 'image', old: await blob(`${staged ? 'HEAD' : ''}:${path}`), new: after }
       }
       return diff.length > DIFF_MAX ? { kind: 'tooLarge', bytes: diff.length } : { kind: 'text', diff }
+    },
+
+    async 'files.inspect'(a, ctx) {
+      return documents.inspect(sessionCwd(ctx), a)
+    },
+    async 'files.prepare'(a, ctx) {
+      return documents.prepare(sessionCwd(ctx), a)
+    },
+    async 'files.peek'(a, ctx) {
+      return { peek: await peekDocument(sessionCwd(ctx), str(a.path, 'path')) }
+    },
+    /** A few lines of a file for a card (plans/W79 §4). */
+    async 'files.look'(a, ctx) {
+      return { look: await lookAt(sessionCwd(ctx), str(a.path, 'path'), typeof a.line === 'number' && a.line > 0 ? Math.floor(a.line) : undefined) }
+    },
+    /** What names in a reply are (plans/W79 §3, §5): which absolute paths are files, and the full
+     *  hash of each name that is a commit here. ompi chooses the paths. */
+    async 'files.which'(a, ctx) {
+      const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 500) : [])
+      const names = list(a.commits).filter(n => /^[0-9a-f]{7,40}$/.test(n))
+      const [files, found] = await Promise.all([
+        existingFiles(list(a.paths)),
+        // No repository, or no git: none is a commit.
+        names.length ? runQuiet('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], gitCwd(ctx), `${names.join('\n')}\n`).then(r => r.out.split('\n'), () => []) : [],
+      ])
+      return { files, commits: names.map((_, i) => /^([0-9a-f]{40,64}) commit$/.exec(found[i] ?? '')?.[1] ?? null) }
+    },
+    async 'files.verify'(a) {
+      if (requireSession().isStreaming) throw new Error('Wait for the current turn to finish.')
+      return documents.verify(str(a.id, 'attachment request'))
+    },
+    async 'files.continue'(a) {
+      return documents.resume(a)
+    },
+    async 'files.cancel'(a) {
+      documents.cancel(str(a.id, 'attachment request'))
+      return {}
+    },
+    async 'models.refresh'(a) {
+      const s = requireSession()
+      const registry = s.modelRegistry
+      const model = s.model
+      if (!model || s.isStreaming !== false || typeof registry?.modelsConfigPath !== 'function'
+        || pathResolve(registry.modelsConfigPath()) !== pathResolve(str(a.file, 'model configuration'))
+        || !registry.reapplyModelPolicies || !registry.find || !registry.fitContextWindow || !s.agent?.setModel) return { refreshed: false }
+      await registry.reapplyModelPolicies()
+      if (s !== main() || s.isStreaming || model !== s.model) return { refreshed: false }
+      const row = registry.find(model.provider, model.id)
+      if (!row) return { refreshed: false }
+      const { contextWindow } = registry.fitContextWindow(row, s.settings)
+      if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) return { refreshed: false }
+      if (model.contextWindow !== contextWindow) s.agent.setModel({ ...model, contextWindow })
+      return { refreshed: s.model?.contextWindow === contextWindow }
     },
 
     /** Search each root, even when several contain `src/`. Only the working folder's results
@@ -1950,18 +2092,22 @@ export default function ompiBridge(pi: ExtensionApi): void {
       }
     },
 
-    async context() {
+    // `detail`: tool output by tool as well (plans/W83-what-fills-the-context.md). Totals only:
+    // omp's view holds the conversation's text, which stays here.
+    async context(args) {
       const s = requireSession()
       try {
         const mod = await loadContext()
         if (!mod.computeSessionContextBreakdown) throw new Error('the context breakdown is unavailable in this omp version')
-        const b = mod.computeSessionContextBreakdown(s, { snapcompactSavings: false })
+        const b = mod.computeSessionContextBreakdown(s)
+        const view = args.detail ? await loadContextView().then(m => m.buildSessionContextView?.(s, b), () => undefined) : undefined
         return {
           contextWindow: b.contextWindow,
           usedTokens: b.usedTokens,
           autoCompactBufferTokens: b.autoCompactBufferTokens ?? 0,
           freeTokens: b.freeTokens ?? 0,
           categories: (b.categories ?? []).map(c => ({ label: c.label, tokens: c.tokens })),
+          tools: view?.categories.find(c => c.id === 'tool-output')?.children?.map(t => ({ name: t.label, tokens: t.tokens, calls: t.entries.length })),
         }
       }
       catch (e) {
@@ -2031,6 +2177,14 @@ export default function ompiBridge(pi: ExtensionApi): void {
         req = typeof r === 'string' ? r : ''
         const fn = typeof op === 'string' ? ops[op] : undefined
         if (!fn) throw new Error(`unknown bridge op ${String(op)}`)
+        // Release the ordered RPC lane so Cancel can interrupt a large scan. Acknowledge
+        // the command before prompt_result; the data follows on its own notification.
+        if (op === 'files.inspect' || op === 'files.prepare') {
+          ctx.ui.notify('ompi-files:pending', 'info')
+          const reply = (body: object) => ctx.ui.notify('ompi-files:' + JSON.stringify({ req, ...body }), 'info')
+          void fn(rest, ctx).then(result => reply({ ok: true, ...result }), e => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+          return
+        }
         ctx.ui.notify('ompi:' + JSON.stringify({ req, ok: true, ...(await fn(rest, ctx)) }), 'info')
       }
       catch (e) {

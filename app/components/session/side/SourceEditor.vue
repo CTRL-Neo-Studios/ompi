@@ -5,7 +5,7 @@
 import type { EditorPosition, SourceEditor } from '~/utils/codemirror'
 
 const props = defineProps<{ value: string, name: string, readonly: boolean, wrap: boolean, position?: EditorPosition }>()
-const emit = defineEmits<{ change: [text: string] }>()
+const emit = defineEmits<{ change: [text: string], select: [from: number, to: number] }>()
 
 const el = useTemplateRef<HTMLElement>('el')
 let editor: SourceEditor | undefined
@@ -26,6 +26,7 @@ onMounted(async () => {
       text = value
       emit('change', value)
     },
+    onSelect: (from, to) => emit('select', from, to),
   })
   if (gone) return source.view.destroy()
   editor = source

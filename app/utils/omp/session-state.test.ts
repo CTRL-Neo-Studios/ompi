@@ -122,6 +122,7 @@ describe('session reducer', () => {
       { type: 'auto_compaction_end' },
       { type: 'command_output', text: '\x1B[2mServer compacted. Tokens: 702393 → 47168 (saved 655225).\x1B[0m\n' },
       { type: 'command_output', text: 'Snapcompacted. Tokens: 8192 → 4096.' },
+      { type: 'command_output', text: 'Soft compacted. Tokens: 142644 -> 26543 (saved 116101).' },
       { type: 'command_output', text: 'Server compaction failed: timed out' },
     ]), going.state)
     expect(done.state.compacting).toBe(false)
@@ -132,6 +133,14 @@ describe('session reducer', () => {
     expect(failed.state.notices).toMatchObject([{ level: 'error', text: 'Compaction failed: offline' }])
   })
 
+  test('dropped content reads its line from the session; nothing to drop is a notice, not a card', () => {
+    const dropped = run(frames([{ type: 'command_output', text: 'Shaken: 2 tool results + 3 thinking blocks (~35820 tokens freed).' }]))
+    expect(dropped.effects).toContainEqual({ type: 'sync' })
+    expect(dropped.state).toMatchObject({ commandOutput: [], notices: [] })
+    const none = run(frames([{ type: 'command_output', text: 'Nothing to shake.' }]))
+    expect(none.state).toMatchObject({ commandOutput: [], notices: [{ level: 'info' }] })
+  })
+
   test('`/compact` is answered at once and shows Compacting… until it ends, however it ends', () => {
     const going = run(frames([{ type: 'manual_compaction_start' }]))
     expect(going.state.compacting).toBe(true)
@@ -139,6 +148,8 @@ describe('session reducer', () => {
     const done = run(frames([{ type: 'manual_compaction_end', result: { summary: 'x' }, aborted: false }]), going.state)
     expect(done.state.compacting).toBe(false)
     expect(done.effects).toContainEqual({ type: 'reload' })
+    // The context figures in the header and the live line are of before.
+    expect(done.effects).toContainEqual({ type: 'refresh-state' })
     for (const end of [{ aborted: false, skipped: true, errorMessage: 'Nothing to compact' }, { aborted: false, errorMessage: 'model refused' }, { aborted: true }]) {
       const r = run(frames([{ type: 'manual_compaction_end', ...end }]), going.state)
       expect(r.state).toMatchObject({ compacting: false, notices: going.state.notices })
@@ -178,6 +189,11 @@ describe('session reducer', () => {
     expect(fromState.state.todos).toEqual(info.todoPhases!)
     const failed = run(frames([{ type: 'tool_execution_end', toolCallId: 'c', toolName: 'todo', isError: true, result: { content: [], details: { phases: [] } } }]), fromState.state)
     expect(failed.state.todos).toEqual(fromState.state.todos)
+    // Changed outside the tool: shown at once, an emptied list too; one that can't be read is left.
+    const outside = run(frames([{ type: 'todo_updated', phases: [{ name: 'P', tasks: [{ content: 'a', status: 'completed' }] }] }]), fromState.state)
+    expect(outside.state.todos).toEqual([{ name: 'P', tasks: [{ content: 'a', status: 'completed' }] }])
+    expect(run(frames([{ type: 'todo_updated', phases: [] }]), outside.state).state.todos).toEqual([])
+    expect(run(frames([{ type: 'todo_updated' }]), outside.state).state.todos).toEqual(outside.state.todos)
     const older = run([{ type: 'state', info: { ...info, todoPhases: undefined } }], fromState.state)
     expect(older.state.todos).toEqual(fromState.state.todos)
     // A dropped task leaves the count; the current task is the one in progress, else the next.

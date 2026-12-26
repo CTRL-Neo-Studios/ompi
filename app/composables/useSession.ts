@@ -11,8 +11,14 @@ import { createBridge } from '~/utils/omp/bridge'
 import { fit } from '~/utils/omp/fit'
 import { parseFrame } from '~/utils/omp/frames'
 import { Jobs, jobsOf } from '~/utils/omp/jobs'
+import { createTodoEditor } from '~/utils/omp/todo-edit'
+import { createContextActions } from '~/utils/omp/context-actions'
+import { nothingToDo, roomCommand } from '~/utils/omp/room'
+import type { Room } from '~/utils/omp/room'
 import { Inventory } from '~/utils/omp/inventory'
 import { host } from '~/utils/omp/host'
+import { OwnershipError } from '~/utils/omp/ownership'
+import type { OwnershipBlock, BridgeCapabilities, HostStatus, Scope, Version } from '~/utils/omp/types'
 import { Accounts, KeyProviders, LoginProviders } from '~/utils/omp/accounts'
 import type { Account, KeyProvider, LoginProvider } from '~/utils/omp/accounts'
 import type { HostApi, Policy } from '~/utils/omp/host'
@@ -23,6 +29,8 @@ import type { Effect, Modes, Notice, SessionCore, SessionEvent } from '~/utils/o
 import { EntriesPage, Goal, Model, PickerResult, PickerRow, SessionPage, SessionState, SlashCommand, parseEntries } from '~/utils/omp/schema'
 import type { Dialog, Entry, ImageBlock } from '~/utils/omp/schema'
 import type { Paste } from '~/utils/omp/composer-extras'
+import { recoveredText, Restored, supportsQueue, Withdrawn } from '~/utils/omp/queue'
+import type { Queued, TakenBack } from '~/utils/omp/queue'
 import { routeSlash } from '~/utils/omp/slash'
 import { afterCheck, loopStep } from '~/utils/omp/modes'
 import type { Loop, LoopSpec } from '~/utils/omp/modes'
@@ -33,18 +41,18 @@ import type { GitFile } from '~/utils/omp/git'
 import { ConflictList, ConflictRead, ConflictSaved } from '~/utils/omp/conflicts'
 import type { ConflictTarget, ConflictWrite } from '~/utils/omp/conflicts'
 import type { Answer } from '~/utils/omp/requests'
-import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath } from '~/utils/omp/transcript'
+import { activePath, buildItems, buildTree, continueTarget, labels, newestLeaf, planModeOnPath, planSlug, proposedPlanOnPath, textOf } from '~/utils/omp/transcript'
 import { versionsAt } from '~/utils/omp/versions'
 import type { Item } from '~/utils/omp/transcript'
 import { browserActivity, changedFiles } from '~/utils/omp/insights'
 import { sideReplies } from '~/utils/omp/composer-side'
 import { SessionStats } from '~/utils/omp/usage'
-import type { BridgeCapabilities, HostStatus, Scope, Version } from '~/utils/omp/types'
 import type { Mode } from '~/utils/modes'
 import type { ProjectInfo } from '~/composables/useWorkspaces'
 import { BUILD, PLAN } from '~/utils/modes'
 import { openView } from '~/composables/useUi'
 import { join } from '~/utils/paths'
+import { DOCUMENT_MARKER, Inspection, FileLook, Peek, type Delivery, type DocumentPanel } from '~/utils/omp/documents'
 
 export interface SessionTarget {
   cwd: string
@@ -53,6 +61,9 @@ export interface SessionTarget {
   moveTo?: { id: string, path: string }
   /** Existing session file to resume; absent for a new session. */
   file?: string
+  sessionId?: string
+  /** omp assigned a path before writing the first message. */
+  provisional?: boolean
   /** The mode the session starts in (its last one); Build when absent. */
   mode?: Mode
   /** The workspace's per-tool rules, written to its overlay when the process starts. */
@@ -70,6 +81,8 @@ export interface SessionTarget {
   artifacts?: () => boolean
   /** Another of the project's folders the Git view shows, kept with the tab (plans/W66 §3.5). */
   gitFolder?: string
+  /** The saved draft of a closed tab being opened again. */
+  draft?: string
 }
 
 export type { Notice }
@@ -131,6 +144,7 @@ const Breakdown = z.object({
   autoCompactBufferTokens: z.number().catch(0),
   freeTokens: z.number().catch(0),
   categories: z.array(z.object({ label: z.string(), tokens: z.number() })).catch([]),
+  tools: z.array(z.object({ name: z.string(), tokens: z.number(), calls: z.number() })).optional().catch(undefined),
   unavailable: z.string().optional(),
 })
 
@@ -173,7 +187,14 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   // Reactive: `/wt` and `/move` change the folder (below), and what reads `target.cwd` follows.
   const target = reactive(opened)
   const handle = ref<number>()
+  const ompVersion = ref<string>()
+  const queueSupported = computed(() => supportsQueue(ompVersion.value))
+  const controlBusy = ref(false)
+  const admitting = ref(false)
   const sessionFile = ref(target.file)
+  const readOnly = shallowRef<OwnershipBlock>()
+  let openingForChat = false
+  const reviewRecovery = shallowRef<{ file: string, id: string }>()
   const entries = shallowRef<Entry[]>([])
   const leafId = ref<string | null>(null)
   /** Set when only the newest part of the history is loaded: all of it is too large, or the
@@ -196,6 +217,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   const phase = view('activity')
   const exit = view('exit')
   const state = view('info')
+  const queue = view('queue')
   const live = view('live')
   const dialogs = view('dialogs')
   const statusChips = view('statusChips')
@@ -230,13 +252,13 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** The user sent a prompt through this session: only then is a title worth a model call
    *  (opening an old untitled session must not spend one). */
   let promptedHere = false
+  const provisional = computed(() => (!target.file || !!target.provisional) && !promptedHere
+    && !entries.value.some(e => e.type === 'message' || e.type === 'reset_boundary'))
   let visible = true
   /** What the host is told: a session with a message waiting to go is kept running as a shown
    *  one is, so its message goes at its time (plans/W42 §3.8, W42.D5). */
-  const shownToHost = () => visible || core.value.scheduled.length > 0
-  watch(() => core.value.scheduled.length > 0, () => {
-    if (handle.value !== undefined) void api.setVisible(handle.value, shownToHost()).catch(() => undefined)
-  })
+  const keepRunning = () => core.value.scheduled.length > 0 || hasControlDrafts.value || controlBusy.value || admitting.value
+  const shownToHost = () => visible || keepRunning()
 
   const tree = computed(() => buildTree(entries.value))
   /** Items keep their identity across syncs (see `buildItems`), so only changed ones re-render. */
@@ -247,7 +269,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (move?.type === 'custom_message' && move.customType === 'session-move') target.cwd = move.details.cwd
   })
   const entryLabels = computed(() => labels(entries.value))
-  const path = computed(() => activePath(tree.value, leafId.value))
+  const path = computed(() => activePath(tree.value, leafId.value, true))
+  const side = computed(() => sideReplies(path.value))
+  // Reading history can show a saved suggestion, but must never buy a new one.
+  const liveAnswer = ref<string>()
+  const allowSideTurns = computed(() => !!liveAnswer.value && liveAnswer.value === side.value.anchor && !streaming.value)
   /** The conversation's other files, as versions (plans/W29 §3.2); `useVersions` keeps them. */
   const versions = shallowRef<Version[]>([])
   /** Files the agent changed on the current branch. */
@@ -348,17 +374,22 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       leafId.value = last
       partial.value = undefined
     }
-    const h = await handleOf()
+    const h = await handleOf().catch((e: unknown) => {
+      if (!(e instanceof OwnershipError)) throw e
+      return undefined
+    })
     if (gen !== loadGen) return
-    // omp answers `unknown_since` when the file's newest entry isn't in its memory.
-    const newer = last ? await perfSpan('entries:since', () => api.request(h, { type: 'get_entries', since: last }, EntriesPage)).catch(() => undefined) : undefined
-    if (gen !== loadGen) return
-    if (!first || !newer) return loadAll(h, gen)
-    const known = new Set(entries.value.map(e => e.id))
-    const fresh = parse(newer.entries).filter(e => !known.has(e.id))
-    if (fresh.length) entries.value = [...entries.value, ...fresh]
-    leafId.value = newer.leafId
-    if (first.start > 0) {
+    if (h !== undefined) {
+      // omp answers `unknown_since` when the file's newest entry isn't in its memory.
+      const newer = last ? await perfSpan('entries:since', () => api.request(h, { type: 'get_entries', since: last }, EntriesPage)).catch(() => undefined) : undefined
+      if (gen !== loadGen) return
+      if (!first || !newer) return loadAll(h, gen)
+      const known = new Set(entries.value.map(e => e.id))
+      const fresh = parse(newer.entries).filter(e => !known.has(e.id))
+      if (fresh.length) entries.value = [...entries.value, ...fresh]
+      leafId.value = newer.leafId
+    }
+    if (first && first.start > 0) {
       walking = walkBack(file, gen, h, first).catch((e: unknown) => {
         if (gen === loadGen) partial.value = { shown: entries.value.length, error: errorText(e) }
       })
@@ -367,10 +398,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   /** Prepend older pages, newest to oldest, one per frame so the UI keeps up. Stops at the
    *  file's start, or past `MAX_HISTORY_BYTES` (the rest stays in omp: `partial`). */
-  async function walkBack(file: string, gen: number, h: number, first: SessionPage): Promise<void> {
+  async function walkBack(file: string, gen: number, h: number | undefined, first: SessionPage): Promise<void> {
     let before = first.start
+    let omitted = first.omittedBytes ?? 0
     while (before > 0) {
-      if (first.size - before >= MAX_HISTORY_BYTES) {
+      if (first.size - before - omitted >= MAX_HISTORY_BYTES) {
         partial.value = { shown: entries.value.length }
         return
       }
@@ -378,8 +410,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       if (gen !== loadGen) return
       const page = await readPage(file, before)
       if (gen !== loadGen) return
+      omitted += page.omittedBytes ?? 0
       // Shorter than at the first read: rewritten, so the offsets no longer hold.
-      if (page.size < first.size) return loadAll(h, gen)
+      if (page.size < first.size) {
+        if (h === undefined) throw new Error('The saved session changed. Check again.')
+        return loadAll(h, gen)
+      }
       const known = new Set(entries.value.map(e => e.id))
       entries.value = [...parse(page.entries).filter(e => !known.has(e.id)), ...entries.value]
       before = page.start
@@ -435,8 +471,12 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     stateInFlight = (async () => {
       const h = need()
       const revision = modelRevision
+      const snapshot = queue.value
+      const priorTodos = todos.value
       const info = await api.request(h, { type: 'get_state' }, SessionState)
       if (h !== handle.value || revision !== modelRevision) return
+      if (snapshot !== queue.value) info.queuedMessages = queue.value
+      if (priorTodos !== todos.value) info.todoPhases = todos.value
       dispatch({ type: 'state', info })
       if (info.sessionFile) sessionFile.value = info.sessionFile
       maybeTitle(info)
@@ -449,8 +489,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   /** omp titles sessions only in its TUI. Once a settled session has a user message and no
    *  name, ask it for one; the new name arrives as `session_info_update`. */
   function maybeTitle(info: SessionState): void {
-    if (!promptedHere || titleAsked || info.sessionName || !core.value.settled || streaming.value) return
-    if (!entries.value.some(e => e.type === 'message' && e.message.role === 'user')) return
+    if (!promptedHere || titleAsked || info.sessionName || !core.value.settled || !allowSideTurns.value) return
     const h = handle.value
     if (h === undefined) return
     titleAsked = true
@@ -504,6 +543,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         while (i < batch.length && !effects.length) {
           const { raw, at } = batch[i++]!
           const frame = parseFrame(raw)
+          if (frame.type === 'queue_update') admission?.observe(frame)
+          else if (admission && frame.type === 'message_end' && frame.message.role === 'user') admission.delivered(textOf(frame.message.content))
           const r = reduce(s, { type: 'frame', frame, at })
           s = r.state
           effects = r.effects
@@ -559,6 +600,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
           break
         case 'then':
           await runEffects(dispatch(eff.event))
+          if (eff.event.type === 'synced' && !streaming.value) liveAnswer.value = side.value.waiting ? side.value.anchor : undefined
           break
       }
     }
@@ -653,8 +695,22 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     pastes: shallowRef(new Map<number, Paste>()),
     pasteCount: 0,
     pasteAsk: ref<string>(),
+    /** The text is going because it was sent, or was a recalled prompt: not one to offer again. */
+    leaving: false,
   }
+  /** A message handed to omp and not confirmed yet, saved so a stop in between can say so
+   *  (plans/W77-composer-drafts-and-tray.md §3). */
+  const outbox = shallowRef<{ text: string, files: string[], pastes: Map<number, Paste>, images: ImageBlock[], message: string, at: number }>()
   const drafting = computed(() => !!draft.text.value || !!draft.files.value.length || !!draft.images.value.length || !!draft.pasteAsk.value)
+
+  const documentPanel = shallowRef<DocumentPanel>()
+  const cancelDocument = (id: string) => bridge.call('files.cancel', { id }, z.object({})).catch(() => undefined)
+  const takenBack = shallowRef<TakenBack[]>([])
+  const queueWarning = ref('')
+  const recoveredDraft = ref(false)
+  watch(drafting, (on) => {
+    if (!on) recoveredDraft.value = false
+  }, { flush: 'sync' })
 
   /** The loop ompi runs for omp, which has none over RPC (§3.3, W43.D2). A round waits for a draft.
    *  shortcut: kept in this page only; a reload of the window ends the loop. */
@@ -669,12 +725,15 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
   // An optimistic prompt isn't a conversation until omp accepts it or starts the turn.
   const atStart = computed(() => !openAgent.value && setupOnly.value && !live.value.messages.length
     && !streaming.value && (!pendingPrompt.value || submitting.value) && !(phase.value === 'starting' && target.file))
+  /** How to make room in the context once the turn in progress ends (plans/W82 §4). */
+  const roomNext = shallowRef<Room>()
   let loopTimer: ReturnType<typeof setTimeout> | undefined
   let loopBusy = false
-  watch(() => [loop.value, core.value.activity, core.value.settled, drafting.value, core.value.dialogs.length, core.value.pendingPrompt, core.value.info?.queuedMessages] as const, () => {
+  watch(() => [loop.value, core.value.activity, core.value.settled, drafting.value, core.value.dialogs.length, core.value.pendingPrompt, queue.value, controlBusy.value, admitting.value, compacting.value, roomNext.value] as const, () => {
     clearTimeout(loopTimer)
+    if (controlBusy.value || admitting.value || compacting.value || roomNext.value) return
     const l = loop.value
-    const q = core.value.info?.queuedMessages
+    const q = queue.value
     if (!l || l.paused || loopBusy || core.value.activity !== 'idle' || !core.value.settled || drafting.value || core.value.dialogs.length || core.value.pendingPrompt || q?.steering.length || q?.followUp.length) return
     // As omp's terminal: a moment after the session goes quiet.
     loopTimer = setTimeout(() => void loopRound(), 800)
@@ -698,6 +757,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         return
       }
       if (l.spec.compact) await api.request(need(), { type: 'compact' }, undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
+      if (loop.value !== l || controlBusy.value) return
       loop.value = { ...l, rounds: l.rounds + 1 }
       await prompt(l.spec.prompt)
     }
@@ -778,6 +838,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   // Also covers sends outside the composer (including retry and edit-before-rewind).
   function checkMessage(text: string) {
+    checkControl()
     const route = routeSlash(text, true, commands.value, streaming.value || shellRunning.value)
     if (route.kind === 'refuse') throw new Error(route.reason)
     if (changingPlan) throw new Error('Plan mode is still changing.')
@@ -787,41 +848,222 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     if (handle.value !== h || state.value?.sessionId !== id) throw new Error('The session changed. Try again.')
   }
 
+  function checkControl() {
+    if (controlBusy.value || admitting.value) throw new Error('Wait for the current session action to finish.')
+  }
+
+  async function withControl<T>(action: () => Promise<T>): Promise<T> {
+    checkControl()
+    controlBusy.value = true
+    try {
+      return await action()
+    }
+    finally {
+      controlBusy.value = false
+    }
+  }
+
+  /** Stop can overtake image preparation. An acknowledgement alone then doesn't mean admission. */
+  let admission: {
+    stopped?: Promise<void>
+    start: () => void
+    observe: (snapshot: NonNullable<typeof queue.value>) => void
+    delivered: (text: string) => void
+    interrupt: () => void
+    returned: (rows: TakenBack[]) => boolean
+    recovered?: boolean
+  } | undefined
+  async function admit(message: string, followUp: boolean, send: () => Promise<void>, fromComposer = false) {
+    checkControl()
+    const verify = (streaming.value || fromComposer) && queueSupported.value && !message.startsWith('/')
+    const name = followUp ? 'followUp' : 'steering'
+    const accepted = Promise.withResolvers<undefined>()
+    const priorPrompt = pendingPrompt.value
+    let submitted = false
+    let confirmed = false
+    let delivered = false
+    let previous = 0
+    let duplicate = false
+    let cursor: string | undefined
+    const h = need()
+    const current: NonNullable<typeof admission> = {
+      start() {
+        submitted = true
+        cursor = entries.value.at(-1)?.id
+        const q = queue.value
+        previous = q?.[name].reduce((n, text) => n + Number(text === message), 0) ?? 0
+        duplicate = !!(previous || q?.[followUp ? 'steering' : 'followUp'].includes(message))
+      },
+      observe(snapshot) {
+        if (!submitted || confirmed || current.stopped) return
+        const count = snapshot[name].reduce((n, text) => n + Number(text === message), 0)
+        if (count > previous) {
+          confirmed = true
+          accepted.resolve(undefined)
+        }
+        else previous = count
+      },
+      delivered(text) {
+        // A matching older message may just have left the queue, with different pictures.
+        if (!submitted || duplicate || text !== message) return
+        delivered = confirmed = true
+        accepted.resolve(undefined)
+      },
+      interrupt: () => accepted.resolve(undefined),
+      returned: rows => submitted && rows.reduce((n, row) => n + Number(row.queue === name && row.text === message), 0) > previous,
+    }
+    admission = current
+    admitting.value = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      let failure: unknown
+      try {
+        await send()
+      }
+      catch (e) {
+        if (!verify || !submitted) throw e
+        failure = e
+      }
+      if (verify && !confirmed && !current.stopped && !failure) {
+        timer = setTimeout(current.interrupt, 10_000)
+        await accepted.promise
+      }
+      if (verify && !confirmed && !current.stopped && handle.value === h) {
+        // A turn may have ended during preparation, or the acknowledgement may have been lost.
+        await Promise.all([refreshState().catch(markStale), syncEntries().catch(markStale)])
+        if (queue.value) current.observe(queue.value)
+        for (let i = entries.value.length - 1; i >= 0; i--) {
+          const entry = entries.value[i]!
+          if (entry.id === cursor) break
+          if (entry.type === 'message' && entry.message.role === 'user') current.delivered(textOf(entry.message.content))
+        }
+      }
+      if (current.stopped) {
+        await current.stopped
+        if (!current.recovered && !delivered) throw new Error('Stop interrupted submission. Check the conversation before sending again.')
+      }
+      else if (verify && !confirmed) throw failure ?? new Error('omp did not confirm this message. Check the queue and conversation before sending again.')
+    }
+    finally {
+      clearTimeout(timer)
+      if (fromComposer && verify && !delivered && pendingPrompt.value && pendingPrompt.value !== priorPrompt) dispatch({ type: 'prompted' })
+      admission = undefined
+      admitting.value = false
+    }
+  }
+
   /** Send a prompt; while streaming it steers the active turn. Slash commands go through here too. */
-  async function prompt(message: string, images?: ImageBlock[]): Promise<void> {
+  async function prompt(message: string, images?: ImageBlock[], followUp = false, current?: () => boolean, delivery?: Delivery): Promise<void> {
     if (!message.trim() && !images?.length) return
     checkMessage(message)
+    return admit(message, followUp, () => submit(message, images, followUp, current, delivery), !!current)
+  }
+
+  async function submit(message: string, images: ImageBlock[] | undefined, followUp: boolean, current?: () => boolean, delivery?: Delivery): Promise<void> {
     const id = state.value?.sessionId
-    // Before the message shows: one that can't go must not stay in the conversation as sent.
     const h = need()
-    // From idle, show the message straight away; a steer is shown where omp injects it.
-    const steer = streaming.value
-    if (!steer) dispatch({ type: 'prompted', text: message, images })
-    const pending = !steer && pendingPrompt.value
+    if (artifactSaves.size) {
+      await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
+      sameRun(h, id)
+    }
+    // A failed note mustn't stop the message; the edits stay for the next one.
+    if (edited.size && caps.value.modes) {
+      const names = [...edited]
+      await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
+      sameRun(h, id)
+    }
+    if (delivery) {
+      if (delivery.handle !== h || delivery.sessionId !== id || delivery.message !== message) throw new Error('The attachment destination changed.')
+      await bridge.call('files.verify', { id: delivery.id }, z.object({ ok: z.literal(true) }))
+      sameRun(h, id)
+    }
+    if (admission?.stopped) return
+    if (current && !current()) throw new Error('The destination changed. Nothing was sent.')
+    const busy = streaming.value || (current && (!!pendingPrompt.value || queue.value?.followUp.length || queue.value?.steering.length))
+    if (delivery && busy) throw new Error('The session became busy. Attachments were not queued.')
+    if (busy && followUp && images?.length && !queueSupported.value) throw new Error('Queueing pictures requires a newer omp.')
+    // Only an idle prompt gets an optimistic bubble. A queue update isn't a new visible turn.
+    if (!busy) dispatch({ type: 'prompted', text: delivery ? message.replace(DOCUMENT_MARKER, '') : message, images })
+    const pending = !busy && pendingPrompt.value
     if (!message.startsWith('/')) promptedHere = true
     let waiting = false
     try {
-      if (artifactSaves.size) {
-        await Promise.all(Array.from(artifactSaves.values(), flush => flush()))
-        sameRun(h, id)
-      }
-      // A failed note mustn't stop the message; the edits stay for the next one.
-      if (edited.size && caps.value.modes) {
-        const names = [...edited]
-        await bridge.call('artifacts.edited', { names }, z.object({}).passthrough()).then(() => names.forEach(n => edited.delete(n)), () => undefined)
-        sameRun(h, id)
-      }
+      admission?.start()
       const reply = await api.request(h, {
         type: 'prompt',
         message,
         ...(images?.length ? { images } : {}),
-        ...(steer ? { streamingBehavior: 'steer' } : {}),
+        // omp decides at admission whether to start or queue, even before the first agent_start.
+        ...(delivery ? {} : followUp ? { streamingBehavior: 'followUp' } : busy ? { streamingBehavior: 'steer' } : {}),
       })
       // Local builtins such as /reload keep acknowledge synchronously, without a prompt_result.
       waiting = !(reply && typeof reply === 'object' && 'agentInvoked' in reply && reply.agentInvoked === false)
     }
     finally {
       if (!waiting && pending && pendingPrompt.value === pending) dispatch({ type: 'prompted' })
+    }
+  }
+
+  /** Send a message. A session that isn't running starts again first, as Restart does. */
+  async function sendPrompt(message: string, images?: ImageBlock[], current?: () => boolean, delivery?: Delivery): Promise<void> {
+    if (readOnly.value) throw new Error(readOnly.value.message)
+    const first = atStart.value && !submitting.value
+    if (first) submitting.value = true
+    try {
+      if (handle.value === undefined || startPromise) {
+        // Protect the released draft from a second send or a close during cold startup.
+        if (current) admitting.value = true
+        try {
+          if (!startPromise) await start()
+          await ready()
+          if (current && !current()) throw new Error('The destination changed. Nothing was sent.')
+        }
+        finally {
+          if (current) admitting.value = false
+        }
+      }
+      await prompt(message, images, !!current, current, delivery)
+    }
+    finally {
+      if (first) submitting.value = false
+    }
+  }
+
+  function clearDraft() {
+    draft.leaving = true
+    draft.text.value = ''
+    draft.leaving = false
+    draft.files.value = []
+    draft.images.value = []
+    draft.pastes.value = new Map()
+  }
+
+  /** Release the editor immediately, retaining the exact input until omp confirms receipt. */
+  async function submitDraft(message: string, active: () => boolean, delivery?: Delivery) {
+    checkMessage(message)
+    const h = handle.value
+    const id = state.value?.sessionId
+    const current = () => active() && !openAgent.value && (h === undefined || h === handle.value) && (!id || id === state.value?.sessionId)
+    if (!current()) throw new Error('The destination changed. Nothing was sent.')
+    if (!streaming.value && pendingPrompt.value?.text.startsWith('/')) throw new Error('Wait for the command to finish.')
+    const unconfirmed = { text: draft.text.value, files: draft.files.value, pastes: draft.pastes.value }
+    const images = draft.images.value
+    const handed = { ...unconfirmed, images, message, at: Date.now() }
+    clearDraft()
+    outbox.value = handed
+    try {
+      await sendPrompt(message, images, current, delivery)
+    }
+    catch (e) {
+      if (delivery) void cancelDocument(delivery.id)
+      const item: TakenBack = { text: delivery ? unconfirmed.text || unconfirmed.files.join(', ') : message, images, queue: 'followUp', unconfirmed }
+      takenBack.value = [...takenBack.value, item]
+      const restored = !drafting.value && !openAgent.value && useRecovered(item, 'edit')
+      const warning = `${errorText(e)} ${restored ? 'Draft restored.' : 'Draft saved under Taken back.'} Check before resending.`
+      queueWarning.value = queueWarning.value ? `${queueWarning.value} ${warning}` : warning
+    }
+    finally {
+      if (outbox.value === handed) outbox.value = undefined
     }
   }
 
@@ -859,6 +1101,99 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     // Stopping a turn pauses the loop, as Escape does in omp's terminal (§3.3).
     if (loop.value && !loop.value.paused) loop.value = { ...loop.value, paused: true }
     await api.request(need(), { type: shellRunning.value ? 'abort_bash' : 'abort' })
+  }
+
+  function useRecovered(item: TakenBack, action: 'edit' | 'append' | 'discard') {
+    if (!takenBack.value.includes(item)) return
+    if (action !== 'discard') {
+      if (openAgent.value || (drafting.value && action !== 'append')) return
+      const source = item.unconfirmed
+      const text = source && action === 'edit' ? source.text : recoveredText(source ? { ...item, text: source.text } : item, draft.images.value.length)
+      draft.text.value = draft.text.value ? `${draft.text.value}\n\n${text}` : text
+      if (item.images?.length) draft.images.value = [...draft.images.value, ...item.images]
+      if (source?.files.length) draft.files.value = [...new Set([...draft.files.value, ...source.files])]
+      if (source?.pastes.size) draft.pastes.value = new Map([...draft.pastes.value, ...source.pastes])
+      recoveredDraft.value = true
+    }
+    takenBack.value = takenBack.value.filter(row => row !== item)
+    return true
+  }
+
+  function recover(rows: TakenBack[], complete: boolean, editing = false) {
+    if (!rows.length) return
+    takenBack.value = [...takenBack.value, ...rows]
+    if (complete && visible && (!admitting.value || admission?.recovered) && (editing || takenBack.value.length === 1)) return useRecovered(rows[0]!, 'edit')
+  }
+
+  // Only a snapshot changes the chips. A successful withdrawal must survive even a failed refresh.
+  async function queueAction<T>(run: (h: number) => Promise<T>, interrupt = false) {
+    if (controlBusy.value || (!interrupt && admitting.value)) throw new Error('Another session action is in progress.')
+    const h = need()
+    controlBusy.value = true
+    try {
+      return await run(h)
+    }
+    catch (e) {
+      queueWarning.value = `Couldn't confirm the queue change. Check the conversation before trying again. ${errorText(e)}`
+      throw e
+    }
+    finally {
+      if (handle.value === h) await refreshState().catch(markStale)
+      controlBusy.value = false
+    }
+  }
+
+  function changeQueued(row: Queued, action: 'edit' | 'remove' | 'promote') {
+    const { text: message, queue: name } = row
+    if (row.duplicate || row.snapshot !== queue.value) {
+      queueWarning.value = 'The queue changed. Choose the first matching message still waiting.'
+      return
+    }
+    return queueAction(async (h) => {
+      if (action === 'promote') {
+        if (name !== 'followUp' || !queueSupported.value) throw new Error('Steering a follow-up requires a newer omp.')
+        const r = await api.request(h, { type: 'promote_queued_message', message }, z.object({ promoted: z.boolean() }))
+        if (!r.promoted) queueWarning.value = 'That follow-up is no longer pending. Nothing was sent again.'
+        return
+      }
+      const r = await api.request(h, { type: 'remove_queued_message', message, queue: name }, Withdrawn)
+      if (!r.removed) queueWarning.value = 'That message is no longer pending. It may already have been delivered.'
+      else if (action === 'edit') {
+        if (r.imagesDropped) queueWarning.value = 'omp returned the text but the pictures were too large. Reattach them before sending.'
+        return recover([{ text: message, queue: name, images: r.images }], !r.imagesDropped, true)
+      }
+    })
+  }
+
+  function stopAndRecover() {
+    if (shellRunning.value || compacting.value || retry.value || !queueSupported.value) return abort()
+    if (loop.value && !loop.value.paused) loop.value = { ...loop.value, paused: true }
+    const pending = admission
+    const stopped = queueAction(async (h) => {
+      const result = await api.request(h, { type: 'abort_and_restore_queue' }, Restored)
+      const rows: TakenBack[] = []
+      for (const name of ['steering', 'followUp'] as const) {
+        for (const item of result[name]) rows.push({ ...item, queue: name })
+      }
+      if (pending) pending.recovered = !result.truncated && !result.imagesDropped && pending.returned(rows)
+      if (result.truncated || result.imagesDropped) {
+        queueWarning.value = [result.truncated && 'Only part of the queue fit. Later messages were lost.', result.imagesDropped && 'Pictures were too large to return. Reattach them before sending.'].filter(Boolean).join(' ')
+      }
+      recover(rows, !result.truncated && !result.imagesDropped)
+    }, true)
+    if (pending) {
+      pending.stopped = stopped
+      pending.interrupt()
+    }
+    return stopped
+  }
+
+  function deliverQueue() {
+    return queueAction(async (h) => {
+      if (!queueSupported.value || !streaming.value || shellRunning.value || compacting.value || retry.value) throw new Error('The model turn is no longer running.')
+      const r = await api.request(h, { type: 'abort_and_deliver_queue' }, z.object({ aborted: z.boolean() }))
+      if (!r.aborted) queueWarning.value = 'There was no running turn with waiting input. Nothing was sent again.'
+    })
   }
 
   /** Abort a running turn and wait for it to end: omp refuses to move in the tree while busy. */
@@ -940,7 +1275,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   /** `tier`: the model to carry it out with (plans/W43 §3.6), switched to just before the
    *  message that starts it, as omp's terminal does after leaving plan mode. */
-  async function approvePlan(mode: ApproveMode, tier?: { provider: string, id: string, thinkingLevel?: string }): Promise<void> {
+  async function preparePlan(mode: ApproveMode, tier?: { provider: string, id: string, thinkingLevel?: string }): Promise<string | undefined> {
     const p = pendingPlan.value
     if (!p) return
     const planText = await readPendingPlan()
@@ -949,7 +1284,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     // overlay clamped, the review still open, so the user can try again.
     try {
       await api.setScope(runKey, scope.value, false)
-      if (mode === 'new') notCancelled(await api.request(need(), { type: 'new_session' }, Switched), 'Starting a new session')
+      if (mode === 'new') {
+        notCancelled(await api.request(need(), { type: 'new_session' }, Switched), 'Starting a new session')
+        todoEditor.branchChanged()
+      }
       if (mode === 'compact') {
         const title = p.title ?? 'the plan'
         await api.request(need(), { type: 'compact', customInstructions: `Keep what's needed to implement the approved plan "${title}".` }, undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
@@ -979,11 +1317,11 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       await refreshState()
       await reloadEntries()
       await carry()
-      return prompt(`Implement this approved plan:\n\n${planText}`)
+      return `Implement this approved plan:\n\n${planText}`
     }
     await syncEntries()
     await carry()
-    await prompt('Implement the approved plan.')
+    return 'Implement the approved plan.'
   }
 
   // ── Modes ──────────────────────────────────────────────────────────────────────────────
@@ -1073,14 +1411,18 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
    *  Targeting a user message rewinds to just before it, ready for a resend; any other entry
    *  lands on the newest point of its subtree. */
   async function goto(entryId: string, summary?: { instructions?: string }): Promise<Navigated> {
-    const r = await api.request(
-      need(),
-      { type: 'navigate_tree', entryId, ...(summary ? { summarize: true, ...(summary.instructions ? { customInstructions: summary.instructions } : {}) } : {}) },
-      Navigated,
-      summary ? { timeoutMs: COMPACT_TIMEOUT_MS } : undefined,
-    )
-    await reloadEntries()
-    return r
+    return withControl(async () => {
+      const r = await api.request(
+        need(),
+        { type: 'navigate_tree', entryId, ...(summary ? { summarize: true, ...(summary.instructions ? { customInstructions: summary.instructions } : {}) } : {}) },
+        Navigated,
+        summary ? { timeoutMs: COMPACT_TIMEOUT_MS } : undefined,
+      )
+      if (!r.cancelled) todoEditor.branchChanged()
+      await reloadEntries()
+      await refreshState()
+      return r
+    })
   }
 
   // ── The project (plans/W56-projects.md) ─────────────────────────────────────────────────
@@ -1117,6 +1459,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   async function runStart(): Promise<void> {
     dispatch({ type: 'starting' })
+    liveAnswer.value = undefined
     stale.value = undefined
     titleAsked = false
     const file = sessionFile.value
@@ -1126,6 +1469,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       const opening = perfSpan('start:open', () => api.open({
         cwd: target.cwd,
         resume: file,
+        sessionId: file && state.value?.sessionFile === file ? state.value.sessionId : file === target.file ? target.sessionId : undefined,
+        provisional: provisional.value,
+        openForChat: openingForChat,
         model: modelOverride ?? (file ? undefined : target.model),
         apiKey: target.apiKey,
         extraDirs: target.project?.()?.folders.slice(1).map(f => f.path),
@@ -1139,6 +1485,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       const history = loadHistory(() => opening.then(o => o.handle))
       history.catch(() => undefined)
       const opened = await opening
+      readOnly.value = undefined
+      ompVersion.value = opened.ompVersion
       const own = opened.handle
       h = own
       handle.value = own
@@ -1213,6 +1561,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         handle.value = undefined
         await api.close(h).catch(() => undefined)
       }
+      readOnly.value = e instanceof OwnershipError ? e.block : undefined
       dispatch({ type: 'failed', message: errorText(e) })
     }
   }
@@ -1225,6 +1574,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
 
   /** What the user does while the session starts waits for it, and fails with its error. */
   async function ready(): Promise<void> {
+    if (readOnly.value) throw new Error(readOnly.value.message)
     if (!startPromise) return
     await startPromise
     if (handle.value === undefined) throw new Error(exit.value ?? 'This session isn\'t running.')
@@ -1234,9 +1584,106 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     return fn(...args)
   }
 
+  const todoEditor = createTodoEditor({
+    controlBusy,
+    idle: () => handle.value !== undefined && phase.value === 'idle' && settled.value && !pendingPrompt.value
+      && !submitting.value && !admitting.value && !shellRunning.value && !compacting.value && !retry.value
+      && !dialogs.value.length && !pendingPlan.value && !changingPlan,
+    sessionId: () => handle.value === undefined ? undefined : state.value?.sessionId,
+    request: command => api.request(need(), command),
+    syncEntries,
+    // Clear context keeps the branch's list, including metadata omitted by get_state.
+    path: () => activePath(tree.value, leafId.value),
+    leafId: () => leafId.value,
+    apply(phases) {
+      const info = core.value.info
+      core.value = { ...core.value, todos: phases, info: info && { ...info, todoPhases: phases } }
+    },
+  })
+  /** What closing the session loses; its draft is saved. */
+  const unsavedWork = computed(() => !!takenBack.value.length || !!todoEditor.draft.value || (atStart.value && todos.value.length > 0))
+  const hasControlDrafts = computed(() => unsavedWork.value || recoveredDraft.value)
+  watch(keepRunning, (keep) => {
+    if (!visible && handle.value !== undefined) void api.setVisible(handle.value, keep).catch(() => undefined)
+  })
+
+  const context = createContextActions({
+    api, handle, core, leafId, loop, controlBusy, syncEntries,
+    working: () => admitting.value || submitting.value || shellRunning.value || changingPlan || loopBusy,
+    async afterClear() {
+      todoEditor.branchChanged()
+      dispatch({ type: 'context-cleared' })
+      openAgent.value = agentPick.value = undefined
+      await Promise.all([
+        syncEntries(), refreshState(),
+        caps.value.jobs && bridge.call('jobs', {}, Jobs).then((raw) => {
+          const jobs = jobsOf(raw)
+          if (jobs) dispatch({ type: 'jobs', jobs })
+        }),
+      ]).catch((e: unknown) => {
+        markStale(e)
+        throw e
+      })
+      if (path.value[0]?.type !== 'reset_boundary') {
+        const e = new Error('omp did not return the new context boundary.')
+        markStale(e)
+        throw e
+      }
+    },
+  })
+
+  // A background job keeps omp from settling, and may run for long: it doesn't stand in the way.
+  const roomFree = computed(() => handle.value !== undefined && context.idle.value && (settled.value || jobs.value.running.length > 0)
+    && !queue.value?.steering.length && !queue.value?.followUp.length && !controlBusy.value && !admitting.value && !submitting.value && !shellRunning.value)
+  async function roomNow(room: Room): Promise<void> {
+    try {
+      await api.request(need(), roomCommand(room), undefined, { timeoutMs: COMPACT_TIMEOUT_MS })
+    }
+    catch (e) {
+      const text = errorText(e)
+      const nothing = nothingToDo(text)
+      if (nothing) return notify('info', nothing)
+      // The user's own Stop.
+      if (!/cancelled|aborted/i.test(text)) throw e
+    }
+  }
+  /** Make room in the context now, or once the turn in progress ends: omp would cut it off. */
+  async function makeRoom(room: Room): Promise<void> {
+    need()
+    if (roomFree.value) return roomNow(room)
+    roomNext.value = room
+  }
+  watch(() => roomFree.value ? roomNext.value : undefined, (room) => {
+    if (!room) return
+    roomNext.value = undefined
+    void roomNow(room).catch((e: unknown) => notify('error', `Couldn't make room: ${errorText(e)}`))
+  })
+  // Another process has another context; and omp compacting by itself has made the room.
+  watch(handle, () => (roomNext.value = undefined))
+  watch(compacting, (on) => {
+    if (on && roomNext.value?.how === 'summary') roomNext.value = undefined
+  })
+
   return {
     target,
     handle,
+    makeRoom,
+    roomFree,
+    roomNext,
+    readOnly,
+    reviewRecovery,
+    provisional,
+    checkAgain: start,
+    async openForChat() {
+      if (!readOnly.value || startPromise) return
+      openingForChat = true
+      try {
+        await start()
+      }
+      finally {
+        openingForChat = false
+      }
+    },
     phase,
     startStage,
     stale,
@@ -1261,7 +1708,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     turnChanges,
     browser,
     /** omp's suggestion and recap standing since the conversation's last message (plans/W35). */
-    side: computed(() => sideReplies(path.value)),
+    side,
+    allowSideTurns,
     live,
     streaming,
     status,
@@ -1270,6 +1718,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     statusChips,
     widgets,
     todos,
+    todoEditor,
+    context,
     jobs,
     jobLines,
     notices,
@@ -1328,6 +1778,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
     /** Start the process unless it's running or starting. Resumes a session the idle reaper stopped. */
     ensureRunning(): Promise<void> {
+      if (readOnly.value) return Promise.resolve()
       return startPromise ?? (handle.value !== undefined ? Promise.resolve() : start())
     },
     /** Shown or hidden in the UI. Hidden idle sessions are stopped after a while, then resumed. */
@@ -1349,29 +1800,56 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         dispatch({ type: 'exited', exit: s.exit === 'stopped while idle' ? undefined : (s.exit ?? undefined) })
       }
     },
-    /** Send a message. A session that isn't running starts again first, as Restart does. */
-    async prompt(message: string, images?: ImageBlock[]): Promise<void> {
-      const first = atStart.value && !submitting.value
-      if (first) submitting.value = true
+    prompt: (message: string, images?: ImageBlock[]) => sendPrompt(message, images),
+    documentPanel,
+    cancelDocument,
+    /** A bounded, read-only look at a file or folder (plans/W77 §5). */
+    peekFile: afterStart(async (path: string) => (await bridge.call('files.peek', { path }, z.object({ peek: Peek }))).peek),
+    /** A few lines of a file, and which names are files or commits (plans/W79 §3, §4). */
+    lookFile: afterStart(async (path: string, line?: number) => (await bridge.call('files.look', { path, line }, z.object({ look: FileLook }))).look),
+    whichFiles: afterStart((paths: string[], commits: string[]) => bridge.call('files.which', { paths, commits }, z.object({ files: z.array(z.boolean()), commits: z.array(z.string().nullable()) }))),
+    inspectDocuments: afterStart((id: string, paths: string[], limit: number) =>
+      bridge.call('files.inspect', { id, paths, limit }, Inspection, 120_000)),
+    prepareDocuments: afterStart((id: string, inspection: string, mode: string, tokens: number, confirmed: boolean) =>
+      bridge.call('files.prepare', { id, inspection, mode, tokens, confirmed }, z.object({ marker: z.literal(`[ompi-document:${id}]`) }), 120_000)),
+    async continueDocument(key: string, start: number, active: () => boolean) {
+      checkControl()
+      if (streaming.value || pendingPrompt.value || !active()) throw new Error('Wait for the current turn to finish.')
+      const h = need()
+      const sessionId = state.value!.sessionId
+      const id = crypto.randomUUID()
+      const { marker } = await bridge.call('files.continue', { id, key, start }, z.object({ marker: z.literal(`[ompi-document:${id}]`) }))
+      const message = `Continue reading the attached document from the next range.\n\n${marker}`
       try {
-        if (handle.value === undefined && !startPromise) await start()
-        await ready()
-        await prompt(message, images)
+        await prompt(message, undefined, false, active, { id, sessionId, handle: h, message })
       }
-      finally {
-        if (first) submitting.value = false
+      catch (e) {
+        void cancelDocument(id)
+        throw e
       }
     },
-    async followUp(message: string): Promise<void> {
+    submitDraft,
+    clearDraft,
+    async followUp(message: string, images?: ImageBlock[]): Promise<void> {
       await ready()
       checkMessage(message)
-      await api.request(need(), { type: 'follow_up', message })
+      if (images?.length) {
+        if (!queueSupported.value) throw new Error('Queueing pictures requires a newer omp.')
+        return prompt(message, images, true)
+      }
+      await admit(message, true, async () => {
+        admission?.start()
+        await api.request(need(), { type: 'follow_up', message })
+      })
     },
     /** A `!cmd` through omp's `bash` (plans/W41-terminal.md §3.2): it shows as sent at once, and
      *  as omp saved it, with its output, once done. `exclude` keeps it out of the model's context. */
     async shell(command: string, exclude: boolean): Promise<void> {
+      checkControl()
+      if (readOnly.value) throw new Error(readOnly.value.message)
       if (handle.value === undefined && !startPromise) await start()
       await ready()
+      checkControl()
       dispatch({ type: 'prompted', text: `${exclude ? '!!' : '!'}${command}` })
       shellRunning.value = true
       try {
@@ -1396,6 +1874,8 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       scope.value = next
       await api.setScope(runKey, next, planning.value)
     },
+    /** Use the browser without asking while this process runs. */
+    allowBrowser: async (): Promise<void> => void await api.allowBrowser?.(runKey),
     setPlanning: afterStart(setPlanning),
     /** Pending editors flush before their tab closes. A failed save keeps the tab open. */
     artifactSaves,
@@ -1497,9 +1977,9 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Send `text` at `dueAt` (epoch ms), or when the usage limit resets (`'reset'`). */
     scheduleSend: afterStart(async (text: string, when: number | 'reset') => {
       checkMessage(text)
-      await bridge.call('schedule.add', when === 'reset' ? { text, reset: true } : { text, dueAt: when }, z.object({ id: z.number(), dueAt: z.number() }))
+      await withControl(() => bridge.call('schedule.add', when === 'reset' ? { text, reset: true } : { text, dueAt: when }, z.object({ id: z.number(), dueAt: z.number() })))
     }),
-    cancelScheduled: afterStart(async (id: number) => void await bridge.call('schedule.cancel', { id }, z.object({}))),
+    cancelScheduled: afterStart(async (id: number) => void await withControl(() => bridge.call('schedule.cancel', { id }, z.object({})))),
     /** The side question over the composer (§3.7). */
     btw: view('btw'),
     /** Ask on the side, beside the conversation; `followUp` continues that question's topic. */
@@ -1520,18 +2000,21 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     /** Earlier side questions, newest first. */
     sideHistory: afterStart(async () => (await api.request(need(), { type: 'get_btw_history' }, z.object({ records: z.array(z.object({ id: z.string(), question: z.string(), answer: z.string().catch(''), status: z.string().catch('') })).catch([]) }))).records),
     /** Carry on a turn the user stopped (omp's `resume`, §3.6). */
-    resumeTurn: afterStart(async () => void await api.request(need(), { type: 'resume' })),
+    resumeTurn: afterStart(() => withControl(async () => {
+      if (streaming.value || queue.value?.steering.length || queue.value?.followUp.length || shellRunning.value) throw new Error('Wait for the current turn and queued messages to finish.')
+      await api.request(need(), { type: 'resume' })
+    })),
     // ── Modes (plans/W43-modes.md) ──
     /** omp's goal, while there is one (§3.2). */
     goal: view('goal'),
     /** Work towards `objective` until omp says it is done, within `budget` tokens if given. */
     startGoal: afterStart((objective: string, budget?: number) => {
       checkMessage(objective)
-      return goalOp('create', { objective, ...(budget ? { token_budget: budget } : {}) })
+      return withControl(() => goalOp('create', { objective, ...(budget ? { token_budget: budget } : {}) }))
     }),
-    pauseGoal: afterStart(() => goalOp('pause')),
-    resumeGoal: afterStart(() => goalOp('resume')),
-    dropGoal: afterStart(() => goalOp('drop')),
+    pauseGoal: afterStart(() => withControl(() => goalOp('pause'))),
+    resumeGoal: afterStart(() => withControl(() => goalOp('resume'))),
+    dropGoal: afterStart(() => withControl(() => goalOp('drop'))),
     /** A new token budget for the goal, or none. */
     setGoalBudget: afterStart(async (budget?: number) => {
       await bridge.call('goal.budget', budget ? { budget } : {}, z.object({}))
@@ -1543,6 +2026,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     atStart,
     submitting,
     draft,
+    outbox,
     drafting,
     /** Send `spec.prompt` now, and again after each turn until its stop says so. */
     async startLoop(spec: LoopSpec): Promise<void> {
@@ -1595,7 +2079,7 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
      *  a planning and a non-planning one. */
     mode,
     currentMode: computed<Mode>(() => (planning.value ? (mode.value.plan ? mode.value : PLAN) : (mode.value.plan ? BUILD : mode.value))),
-    setMode: afterStart(setMode),
+    setMode: afterStart((next: Mode) => withControl(() => setMode(next))),
     readPendingPlan,
     /** The plan proposed since the last message whose review was closed unanswered (plan mode
      *  left meanwhile), by its file; `reviewPlan` opens it again (plans/W43 §3.6). */
@@ -1606,7 +2090,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       if (!planning.value) await setPlanning(true, plan.planFilePath)
       dispatch({ type: 'plan-proposed', plan })
     }),
-    approvePlan: afterStart(approvePlan),
+    approvePlan: afterStart(async (mode: ApproveMode, tier?: { provider: string, id: string, thinkingLevel?: string }) => {
+      const message = await withControl(() => preparePlan(mode, tier))
+      if (message) await prompt(message)
+    }),
     /** The role models a plan can be carried out with, in omp's order (plans/W43 §3.6); `[]`
      *  from an omp that can't say. */
     planTiers: afterStart(async () => (caps.value.tiers
@@ -1696,19 +2183,31 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
       if (isUser && leaf === id) throw new Error('That branch has no reply yet.')
       await goto(leaf)
     },
-    async editUser(entryId: string, text: string, images?: ImageBlock[]): Promise<void> {
+    async editUser(entryId: string, text: string, images?: ImageBlock[], files: string[] = []) {
       await ready()
       checkMessage(text)
-      if (!tree.value.byId.has(entryId)) return
+      if (!tree.value.byId.has(entryId)) return false
       const h = need()
       const id = state.value?.sessionId
-      await stopTurn()
-      sameRun(h, id)
-      // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
-      const result = await goto(entryId)
-      sameRun(h, id)
-      if (result.cancelled) throw new Error('Rewinding was cancelled.')
-      await prompt(text, images)
+      const reviewed = files.length ? await documentPanel.value?.review(files, text, images?.length ?? 0, 'resend') : { message: text }
+      if (!reviewed) return false
+      const { message, delivery } = reviewed
+      try {
+        sameRun(h, id)
+        checkMessage(message)
+        await stopTurn()
+        sameRun(h, id)
+        // navigateTree on a user message rewinds to just before it; the resend becomes its sibling.
+        const result = await goto(entryId)
+        sameRun(h, id)
+        if (result.cancelled) throw new Error('Rewinding was cancelled.')
+        await prompt(message, images, false, undefined, delivery)
+        return true
+      }
+      catch (e) {
+        if (delivery) void cancelDocument(delivery.id)
+        throw e
+      }
     },
     async editAssistant(entryId: string, texts: string[]): Promise<void> {
       await ready()
@@ -1718,26 +2217,53 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
     async fork(entryId?: string): Promise<void> {
       await ready()
-      notCancelled(await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) }, Switched), 'The fork')
-      await api.refreshFile(need())
-      await refreshState()
-      await reloadEntries()
+      await withControl(async () => {
+        notCancelled(await api.request(need(), { type: 'fork', ...(entryId ? { entryId } : {}) }, Switched), 'The fork')
+        todoEditor.branchChanged()
+        await api.refreshFile(need())
+        await refreshState()
+        await reloadEntries()
+      })
     },
     /** Go on in another file of this conversation, at its newest end (plans/W29 §3.2). */
     async switchTo(file: string): Promise<void> {
       await ready()
-      await stopTurn()
-      notCancelled(await api.request(need(), { type: 'switch_session', sessionPath: file }, Switched), 'The switch')
-      await api.refreshFile(need())
-      await refreshState()
-      await reloadEntries()
+      await withControl(async () => {
+        await api.checkSession?.(file)
+        await stopTurn()
+        notCancelled(await api.request(need(), { type: 'switch_session', sessionPath: file }, Switched), 'The switch')
+        todoEditor.branchChanged()
+        try {
+          await api.verifySession?.(need(), file)
+        }
+        catch (e) {
+          handle.value = undefined
+          dispatch({ type: 'failed', message: errorText(e) })
+          throw e
+        }
+        await api.refreshFile(need())
+        await refreshState()
+        await reloadEntries()
+      })
     },
     async setLabel(entryId: string, label?: string): Promise<void> {
       await ready()
       await api.request(need(), { type: 'set_label', entryId, ...(label ? { label } : {}) })
       await syncEntries()
     },
-    contextBreakdown: afterStart(() => bridge.call('context', {}, Breakdown)),
+    /** `detail`: with tool output by tool. */
+    contextBreakdown: afterStart((detail?: boolean) => bridge.call('context', { detail }, Breakdown)),
+    async refreshModelOverrides(file: string): Promise<boolean> {
+      if (handle.value === undefined || streaming.value || admitting.value || controlBusy.value || pendingPrompt.value) return false
+      return withControl(async () => {
+        const h = need()
+        const r = await bridge.call('models.refresh', { file }, z.object({ refreshed: z.boolean() }))
+        if (h !== handle.value) return false
+        if (r.refreshed) modelRevision++
+        await refreshState()
+        return h === handle.value && r.refreshed
+      })
+    },
     /** omp watches its config asynchronously. Don't restart a session or assume the write took effect. */
     async refreshContext(expected?: boolean) {
       const h = handle.value
@@ -1754,8 +2280,10 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
     },
     async setModel(provider: string, modelId: string, role?: string, thinkingLevel?: string): Promise<void> {
       await ready()
-      await changeModel(provider, modelId, role, thinkingLevel)
-      await refreshState()
+      await withControl(async () => {
+        await changeModel(provider, modelId, role, thinkingLevel)
+        await refreshState()
+      })
     },
     /** omp's fast mode (priority service tier). Resolves whether the current model honours it. */
     async setFastMode(enabled: boolean): Promise<boolean> {
@@ -1791,13 +2319,18 @@ export function createSession(opened: SessionTarget, initialScope: Scope, key: s
         return p.success ? [p.data] : []
       })
     },
-    /** Take a message out of the queue; its pictures come back, for Edit (plans/W42 §3.5). */
-    async removeQueued(message: string, queue: 'steering' | 'followUp'): Promise<ImageBlock[]> {
-      await ready()
-      const r = await api.request(need(), { type: 'remove_queued_message', message, queue }, z.object({ images: z.array(z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })).optional().catch(undefined) }))
-      await refreshState()
-      return r.images ?? []
-    },
+    controlBusy,
+    admitting,
+    hasControlDrafts,
+    unsavedWork,
+    queue,
+    queueSupported,
+    queueWarning,
+    takenBack,
+    useRecovered,
+    changeQueued,
+    stopAndRecover,
+    deliverQueue,
     reloadEntries: afterStart(reloadEntries),
 
     agents,

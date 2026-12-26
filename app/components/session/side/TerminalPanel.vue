@@ -16,7 +16,7 @@ const ui = useUi()
 const toast = useToast()
 
 const terms = computed(() => T.of(props.session))
-const shownId = ref<number>()
+const shownId = computed({ get: () => T.picked.get(props.session), set: id => void (id === undefined ? T.picked.delete(props.session) : T.picked.set(props.session, id)) })
 const shown = computed(() => terms.value.find(t => t.id === shownId.value) ?? terms.value.at(-1))
 const { home } = useWorkspaces()
 const folders = computed(() => props.session.target.project?.()?.folders ?? [])
@@ -48,6 +48,9 @@ watch(visible, v => v && !terms.value.length && void add(), { immediate: true })
 watch(() => terms.value.length, (n, was) => {
   if (n > was) shownId.value = terms.value.at(-1)?.id
 })
+
+const tabs = useTemplateRef<HTMLElement>('tabs')
+watch([shown, visible], () => tabs.value?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), { flush: 'post' })
 
 // One xterm on screen at a time; the others keep their own element, off the page.
 watch([shown, screen], ([t, el]) => {
@@ -126,6 +129,7 @@ const menu = () => {
     />
     <div class="thead">
       <div
+        ref="tabs"
         class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
         role="tablist"
         aria-label="Terminals"

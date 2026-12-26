@@ -8,7 +8,8 @@ import { vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { BUILT_IN, COLOUR_FIELDS, accentColour, isBuiltIn, paletteFile, readPaletteFile } from '~/utils/palettes'
 import type { Palette } from '~/utils/palettes'
-import { ACCENTS, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, TOOL_FOLDS, WORKING } from '~/utils/settings'
+import type { AttachmentPolicy } from '~/utils/attachment-policy'
+import { ACCENTS, ATTACHMENT_INCLUDE, ATTACHMENT_LIMITS, ATTACHMENT_OVERFLOW, LAYOUTS, MODES, SIDEBAR_PROJECTS, THOUGHT_LINES, TOOL_FOLDS, WORKING } from '~/utils/settings'
 import type { Accent } from '~/utils/settings'
 import { configArg } from '~/utils/omp/config'
 import { host } from '~/utils/omp/host'
@@ -20,6 +21,8 @@ const toast = useToast()
 const save = (p: Promise<void>) => p.catch((e: unknown) => toast.add({ title: 'Couldn\'t save the setting', description: errorText(e), color: 'error' }))
 const appearance = computed(() => settings.value.appearance)
 const transcript = computed(() => settings.value.transcript)
+const attachments = computed(() => settings.value.composer.attachments)
+const setAttachments = (patch: Partial<AttachmentPolicy>) => save(update('composer', { attachments: { ...attachments.value, ...patch } }))
 
 /** omp's own keys for the empty composer (plans/W35-empty-composer.md §3.4), so its terminal
  *  and ompi agree. Read when the section opens; omp stores and checks each change. */
@@ -535,6 +538,56 @@ function menuOf(p: Palette): MenuItems {
           @update:model-value="v => save(update('composer', { living: v }))"
         />
       </SettingRow>
+      <details>
+        <summary>Attachments <span>UTF-8 text files you drop, paste as files or pick</span></summary>
+        <SettingRow
+          id="attachment-limit"
+          label="Maximum text file size"
+          description="Per file. Unlimited removes only this size limit. Model and transfer limits still apply."
+        >
+          <USelect
+            :items="ATTACHMENT_LIMITS"
+            :model-value="attachments.limit"
+            size="sm"
+            class="w-44"
+            aria-label="Maximum text file size"
+            @update:model-value="v => setAttachments({ limit: v })"
+          />
+        </SettingRow>
+        <SettingRow
+          id="attachment-include"
+          label="Include full contents"
+          :description="attachments.include === 'preview'
+            ? 'Send only the first 8 KiB of each file, or less for shorter files.'
+            : attachments.include === 'always'
+              ? 'Keep the draft unless all files fit in one request. Confirm full files over 5 MiB before sending.'
+              : 'Send all files in full when they fit. Confirm full files over 5 MiB before sending.'"
+        >
+          <USelect
+            :items="ATTACHMENT_INCLUDE"
+            :model-value="attachments.include"
+            size="sm"
+            class="w-44"
+            aria-label="Include full contents"
+            @update:model-value="v => setAttachments({ include: v })"
+          />
+        </SettingRow>
+        <SettingRow
+          v-if="attachments.include === 'auto'"
+          id="attachment-overflow"
+          label="When context is insufficient"
+          description="Progressive reading lets the model request one part at a time. Refuse keeps your draft unsent."
+        >
+          <USelect
+            :items="ATTACHMENT_OVERFLOW"
+            :model-value="attachments.overflow"
+            size="sm"
+            class="w-44"
+            aria-label="When context is insufficient"
+            @update:model-value="v => setAttachments({ overflow: v })"
+          />
+        </SettingRow>
+      </details>
       <details v-if="omp">
         <summary>Suggestions and recaps <span>Shared with omp in the terminal</span></summary>
         <SettingRow

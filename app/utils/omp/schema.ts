@@ -4,6 +4,7 @@
 import { z } from 'zod'
 import { TodoPhase } from './todos'
 import { readKind } from './mentions'
+import { DocumentRange } from './documents'
 
 const text = z.object({ type: z.literal('text'), text: z.string() })
 const image = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() })
@@ -100,6 +101,7 @@ const base = { id: z.string(), parentId: z.string().nullable(), timestamp: z.str
 
 export const Entry = z.union([
   z.object({ ...base, type: z.literal('message'), message: Message }),
+  z.object({ ...base, type: z.literal('reset_boundary') }),
   // `role: 'prewalk'`: Prewalk's handoff to its model at the first edit (plans/W43 §3.5).
   // `role: 'fallback'`: omp's switch to a fallback model (with `fallback`) or back (without, plans/W44 §3.9).
   z.object({ ...base, type: z.literal('model_change'), model: z.string(), role: z.string().optional().catch(undefined), fallback: z.object({ from: z.string().optional(), trigger: z.string().optional(), reason: z.string().optional() }).optional().catch(undefined) }),
@@ -109,6 +111,11 @@ export const Entry = z.union([
   // `firstKeptEntryId`: the first entry the model still sees as it is; empty when omp kept none.
   // `method` and `tokensAfter` when omp knows them (plans/W44 §3.9).
   z.object({ ...base, type: z.literal('compaction'), summary: z.string().catch(''), tokensBefore: z.number().catch(0), tokensAfter: z.number().optional().catch(undefined), method: z.string().optional().catch(undefined), firstKeptEntryId: z.string().catch('') }),
+  // Heavy content dropped without a summary, by `/shake` or while idle (plans/W82 §4).
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('shake-delta-v1'), data: z.object({
+    ops: z.array(z.object({ kind: z.string() })).catch([]),
+    marker: z.object({ tokensBefore: z.number(), tokensFreed: z.number() }).optional().catch(undefined),
+  }) }),
   // A stream rule omp injected, dropping the partial reply and trying again (plans/W44 §3.9).
   z.object({ ...base, type: z.literal('ttsr_injection'), injectedRules: z.array(z.string()).catch([]) }),
   z.object({ ...base, type: z.literal('branch_summary'), summary: z.string().catch('') }),
@@ -116,6 +123,10 @@ export const Entry = z.union([
   // The session's folder moved, by `/wt` or `/move` (plans/W16-worktrees.md §6).
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('session-move'), details: z.object({ fromCwd: z.string(), cwd: z.string() }) }),
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('btw-inject'), content: userContent }),
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-attachments'), details: z.object({ paths: z.array(z.string()) }) }),
+  z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('ompi-document'), details: z.object({
+    id: z.string(), files: z.array(DocumentRange), continued: z.boolean(),
+  }) }),
   // A message one agent sent another, as the receiver's own file records it.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.literal('irc:incoming'), details: z.object({ from: z.string(), message: z.string() }) }),
   // A plugin the user turned on in Creator Mode, and whether it loaded (plans/W24-creator-mode.md
@@ -128,6 +139,8 @@ export const Entry = z.union([
   // §3.1); it may ride on another of the bridge's messages, so it gets a type of its own.
   z.object({ ...base, type: z.literal('custom_message'), customType: z.string().startsWith('ompi-'), details: z.object({ edited: z.array(z.string()).min(1) }) })
     .transform(e => ({ id: e.id, parentId: e.parentId, timestamp: e.timestamp, type: 'artifacts_edited' as const, names: e.details.edited })),
+  // Keep the raw edit: get_state can hide fields a replacement would discard.
+  z.object({ ...base, type: z.literal('custom'), customType: z.literal('user_todo_edit'), data: z.object({ phases: z.unknown() }) }),
   // The memories omp recalled into a session's first turn (plans/W9-memory.md §6); written just
   // before that turn's user message. Empty when nothing matched or recall failed.
   z.object({ ...base, type: z.literal('custom'), customType: z.literal('memory_recall'), data: z.object({ memories: z.array(z.object({ id: z.string(), text: z.string() })).catch([]) }) }),
@@ -164,7 +177,7 @@ export type MessageEntry = Extract<Entry, { type: 'message' }>
 
 export const EntriesPage = z.object({ entries: z.array(z.unknown()), leafId: z.string().nullable() })
 /** A page of a session file read from its end (`session_page`). */
-export const SessionPage = z.object({ entries: z.array(z.unknown()), start: z.number(), size: z.number() })
+export const SessionPage = z.object({ entries: z.array(z.unknown()), start: z.number(), size: z.number(), omittedBytes: z.number().nonnegative().optional() })
 export type SessionPage = z.infer<typeof SessionPage>
 
 /** Parse entries one by one so a single malformed record never hides the transcript. */
@@ -211,6 +224,7 @@ export const SessionState = z.object({
   sessionId: z.string(),
   sessionFile: z.string().optional(),
   sessionName: z.string().optional(),
+  followUpMode: z.enum(['one-at-a-time', 'all']).optional().catch(undefined),
   queuedMessages: z.object({ steering: z.array(z.string()), followUp: z.array(z.string()) }).optional().catch(undefined),
   contextUsage: z.object({ tokens: z.number(), contextWindow: z.number(), percent: z.number() }).optional().catch(undefined),
   extendedContextEnabled: z.boolean().optional().catch(undefined),

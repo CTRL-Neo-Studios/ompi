@@ -13,6 +13,7 @@ import type { AgentsState } from './agents'
 import type { Frame } from './frames'
 import { applyFrame, emptyLive } from './live'
 import type { LiveTurn } from './live'
+import { nothingToDo } from './room'
 import { ProposeDetails } from './schema'
 import type { Dialog, Goal, ImageBlock, ProposedPlan, SessionState, SlashCommand } from './schema'
 import { todosOf } from './todos'
@@ -60,7 +61,7 @@ export interface SessionCore {
   live: LiveTurn
   /** Agents the task tool started, as the frames report them (see `agents.ts`). */
   agents: AgentsState
-  /** The agent's to-do list: `get_state`'s, then each `todo` result's. */
+  /** The agent's to-do list: `get_state`'s, then each `todo` result's and `todo_updated`'s. */
   todos: TodoPhase[]
   /** Background jobs, as the bridge last reported them (`jobs.ts`). */
   jobs: Jobs
@@ -78,6 +79,8 @@ export interface SessionCore {
   commands: SlashCommand[]
   /** Last `get_state`, with `session_info_update` titles applied. */
   info?: SessionState
+  /** A snapshot can arrive before the initial get_state response. */
+  queue?: SessionState['queuedMessages']
   retry?: string
   compacting: boolean
   planning: boolean
@@ -119,6 +122,7 @@ export type SessionEvent
     | { type: 'exited', exit?: string }
     /** The turn's entries are persisted: the live overlay can go. */
     | { type: 'synced' }
+    | { type: 'context-cleared' }
     | { type: 'answered', dialogId: string }
     | { type: 'state', info: SessionState }
     /** The bridge's `jobs` answer, on attach. */
@@ -190,7 +194,9 @@ const FORGOTTEN = /^Remembered approvals forgotten/
  *  §3.1), and it is there after a reload, which this text isn't. Refusals still show. */
 const MOVED = /^Moved to (worktree )?\//
 /** The saved compaction divider already shows the token counts and opens the summary. */
-const COMPACTION_REPORT = /^(?:Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlit|Shaken|Smolscanned|Compacted)\. Tokens: \d+ → \d+(?: \(saved \d+\))?\.$/
+const COMPACTION_REPORT = /^(?:Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlit|Shaken|Smolscanned|Compacted)\. Tokens: \d+ (?:→|->) \d+(?: \(saved \d+\))?\.$/
+/** The same of `/shake`: its line has the figures (plans/W82 §4). */
+const DROP_REPORT = /^(?:Shaken|Shook|Spotlit|Spotlight-compacted):? /
 /** omp's answer to `/share`, worked or failed. */
 export const SHARED = /^(Share URL: |Failed to share session: )/
 /** omp's answer to `/computer`: the switch shows it (plans/W36 §3.1). */
@@ -255,6 +261,14 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
       return step({ ...ended(s), exit: e.exit })
     case 'synced':
       return step({ ...s, live: emptyLive(), pendingPrompt: undefined })
+    case 'context-cleared': {
+      const queue = { steering: [], followUp: [] }
+      return step({
+        ...s, queue, live: emptyLive(), agents: emptyAgents(), jobs: { running: [], recent: [] }, jobLines: {}, todos: [],
+        pendingPrompt: undefined, pendingPlan: undefined, btw: undefined, commandOutput: [], settled: true,
+        info: s.info && { ...s.info, queuedMessages: queue, contextUsage: undefined, todoPhases: [] },
+      })
+    }
     case 'titling':
       return step({ ...s, titling: e.on })
     case 'computer':
@@ -272,7 +286,7 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
     case 'answered':
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== e.dialogId) })
     case 'state':
-      return step({ ...s, info: e.info, todos: e.info.todoPhases ?? s.todos, ...(e.info.goal !== undefined && { goal: e.info.goal ?? undefined }) })
+      return step({ ...s, info: e.info, queue: e.info.queuedMessages, todos: e.info.todoPhases ?? s.todos, ...(e.info.goal !== undefined && { goal: e.info.goal ?? undefined }) })
     case 'jobs':
       return step({ ...s, jobs: e.jobs })
     case 'commands':
@@ -290,12 +304,12 @@ export function reduce(s: SessionCore, e: SessionEvent): Step {
 
 /** Process gone: nothing live, nothing pending, no stale flags. Its jobs ended with it. */
 function ended(s: SessionCore): SessionCore {
-  return { ...s, activity: 'exited', live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, bridgeResults: 0, jobs: { running: [], recent: s.jobs.recent } }
+  return { ...s, activity: 'exited', queue: undefined, live: emptyLive(), agents: agentsStopped(s.agents, Date.now()), dialogs: [], settled: true, retry: undefined, compacting: false, statusChips: {}, widgets: {}, pendingPrompt: undefined, bridgeResults: 0, jobs: { running: [], recent: s.jobs.recent } }
 }
 
 function onFrame(before: SessionCore, f: Frame, at: number): Step {
   const agents = agentsOnFrame(before.agents, f, at)
-  const todos = f.type === 'tool_execution_end' && f.toolName === 'todo' && !f.isError ? todosOf(f.result.details) : undefined
+  const todos = f.type === 'todo_updated' ? f.phases : f.type === 'tool_execution_end' && f.toolName === 'todo' && !f.isError ? todosOf(f.result.details) : undefined
   const out = f.type === 'tool_execution_update' ? jobOutput(f.partialResult) : undefined
   const jobLines = out && out.line !== before.jobLines[out.jobId] ? { ...before.jobLines, [out.jobId]: out.line } : undefined
   const s = agents || todos || jobLines ? { ...before, ...(agents && { agents }), ...(todos && { todos }), ...(jobLines && { jobLines }) } : before
@@ -328,6 +342,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
     case 'prompt_result':
       if (s.bridgeResults > 0 && !f.agentInvoked) return step({ ...s, bridgeResults: s.bridgeResults - 1 })
       return step(s.pendingPrompt ? { ...s, pendingPrompt: undefined } : s)
+    case 'queue_update': {
+      const queue = { steering: f.steering, followUp: f.followUp }
+      return step({ ...s, queue, info: s.info && { ...s.info, queuedMessages: queue } })
+    }
     case 'session_settled':
       return step({ ...s, settled: true }, { type: 'refresh-state' })
     case 'dialog':
@@ -344,6 +362,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       if (computer) return step({ ...s, computer: computer[1] === 'enabled' })
       const text = stripAnsi(f.text)
       if (COMPACTION_REPORT.test(text.trim())) return step(s)
+      // omp says nothing else of a drop, not even that there is an entry to read.
+      if (DROP_REPORT.test(text)) return step(s, { type: 'sync' }, { type: 'refresh-state' })
+      const nothing = nothingToDo(text)
+      if (nothing) return step(notice(s, 'info', nothing))
       const seq = s.seq + 1
       return step({ ...s, seq, commandOutput: [...s.commandOutput, { id: seq, text }] })
     }
@@ -383,10 +405,10 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return step({ ...s, compacting: true })
     case 'auto_compaction_end': {
       const next = { ...s, compacting: false }
-      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : next, { type: 'reload' })
+      return step(f.errorMessage ? notice(next, 'error', `Compaction failed: ${f.errorMessage}`) : next, { type: 'reload' }, { type: 'refresh-state' })
     }
     case 'manual_compaction_end':
-      return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' } as const] : []))
+      return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' }, { type: 'refresh-state' }] as const : []))
     // A side question (plans/W42 §3.7): omp's record each time its state changes, the answer's
     // text in between. Only the question asked here is followed.
     case 'btw_record':
@@ -415,6 +437,8 @@ function onUi(s: SessionCore, f: Extract<Frame, { type: 'ui' }>): Step {
       return step({ ...s, dialogs: s.dialogs.filter(d => d.id !== f.targetId) })
     case 'notify':
       if (f.message.startsWith(BRIDGE_PREFIX)) return step({ ...s, bridgeResults: s.bridgeResults + 1 }, { type: 'bridge-reply', message: f.message })
+      if (f.message === 'ompi-files:pending') return step({ ...s, bridgeResults: s.bridgeResults + 1 })
+      if (f.message.startsWith('ompi-files:')) return step(s, { type: 'bridge-reply', message: BRIDGE_PREFIX + f.message.slice('ompi-files:'.length) })
       if (f.message.startsWith(ACCESS_PREFIX)) return step(s, { type: 'full-access' })
       if (f.message.startsWith(SIDE_PREFIX)) return step(s, { type: 'sync' })
       if (f.message.startsWith(SCHEDULE_PREFIX)) {

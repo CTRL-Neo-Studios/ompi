@@ -57,7 +57,7 @@ const openFiles = computed(() => {
 })
 
 function open(s: SessionMeta, w: Workspace) {
-  tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file })
+  return tabs.openSession({ cwd: s.cwd, workspaceId: w.id, file: s.file, sessionId: s.id })
 }
 
 interface Row {
@@ -205,9 +205,21 @@ function sessionActions(r: Row, w: Workspace): DropdownMenuItem[][] {
   const from = n?.forkedFrom
   const viewId = openFiles.value.get(s.file)
   const live = viewId ? tabs.sessionOf(viewId) : undefined
+  const blocked = !!live?.readOnly.value
   return [
     [
-      { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => void rename(s) },
+      ...(s.ended === 'pending' || s.ended === 'interrupted'
+        ? [{
+            label: 'Resume interrupted work…',
+            icon: 'i-lucide-play',
+            disabled: !!live?.streaming.value || !!live?.controlBusy.value,
+            onSelect: () => {
+              const session = tabs.sessionFor(open(s, w))
+              if (session) session.reviewRecovery.value = { file: s.file, id: s.id }
+            },
+          }]
+        : []),
+      { label: 'Rename', icon: 'i-lucide-pencil', disabled: blocked, onSelect: () => void rename(s) },
       { label: `Show in ${fileManager}`, icon: 'i-lucide-folder-search', onSelect: () => background(() => revealItemInDir(s.file), report) },
       ...(r.copies
         ? [{
@@ -232,12 +244,12 @@ function sessionActions(r: Row, w: Workspace): DropdownMenuItem[][] {
     // background omp (W50.D3).
     tools.items(s, n),
     [
-      ...(live ? [{ label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(live) }] : []),
-      { label: 'Move to another project…', icon: 'i-lucide-folder-input', onSelect: () => void tools.move(s) },
+      ...(live && !blocked ? [{ label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(live) }] : []),
+      { label: 'Move to another project…', icon: 'i-lucide-folder-input', disabled: blocked, onSelect: () => void tools.move(s) },
     ],
     [
       ...(n?.versions.length ? [{ label: 'Delete earlier versions…', icon: 'i-lucide-history', color: 'error' as const, onSelect: () => void overlay.create(DeleteVersionsModal, { destroyOnClose: true }).open({ file: s.file, versions: n.versions }) }] : []),
-      { label: 'Delete', icon: 'i-lucide-trash', color: 'error', onSelect: () => (confirmDelete.value = r) },
+      { label: 'Delete', icon: 'i-lucide-trash', color: 'error', disabled: blocked, onSelect: () => (confirmDelete.value = r) },
     ],
   ]
 }

@@ -8,11 +8,12 @@ test('the sidebar keeps the live page across a late PiP snapshot and rapid tab s
   const frames = new Map<number, () => void>()
   let id = 0
   let covered = true
+  let hidden = false
   let edge = 480
   const sidebar = { classList: { contains: () => false }, getBoundingClientRect: () => ({ left: edge }) }
   const globals = {
     window: {},
-    document: { querySelectorAll: () => covered ? [{ getAttribute: () => 'true' }] : [] },
+    document: { querySelectorAll: () => covered ? [{ getAttribute: () => 'true', closest: () => hidden ? {} : null }] : [] },
     getComputedStyle: () => ({ borderLeftWidth: '1px', borderTopLeftRadius: '8px' }),
     requestAnimationFrame: (callback: () => void) => {
       frames.set(++id, callback)
@@ -83,6 +84,15 @@ test('the sidebar keeps the live page across a late PiP snapshot and rapid tab s
     expect(panel.picture.value).toBeUndefined()
     expect(moves.at(-1)).toEqual([41, 501])
     expect(clips.at(-1)).toEqual([501, 11, 699, 129])
+    // An answered request's card is still in the page, inert. It covers neither page.
+    covered = hidden = true
+    await frame()
+    expect(captured).toHaveLength(2)
+    expect(moves.at(-1)).toEqual([41, 501])
+    hidden = false
+    await frame()
+    expect(captured).toHaveLength(4)
+    covered = false
     scope.stop()
     await turn()
     expect(frames.size).toBe(0)

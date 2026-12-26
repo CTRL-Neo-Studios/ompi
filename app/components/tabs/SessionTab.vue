@@ -16,6 +16,9 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { background, errorText } from '~/utils/background'
 import { copyItem, vMenu } from '~/utils/menus'
 import { baseName } from '~/utils/paths'
+import { sinceLabel } from '~/utils/whats-new'
+import { UPopover } from '#components'
+import { Bare } from '~/utils/bare'
 
 const props = defineProps<{ tab: Tab, session: Session }>()
 const tabs = useTabs()
@@ -46,13 +49,18 @@ defineShortcuts(chordMap('Session', {
 
 const slot = useTemplateRef<{ primary: () => boolean, dismiss: () => boolean }>('slot')
 const requests = { primary: () => slot.value?.primary() ?? false, dismiss: () => slot.value?.dismiss() ?? false }
-const blocked = computed(() => !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
+const blocked = computed(() => !!session.value.readOnly.value || !!rewinding.value || session.value.dialogs.value.length > 0 || !!session.value.pendingPlan.value)
 const move = useMoveSession()
 const collab = useOpenCollab()
+const clearContext = useClearContext()
 async function onTuiCommand(name: string, args: string, current: () => boolean) {
   const s = session.value
   const w = ws.byId(s.target.workspaceId)
   switch (name) {
+    case 'clear':
+      return clearContext(s, current)
+    case 'fresh':
+      return s.context.reconnect(current)
     case 'join':
       return collab(args)
     case 'collab':
@@ -135,14 +143,15 @@ async function onTuiCommand(name: string, args: string, current: () => boolean) 
 // "Scroll to bottom" sits just above the island. (Nuxt UI's own button is placed at 86% of the
 // transcript's height, which lands behind the composer; UI-POLISH B4.)
 const island = useTemplateRef<HTMLElement>('island')
+const dock = useTemplateRef<HTMLElement>('dock')
 const scroller = shallowRef<HTMLElement | null>(null)
-const awayFromEnd = ref(false)
+const transcript = useTemplateRef<{ toNewest: () => Promise<void>, away: boolean, newsAbove: boolean, toNews: () => void, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
+const pageAway = ref(false)
 onMounted(() => (scroller.value = island.value?.closest<HTMLElement>('.overflow-y-auto') ?? null))
 useEventListener(scroller, 'scroll', () => {
   const el = scroller.value
-  if (el) awayFromEnd.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
+  if (el && !transcript.value) pageAway.value = el.scrollHeight - el.scrollTop - el.clientHeight > 100
 }, { passive: true })
-const transcript = useTemplateRef<{ toNewest: () => Promise<void>, find: () => Promise<void>, prompt: (dir: 1 | -1) => void }>('transcript')
 // The transcript knows its window; another view (the empty session's) scrolls as a page does.
 const scrollToEnd = () => transcript.value ? void transcript.value.toNewest() : scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
 
@@ -252,6 +261,7 @@ const live = computed(() => (session.value.openAgent.value
       changed: turnChanged.value.length,
       compacting: compacting.value,
       context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
+      room: !!session.value.roomNext.value,
     })))
 const strip = computed(() => live.value.length > 0)
 /** What the first part is about, after its count: the agent or job in front, the task in hand,
@@ -277,20 +287,29 @@ const PART: Record<LiveKind, { icon: string, title: string }> = {
   jobs: { icon: '', title: 'Show the jobs' },
   services: { icon: 'i-lucide-server', title: 'Show the services' },
   changes: { icon: 'i-lucide-file-diff', title: 'Show the changed files' },
-  context: { icon: 'i-lucide-gauge', title: 'Show the context' },
+  context: { icon: 'i-lucide-gauge', title: 'Make room in the context' },
+  room: { icon: 'i-lucide-shrink', title: 'Show the context' },
 }
+const roomOpen = ref(false)
+// Gone parts close their popover, so the next one doesn't open by itself.
+watch([() => session.value.scheduled.value.length, () => !!session.value.goal.value || !!session.value.loop.value, () => live.value.some(p => p.kind === 'context') && !compacting.value], ([later, mode, context]) => {
+  if (!context) roomOpen.value = false
+  if (!later) session.value.scheduledOpen.value = false
+  if (!mode) session.value.modeOpen.value = false
+})
+/** The parts whose details open in place, over the line (plans/W77 §4). */
+const popup = (kind: LiveKind) => kind === 'scheduled' ? session.value.scheduledOpen : kind === 'goal' || kind === 'loop' ? session.value.modeOpen : kind === 'context' && !compacting.value ? roomOpen : undefined
 function openPart(kind: LiveKind) {
   if (kind === 'computer') return
   if (kind === 'agents') return showCrew()
-  if (kind === 'scheduled') return void (session.value.scheduledOpen.value = !session.value.scheduledOpen.value)
-  if (kind === 'goal' || kind === 'loop') return void (session.value.modeOpen.value = !session.value.modeOpen.value)
+  if (popup(kind)) return // a popover of its own
   if (kind === 'git' || kind === 'terminal') return openView(kind)
   // The changed files are in the Git view, folded until asked for; this part asks for them.
   openView(kind === 'changes' ? 'git' : 'overview')
   // The panel may mount now; each session has one, so the section is the one that is shown.
   // ponytail: finds the section in the page until W12.1 opens views by name.
   void nextTick(() => requestAnimationFrame(() => {
-    const el = [...document.querySelectorAll<HTMLElement>(`#side-${kind}`)].find(el => el.offsetParent)
+    const el = [...document.querySelectorAll<HTMLElement>(`#side-${kind === 'room' ? 'context' : kind}`)].find(el => el.offsetParent)
     el?.querySelector<HTMLElement>('.fold[aria-expanded="false"]')?.click()
     el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }))
@@ -303,7 +322,7 @@ const empty = computed(() => !session.value.items.value.length && !session.value
 
 /** This tab is the one shown: the transcript stays mounted while hidden and notes its place. */
 const active = computed(() => tabs.activeId.value === props.tab.id)
-const atStart = resolved.atStart
+const atStart = computed(() => !resolved.readOnly.value && resolved.atStart.value)
 // Measure only on the first send. The same editor, canvas and request slot stay mounted.
 watch(atStart, async (start) => {
   const el = island.value
@@ -319,6 +338,24 @@ watch(atStart, async (start) => {
 // Rewind (UI-OVERHAUL §7): the turns that would go are dimmed under a "Rewind point" marker,
 // and nothing changes until the user confirms. omp keeps them in the tree; files stay as they are.
 const rewinding = ref<{ index: number, plan: RewindPlan }>()
+// Reserve the live line, queue and actual draft first. An oversized stack scrolls with history.
+const oversized = ref(false)
+watchEffect((cleanup) => {
+  const panel = scroller.value
+  const group = dock.value
+  const request = island.value?.querySelector<HTMLElement>('.slot')
+  if (!panel || !group || !request || !active.value || !blocked.value) return
+  const resize = new ResizeObserver(() => {
+    if (!group.offsetHeight) return
+    const room = panel.clientHeight - Number.parseFloat(getComputedStyle(panel).scrollPaddingTop)
+      - (group.offsetHeight - request.offsetHeight)
+    group.style.setProperty('--request-room', `${room}px`)
+    oversized.value = room < request.offsetHeight
+  })
+  resize.observe(panel)
+  resize.observe(group)
+  cleanup(() => resize.disconnect())
+})
 function askRewind(i: number) {
   // The button is hidden while a reply streams (MessageItem's CSS); a keyboard path must not slip by.
   if (session.value.streaming.value) return
@@ -367,7 +404,10 @@ watch(
 )
 watch(
   () => session.value.commandOutput.value.at(-1),
-  () => nextTick(() => document.getElementById(`cmd-out-${props.tab.id}`)?.scrollIntoView({ block: 'end' })),
+  () => {
+    if (active.value && !transcript.value) scrollToEnd()
+  },
+  { flush: 'post' },
 )
 </script>
 
@@ -380,7 +420,7 @@ watch(
     <template #body>
       <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
         <UAlert
-          v-if="session.phase.value === 'exited' && session.exit.value"
+          v-if="!session.readOnly.value && session.phase.value === 'exited' && session.exit.value"
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
@@ -478,7 +518,6 @@ watch(
 
         <div
           v-for="c in session.commandOutput.value.slice(-3)"
-          :id="`cmd-out-${tab.id}`"
           :key="c.id"
           class="rounded-lg border border-default bg-elevated/50 p-3"
         >
@@ -536,15 +575,14 @@ watch(
           </div>
         </div>
 
-        <!-- The island: the request slot fused to the top of the composer. -->
         <div
+          ref="dock"
           class="z-10 pb-4"
-          :class="atStart ? 'draft-page' : 'sticky bottom-0'"
+          :class="atStart ? 'draft-page' : blocked && oversized ? 'relative' : 'sticky bottom-0'"
         >
-          <span
+          <SessionHorizon
             v-if="atStart && !session.drafting.value && !session.submitting.value && !blocked && !strip"
-            class="etching horizon"
-            aria-hidden="true"
+            :tab="tab"
           />
           <NewSessionContext
             v-if="atStart"
@@ -575,34 +613,57 @@ watch(
                 class="sep"
                 aria-hidden="true"
               >·</span>
-              <button
-                type="button"
-                class="part"
-                :class="{ lead: !i, parallel: !i && lead?.parallel }"
-                :title="!i && lead?.title ? lead.title : PART[p.kind].title"
-                @click="openPart(p.kind)"
+              <component
+                :is="popup(p.kind) ? UPopover : Bare"
+                :open="popup(p.kind)?.value"
+                :content="{ side: 'top', align: 'start' }"
+                @update:open="(on: boolean) => popup(p.kind) && (popup(p.kind)!.value = on)"
               >
-                <template v-if="!i">
-                  <AgentGlyph
-                    v-if="p.kind === 'agents' || p.kind === 'jobs'"
-                    status="running"
+                <button
+                  type="button"
+                  class="part"
+                  :class="{ lead: !i, parallel: !i && lead?.parallel }"
+                  :title="!i && lead?.title ? lead.title : PART[p.kind].title"
+                  @click="openPart(p.kind)"
+                >
+                  <template v-if="!i">
+                    <AgentGlyph
+                      v-if="p.kind === 'agents' || p.kind === 'jobs'"
+                      status="running"
+                    />
+                    <UIcon
+                      v-else
+                      :name="p.kind === 'context' && compacting ? 'i-lucide-shrink' : PART[p.kind].icon"
+                      class="size-4 shrink-0"
+                      :class="{ compress: p.kind === 'context' && compacting }"
+                    />
+                    <b :role="p.kind === 'context' && compacting ? 'status' : undefined">{{ p.text }}</b>
+                    <span
+                      v-if="lead?.text"
+                      class="detail"
+                    >{{ lead.text }}</span>
+                  </template>
+                  <template v-else>
+                    {{ p.text }}
+                  </template>
+                </button>
+                <template #content>
+                  <ScheduledMessages
+                    v-if="p.kind === 'scheduled'"
+                    :session="session"
                   />
-                  <UIcon
+                  <MakeRoom
+                    v-else-if="p.kind === 'context'"
+                    :session="session"
+                    from-line
+                    @close="roomOpen = false"
+                  />
+                  <ModeDetails
                     v-else
-                    :name="p.kind === 'context' && compacting ? 'i-lucide-shrink' : PART[p.kind].icon"
-                    class="size-4 shrink-0"
-                    :class="{ compress: p.kind === 'context' && compacting }"
+                    :session="session"
                   />
-                  <b :role="p.kind === 'context' && compacting ? 'status' : undefined">{{ p.text }}</b>
-                  <span
-                    v-if="lead?.text"
-                    class="detail"
-                  >{{ lead.text }}</span>
                 </template>
-                <template v-else>
-                  {{ p.text }}
-                </template>
-              </button>
+              </component>
               <UButton
                 v-if="p.kind === 'context' && compacting"
                 label="Stop"
@@ -613,6 +674,16 @@ watch(
                 class="shrink-0"
                 @click="background(() => session.abort(), m => toast.add({ title: 'Couldn’t stop compacting', description: m, color: 'error' }))"
               />
+              <UButton
+                v-if="p.kind === 'room'"
+                icon="i-lucide-x"
+                aria-label="Don’t make room after this turn"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                class="shrink-0"
+                @click="session.roomNext.value = undefined"
+              />
               <!-- Stop: omp's interrupt releases held keys and buttons and the controls (W36.D4). -->
               <UButton
                 v-if="p.kind === 'computer'"
@@ -621,7 +692,7 @@ watch(
                 color="neutral"
                 variant="outline"
                 class="shrink-0"
-                @click="session.abort()"
+                @click="background(() => session.stopAndRecover(), m => toast.add({ title: 'Couldn’t stop', description: m, color: 'error' }))"
               />
             </template>
             <small v-if="lead?.time"><span class="num">{{ lead.time }}</span></small>
@@ -630,34 +701,53 @@ watch(
             ref="island"
             class="island"
           >
-            <Transition name="to-end">
-              <UButton
-                v-show="awayFromEnd"
-                icon="i-lucide-arrow-down"
-                color="neutral"
-                variant="outline"
-                size="sm"
-                class="to-end absolute left-1/2 rounded-full"
-                :class="strip ? '-top-[68px]' : '-top-10'"
-                aria-label="Scroll to bottom"
-                @click="scrollToEnd"
-              />
-            </Transition>
+            <div
+              class="pointer-events-none absolute inset-x-0 flex justify-center gap-2 *:pointer-events-auto"
+              :class="strip ? '-top-[68px]' : '-top-10'"
+            >
+              <Transition name="to-end">
+                <UButton
+                  v-if="transcript?.newsAbove && newsOf(session)"
+                  icon="i-lucide-arrow-up"
+                  color="neutral"
+                  variant="outline"
+                  size="sm"
+                  class="rounded-full"
+                  :label="sinceLabel(newsOf(session)!.since)"
+                  @click="transcript.toNews()"
+                />
+              </Transition>
+              <Transition name="to-end">
+                <UButton
+                  v-show="transcript?.away ?? pageAway"
+                  icon="i-lucide-arrow-down"
+                  color="neutral"
+                  variant="outline"
+                  size="sm"
+                  class="to-end rounded-full"
+                  aria-label="Scroll to bottom"
+                  @click="scrollToEnd"
+                />
+              </Transition>
+            </div>
             <!-- omp's page, live, over the conversation while a turn works in it (W34). -->
             <BrowserPip
               :session="session"
               :active="visible"
             />
+            <SessionRecovery :session="session" />
             <RequestSlot
               ref="slot"
+              :active="active"
               :session="session"
               :rewind="rewinding ? { text: rewindText } : undefined"
               @rewind-confirm="confirmRewind"
               @rewind-cancel="rewinding = undefined"
             />
             <Composer
+              v-show="!session.readOnly.value"
               :session="session"
-              :fused="blocked"
+              :blocked="blocked"
               :requests="requests"
               :run-command="onTuiCommand"
             />
@@ -675,8 +765,9 @@ watch(
 <style scoped>
 .draft-page { position: relative; display: flex; flex-direction: column; margin-top: auto; padding-top: calc(var(--ui-header-height) + 1rem); }
 /* Keep the first keystroke anchored. Alerts and widgets above the draft take priority. */
-.draft-page .horizon { position: absolute; bottom: calc(100% - var(--ui-header-height) + 1.5rem); align-self: center; }
-.draft-page:not(:only-child) .horizon { visibility: hidden; }
+.draft-page .horizon { position: absolute; bottom: calc(100% - var(--ui-header-height) + 1.5rem); align-self: center; max-width: 100%; }
+/* The alerts container is always mounted, even when the draft has the page to itself. */
+:not(:empty) + .draft-page .horizon { visibility: hidden; }
 @media (max-height: 600px) {
   .draft-page .horizon { visibility: hidden; }
 }
@@ -695,9 +786,8 @@ watch(
 }
 /* The live line begins 36px into the blur, regardless of the editor's height. */
 .live-backdrop { background: linear-gradient(transparent, var(--blur-tint) 36px); }
-.to-end { translate: -50% 0; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
-.to-end-enter-from, .to-end-leave-to { opacity: 0; translate: -50% 4px; }
+.to-end-enter-from, .to-end-leave-to { opacity: 0; translate: 0 4px; }
 .crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
 .crew .part { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; text-align: left; white-space: nowrap; transition: color .15s ease-out; }
 .crew .part.lead { flex: 0 1 auto; min-width: auto; }

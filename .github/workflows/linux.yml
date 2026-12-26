@@ -1,0 +1,61 @@
+# Lint and types, which are the same on every system and so are checked only here, and the tests on
+# Linux. A check runs even after another failed (`!cancelled()`), so one can't hide the next.
+name: Linux tests
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Typecheck
+        if: ${{ !cancelled() }}
+        run: bun run typecheck
+
+      # The Rust crate embeds ../dist at compile time, so the front end is built first.
+      - name: Build front end
+        if: ${{ !cancelled() }}
+        run: bun run generate
+
+      - name: TypeScript tests
+        if: ${{ !cancelled() }}
+        run: bun test ./app ./test
+
+      # What the release build installs (tauri-updater-backend's tauri-release.yml).
+      - name: System libraries
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() }}
+
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !cancelled() }}
+        with:
+          workspaces: src-tauri
+
+      - name: Rust tests
+        if: ${{ !cancelled() }}
+        working-directory: src-tauri
+        run: cargo test --locked

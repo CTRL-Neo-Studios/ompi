@@ -23,7 +23,7 @@ type Segment = { kind: 'tools', calls: ToolView[] } | Exclude<Part, { kind: 'too
 // Questions, reviews, failures and pending approvals survive even when tools are hidden.
 const { settings } = useSettings()
 const session = useSessionHere()
-const hidden = computed(() => session?.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
+const hidden = computed(() => session ? toolCallsHidden(session) : settings.value.transcript.tools === 'hidden')
 const segments = computed(() => {
   const out: Segment[] = []
   for (const p of props.parts) {
@@ -83,7 +83,7 @@ const asks = computed(() => new Map(props.parts.flatMap((p) => {
       <OmpMarkdown
         :value="s.text"
         :streaming="live(i)"
-        class="text-[13px] text-inherit"
+        class="thought-prose text-[13px] text-inherit"
       />
     </ThoughtFold>
     <OmpMarkdown

@@ -109,6 +109,8 @@ export function openFence(text: string): OpenFence | undefined {
   return { head: text.slice(0, bodyAt), fence: ' '.repeat(indent) + fence, body }
 }
 
+export const CODE_PIECE_LINES = 64
+
 // Splits streaming code into pieces of 64 lines (each with its line ends) plus the rest. While the
 // code grows by appending, every piece but the last stays the same string, so only the last text
 // node changes.
@@ -117,7 +119,7 @@ export function codePieces(code: string): string[] {
   let start = 0
   let lines = 0
   for (let nl = code.indexOf('\n'); nl !== -1; nl = code.indexOf('\n', nl + 1)) {
-    if (++lines % 64) continue
+    if (++lines % CODE_PIECE_LINES) continue
     pieces.push(code.slice(start, nl + 1))
     start = nl + 1
   }

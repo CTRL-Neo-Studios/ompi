@@ -28,6 +28,8 @@
   --font-editor-code: var(--font-mono);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
 }
+/* Every popup's shadow, Nuxt UI's and ours. */
+@theme inline { --shadow-lg: var(--float-shadow); }
 
 /* The design's tokens (plans/mockups/ui-direction.html), mapped onto Nuxt UI's variables.
    `--ground` is the window behind the panel; `--ui-bg` is the panel. Hover and active fills are
@@ -61,9 +63,16 @@
   --ui-error: #b3402c;
   --ui-warning: #b26a00;
 
-  /* A request that blocks the model (approvals): a warm card fused to the composer. */
+  /* A request that blocks the model (approvals): a warm card above the composer. */
   --ask: #fbf3e4;
   --ask-line: #e5cfa3;
+  /* Lifts the main panel off the ground and the sidebars. */
+  --panel-shadow: 0 1px 3px rgb(0 0 0 / .08), 0 2px 18px rgb(0 0 0 / .12);
+  /* What floats: wider, as it is further up. */
+  --float-shadow: 0 2px 6px rgb(0 0 0 / .06), 0 12px 32px rgb(0 0 0 / .14);
+  --layer: #fff;
+  --layer-top: #fff;
+  --layer-dimmed: #7c7c78;
 
   --ui-radius: 0.3125rem;
   --ui-container: var(--container-3xl);
@@ -96,7 +105,19 @@
 
   --ask: #272114;
   --ask-line: #54431f;
+  /* Tight: on a near-black ground a wide falloff reads as a dark gutter. The panel's own edge
+     line does the rest. */
+  --panel-shadow: 0 1px 4px rgb(0 0 0 / .4);
+  --float-shadow: 0 4px 16px rgb(0 0 0 / .4);
+  --layer: #202020;
+  --layer-top: #272727;
+  --layer-dimmed: #8b8b87;
 }
+
+/* What floats over the panel (menus, dialogs, tooltips, toasts), and a menu over a dialog. The
+   colours are the palette's (`paletteVars`): lighter each step at night, the panel's by day. */
+:is(.nav-surface, .layer) { --ui-bg: var(--layer); --ui-text-dimmed: var(--layer-dimmed); }
+body:has(> [data-slot="overlay"]) .nav-surface:not(.layer) { --ui-bg: var(--layer-top); }
 
 /* Charts' and drawings' series (`useSvgPalette`): a palette may give its own. */
 :root {
@@ -207,7 +228,7 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side.right.floating > .ctx {
   background: var(--ground);
   border-radius: 10px 0 0 10px;
-  box-shadow: -8px 0 32px rgb(0 0 0 / .12), 0 0 0 1px var(--ui-border);
+  box-shadow: var(--float-shadow), 0 0 0 1px var(--ui-border);
 }
 @media (prefers-reduced-motion: reduce) {
   .shell, .shell > .side { transition: none; }
@@ -218,6 +239,26 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .stage-grip:hover::after, .shell.resizing .stage-grip::after { opacity: 1; }
 .shell.no-left > .side:first-child,
 .shell.no-right > .side.right { opacity: 0; pointer-events: none; }
+
+/* Focus mode (plans/W80-focus-mode.md): the tabs and the header are clear until the pointer or the
+   keyboard is there. The row itself stays, to drag the window by, and the header's blur does, for
+   what scrolls under it. */
+.shell > .top-tabs-cell > *, [data-header] > :not(:first-child) { transition: opacity .15s ease-out; }
+.shell.focus-mode:not(.peek-top) > .top-tabs-cell:not(:focus-within) > *,
+.shell.focus-mode:not(.peek-top) [data-header]:not(:focus-within) > :not(:first-child) { opacity: 0; pointer-events: none; }
+.shell > .focus-exit { grid-row: 1; grid-column: 1 / -1; place-self: center end; margin-inline-end: 10px; color: var(--ui-text-dimmed); transition: opacity .15s ease-out; }
+.shell:is(.peek-top, :has(> .top-tabs-cell:focus-within)) > .focus-exit { opacity: 0; pointer-events: none; }
+.shell.peek-left > .side:first-child {
+  z-index: 32;
+  width: 256px;
+  padding-inline-start: 8px;
+  opacity: 1;
+  pointer-events: auto;
+  background: var(--ground);
+  border-radius: 0 10px 10px 0;
+  box-shadow: var(--float-shadow), 0 0 0 1px var(--ui-border);
+}
+@media (prefers-reduced-motion: reduce) { .shell > :is(.top-tabs-cell > *, .focus-exit), [data-header] > * { transition: none; } }
 
 /* Printing a document (plans/W14-artifacts.md §3.2): paper gets the copy the stage puts in the
    body, in the light theme's colours, and nothing of the app. */
@@ -239,11 +280,14 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
   background: var(--ui-bg);
   border: 1px solid transparent;
   border-radius: 10px;
+  box-shadow: var(--panel-shadow);
+  transition: box-shadow .22s var(--ease-out);
 }
 /* The panel's edge is a soft gradient (`.soft-edge`), drawn over its content. */
 .shell > .panel::before { z-index: 30; transition: opacity .22s var(--ease-out); }
-/* Both sidebars hidden: the ground takes the panel's colour and the panel loses its edge. */
+/* Both sidebars hidden: the ground takes the panel's colour and the panel loses its edge and shadow. */
 body:has(.shell > .panel.bare) { background: var(--ui-bg); }
+.shell > .panel.bare { box-shadow: none; }
 .shell > .panel.bare::before { opacity: 0; }
 
 /* A reply's one row of actions, under its last step, shows on hover anywhere in the reply. */
@@ -314,19 +358,17 @@ html[data-preset="technical"] .shell > .side { position: relative; z-index: 1; }
    body keeps `auto` and nothing below restyles. Menus and popovers (no scrim) keep the lock. */
 body:has(> [data-slot="overlay"]) { pointer-events: auto !important; }
 
-/* The island's rim is lit, dimly, by whatever part of the field is passing beneath it (`--rim`).
-   Registered as non-inheriting so the field's writes restyle the island and its rim, not
-   everything inside it; the rim takes it explicitly. */
+/* Keep the moving rim on the editor itself, clear of the request and queue above it. */
 @property --rim { syntax: '*'; inherits: false; }
 .island { position: relative; }
-html:is([data-preset="clean"], [data-preset="digitization"]) .island::after {
+html:is([data-preset="clean"], [data-preset="digitization"]) .composer::after {
   --rim: inherit;
   content: '';
   position: absolute;
-  inset: 0;
+  inset: -1px;
   z-index: 1;
   padding: 1px;
-  border-radius: 12px;
+  border-radius: inherit;
   pointer-events: none;
   background: var(--rim, none);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -414,24 +456,6 @@ html:not([data-preset="minimal"]) .spin {
   mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
   animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite;
 }
-/* The streaming caret takes the same glyph, 11 px, after the last word, centred on the x-height.
-   comark's caret holds a thin space, so its baseline is that text's, far below the box on a
-   28 px line: hidden overflow makes the baseline the box's bottom edge, and `vertical-align` then
-   puts its centre at half the x-height. */
-html:not([data-preset="minimal"]) .stream-caret {
-  --mg: url('/micrographics/strips/loader.svg');
-  --n: 8;
-  --ms: 110ms;
-  width: 11px !important;
-  height: 11px !important;
-  margin: 0 0 0 4px !important;
-  overflow: hidden;
-  vertical-align: calc(.5ex - 5.5px);
-  background-color: var(--ui-primary) !important;
-  -webkit-mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
-  mask: var(--mg) 0 0 / calc(var(--n) * 100%) 100% no-repeat;
-  animation: mg-step calc(var(--n) * var(--ms)) steps(var(--n)) infinite !important;
-}
 /* Live marks occupy the existing icon column. The light moves through fixed cells, not text. */
 html[data-preset="digitization"] {
   & .work-queued {
@@ -442,7 +466,6 @@ html[data-preset="digitization"] {
     mask: linear-gradient(135deg, transparent 25%, #000 25% 50%, transparent 50% 75%, #000 75%) 0 0 / 6px 6px;
     animation: work-lines .72s steps(6) infinite;
   }
-  & .stream-caret,
   & .parallel .spin,
   & .tool-calls:has(> .working-call ~ .working-call) > .working-call > .tool-row > .spin {
     background-color: transparent !important;
@@ -451,17 +474,11 @@ html[data-preset="digitization"] {
     mask: conic-gradient(#000 25%, #0005 0 50%, #000 0 75%, #0005 0) 0 0 / 6px 6px;
     animation: work-light 1.08s steps(6) infinite;
   }
-  & .stream-caret {
-    mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 3px),
-          repeating-linear-gradient(#000 0 2px, transparent 2px 3px);
-    mask-composite: intersect;
-    animation: work-light 1.08s steps(6) infinite !important;
-  }
 }
 @keyframes work-lines { to { mask-position: 6px 0; } }
 @keyframes work-light { to { background-position: 18px 0; } }
 @media (prefers-reduced-motion: reduce) {
-  html[data-preset] :is(.spin, .stream-caret) { animation: none !important; }
+  html[data-preset] .spin { animation: none !important; }
 }
 html[data-preset="minimal"] .deco { display: none; }
 
@@ -475,7 +492,6 @@ html[data-preset="minimal"] .deco { display: none; }
   pointer-events: none;
   background: var(--ui-text-muted);
   mask-repeat: no-repeat;
-  &.horizon { width: 176px; height: 56px; mask-image: url('/illustrations/horizon.svg'); }
   &.telescope { width: 112px; height: 64px; mask-image: url('/illustrations/telescope.svg'); }
   &.agents { mask-image: url('/illustrations/agents.svg'); }
   &.sheets { mask-image: url('/illustrations/sheets.svg'); }
@@ -603,16 +619,19 @@ div[data-tauri-decorum-tb] {
 
 /* Room for the window's controls, in the top row (plans/W58-shell.md §3.2). macOS: the traffic
    lights, at the row's left end, before its buttons (plans/W62 §3.1). Windows (`data-os`,
-   plugins/os.client.ts): the row lies under decorum's 32 px bar, whose three buttons take its
-   right end; the row's empty part drags the window (plans/W27-windows.md §3.5). */
+   plugins/os.client.ts): the row lies under decorum's bar, whose three buttons take its right
+   end; the row's empty part drags the window (plans/W27-windows.md §3.5). decorum's bar is 32 px
+   high and its buttons widen with the window, over Settings: here they are as high as the row,
+   and as wide as Windows' own. */
 html:not([data-os="windows"]) .shell > .top-tabs-cell { padding-left: 72px; }
-/* Toasts start under the top row, so they never cover its bell and Settings (plans/W60 §3.1). */
+/* Toasts start under the top row, so they never cover its bell and Settings (plans/W60 §3.1).
+   Their list only (an `ol`); menus and the palette have a `viewport` slot too. */
 ol[data-slot="viewport"] { margin-top: 44px; }
 html[data-os="windows"] {
-  .shell { grid-template-rows: 32px minmax(0, 1fr); }
+  div[data-tauri-decorum-tb] { height: 44px !important; }
+  .decorum-tb-btn { flex: none; width: 46px; height: 44px; }
   .shell > .top-tabs-cell { padding-right: 140px; }
-  /* The toasts' list only (an `ol`); menus and the palette have a `viewport` slot too. */
-  ol[data-slot="viewport"] { margin-top: 32px; }
+  .shell > .focus-exit { margin-inline-end: 150px; }
 }
 
 /* ── Technical ───────────────────────────────────────────────────────────────────────────────
@@ -631,7 +650,8 @@ html[data-preset="technical"] :is(.side-sec, .qhead, .rewind-point, .msg-head, [
 html[data-preset="technical"] .side-sec { color: var(--ui-text-muted); }
 
 /* No panes: the session has no box, and the sidebars get a little more room. */
-html[data-preset="technical"] .shell > .panel { background: transparent; }
+html[data-preset="technical"] { --float-shadow: 0 0 #0000; }
+html[data-preset="technical"] .shell > .panel { background: transparent; box-shadow: none; }
 html[data-preset="technical"] .shell > .panel::before { display: none; }
 html[data-preset="technical"] body:has(.shell > .panel.bare) { background: var(--ground); }
 html[data-preset="technical"] nav.side > div { padding-inline: 16px !important; }
@@ -660,13 +680,13 @@ html[data-preset="technical"] :is(.composer, .ask) {
 html[data-preset="technical"] .composer.soft-edge::before { display: none; }
 /* A short shadow: the composer sits a few pixels above the panel's bottom edge, which cut a longer one off. */
 html[data-preset="technical"] .composer { box-shadow: inset 0 1px 0 var(--shine), 0 6px 16px -6px #00000030; }
-html[data-preset="technical"] .composer.fused { box-shadow: 0 6px 16px -6px #00000030; }
-html[data-preset="technical"] .ask { position: relative; border-bottom: 0; box-shadow: inset 0 1px 0 var(--shine); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
+html[data-preset="technical"] .queue-shelf + .composer { box-shadow: 0 6px 16px -6px #00000030; }
+html[data-preset="technical"] .ask { position: relative; box-shadow: inset 0 1px 0 var(--shine); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
 html[data-preset="technical"] .ask::after { content: ''; position: absolute; top: 13px; right: -1px; width: 20px; border-top: 1px solid var(--shine); transform-origin: right center; transform: rotate(45deg); }
 html[data-preset="technical"] .composer [data-slot="body"] { display: flex; }
 /* `>` in the accent before where you type. (The prompt hides its own ::before.) */
 html[data-preset="technical"] .composer [data-slot="body"]::before { content: '>' !important; display: block !important; position: static !important; margin-right: 8px; font-family: var(--font-mono); line-height: 1.75; color: var(--ui-primary); background: none !important; }
-html[data-preset="technical"] .qopt.on { background: none; border-color: var(--ui-text-highlighted); }
+html[data-preset="technical"] .qopt.on { box-shadow: inset 2px 0 var(--ui-text-highlighted); }
 html[data-preset="technical"] .big b { font-size: 36px; }
 
 /* Usage in Technical: the year as a halftone, each day a dot sized by its spend; the dialog is glass. */

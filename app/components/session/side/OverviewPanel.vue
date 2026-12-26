@@ -9,7 +9,10 @@ import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import type { GitStatus } from '~/utils/omp/git'
 import { sameFolder, tilde } from '~/utils/paths'
-import { contextDots, contextParts } from '~/utils/omp/sidebar'
+import { contextDots, contextParts, messagesSplit } from '~/utils/omp/sidebar'
+import type { MessagesSplit } from '~/utils/omp/sidebar'
+import { callsLabel } from '~/utils/omp/tools'
+import { activePath } from '~/utils/omp/transcript'
 import { todoSummary } from '~/utils/omp/todos'
 import { isRunning, serverLook } from '~/utils/omp/servers'
 import type { LanguageServer } from '~/utils/omp/servers'
@@ -31,6 +34,7 @@ const model = computed(() => props.session.state.value?.model)
 const capacityHere = computed(() => usage.value?.contextWindow ?? model.value?.contextWindow)
 const revision = useState('omp-model-revision', () => 0)
 watch([revision, () => props.session.handle.value, () => props.session.phase.value, () => props.session.items.value.length,
+  () => props.session.items.value[0]?.entryId,
   () => model.value?.provider, () => model.value?.id, capacityHere], async (_, __, cleanup) => {
   const s = props.session
   breakdown.value = undefined
@@ -68,6 +72,19 @@ const dotColour = (i: number) => {
 const pick = ref<number>()
 /** The breakdown rows are reference: shown on request. */
 const breakdownShown = ref(false)
+/** What Messages hold, asked for only while the rows are open (plans/W83). */
+const split = ref<MessagesSplit>()
+watch([detailed, breakdownShown], async ([b, shown], _, cleanup) => {
+  split.value = undefined
+  if (!b || !shown) return
+  let stale = false
+  cleanup(() => {
+    stale = true
+  })
+  const more = await props.session.contextBreakdown(true).catch(() => undefined)
+  if (!stale && more) split.value = messagesSplit(more)
+})
+const compactions = computed(() => (breakdownShown.value ? activePath(props.session.tree.value, props.session.leafId.value).filter(e => e.type === 'compaction') : []))
 const jobs = computed(() => props.session.jobs.value)
 const agentsRunning = computed(() => props.session.agents.value.filter(a => a.status === 'running').length)
 
@@ -92,16 +109,16 @@ watch(() => [props.session.settled.value, props.session.handle.value, props.sess
   if (props.session.caps.value.git) repo.value = await props.session.gitStatus().catch(() => repo.value)
 }, { immediate: true })
 
-const compactNote = ref('')
-async function compact() {
-  const note = compactNote.value.trim()
-  compactNote.value = ''
-  try {
-    await props.session.prompt(note ? `/compact ${note}` : '/compact')
-  }
-  catch (e) {
-    toast.add({ title: 'Couldn\'t compact', description: errorText(e), color: 'error' })
-  }
+const roomOpen = ref(false)
+/** What Make room opens to drop. */
+const roomDrop = ref<string>()
+watch(roomOpen, open => open || (roomDrop.value = undefined))
+const roomButton = useTemplateRef<{ $el: HTMLElement }>('roomButton')
+function dropOutput() {
+  // The form hangs from this button, and would leave a small window along with it.
+  roomButton.value?.$el.scrollIntoView({ block: 'nearest' })
+  roomDrop.value = 'elide'
+  roomOpen.value = true
 }
 
 // The Advisor's model and spend while it is on (plans/W43-modes.md §3.4).
@@ -208,22 +225,20 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
     </SideSection>
 
     <SideSection
-      v-if="todo.total"
+      v-if="session.handle.value !== undefined || session.todos.value.length || session.todoEditor.draft.value"
       id="side-todo"
       title="To-do"
-      :summary="`${todo.done} of ${todo.total} done`"
-      :open="todo.open"
+      :summary="session.todoEditor.draft.value ? 'Editing' : todo.total ? `${todo.done} of ${todo.total} done` : undefined"
+      :open="!!session.todoEditor.draft.value || todo.open || !session.todos.value.length"
     >
-      <TodoList :phases="session.todos.value" />
+      <TodoEditor :session="session" />
     </SideSection>
 
-    <SideSection
-      v-if="capacity"
-      id="side-context"
-      title="Context"
-      open
-    >
-      <div class="plain">
+    <ContextActions :session="session">
+      <div
+        v-if="capacity"
+        class="plain"
+      >
         <div class="kv">
           <span class="text-highlighted"><span class="num">{{ percent }}%</span> used</span>
           <span class="num text-dimmed">{{ k(used) }} of {{ k(capacity) }}</span>
@@ -236,7 +251,10 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           />
         </div>
       </div>
-      <div class="micro">
+      <div
+        v-if="capacity"
+        class="micro"
+      >
         <div class="big">
           <b>{{ percent }}</b><span>% used<br><span class="num">{{ k(used) }} of {{ k(capacity) }}</span></span>
         </div>
@@ -256,15 +274,47 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
         </div>
       </div>
       <template v-if="detailed && breakdownShown">
-        <div
+        <template
           v-for="(p, i) in parts"
           :key="p.label"
-          class="kv part"
-          @mouseenter="pick = i"
-          @mouseleave="pick = undefined"
         >
-          <span>{{ p.label }}</span><span class="num">{{ k(p.tokens) }}</span>
-        </div>
+          <div
+            class="kv part"
+            @mouseenter="pick = i"
+            @mouseleave="pick = undefined"
+          >
+            <span>{{ p.label }}</span><span class="num">{{ k(p.tokens) }}</span>
+          </div>
+          <template v-if="split && p.label === 'Messages'">
+            <button
+              type="button"
+              class="kv sub hover:text-highlighted"
+              title="Make room by dropping old tool output"
+              @click="dropOutput"
+            >
+              <span>Tool output</span><span class="num">≈ {{ k(split.output) }}</span>
+            </button>
+            <div
+              v-for="t in split.tools"
+              :key="t.name"
+              class="kv sub deep text-dimmed"
+            >
+              <span class="truncate">{{ callsLabel(t.name) }} · <span class="num">{{ t.calls }}</span></span><span class="num">{{ k(t.tokens) }}</span>
+            </div>
+            <div
+              v-if="split.others"
+              class="kv sub deep text-dimmed"
+            >
+              <span>{{ split.others.count }} more tools</span><span class="num">{{ k(split.others.tokens) }}</span>
+            </div>
+            <div
+              class="kv sub"
+              title="Your messages, omp’s replies, its thinking and its calls"
+            >
+              <span>Everything else</span><span class="num">≈ {{ k(split.rest) }}</span>
+            </div>
+          </template>
+        </template>
         <div
           v-if="compactAt"
           class="kv text-dimmed"
@@ -282,6 +332,15 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
         <div class="kv">
           <span>Free</span><span class="num">{{ k(detailed.freeTokens) }}</span>
         </div>
+        <button
+          v-if="compactions.length"
+          type="button"
+          class="side-note mt-1 self-start hover:text-highlighted"
+          title="Show the newest in the conversation"
+          @click="revealEntry(compactions.at(-1)!.id)"
+        >
+          Compacted {{ compactions.length === 1 ? 'once' : `${compactions.length} times` }}{{ session.partial.value ? ' or more' : '' }}
+        </button>
       </template>
       <button
         v-if="detailed"
@@ -302,7 +361,27 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
       >
         No breakdown: {{ breakdown.unavailable }}
       </p>
-    </SideSection>
+      <UPopover
+        v-model:open="roomOpen"
+        :content="{ align: 'start' }"
+      >
+        <UButton
+          ref="roomButton"
+          label="Make room…"
+          size="sm"
+          variant="outline"
+          class="mt-2 self-start"
+          :disabled="session.handle.value === undefined || session.compacting.value"
+        />
+        <template #content>
+          <MakeRoom
+            :session="session"
+            :drop="roomDrop"
+            @close="roomOpen = false"
+          />
+        </template>
+      </UPopover>
+    </ContextActions>
 
     <!-- The agents have a view of their own (plans/W39-agent-hub.md); this is the way there. -->
     <button
@@ -318,25 +397,6 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
         class="size-3"
       />
     </button>
-
-    <SideSection title="Compact context">
-      <div class="flex flex-col gap-1.5">
-        <UInput
-          v-model="compactNote"
-          placeholder="What to keep (optional)"
-          size="sm"
-          @keydown.enter="compact"
-        />
-        <UButton
-          label="Compact now"
-          size="sm"
-          variant="outline"
-          class="self-start"
-          :disabled="session.streaming.value || session.handle.value === undefined"
-          @click="compact"
-        />
-      </div>
-    </SideSection>
 
     <!-- The project's folders and words (plans/W56-projects.md §3.5): reference, folded. -->
     <SideSection
@@ -481,6 +541,8 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 .kv { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
 .kv > :last-child { margin-left: auto; color: var(--ui-text); font-size: 12.5px; }
 .kv.part { cursor: default; border-radius: 4px; }
+.kv.sub { width: 100%; padding-left: 12px; text-align: left; }
+.kv.sub.deep { padding-left: 24px; font-size: 12.5px; }
 .kv.part:hover > :first-child { color: var(--ui-text-highlighted); }
 .meter { position: relative; height: 4px; margin: 6px 0 8px; border-radius: 2px; background: var(--ui-bg-accented); }
 /* Where omp compacts: a tick on the bar, a ring on that percent's dot. */

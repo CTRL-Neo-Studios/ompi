@@ -63,7 +63,7 @@ async function start(): Promise<void> {
 
 <template>
   <form
-    class="absolute inset-x-0 bottom-full z-10 mb-2 flex flex-col gap-2 rounded-lg border border-default bg-default p-3 shadow-lg"
+    class="layer absolute inset-x-0 bottom-full z-10 mb-2 flex flex-col gap-2 rounded-lg border border-default bg-default p-3 shadow-lg"
     @submit.prevent="start"
     @keydown.esc.prevent="kind = undefined"
   >

@@ -21,7 +21,7 @@ export interface FolderState {
 }
 
 const stateOf = new WeakMap<Session, { read: () => Promise<void>, states: Ref<FolderState[] | undefined> }>()
-const foldersOf = (session: Session) => session.target.project?.()?.folders ?? [{ path: session.target.cwd, tags: [] as string[] }]
+export const foldersOf = (session: Session) => session.target.project?.()?.folders ?? [{ path: session.target.cwd, tags: [] as string[] }]
 
 /** Where `path` is, for a session in a project of several folders; undefined in a project of
  *  one, which looks as it did. For rows and cards that aren't worth a `useFolders` each. */

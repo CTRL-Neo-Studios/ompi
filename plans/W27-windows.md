@@ -275,7 +275,7 @@ on Windows, which is omp's.
 
 ### 6.1 The probe in CI (W27.0 b, 10 December 2026)
 
-A `windows` job beside the macOS one in `.github/workflows/ci.yml`, on `windows-latest`
+A `windows` job beside the macOS one in `.github/workflows/ci.yml` (now `windows.yml`), on `windows-latest`
 (Windows Server 2025, a 1024×768 screen), runs on pushes to `w27` and keeps what it sees in the
 `windows-probe` artifact; no step fails the run yet. Runs 48481541299 and 48483138623.
 `test/windows-probe.ts` drives a real omp with the bridge; `test/windows-probe.ps1` starts the

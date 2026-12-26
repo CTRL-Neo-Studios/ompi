@@ -10,8 +10,10 @@ import { computed, defineAsyncComponent, defineComponent, effectScope, h, markRa
 import { errorText, logError } from '~/utils/background'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import { host } from '~/utils/omp/host'
+import { SessionState } from '~/utils/omp/schema'
 import { openStore } from '~/utils/store'
 import type { HostStatus, Scope, SessionMeta } from '~/utils/omp/types'
+import { useDrafts } from './useDrafts'
 import { createSession } from './useSession'
 import type { Session, SessionTarget } from './useSession'
 import { useModes } from './useModes'
@@ -93,6 +95,8 @@ export interface Tabs {
   liveStatus(file: string): { streaming: boolean, needsInput: boolean } | undefined
   /** Rename a session: through its process if one is running, else a short-lived one. */
   renameSession(meta: SessionMeta, name: string): Promise<void>
+  duplicateBlock(meta: SessionMeta): string | undefined
+  duplicateSession(meta: SessionMeta): Promise<void>
   /** Views, most recently shown first. */
   recent: ComputedRef<Tab[]>
   /** Tabs whose pane is out of the page and whose session was let go (`RECENT_VIEWS`). */
@@ -167,7 +171,14 @@ export function useTabs(): Tabs {
       const scope = effectScope(true)
       scopes.set(tab.id, scope)
       s = scope.run(() => {
-        const sess = createSession({ ...tab.target, rules: ws?.prefs.rules, mode: modes.modeFor(tab.target.file), artifacts: () => settings.value.artifacts.make, project: () => projectFor(sess.target) }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
+        const sess = createSession({
+          ...tab.target,
+          sessionId: tab.target.sessionId ?? (tab.target.file ? projects.sessionByFile(tab.target.file)?.id : undefined),
+          rules: ws?.prefs.rules,
+          mode: modes.modeFor(tab.target.file),
+          artifacts: () => settings.value.artifacts.make,
+          project: () => projectFor(sess.target),
+        }, saved ?? ws?.prefs.scope ?? 'write', tab.id)
         watch(() => sess.target.cwd, (cwd) => {
           const choice = sess.target.moveTo
           sess.target.moveTo = undefined
@@ -185,6 +196,9 @@ export function useTabs(): Tabs {
           if (file) projects.remember(file, id)
         }, { immediate: true })
         watch(sess.scope, () => void persist())
+        // A session with a draft and no file yet is saved as a session, not as Home.
+        watch(sess.drafting, () => void persist())
+        useDrafts().attach(sess, tab.id, tab.target.draft)
         // A change to the project's folders or words reaches the running session at once (W56.D6).
         watch(() => JSON.stringify(projectFor(sess.target)), () => void sess.sendProject().catch((e: unknown) => logError(`Couldn't give a session its project: ${errorText(e)}`)))
         watchVersions(sess)
@@ -194,8 +208,9 @@ export function useTabs(): Tabs {
         })
         watch(() => settings.value.artifacts.make, on => void sess.setArtifacts(on).catch((e: unknown) => logError(`Couldn't tell a session the artifacts setting: ${errorText(e)}`)))
         // omp deletes a moved session's old file (plans/W16 §6): save the new one at once.
-        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId, sess.gitFolder], ([file, cwd, workspaceId, gitFolder]) => {
-          tab.target = { ...tab.target, file, cwd, workspaceId, gitFolder }
+        watch([sess.sessionFile, () => sess.target.cwd, () => sess.target.workspaceId, sess.gitFolder, sess.provisional, () => sess.state.value?.sessionId], ([file, cwd, workspaceId, gitFolder, provisional, id]) => {
+          const sessionId = id ?? (file === tab.target.file ? tab.target.sessionId : undefined)
+          tab.target = { ...tab.target, file, cwd, workspaceId, gitFolder, sessionId, provisional }
           void persist()
         })
         return sess
@@ -219,7 +234,9 @@ export function useTabs(): Tabs {
       if (t.kind !== 'session') return t
       const s = sessions.get(t.id)
       const file = s?.sessionFile.value ?? t.target.file
-      return file ? { ...t, target: { ...t.target, file, cwd: s?.target.cwd ?? t.target.cwd } } : { id: t.id, kind: 'empty' as const }
+      if (!file && !s?.drafting.value) return { id: t.id, kind: 'empty' as const }
+      const sessionId = s?.state.value?.sessionId ?? t.target.sessionId
+      return { ...t, target: { ...t.target, file, sessionId, provisional: s?.provisional.value ?? t.target.provisional, cwd: s?.target.cwd ?? t.target.cwd } }
     })
     await store.set('tabs', saved)
     for (const sess of sessions.values()) {
@@ -273,13 +290,16 @@ export function useTabs(): Tabs {
     running.sort(([a], [b]) => (lastShown.get(b) ?? 0) - (lastShown.get(a) ?? 0))
     for (const [tid, s] of running.slice(LIVE_SESSIONS)) {
       const quiet = tid !== activeId.value && s.settled.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value
-      if (quiet && !s.gitAction.value) void s.stop().catch((e: unknown) => logError(`Couldn't stop a hidden session: ${errorText(e)}`))
+      if (quiet && !s.gitAction.value && !s.hasControlDrafts.value && !s.controlBusy.value && !s.admitting.value) void s.stop().catch((e: unknown) => logError(`Couldn't stop a hidden session: ${errorText(e)}`))
     }
   }
 
   const quiet = (id: string): boolean => {
     const s = sessions.get(id)
-    return !s || (!s.gitDrafts.size && !s.gitAction.value && !s.gitFailures.size && !s.artifactSaves.size && !s.drafting.value && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value)
+    return !s || (!s.gitDrafts.size && !s.gitAction.value && !s.gitFailures.size && !s.artifactSaves.size
+      && !s.hasControlDrafts.value && !s.controlBusy.value && !s.admitting.value && !s.drafting.value
+      && !s.submitting.value && !s.streaming.value && s.dialogs.value.length === 0 && !s.pendingPlan.value
+      && !useTerminals().of(s).some(t => t.busy))
   }
 
   /** Park tabs beyond RECENT_VIEWS, unless they are busy or waiting: showing one again mounts it
@@ -292,7 +312,7 @@ export function useTabs(): Tabs {
     }
   }
 
-  function open(params: TabParams, opts: { replace?: string, background?: boolean } = {}): string {
+  function open(params: TabParams, opts: { replace?: string, background?: boolean, id?: string, after?: string } = {}): string {
     if (params.kind !== 'session' && !opts.replace) {
       const existing = tabs.value.find(t => t.kind === params.kind)
       if (existing) {
@@ -302,7 +322,7 @@ export function useTabs(): Tabs {
     }
     // A replacing tab gets a new id too: the id is the session's process key, and the old
     // process may still be shutting down under the old one.
-    const id = crypto.randomUUID()
+    const id = opts.id ?? crypto.randomUUID()
     const tab: Tab = { id, ...params }
     if (opts.replace && quiet(opts.replace)) {
       void drop(opts.replace)?.stop().catch((e: unknown) => logError(`Couldn't stop a replaced view's session: ${errorText(e)}`))
@@ -310,12 +330,86 @@ export function useTabs(): Tabs {
       order.value = order.value.map(x => (x === opts.replace ? id : x))
     }
     else {
-      tabs.value = [...tabs.value, tab]
+      const after = opts.after ? tabs.value.findIndex(t => t.id === opts.after) : -1
+      tabs.value = after < 0 ? [...tabs.value, tab] : tabs.value.toSpliced(after + 1, 0, tab)
       order.value = [...order.value, id]
     }
     if (!opts.background) activate(id)
     else void persist()
     return id
+  }
+
+  const duplicating = shallowReactive(new Set<string>())
+  function sourceTab(meta: SessionMeta) {
+    return tabs.value.find(t => t.kind === 'session' && (sessions.get(t.id)?.sessionFile.value ?? t.target.file) === meta.file)
+  }
+
+  function duplicateBlock(meta: SessionMeta): string | undefined {
+    if (duplicating.has(meta.id)) return 'Already duplicating this session'
+    const tab = sourceTab(meta)
+    const s = tab && sessions.get(tab.id)
+    if (!s) return
+    if (s.readOnly.value) return s.readOnly.value.message
+    if (s.controlBusy.value || s.admitting.value || s.submitting.value || s.gitAction.value || s.artifactSaves.size
+      || s.phase.value === 'starting') return 'Wait for the current action to finish'
+    if (s.provisional.value) return 'Send a message to save this session first'
+    if (s.handle.value === undefined) {
+      // No live writer left to confirm a branch selection that differs from the last record.
+      if (s.entries.value.length && s.leafId.value !== s.entries.value.at(-1)?.id) return 'Reopen this session to check its saved position'
+      return
+    }
+    if (s.state.value?.sessionId !== meta.id || s.stale.value) return 'Refresh this conversation first'
+    if (s.goal.value) return 'End the goal first'
+    if (s.loop.value && !s.loop.value.paused) return 'Pause the loop first'
+    if (s.queue.value?.followUp.length || s.queue.value?.steering.length || s.scheduled.value.length) return 'Messages are still waiting'
+    if (!s.context.idle.value || !s.settled.value || s.shellRunning.value || s.jobs.value.running.length || s.activeAgents.value.length) return 'Wait for the session to finish working'
+  }
+
+  async function duplicateSession(meta: SessionMeta) {
+    const reason = duplicateBlock(meta)
+    if (reason) throw new Error(reason)
+    const tab = sourceTab(meta)
+    const source = tab && sessions.get(tab.id)
+    const previous = activeId.value
+    const projects = useWorkspaces()
+    const project = projects.byPath(meta.cwd, meta.file)
+    const target: SessionTarget = { cwd: meta.cwd, workspaceId: source?.target.workspaceId ?? project?.id ?? workspaceId(meta.cwd) }
+    const prefs = projects.byId(target.workspaceId)?.prefs
+    const id = crypto.randomUUID()
+    duplicating.add(meta.id)
+    if (source) source.controlBusy.value = true
+    try {
+      const handle = source?.handle.value
+      const opened = await host.open({
+        ...target, runKey: id, scope: prefs?.scope ?? 'write', rules: prefs?.rules,
+        extraDirs: projectFor(target)?.folders.slice(1).map(f => f.path),
+        duplicate: { file: meta.file, id: meta.id, handle, modifiedMs: handle === undefined ? meta.modifiedMs : undefined },
+      })
+      // Only the verified destination goes into tabs.json. Activation rejoins this process by id.
+      try {
+        const copy = await host.request(opened.handle, { type: 'get_state' }, SessionState)
+        if (copy.sessionId !== id || !copy.sessionFile || copy.sessionFile === meta.file) throw new Error('Unexpected duplicate identity.')
+        target.file = copy.sessionFile
+        target.sessionId = id
+        const name = `Copy of ${copy.sessionName || meta.title || 'Untitled session'}`
+        await host.request(opened.handle, { type: 'set_session_name', name })
+      }
+      catch (e) {
+        await host.close(opened.handle).catch((err: unknown) => logError(errorText(err)))
+        throw new Error(`Copy created (${target.file ?? id}) but not opened. ${errorText(e)}`, { cause: e })
+      }
+      const background = previous !== activeId.value
+      open({ kind: 'session', target }, { id, after: tab?.id ?? previous, background })
+      const session = ensureSession(tabs.value.find(t => t.id === id)!)!
+      await session.ensureRunning()
+      if (session.handle.value === undefined) throw new Error(`Copy created at ${target.file}. ${session.exit.value ?? 'Couldn’t open the copy.'}`)
+      await session.setVisible(activeId.value === id)
+      stopBeyondCap()
+    }
+    finally {
+      if (source) source.controlBusy.value = false
+      duplicating.delete(meta.id)
+    }
   }
 
   host.onStatus((s: HostStatus) => {
@@ -360,11 +454,13 @@ export function useTabs(): Tabs {
       const s = statusByFile.get(file)
       return s && { streaming: s.phase === 'streaming', needsInput: s.needsInput }
     },
+    duplicateBlock,
+    duplicateSession,
     async renameSession(meta, name) {
       const live = [...sessions.values()].find(s => s.sessionFile.value === meta.file && s.handle.value !== undefined)
       if (live) return live.rename(name)
       const w = useWorkspaces().byPath(meta.cwd, meta.file)
-      const temp = createSession({ cwd: meta.cwd, workspaceId: w?.id ?? workspaceId(meta.cwd), file: meta.file }, 'always-ask', `rename-${crypto.randomUUID()}`)
+      const temp = createSession({ cwd: meta.cwd, workspaceId: w?.id ?? workspaceId(meta.cwd), file: meta.file, sessionId: meta.id }, 'always-ask', `rename-${crypto.randomUUID()}`)
       try {
         await temp.ensureRunning()
         if (temp.handle.value === undefined) throw new Error(temp.exit.value ?? 'omp did not start')
@@ -377,7 +473,13 @@ export function useTabs(): Tabs {
     open,
     openSession(target, { inActiveIfEmpty = true } = {}) {
       if (target.file) {
-        const existing = tabs.value.find(t => t.kind === 'session' && (sessions.get(t.id)?.sessionFile.value ?? t.target.file) === target.file)
+        target.sessionId ??= useWorkspaces().sessionByFile(target.file)?.id
+        const existing = tabs.value.find((t) => {
+          if (t.kind !== 'session') return false
+          const s = sessions.get(t.id)
+          return (s?.sessionFile.value ?? t.target.file) === target.file
+            || (!!target.sessionId && (s?.state.value?.sessionId ?? t.target.sessionId) === target.sessionId)
+        })
         if (existing) {
           activate(existing.id)
           return existing.id
@@ -391,6 +493,18 @@ export function useTabs(): Tabs {
       if (i < 0) return
       const tab = tabs.value[i]!
       const s = sessions.get(id)
+      if (s?.controlBusy.value || s?.admitting.value) {
+        useToast().add({ title: 'Wait for the session action to finish before closing.', color: 'warning' })
+        return
+      }
+      if (s?.unsavedWork.value) {
+        if (!await useOverlay().create(ConfirmModal, { destroyOnClose: true }).open({
+          title: 'Discard unsaved session work?',
+          description: 'Taken-back messages and unsaved to-do edits in this tab will be lost.',
+          action: 'Discard and close',
+        }).result) return
+        s.takenBack.value = []
+      }
       if (s?.gitAction.value) {
         useToast().add({ title: 'Wait for the Git operation to finish before closing.', color: 'warning' })
         return
@@ -406,9 +520,10 @@ export function useTabs(): Tabs {
       }
       // Its terminals end with it, after asking if a command still runs (plans/W41 §3.1).
       if (s && !(await useTerminals().closeAll(s))) return
-      if (s?.gitAction.value || s?.artifactSaves.size || !tabs.value.includes(tab)) return
+      if (s?.controlBusy.value || s?.admitting.value || s?.gitAction.value || s?.artifactSaves.size || !tabs.value.includes(tab)) return
       const file = s?.sessionFile.value
-      closed.push(tab.kind === 'session' && file ? { kind: 'session', target: { ...tab.target, file } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
+      const draft = s?.drafting.value ? useDrafts().idOf(s) : undefined
+      closed.push(tab.kind === 'session' && (file || draft) ? { kind: 'session', target: { ...tab.target, file, draft } } : { kind: tab.kind === 'session' ? 'empty' : tab.kind } as TabParams)
       // Drop the view first so the UI moves on at once; omp's clean shutdown can take seconds.
       drop(id)
       parked.delete(id)
@@ -434,7 +549,8 @@ export function useTabs(): Tabs {
           return
         }
       }
-      open(p)
+      if (p.kind === 'session') shared.tabs!.openSession(p.target, { inActiveIfEmpty: false })
+      else open(p)
     },
     activate,
     cycle(step) {
@@ -461,7 +577,7 @@ export function useTabs(): Tabs {
       logError(`Couldn't restore the tabs: ${errorText(e)}`)
     }
     const projects = useWorkspaces()
-    await projects.ready
+    await Promise.all([projects.ready, useDrafts().ready()])
     // An old folder-only tab has no project to run under. Its history stays available on Home.
     saved = saved.filter((t) => {
       if (t.kind !== 'session') return true
@@ -479,6 +595,7 @@ export function useTabs(): Tabs {
     tabs.value = all.length ? all : [{ id: crypto.randomUUID(), kind: 'empty' }]
     order.value = tabs.value.map(t => t.id)
     restored = true
+    useDrafts().settleTabs(new Set(order.value))
     const want = opened.at(-1)?.id ?? active
     activate(tabs.value.some(t => t.id === want) ? want! : tabs.value[0]!.id)
     await adoptLive().catch((e: unknown) => logError(`Couldn't reattach running sessions: ${errorText(e)}`))
@@ -491,6 +608,7 @@ export async function newSessionIn(ws: Workspace, source?: Session): Promise<voi
   const tabs = useTabs()
   // Recheck after the folder dialog or one-off allocation. Never retarget a running process.
   if (source && source === tabs.activeSession.value && source.atStart.value && !source.drafting.value
+    && !source.controlBusy.value && !source.hasControlDrafts.value && !source.admitting.value
     && !source.submitting.value && !source.target.file && !source.state.value?.sessionName
     && !source.dialogs.value.length && !source.pendingPlan.value && !source.scheduled.value.length
     && !useTerminals().of(source).length) {

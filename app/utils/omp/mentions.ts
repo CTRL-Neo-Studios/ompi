@@ -1,6 +1,7 @@
 // The composer's `@` list (plans/W15-mentions.md §3.1): the mention being typed at the caret,
 // what picking a file puts in its place, and the list's order. omp resolves what is sent.
 import { sameFolder } from '../paths'
+import type { DocumentRange } from './documents'
 
 /** A file or folder the list offers, relative to the session's folder. */
 export interface FileHit {
@@ -89,6 +90,17 @@ export function mentionPieces(text: string): Piece[] {
   return out
 }
 
+/** Preserve the attachment paragraph on edits and retries as well as the initial send. */
+export function withAttachments(text: string, paths: string[]): string {
+  if (!paths.length) return text
+  const paragraph = paths.map((path) => {
+    const quote = path.includes('"') ? '\'' : '"'
+    if (/[\r\n]/.test(path) || path.includes(quote)) throw new Error('Rename the file so its path can be quoted for omp.')
+    return `@${quote}${path}${quote}`
+  }).join(' ')
+  return text ? `${text}\n\n${paragraph}` : paragraph
+}
+
 /** The files the paperclip attached: the composer sends them as a last paragraph of mentions
  *  alone. Mentions written in the text stay in it. */
 export function splitAttachments(text: string): { text: string, files: string[] } {
@@ -100,8 +112,8 @@ export function splitAttachments(text: string): { text: string, files: string[] 
 }
 
 /** What omp did with a mentioned file, from its `fileMention` message. */
-export type ReadKind = 'file' | 'folder' | 'picture' | 'audio' | 'tooLarge' | 'binary'
-export interface FileRead { kind: ReadKind, lines?: number }
+export type ReadKind = 'file' | 'partial' | 'folder' | 'picture' | 'audio' | 'tooLarge' | 'binary'
+export interface FileRead { kind: ReadKind, lines?: number, document?: DocumentRange, pathOnly?: boolean }
 
 /** What omp attached for one mention (a `fileMention` file). Its text reads as a folder unless
  *  it opens with omp's numbered-lines header (`[notes.txt#0127]`) or the name has an extension.
@@ -111,6 +123,7 @@ export function readKind(f: { path: string, content: string, skippedReason?: str
   if (f.skippedReason === 'tooLarge' || f.skippedReason === 'binary') return f.skippedReason
   if (f.image) return 'picture'
   if (f.audio) return 'audio'
+  if (/\n\n\[(?:Showing lines 1-\d+ of \d+\. Use :\d+- to continue|Line 1 is [^\n]+exceeds [^\n]+limit\.[^\n]*)\]$/.test(f.content)) return 'partial'
   if (/^\[[^\]\n]+#[0-9A-Z]{4}\]/.test(f.content)) return 'file'
   return /[\\/]$/.test(f.path) || !/\.[^\\/.]+$/.test(f.path) ? 'folder' : 'file'
 }
@@ -122,12 +135,20 @@ export interface Chip { note: string, folder: boolean, warn?: boolean, title?: s
  *  the message mentioned, as in a steer or a follow-up (§6). */
 export function chipOf(read: FileRead | undefined, path: string): Chip {
   if (!read) return { note: 'not read', folder: /[\\/]$/.test(path), title: 'omp reads what a message mentions only when the message starts a turn, and only paths that exist. This one was sent while omp was working, or the path wasn\'t there.' }
+  if (read.pathOnly) return { note: 'Path only', folder: false, title: 'Only the path was sent, without file contents.' }
+  if (read.document) {
+    const { size, end, mode } = read.document
+    const note = end === size ? 'Full' : mode === 'preview' ? 'Preview' : 'Partial'
+    const extent = `${end.toLocaleString()} of ${size.toLocaleString()} bytes provided`
+    return { note: note === 'Partial' ? `Partial · ${end.toLocaleString()} B` : note, folder: false, title: extent, warn: end < size }
+  }
   const n = read.lines
   const folder = read.kind === 'folder'
   switch (read.kind) {
     case 'folder': return { note: n === undefined ? 'folder' : `folder, ${n} ${n === 1 ? 'entry' : 'entries'}`, folder }
     case 'picture': return { note: 'picture', folder }
     case 'audio': return { note: 'audio', folder }
+    case 'partial': return { note: 'partially attached', folder, warn: true, title: 'Only the beginning of this file was included in the message.' }
     case 'tooLarge': return { note: 'too large, not read', folder, warn: true }
     case 'binary': return { note: 'binary, not read', folder, warn: true }
     default: return { note: n === undefined ? 'read' : `${n} ${n === 1 ? 'line' : 'lines'}`, folder }

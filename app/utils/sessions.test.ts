@@ -59,6 +59,13 @@ test('a fork made on purpose is a conversation of its own, forked from the other
   expect(rows[1]!.forkedFrom).toBe(rows[0])
 })
 
+test('duplicate sessions stay separate by id even with identical titles and history', () => {
+  const source = meta('/s/a.jsonl', 5, null, 'T', { id: 'original' })
+  const copies = ['b', 'c'].map(id => meta(`/s/${id}.jsonl`, 5, source.id, 'Copy of T', { id, forkTrigger: 'fork' }))
+  const rows = conversations([...copies, source])
+  expect(rows.filter(n => n.forkedFrom?.meta === source).map(n => n.meta.id)).toEqual(['b', 'c'])
+})
+
 test('copies fold too, and stay told apart from versions', () => {
   const original = meta('/s/a.jsonl', 5, null, 'T', { id: 'id-a', created: '2026-12-01' })
   const copy = meta('/s/b.jsonl', 5, 'id-a', 'T', { id: 'id-b', created: '2026-12-02', continuationOf: 'id-a' })

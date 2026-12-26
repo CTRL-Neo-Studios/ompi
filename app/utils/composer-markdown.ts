@@ -93,7 +93,7 @@ export function promptDoc(text: string, markdown: MarkdownManager, attached: (to
     if (parsed?.content && promptText(parsed) === part) content.push(...parsed.content)
     else for (const literal of part.split('\n')) content.push({ type: 'paragraph', content: literal ? [{ type: 'text', text: literal }] : [] })
   }
-  if (text.includes('@') || text.includes('[Pasted ') || text.includes('[Image #')) replaceChips(content, attached)
+  if (text.includes('@') || / #\d+\]/.test(text)) replaceChips(content, attached)
   return { type: 'doc', content }
 }
 
@@ -117,7 +117,7 @@ function replaceChips(nodes: JSONContent[], attached: (token: string) => boolean
     node.content = node.content.flatMap((n) => {
       if (!n.text || n.marks?.some(m => m.type === 'code')) return n
       // A line that didn't round-trip through Markdown still has literal code spans.
-      return n.text.split(/(`[^`\n]*`|\[(?:Pasted \d+ lines|Image) #\d+\])/).flatMap<JSONContent>((text, i) => {
+      return n.text.split(/(`[^`\n]*`|\[(?:Pasted \d+ lines|Image|[^[\]\n#]+ \d+–\d+) #\d+\])/).flatMap<JSONContent>((text, i) => {
         if (!text) return []
         if (i % 2) return text.startsWith('[') && attached(text) ? { type: 'attachment', attrs: { token: text }, marks: n.marks } : { ...n, text }
         if (!text.includes('@') || n.marks?.some(m => m.type === 'link')) return [{ ...n, text }]

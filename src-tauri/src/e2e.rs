@@ -299,6 +299,8 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         // The e2e host keeps to the omp it was started with.
         "omp_choose" => Err("the e2e host can't switch omp".to_string()),
         "omp_models" => to_value(commands::omp_models().await?),
+        "model_context" => to_value(commands::model_context(arg(&args, "provider")?, arg(&args, "modelId")?).await?),
+        "save_model_context" => to_value(commands::save_model_context(arg(&args, "provider")?, arg(&args, "modelId")?, arg(&args, "revision")?, arg(&args, "input")?).await?),
         // omp's CLI and agent folder already point at the isolated store (PI_CODING_AGENT_DIR).
         "omp_config_list" => to_value(commands::omp_config_list().await?),
         "omp_config_set" => to_value(commands::omp_config_set(arg(&args, "key")?, arg(&args, "value")?).await?),
@@ -351,7 +353,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
                 let _ = out.send(frame);
                 Ok(())
             });
-            to_value(crate::terminal::open(&s.terminals, &arg::<String>(&args, "cwd")?, arg(&args, "cols")?, arg(&args, "rows")?, channel)?)
+            to_value(crate::terminal::open(&s.terminals, &arg::<String>(&args, "cwd")?, arg(&args, "cols")?, arg(&args, "rows")?, arg::<Option<String>>(&args, "command")?.as_deref(), channel)?)
         }
         "terminal_write" => to_value(crate::terminal::write(&s.terminals, arg(&args, "id")?, &arg::<String>(&args, "data")?)?),
         "terminal_resize" => to_value(crate::terminal::resize(&s.terminals, arg(&args, "id")?, arg(&args, "cols")?, arg(&args, "rows")?)?),
@@ -397,6 +399,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             let all = commands::session_list(false).await?;
             to_value(all.into_iter().filter(|m| in_workspace(m, &s.workspace) || crate::noproject::contains(&s.data, &m.cwd)).collect::<Vec<_>>())
         }
+        "session_access" => to_value(commands::access(host, &arg::<String>(&args, "file")?, arg(&args, "handle")?).await?),
         "session_open" => {
             let open: OpenArgs = arg(&args, "args")?;
             // A page restored from an earlier run may name a session in another store, such as
@@ -460,12 +463,25 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             serde_json::from_str(&page).map_err(|e| e.to_string())
         }
         "plan_save" => to_value(commands::plan_save(arg(&args, "path")?, arg(&args, "content")?).await?),
+        "drafts_load" => to_value(crate::drafts::load(&s.data)?),
+        "draft_write" => {
+            let (id, body): (String, Option<String>) = (arg(&args, "id")?, arg(&args, "body")?);
+            to_value(crate::drafts::write(&s.data, &id, body.as_deref())?)
+        }
+        "draft_picture_write" => {
+            let (id, data): (String, Option<String>) = (arg(&args, "id")?, arg(&args, "data")?);
+            to_value(crate::drafts::write_picture(&s.data, &id, data.as_deref())?)
+        }
+        "draft_picture" => to_value(crate::drafts::picture(&s.data, &arg::<String>(&args, "id")?)?),
+        "drafts_bytes" => to_value(crate::drafts::bytes(&s.data)),
+        "drafts_clear" => to_value(crate::drafts::clear(&s.data)?),
         "palette_read" => to_value(commands::palette_read(arg(&args, "path")?).await?),
         "palette_write" => to_value(commands::palette_write(arg(&args, "path")?, arg(&args, "content")?).await?),
         "scope_set" => {
             let scope: Scope = arg(&args, "scope")?;
             to_value(commands::set_scope(&s.data, &s.runs, arg(&args, "runKey")?, scope, arg(&args, "planning")?)?)
         }
+        "browser_allow" => to_value(commands::allow_browser(&s.data, &s.runs, arg(&args, "runKey")?)?),
         "workspace_rules_set" => {
             let rules: BTreeMap<String, Policy> = arg(&args, "rules")?;
             to_value(commands::set_workspace_rules(&s.data, &arg::<String>(&args, "workspaceId")?, &rules)?)

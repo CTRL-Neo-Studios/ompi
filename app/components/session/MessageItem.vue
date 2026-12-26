@@ -8,6 +8,7 @@ import { Bare } from '~/utils/bare'
 import type { Session } from '~/composables/useSession'
 import type { Item, Part, StepPlace } from '~/utils/omp/transcript'
 import { textOf } from '~/utils/omp/transcript'
+import { isInterruptedAbort } from '~/utils/omp/recovery'
 import type { Version } from '~/utils/omp/types'
 import { routeSlash, typedCommand } from '~/utils/omp/slash'
 import { mentionChip } from '~/utils/omp/mentions'
@@ -23,6 +24,7 @@ const props = defineProps<{
   session: Session
   item: Item
   canRewind?: boolean
+  historical?: boolean
   dropped?: boolean
   /** Where this step sits in its reply: the header goes on the first, the actions on the last. */
   place?: StepPlace
@@ -61,6 +63,7 @@ const chipFor = (path: string) => (props.item.kind === 'user' ? mentionChip(prop
 provide(MENTION_CHIPS, chipFor)
 // What the user wrote stays as written: only omp's words name artifacts by their titles.
 if (props.item.kind === 'user') keepArtifactNames()
+else provideFileLinks(props.session)
 const hasChip = (path: string) => !!chipFor(path)
 async function forgetMemory(id: string): Promise<void> {
   try {
@@ -75,7 +78,8 @@ async function forgetMemory(id: string): Promise<void> {
 
 const textParts = computed(() => (props.item.kind === 'assistant' ? props.item.parts.filter((p): p is Extract<Part, { kind: 'text' }> => p.kind === 'text') : []))
 const label = computed(() => (props.item.kind !== 'event' ? props.session.entryLabels.value.get(props.item.entryId) : undefined))
-const canEdit = computed(() => props.item.kind === 'user' ? !props.item.audio : props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant)
+const readOnly = computed(() => props.historical || props.session.readOnly.value)
+const canEdit = computed(() => !readOnly.value && (props.item.kind === 'user' ? !props.item.audio : props.item.kind === 'assistant' && textParts.value.length > 0 && props.session.caps.value.editAssistant))
 
 async function startEdit() {
   if (props.item.kind === 'user') draft.value = [typed.value ?? props.item.text]
@@ -94,7 +98,7 @@ watch(() => ui.revealRequest.value, (r) => {
   }
 }, { immediate: true })
 
-async function run(what: string, fn: () => Promise<void>) {
+async function run(what: string, fn: () => Promise<unknown>) {
   try {
     await fn()
   }
@@ -103,18 +107,28 @@ async function run(what: string, fn: () => Promise<void>) {
   }
 }
 
+function canContinue(path: string) {
+  const file = props.item.kind === 'user' && props.item.read?.[path]?.document
+  return file && file.mode === 'progressive' && file.end < file.size
+}
+
+function continueReading(path: string) {
+  if (props.item.kind !== 'user') return
+  const range = props.item.read?.[path]?.document
+  const session = props.session
+  if (range) void run('continue reading', () => session.continueDocument(range.id, range.end, () => useTabs().activeSession.value === session))
+}
+
 async function saveEdit() {
   if (resending.value) return
   const item = props.item
   if (item.kind === 'user') {
-    const files = item.files.map(f => (/\s/.test(f) ? `@"${f}"` : `@${f}`)).join(' ')
-    const text = [draft.value[0] ?? '', files].filter(Boolean).join('\n\n')
+    const text = draft.value[0] ?? ''
     const route = routeSlash(text, true, props.session.commands.value)
     if (route.kind === 'refuse') return void toast.add({ title: route.reason, color: 'warning' })
     resending.value = true
     await run('resend the message', async () => {
-      await props.session.editUser(item.entryId, text, item.images)
-      editing.value = false
+      if (await props.session.editUser(item.entryId, text, item.images, item.files)) editing.value = false
     })
     resending.value = false
   }
@@ -141,9 +155,10 @@ const menu = computed<DropdownMenuItem[][]>(() => {
   const item = props.item
   if (item.kind === 'event') return []
   const s = props.session
+  if (readOnly.value) return []
   return [
     [
-      ...(item.kind === 'user' && canEdit.value ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images)) }] : []),
+      ...(item.kind === 'user' && canEdit.value ? [{ label: 'Retry', icon: 'i-lucide-refresh-cw', onSelect: () => void run('retry', () => s.editUser(item.entryId, item.text, item.images, item.files)) }] : []),
       { label: 'Fork from here', icon: 'i-lucide-git-fork', onSelect: () => void run('fork', () => s.fork(item.entryId)) },
       ...(s.caps.value.label
         ? [{
@@ -169,10 +184,11 @@ const contextMenu = (): DropdownMenuItem[][] => {
     [
       { label: 'Copy', icon: 'i-lucide-copy', onSelect: copy },
       ...(canEdit.value ? [{ label: item.kind === 'user' ? 'Edit and resend' : 'Edit', icon: 'i-lucide-pencil', onSelect: startEdit }] : []),
-      ...(props.canRewind && !props.session.streaming.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
-      { label: 'Show in outline', icon: 'i-lucide-git-branch', onSelect: () => openView('outline', item.entryId) },
+      ...(props.canRewind && !props.session.streaming.value && !readOnly.value ? [{ label: 'Rewind to here', icon: 'i-lucide-history', onSelect: () => emit('rewind') }] : []),
+      ...(!props.historical ? [{ label: 'Show in outline', icon: 'i-lucide-git-branch', onSelect: () => openView('outline', item.entryId) }] : []),
     ],
     ...menu.value,
+    [toolCallsItem(props.session)],
   ]
 }
 
@@ -193,9 +209,10 @@ const goTo = (i: number) => {
 }
 const step = (d: -1 | 1) => goTo((siblings.value?.index ?? 0) + d)
 const firstLine = (text: string) => text.trim().split('\n')[0] || '(no text)'
+const cutOff = computed(() => props.item.kind === 'assistant' && props.item.aborted && isInterruptedAbort(props.session.tree.value.byId.get(props.item.entryId)))
 /** Continue and Retry only make sense on the conversation's newest reply, when nothing runs. */
 const isNewest = computed(() => {
-  if (props.item.kind !== 'assistant' || props.session.streaming.value) return false
+  if (props.item.kind !== 'assistant' || props.session.streaming.value || readOnly.value || cutOff.value) return false
   const last = props.session.items.value.findLast(i => i.kind !== 'event')
   return last?.kind === 'assistant' && last.entryId === props.item.entryId
 })
@@ -357,7 +374,7 @@ async function arm(e: Event) {
           :title="m.text"
         >{{ m.text }}</span>
         <UButton
-          v-if="session.caps.value.memory && !forgotten.has(m.id)"
+          v-if="!readOnly && session.caps.value.memory && !forgotten.has(m.id)"
           label="Forget"
           size="xs"
           variant="ghost"
@@ -448,15 +465,31 @@ async function arm(e: Event) {
     </div>
 
     <template v-else-if="item.kind === 'user'">
+      <span
+        v-if="item.documentMissing"
+        role="alert"
+        class="text-xs text-warning"
+      >Not attached · No document was recorded. Attach the file again.</span>
       <div
         v-if="item.files.length"
         class="flex flex-wrap justify-end gap-1"
       >
-        <MentionChip
+        <template
           v-for="f in item.files"
           :key="f"
-          :path="f"
-        />
+        >
+          <MentionChip :path="f" />
+          <UButton
+            v-if="!readOnly && canContinue(f)"
+            label="Continue reading"
+            size="xs"
+            variant="soft"
+            color="neutral"
+            :disabled="session.streaming.value || session.admitting.value || session.controlBusy.value"
+            title="Send the next part as a new turn. Unread ranges expire after 30 minutes idle or when the session closes."
+            @click="continueReading(f)"
+          />
+        </template>
       </div>
       <UBadge
         v-for="(clip, i) in item.audio"
@@ -545,7 +578,7 @@ async function arm(e: Event) {
         class="flex items-center gap-2"
       >
         <p class="text-xs text-dimmed">
-          Stopped.
+          {{ cutOff ? 'Cut off.' : 'Stopped.' }}
         </p>
         <!-- A plan's turn ends when it is proposed: its review, closed unanswered, opens again
              here (plans/W43 §3.6), and while it is open nothing is to be continued. -->
@@ -577,7 +610,7 @@ async function arm(e: Event) {
       class="acts"
       :class="{ shown: pages > 1 }"
     >
-      <template v-if="siblings && pages > 1">
+      <template v-if="siblings && pages > 1 && !readOnly">
         <component
           :is="armed ? UTooltip : Bare"
           text="Previous version"
@@ -641,7 +674,7 @@ async function arm(e: Event) {
       </component>
       <component
         :is="armed ? UTooltip : Bare"
-        v-if="canRewind"
+        v-if="canRewind && !readOnly"
         text="Rewind to here"
         :content="{ side: 'bottom' }"
       >
@@ -656,6 +689,7 @@ async function arm(e: Event) {
       </component>
       <component
         :is="armed ? UTooltip : Bare"
+        v-if="!historical"
         text="Show in outline"
         :content="{ side: 'bottom' }"
       >
@@ -670,6 +704,7 @@ async function arm(e: Event) {
       </component>
       <component
         :is="armed ? UDropdownMenu : Bare"
+        v-if="!readOnly"
         :items="armed ? menu : undefined"
       >
         <button

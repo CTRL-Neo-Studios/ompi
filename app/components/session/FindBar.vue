@@ -24,7 +24,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <div
     role="search"
-    class="flex items-center gap-1 rounded-lg border border-default bg-default p-1 shadow-lg"
+    class="layer flex items-center gap-1 rounded-lg border border-default bg-default p-1 shadow-lg"
   >
     <UInput
       ref="input"

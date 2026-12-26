@@ -111,6 +111,40 @@ const cards = computed(() => {
 
 // A card's "…" menu mounts once the card is hovered or focused, as the sidebar's rows do.
 const armed = reactive(new Set<string>())
+const { settings } = useSettings()
+const motion = useMediaQuery('(hover: hover) and (prefers-reduced-motion: no-preference)')
+const visibility = useDocumentVisibility()
+const tracking = computed(() => tabs.activeId.value === props.tab.id && visibility.value === 'visible'
+  && !ui.paletteOpen.value && motion.value && settings.value.appearance.layout !== 'minimal')
+
+// Delegate to the grid. A pointer move paints just the lit card, without a Vue update.
+let lit: HTMLElement | undefined
+function clearLight() {
+  if (!lit) return
+  delete lit.dataset.lit
+  lit.style.removeProperty('--spot')
+  lit = undefined
+}
+watch([tracking, all, query], clearLight)
+
+function moveLight(event: PointerEvent) {
+  if (!lit || event.pointerType === 'touch') return
+  const rect = lit.getBoundingClientRect()
+  lit.style.setProperty('--spot', `${event.clientX - rect.left}px ${event.clientY - rect.top}px`)
+}
+
+function arm(event: PointerEvent | FocusEvent) {
+  const target = event.target as HTMLElement
+  const card = event.type === 'focusin' ? target.closest<HTMLElement>('[data-project]') : target
+  if (!card?.dataset.project) return
+  armed.add(card.dataset.project)
+  clearLight()
+  if (!(event instanceof PointerEvent) || event.pointerType === 'touch' || !tracking.value) return
+  lit = card
+  lit.dataset.lit = ''
+  moveLight(event)
+}
+
 const projectMenu = useProjectMenu()
 function actions(w: Workspace): DropdownMenuItem[][] {
   return [
@@ -140,10 +174,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
         >
           <h1 class="flex items-center justify-between text-2xl font-semibold tracking-tight text-highlighted">
             {{ greeting }}.
-            <span
-              class="etching horizon"
-              aria-hidden="true"
-            />
+            <SessionHorizon :tab="tab" />
           </h1>
           <UInput
             v-if="returning"
@@ -269,14 +300,21 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             />
             No project matches “{{ query }}”.
           </p>
-          <div class="cards">
+          <div
+            class="cards"
+            @pointerenter.capture="arm"
+            @pointermove.capture="moveLight"
+            @pointerleave.capture="$event.target === lit && clearLight()"
+            @pointercancel="clearLight"
+            @contextmenu="clearLight"
+            @focusin="arm"
+          >
             <div
               v-for="{ project: w, threads } in cards"
               :key="w.id"
               v-menu="() => actions(w)"
               class="card"
-              @pointerenter="armed.add(w.id)"
-              @focusin="armed.add(w.id)"
+              :data-project="w.id"
             >
               <button
                 type="button"
@@ -299,6 +337,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
                   :is="armed.has(w.id) ? UDropdownMenu : Bare"
                   :items="armed.has(w.id) ? actions(w) : undefined"
                   :content="{ align: 'end' }"
+                  @update:open="clearLight"
                 >
                   <button
                     type="button"
@@ -457,6 +496,8 @@ function actions(w: Workspace): DropdownMenuItem[][] {
 
 <style scoped>
 .home { container-type: inline-size; }
+/* Only the etching needs the full illustration height beside the greeting. */
+:root:not([data-preset="digitization"]) .home .horizon { margin-block: -12px; }
 .home-label { font-size: 15px; font-weight: 600; color: var(--ui-text-highlighted); }
 .link { display: inline-flex; align-items: center; gap: 5px; padding-block: 4px; font-size: 13px; color: var(--ui-text-muted); }
 .link:hover { color: var(--ui-text-highlighted); }
@@ -464,6 +505,9 @@ function actions(w: Workspace): DropdownMenuItem[][] {
 @container (width < 640px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (width < 440px) {
   .cards { grid-template-columns: 1fr; }
+  .home .horizon { display: none; }
+}
+@media (max-height: 540px) {
   .home .horizon { display: none; }
 }
 @media (max-height: 760px), (max-width: 540px) {
@@ -474,6 +518,31 @@ function actions(w: Workspace): DropdownMenuItem[][] {
 :root[data-preset="digitization"] .home { padding-top: calc(var(--ui-header-height) + 2rem); }
 .card { position: relative; min-width: 0; border: 1px solid var(--ui-border); border-radius: 12px; }
 .card:hover { background: var(--ui-bg-muted); border-color: var(--ui-border-accented); }
+.card[data-lit], .cards:not(:has([data-lit])) .card:has(:focus-visible) { --light: ''; }
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .cards:not(:has(:focus-visible)) .card:hover { --light: ''; }
+}
+:root:not([data-preset="minimal"]) .card:not(.add) {
+  isolation: isolate;
+  &::before, &::after {
+    content: var(--light, none);
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(circle 88px at var(--spot, 50% 0%), var(--ui-primary), transparent);
+  }
+  &::before {
+    padding: 1px;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: .8;
+  }
+  &::after { opacity: .1; }
+}
+:root[data-preset="digitization"] .card:not(.add)::after { mask: url('/composer-fringe.svg'); opacity: .28; }
+:root[data-preset="technical"] .card::after { display: none; }
 .card .open { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 12px 14px; text-align: left; font-size: 14px; border-radius: inherit; }
 .card.add { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 56px; border-style: dashed; font-size: 14px; color: var(--ui-text-muted); }
 .card.add:hover { color: var(--ui-text-highlighted); }

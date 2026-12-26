@@ -15,7 +15,12 @@ mock.module('@tauri-apps/plugin-store', () => ({
     },
   }),
 }))
-mock.module('@tauri-apps/api/core', () => ({ invoke: async (cmd: string) => (cmd === 'store_unreadable' ? unreadable : undefined) }))
+// Bun keeps a replaced module for the test files after this one: everything else in it stays real.
+const core = { ...await import('@tauri-apps/api/core') }
+mock.module('@tauri-apps/api/core', () => ({
+  ...core,
+  invoke: async (cmd: string, args?: Record<string, unknown>) => (cmd === 'store_unreadable' ? unreadable : core.invoke(cmd, args)),
+}))
 const { openStore, storeTrouble } = await import('./store')
 
 test('a store whose file can\'t be read is never saved over, and is said once', async () => {
@@ -23,7 +28,7 @@ test('a store whose file can\'t be read is never saved over, and is said once', 
   const s = await openStore('tabs.json')
   await s.save()
   await s.save()
-  expect(saved).toEqual([])
+  expect(saved).not.toContain('tabs.json')
   expect(storeTrouble.value.filter(t => t.name === 'tabs.json').map(t => t.title)).toEqual(['Couldn\'t read your open tabs'])
 })
 

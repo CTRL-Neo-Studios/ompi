@@ -5,14 +5,21 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
-import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
+import { OwnershipError } from './ownership'
+import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, OwnershipBlock, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
+import type { ModelOverride, ModelWindow } from './model-context'
 import type { CollabAccess, CollabRoom } from './collab'
 import type { CatalogPackage, DoctorCheck, MadePlugin, Marketplace, PackageInfo, PluginFeatures, PluginList, PluginSettings, PluginUpdate, ViewTheme } from './plugins'
 
 export interface OpenArgs {
   cwd: string
   resume?: string
+  sessionId?: string
+  /** One launch only: fork this saved source into a new session whose id is runKey. */
+  duplicate?: { file: string, id: string, handle?: number, modifiedMs?: number }
+  provisional?: boolean
+  openForChat?: boolean
   model?: string
   apiKey?: string
   extraDirs?: string[]
@@ -48,6 +55,8 @@ export type Policy = 'allow' | 'prompt' | 'deny'
 
 export interface Opened {
   handle: number
+  /** The executable that started this process, including after a webview reload. */
+  ompVersion?: string
   /** The key already had a live process (webview reload); `scope` and `planning` are what it runs with. */
   reattached: boolean
   scope: Scope
@@ -75,6 +84,13 @@ export const host = {
   ompInfo: () => invoke<OmpInfo>('omp_info'),
   collabList: () => invoke<CollabRoom[]>('collab_list'),
   collabLink: ({ instanceId, generation }: CollabRoom, access: CollabAccess) => invoke<string>('collab_link', { instanceId, generation, access }),
+  /** Unsent messages (`utils/drafts.ts`): each one's JSON as saved; `null` removes one. */
+  draftsLoad: () => invoke<{ drafts: string[], unread: number }>('drafts_load'),
+  draftWrite: (id: string, body: string | null) => invoke('draft_write', { id, body }),
+  draftPictureWrite: (id: string, data: string | null) => invoke('draft_picture_write', { id, data }),
+  draftPicture: (id: string) => invoke<string>('draft_picture', { id }),
+  draftsBytes: () => invoke<number>('drafts_bytes'),
+  draftsClear: () => invoke('drafts_clear'),
   /** An image a session's entries refer to as `blob:sha256:<hash>`, as base64. */
   ompBlob: (hash: string) => invoke<string>('omp_blob', { hash }),
   /** Look for omp again, after it was installed or updated. */
@@ -110,11 +126,12 @@ export const host = {
   /** System Settings at the pane that grants `pane`. */
   computerOpenPane: (pane: 'screen' | 'accessibility') => invoke('computer_open_pane', { pane }),
   /** Start the user's shell on a terminal in `cwd` (plans/W41-terminal.md). `onOutput` gets its
-   *  bytes, then `{ exit }` once the shell has ended. Resolves with the terminal's id. */
-  terminalOpen: (cwd: string, cols: number, rows: number, onOutput: (m: Uint8Array | { exit: number }) => void) => {
+   *  bytes, then `{ exit }` once the shell has ended. Resolves with the terminal's id. With
+   *  `command`, the shell runs that and ends with it. */
+  terminalOpen: (cwd: string, cols: number, rows: number, onOutput: (m: Uint8Array | { exit: number }) => void, command?: string) => {
     const output = new Channel<ArrayBuffer | { exit: number }>()
     output.onmessage = m => onOutput(m instanceof ArrayBuffer ? new Uint8Array(m) : m)
-    return invoke<number>('terminal_open', { cwd, cols, rows, output })
+    return invoke<number>('terminal_open', { cwd, cols, rows, command: command ?? null, output })
   },
   terminalWrite: (id: number, data: string) => invoke('terminal_write', { id, data }),
   terminalResize: (id: number, cols: number, rows: number) => invoke('terminal_resize', { id, cols, rows }),
@@ -174,6 +191,8 @@ export const host = {
   pluginViewPage: (dir: string, view: string, state: unknown, theme: ViewTheme) => invoke<string>('plugin_view_page', { dir, view, state, theme }),
   /** omp's model catalogue without a session (`omp models --json`). */
   ompModels: () => invoke<unknown[]>('omp_models'),
+  modelContext: (provider: string, modelId: string) => invoke<ModelOverride>('model_context', { provider, modelId }),
+  saveModelContext: (provider: string, modelId: string, revision: string, input: ModelWindow) => invoke<ModelOverride>('save_model_context', { provider, modelId, revision, input }),
   /** `omp usage --json`: quota windows for every signed-in account. */
   ompUsage: () => invoke<unknown>('omp_usage'),
   /** `omp stats --json`: request history for the last 24 hours. */
@@ -203,7 +222,28 @@ export const host = {
    *  from `hosts`; the URL the frame may load, once. */
   artifactPage: (file: string, name: string, index: number, hosts: string[]) => invoke<string>('artifact_page', { file, name, index, hosts }),
   /** Opens a session; omp's pages show in ompi unless Settings say not (W34.D7). */
-  open: (args: OpenArgs) => invoke<Opened>('session_open', { args: { liveBrowser: useSettings().settings.value.browser.live, ...args } }),
+  async open(args: OpenArgs): Promise<Opened> {
+    const result = await invoke<Opened | OwnershipBlock>('session_open', { args: { liveBrowser: useSettings().settings.value.browser.live, ...args } })
+    if ('reason' in result) throw new OwnershipError(result)
+    return result
+  },
+  async checkSession(file: string): Promise<void> {
+    const block = await invoke<OwnershipBlock | null>('session_access', { file, handle: null })
+    if (block) throw new OwnershipError(block, ' Open this version separately to read its history.')
+  },
+  async checkOwner(handle: number, file: string): Promise<void> {
+    const block = await invoke<OwnershipBlock | null>('session_access', { file, handle })
+    if (block) throw new OwnershipError(block)
+  },
+  async verifySession(handle: number, file: string): Promise<void> {
+    try {
+      await host.checkOwner(handle, file)
+    }
+    catch (e) {
+      await host.close(handle)
+      throw e
+    }
+  },
   close: (handle: number) => {
     release(handle)
     return invoke('session_close', { handle })
@@ -238,6 +278,7 @@ export const host = {
    *  length when read. */
   sessionPage: (file: string, before?: number, maxBytes?: number) => invoke<unknown>('session_page', { file, before, maxBytes }),
   setScope: (runKey: string, scope: Scope, planning: boolean) => invoke('scope_set', { runKey, scope, planning }),
+  allowBrowser: (runKey: string) => invoke('browser_allow', { runKey }),
   setWorkspaceRules: (workspaceId: string, rules: Record<string, Policy>) => invoke('workspace_rules_set', { workspaceId, rules }),
 
   /** Fire-and-forget frame; replies arrive on the attached channel. */
@@ -266,4 +307,4 @@ export const host = {
 }
 
 /** What a session needs from the host; tests pass a fake. */
-export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'>
+export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession' | 'allowBrowser'>>

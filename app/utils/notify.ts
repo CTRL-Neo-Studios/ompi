@@ -10,6 +10,9 @@ export interface NotifyContext {
   /** Process handle of the session in the front tab, if any. */
   frontHandle?: number
   prefs: Settings['notifications']
+  /** Focus mode: a finished turn elsewhere is a line in the list, not a notice over the
+   *  conversation (plans/W80-focus-mode.md). */
+  quiet?: boolean
   /** The session's title, or undefined for an untitled one. */
   titleOf(file: string | null): string | undefined
 }
@@ -28,7 +31,7 @@ export function notificationFor(prev: HostStatus | undefined, next: HostStatus, 
     return { title, body: 'Needs your answer to continue.', kind: 'needs', show }
   }
   if (ctx.prefs.finished && prev?.phase === 'streaming' && next.phase === 'idle' && !next.needsInput) {
-    return { title, body: 'Finished its turn.', kind: 'finished', show }
+    return { title, body: 'Finished its turn.', kind: 'finished', show: ctx.quiet && show === 'app' ? undefined : show }
   }
   return undefined
 }

@@ -12,20 +12,34 @@ import { baseName } from '~/utils/paths'
 import { placeMention } from '~/utils/omp/mentions'
 import { collapses, holdsFiles } from '~/utils/omp/composer-extras'
 
-const props = defineProps<{ placeholder: string, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void, chipName?: (path: string) => string }>()
-const emit = defineEmits<{ caret: [before: string, canFinishFolder: boolean], preview: [kind: 'paste' | 'image', id: number] }>()
+const props = defineProps<{ placeholder: string, active: () => boolean, attached: (token: string) => boolean, onKey: (e: KeyboardEvent) => void, onPaste: (e: ClipboardEvent) => void, chipName?: (path: string) => string }>()
+const emit = defineEmits<{ caret: [before: string, canFinishFolder: boolean], preview: [kind: 'paste' | 'image', id: number], open: [path: string, token: string] }>()
 const text = defineModel<string>({ required: true })
 
 const initialDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
 // Only external changes (history, image removal, etc.) need to rebuild the document.
 let sent = ''
 const editorRef = useTemplateRef<{ editor?: Editor }>('editor')
-watch([text, () => editorRef.value?.editor], ([value, editor]) => {
-  if (!editor || value === sent) return
-  sent = value
-  editor.commands.setContent(promptDoc(value, editor.markdown!, props.attached), { emitUpdate: false })
-  editor.commands.focus('end')
-})
+// Tiptap's focus command defers focus and scrolls the selection's ancestors. Focus the
+// live view synchronously, scrolling only the editor itself.
+function focusEnd() {
+  const editor = editorRef.value?.editor
+  if (!editor || !props.active()) return
+  const { state, view } = editor
+  const end = TextSelection.atEnd(state.doc)
+  if (!end.eq(state.selection)) view.dispatch(state.tr.setSelection(end))
+  view.focus()
+  const box = view.dom.closest<HTMLElement>('.composer-editor')
+  if (box) box.scrollTop = box.scrollHeight
+}
+watch([text, () => editorRef.value?.editor], ([value, editor], [, previous]) => {
+  if (!editor || (value === sent && previous)) return
+  if (value !== sent) {
+    sent = value
+    editor.commands.setContent(promptDoc(value, editor.markdown!, props.attached), { emitUpdate: false })
+  }
+  if (!previous || editor.isFocused) focusEnd()
+}, { flush: 'post' })
 
 const toolbar = [[
   { kind: 'mark', mark: 'bold', icon: 'i-lucide-bold', tooltip: { text: 'Bold' } },
@@ -52,16 +66,18 @@ const Attachment = Node.create({
   renderHTML({ node }) {
     const token: string = node.attrs.token
     const [label, number] = token.slice(1, -1).split(' #')
-    const paste = token.startsWith('[Pasted ')
+    const paste = !token.startsWith('[Image #')
+    // Lines chosen from a file are told apart by their name, not a number.
+    const lines = paste && !token.startsWith('[Pasted ')
     return ['button', {
       'type': 'button',
       'class': 'prompt-chip',
       'data-kind': paste ? 'paste' : 'image',
       'data-id': number,
-      'aria-label': token.slice(1, -1),
+      'aria-label': lines ? `${label}, lines from a file` : token.slice(1, -1),
       'aria-haspopup': 'dialog',
-      'title': paste ? 'View pasted text' : 'View image',
-    }, label!, ['span', `#${number}`]]
+      'title': lines ? 'View these lines' : paste ? 'View pasted text' : 'View image',
+    }, label!, ...(lines ? [] : [['span', `#${number}`]])] as [string, ...unknown[]]
   },
 })
 const PathMention = Node.create({
@@ -75,7 +91,7 @@ const PathMention = Node.create({
   renderHTML({ node }) {
     const path: string = node.attrs.path
     const name = props.chipName?.(path) ?? baseName(path)
-    return ['span', { 'class': 'path-chip', 'title': path, 'aria-label': `@${path}` }, `@${name || path}${name && path.endsWith('/') ? '/' : ''}`]
+    return ['button', { 'type': 'button', 'class': 'path-chip', 'title': `${path}: open`, 'aria-label': `@${path}`, 'aria-haspopup': 'dialog', 'data-path': path, 'data-token': node.attrs.token }, `@${name || path}${name && path.endsWith('/') ? '/' : ''}`]
   },
 })
 
@@ -91,7 +107,7 @@ const Reference = Mark.create({
   renderHTML: () => ['span', { class: 'mention' }, 0],
 })
 
-// UEditor configures its placeholder once, so the composer's changing one (steering, an agent's
+// UEditor configures its placeholder once, so the composer's changing one (queueing, an agent's
 // name) stayed at the first. A function is read on every redraw; a change asks for one.
 const placeholderOption = { mode: 'firstLine' as const, placeholder: () => props.placeholder }
 watch(() => props.placeholder, () => {
@@ -160,7 +176,8 @@ const ComposerKeys = Extension.create({
 function insert(text: string) {
   const editor = editorRef.value?.editor
   if (!editor || !text) return
-  const chain = editor.chain().focus()
+  if (props.active()) editor.view.focus()
+  const chain = editor.chain()
   if (editor.isActive('codeBlock') || editor.isActive('code')) return chain.insertContent({ type: 'text', text }).run()
   const blocks = promptDoc(text, editor.markdown!, props.attached).content!
   const first = blocks[0]!
@@ -184,7 +201,7 @@ const editorProps = {
   handleDOMEvents: {
     mousedown(_view: unknown, event: MouseEvent) {
       // Keep the editor selection where it was while inspecting an attachment.
-      if (event.target instanceof Element && event.target.closest('.prompt-chip')) event.preventDefault()
+      if (event.target instanceof Element && event.target.closest('.prompt-chip, .path-chip')) event.preventDefault()
     },
     keydown(_view: unknown, event: KeyboardEvent) {
       if (!(event.target instanceof HTMLButtonElement)) return false
@@ -195,6 +212,8 @@ const editorProps = {
     click(_view: unknown, event: MouseEvent) {
       const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.prompt-chip')
       if (button) emit('preview', button.dataset.kind === 'image' ? 'image' : 'paste', Number(button.dataset.id))
+      const path = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.path-chip')
+      if (path) emit('open', path.dataset.path!, path.dataset.token!)
     },
   },
   clipboardTextSerializer(slice: Slice) {
@@ -215,7 +234,16 @@ const editorProps = {
 }
 
 defineExpose({
-  focus: () => editorRef.value?.editor?.commands.focus('end'),
+  focus: focusEnd,
+  restoreFocus() {
+    const view = editorRef.value?.editor?.view
+    if (!view) return
+    // WebKit scrolls the transcript when ProseMirror restores a nonempty DOM selection.
+    const scroller = view.dom.closest<HTMLElement>('.island')?.closest<HTMLElement>('.overflow-y-auto')
+    const top = scroller?.scrollTop
+    view.focus()
+    if (scroller && top !== undefined && scroller.scrollTop !== top) scroller.scrollTop = top
+  },
   withPaste: (content: string) => {
     const state = editorRef.value?.editor?.state
     return state ? promptText(state.tr.insertText(content).doc.toJSON()) : text.value + content
@@ -237,7 +265,8 @@ defineExpose({
     const content = put === word ? [mention] : [mention, { type: 'text', text: put.slice(word.length) }]
     const start = from - (folder ? 1 : length)
     const end = start + (chip ? content.length : caret)
-    editor.chain().focus().insertContentAt({ from: start, to: from + tail }, content).setTextSelection(end).run()
+    if (props.active()) editor.view.focus()
+    editor.chain().insertContentAt({ from: start, to: from + tail }, content).setTextSelection(end).run()
   },
   insert,
 })
@@ -259,7 +288,7 @@ defineExpose({
     :enable-input-rules="['heading', 'blockquote', 'bulletList', 'orderedList', 'codeBlock', 'horizontalRule', 'link', 'composerMarks']"
     :enable-paste-rules="false"
     :editor-props="editorProps"
-    autofocus="end"
+    :autofocus="false"
     class="composer-editor w-full"
     :ui="{
       base: [
@@ -274,7 +303,7 @@ defineExpose({
   >
     <UEditorToolbar
       :editor="editor"
-      :items="toolbar"
+      :items="editor.state.selection.empty ? [] : toolbar"
       :append-to="appendTo"
       layout="bubble"
       size="xs"
@@ -288,7 +317,7 @@ defineExpose({
 .composer-editor { max-height: 15rem; overflow-y: auto; }
 .composer-editor :deep(:is(h1,h2,h3,h4,h5,h6)) { line-height: 1.45; letter-spacing: -.015em; margin-block: .25em; }
 .composer-editor :deep(.mention) { background: color-mix(in srgb, var(--ui-primary) 10%, transparent); border-radius: 4px; padding-inline: .2em; }
-.composer-editor :deep(.prompt-chip) { cursor: pointer; }
+.composer-editor :deep(:is(.prompt-chip, .path-chip)) { cursor: pointer; }
 .composer-editor :deep(:is(.prompt-chip, .path-chip)) {
   display: inline-flex;
   align-items: center;

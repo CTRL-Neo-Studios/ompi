@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The goal's or the loop's controls over the composer, opened from its part of the live line
+// The goal's or the loop's controls, in the popover of its part of the live line
 // (plans/W43-modes.md §3.2, §3.3): what it is working on, and Pause, Resume, Drop or Stop.
 import type { Session } from '~/composables/useSession'
 import { errorText } from '~/utils/background'
@@ -30,8 +30,8 @@ function setBudget(): void {
 
 <template>
   <div
-    v-if="session.modeOpen.value && (goal || loop)"
-    class="mb-2 flex flex-col gap-2 rounded-lg border border-default bg-elevated/50 px-3 py-2 text-sm"
+    v-if="goal || loop"
+    class="flex w-96 max-w-[90vw] flex-col gap-2 px-3 py-2.5 text-sm"
   >
     <template v-if="goal">
       <div class="flex items-start gap-2">

@@ -150,7 +150,10 @@ export function agentsOnFrame(s: AgentsState, f: Frame, at: number): AgentsState
       return list.reduce((acc, p) => put(acc, clock({ ...withProgress(acc.byId[p.id] ?? blank(p.id), p), callId: f.toolCallId }, at)), s)
     }
     case 'irc_message': {
-      const m = { ...f.message.details, at: f.message.timestamp ?? at }
+      const d = f.message.details
+      // To the main conversation: the session saves it, and shows it as a line of its own.
+      if (!('to' in d)) return s
+      const m = { ...d, at: f.message.timestamp ?? at }
       if (s.mail.some(x => x.at === m.at && x.from === m.from && x.to === m.to)) return s
       return { ...s, mail: [...s.mail, m] }
     }

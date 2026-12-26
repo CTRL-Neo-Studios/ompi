@@ -4,6 +4,7 @@
 import { z } from 'zod'
 import { AgentProgress } from './agents'
 import { Dialog, Goal, Message, SlashCommand, ToolResult } from './schema'
+import { TodoPhase } from './todos'
 
 const ui = z.discriminatedUnion('method', [
   z.object({ method: z.literal('cancel'), id: z.string(), targetId: z.string() }),
@@ -35,8 +36,11 @@ const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool_execution_start'), toolCallId: z.string(), toolName: z.string(), args: z.record(z.string(), z.unknown()).catch({}), intent: z.string().optional() }),
   z.object({ type: z.literal('tool_execution_update'), toolCallId: z.string(), toolName: z.string(), partialResult: ToolResult }),
   z.object({ type: z.literal('tool_execution_end'), toolCallId: z.string(), toolName: z.string(), result: ToolResult, isError: z.boolean().optional() }),
+  // The list changed outside the `todo` tool's own result: from code omp ran, `/todo`, `set_todos`.
+  z.object({ type: z.literal('todo_updated'), phases: z.array(TodoPhase) }),
   z.object({ type: z.literal('prompt_result'), id: z.string().optional(), agentInvoked: z.boolean() }),
   z.object({ type: z.literal('session_settled') }),
+  z.object({ type: z.literal('queue_update'), steering: z.array(z.string()), followUp: z.array(z.string()) }),
   z.object({ type: z.literal('command_output'), text: z.string() }),
   z.object({ type: z.literal('available_commands_update'), commands: z.array(SlashCommand) }),
   z.object({ type: z.literal('session_info_update'), title: z.string().optional(), sessionId: z.string() }),
@@ -63,7 +67,11 @@ const events = z.discriminatedUnion('type', [
   // Agents the task tool started (`set_subagent_subscription`), and the messages between them.
   z.object({ type: z.literal('subagent_lifecycle'), payload: z.object({ id: z.string(), index: z.number().catch(0), agent: z.string().catch('task'), status: z.string(), description: z.string().optional(), sessionFile: z.string().optional(), parentToolCallId: z.string().optional() }) }),
   z.object({ type: z.literal('subagent_progress'), payload: z.object({ progress: AgentProgress, sessionFile: z.string().optional(), parentToolCallId: z.string().optional() }) }),
-  z.object({ type: z.literal('irc_message'), message: z.object({ details: z.object({ from: z.string(), to: z.string(), body: z.string() }), timestamp: z.number().optional() }) }),
+  // One to the main conversation comes in the shape omp saves it in, with no receiver.
+  z.object({ type: z.literal('irc_message'), message: z.object({ details: z.union([
+    z.object({ from: z.string(), to: z.string(), body: z.string() }),
+    z.object({ from: z.string(), message: z.string() }),
+  ]), timestamp: z.number().optional() }) }),
 ])
 
 export type Frame

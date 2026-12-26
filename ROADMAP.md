@@ -3,7 +3,7 @@
 The order of work, and the only place it is kept. "Continue" means the top of **Next**.
 
 - **Backlog:** everything not built, unordered, without IDs: `sidenotes/missing-features.md`.
-- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`, `sidenotes/artifact-tabs.md`.
+- **Explorations:** ideas to look into, not agreed work, which may be dropped: `sidenotes/ui-sdk.md`, `sidenotes/tabs.md`, `sidenotes/artifact-tabs.md`, `sidenotes/studio-identity.md`.
 - **Item:** a piece of work agreed on. It gets the next `W` number when it is agreed, including
   requests that arrive mid-stream; the number is never reused or changed.
 - **Parts of an item** carry its ID: `W5.1` is its first phase, `W5.D2` its second decision.
@@ -56,12 +56,24 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W69 | Command safety, omp’s Extended context default with the active input limit, and Favorited above All in the session and resume pickers. Built | [plans/W69-command-safety-and-models.md](plans/W69-command-safety-and-models.md) |
 | W70 | GitHub pull requests from draft to merge in repository-bound tabs. Built; author workflow verified on GitHub, second-account review unverified | [plans/W70-pull-request-workflow.md](plans/W70-pull-request-workflow.md) |
 | W71 | Resolve Git conflicts after a pull or other local operation: take a whole file or combine lines in a full-width Local / Result / Incoming editor. Built | [plans/W71-conflict-resolution.md](plans/W71-conflict-resolution.md) |
+| W72 | Queue and session control: steer or recover queued messages, edit to-dos, save a handoff, reconnect or clear context, and review interrupted work before continuing. Built | [plans/W72-queue-and-session-control.md](plans/W72-queue-and-session-control.md) |
+| W73 | Duplicate saved sessions into new tabs, queue messages by default with Edit and Send now, keep the reading position through questions, and reveal answers and full-height, tighter live reasoning without a trailing glyph. Built | [plans/W73-duplicate-session-and-better-queuing.md](plans/W73-duplicate-session-and-better-queuing.md) |
+| W74 | Separate questions from the queue and draft, add light on Home and New session, a moving Search selection and clearer file drops. Built | [plans/W74-inspira-ui-flavor.md](plans/W74-inspira-ui-flavor.md) |
+| W75 | Faster questions and long code replies, steadier reading through Find and late layout, and draft focus restored across busy tabs. Built; remaining timing and memory targets in backlog §9 | [plans/W75-performance.md](plans/W75-performance.md) |
+| W76 | Configurable text attachments, fit estimates, preview and progressive reading, plus per-model input windows in Settings and the model picker. Built | [plans/W76-attachment-limits-and-model-context.md](plans/W76-attachment-limits-and-model-context.md) |
+| W77 | Composer: drafts that survive a reload, restart or closed tab, one tray for what goes with the message, file chips that open and send chosen lines, and any height. Built | [plans/W77-composer-drafts-and-tray.md](plans/W77-composer-drafts-and-tray.md) |
+| W78 | A calmer workspace: one fold button, a quieter Session view, a clearer tool-calls button, finished layers, and the checks a turn ran beside its changed files. Built | [plans/W78-calmer-workspace.md](plans/W78-calmer-workspace.md) |
+| W79 | What's new, and quick looks: a line where new work starts when you come back, file names in replies that open, and a look at a file or commit on hover. Built | [plans/W79-whats-new-and-quick-looks.md](plans/W79-whats-new-and-quick-looks.md) |
+| W80 | Focus mode: one switch that leaves only the conversation, with the tabs and sessions a rest of the pointer away. omp's browser window enlarges in place and stays live at full width. Built | [plans/W80-focus-mode.md](plans/W80-focus-mode.md) |
+| W81 | Faults from your own use: omp hovers, types whole words and uses ⌘ shortcuts in its browser, and commands that ask questions open in the terminal for you to answer. Checked on omp 19.8.12. Built | [plans/W81-faults-from-use.md](plans/W81-faults-from-use.md) |
+| W82 | omp's keys and room in the context: no key omp presses in its browser reaches ompi or macOS, an app's own shortcuts work, and you choose how a conversation makes room, now or after the turn. Built | [plans/W82-keys-and-context.md](plans/W82-keys-and-context.md) |
+| W83 | What fills the context: the conversation split into tool output, by tool, and everything else; how often it compacted; to-dos changed from code show at once. Built | [plans/W83-what-fills-the-context.md](plans/W83-what-fills-the-context.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| — | Nothing queued | — |
+| — | Nothing planned | |
 
 ## Later
 

@@ -134,6 +134,11 @@ export interface SessionsChanged {
   removed: string[]
 }
 
+/** Why the saved file could only be opened for reading. */
+export type OwnershipBlock
+  = | { reason: 'here', tab: string, message: string }
+    | { reason: 'elsewhere' | 'unknown' | 'interrupted', message: string }
+
 export interface HostStatus {
   handle: number
   phase: Phase
@@ -200,5 +205,7 @@ export interface ContextBreakdown {
   autoCompactBufferTokens: number
   freeTokens: number
   categories: { label: string, tokens: number }[]
+  /** Tool output by tool, largest first, when asked for. omp's estimates. */
+  tools?: { name: string, tokens: number, calls: number }[]
   unavailable?: string
 }

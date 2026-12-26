@@ -6,6 +6,7 @@ import type { Part, ToolView } from './transcript'
 
 const ICONS: Record<string, string> = {
   bash: 'i-lucide-square-terminal',
+  ask_in_terminal: 'i-lucide-square-terminal',
   read: 'i-lucide-file-text',
   write: 'i-lucide-file-plus',
   edit: 'i-lucide-file-pen',
@@ -152,6 +153,7 @@ const VERBS: Record<string, [string, string, string?]> = {
   write: ['Writing', 'Wrote'],
   edit: ['Editing', 'Edited'],
   bash: ['Running', 'Ran'],
+  ask_in_terminal: ['Running', 'Ran'],
   grep: ['Searching for', 'Searched for'],
   glob: ['Finding', 'Found'],
   find: ['Finding', 'Found'],
@@ -165,6 +167,23 @@ const VERBS: Record<string, [string, string, string?]> = {
   // Before its first update a wait doesn't say what it waits on: jobs, agents or messages.
   wait: ['Waiting', 'Waited'],
 }
+
+/** All of a tool's calls together, where its verb needs an object. */
+const CALLS: Record<string, string> = {
+  read: 'Read files',
+  write: 'Wrote files',
+  edit: 'Edited files',
+  bash: 'Ran commands',
+  ask_in_terminal: 'Asked in the terminal',
+  grep: 'Searched text',
+  glob: 'Found files',
+  find: 'Looked for code',
+  web_search: 'Searched the web',
+  browser: 'Used the browser',
+  task: 'Ran tasks',
+  ask: 'Asked you',
+}
+export const callsLabel = (name: string): string => CALLS[name] ?? VERBS[name]?.[1] ?? name
 
 /** Tools whose row names what they read, looked for or opened: that is clearer than why. Any
  *  other call that came with an intent says the intent (plans/W32-work-rows.md W32.D2). */
@@ -464,6 +483,10 @@ function wordsRow(name: string, a: Rec, d: Rec | undefined, output: string, runn
       const verbs = GITLAB[op] ?? (op.startsWith('pipeline_') ? ['Checking the pipeline', 'Checked the pipeline'] as [string, string] : undefined)
       return verbs && { verb: verbs[running ? 0 : 1], subject: ref === undefined || op.startsWith('pipeline_') ? '' : `${op.startsWith('mr_') ? '!' : '#'}${String(ref)}` }
     }
+    case 'read_attachment': {
+      const part = d?.documentRange as Rec | undefined
+      return { verb: both('Reading attachment', 'Read attachment'), subject: str(part?.path) ?? '' }
+    }
     case 'checkpoint':
       return { verb: both('Setting a checkpoint:', 'Set a checkpoint:'), subject: str(a.goal) ?? str(d?.goal) ?? '' }
     case 'rewind':
@@ -517,7 +540,8 @@ export function toolCallView(call: ToolView): ToolCallView {
   const views = evalCell ? recs(evalCell.views).flatMap(v => cellView(v) ?? []) : []
   const cellText = evalCell && (str(evalCell.output) ?? output)
   const code = evalCell && (str(evalCell.code) ?? str(a.code))
-  const exit = call.name === 'bash' ? details?.exitCode : evalCell?.exitCode
+  const shell = call.name === 'bash' || call.name === 'ask_in_terminal'
+  const exit = shell ? details?.exitCode : evalCell?.exitCode
   const problems = problemsOf(details)
   const errors = problems.filter(m => /\berror\b/i.test(m)).length
   const warnings = problems.filter(m => /\bwarn(ing)?\b/i.test(m)).length
@@ -540,7 +564,7 @@ export function toolCallView(call: ToolView): ToolCallView {
     artifact: artifacts[0],
     // A search names what it looked for, not where.
     subject: own?.subject ?? ran?.subject ?? (artifacts.length ? artifacts.map(titleOf).join(', ') : undefined) ?? (call.name === 'grep' ? str(a.pattern) : undefined) ?? str(a.command) ?? str(a.path) ?? patchPath(str(a.input)) ?? str(call.result?.details?.path) ?? str(a.pattern) ?? str(a.query) ?? str(a.url) ?? call.intent ?? '',
-    command: call.name === 'bash' ? str(a.command) : undefined,
+    command: shell ? str(a.command) : undefined,
     content: call.name === 'write' ? str(a.content) : memory?.content ?? commit?.content ?? comment?.content ?? own?.content,
     diff: lines,
     // A commit opens to its hashes and paths; the draft omp printed around them is for the model.
@@ -551,7 +575,7 @@ export function toolCallView(call: ToolView): ToolCallView {
       ...(call.name === 'generate_image' ? recs(details?.images).flatMap(i => (str(i.data) && str(i.mimeType) ? [imageBlock(str(i.data)!, str(i.mimeType)!)] : [])) : []),
     ],
     // A picture says what the call was for; its raw arguments under it would only be noise.
-    rawArgs: ['bash', 'write', 'edit', 'artifact_comments', 'eval', 'web_search'].includes(call.name) || memory || jobs || commit || github || (words && !KEEP_ARGS[call.name]) || call.result?.content.some(b => b.type === 'image') ? undefined : a,
+    rawArgs: shell || ['write', 'edit', 'artifact_comments', 'eval', 'web_search'].includes(call.name) || memory || jobs || commit || github || (words && !KEEP_ARGS[call.name]) || call.result?.content.some(b => b.type === 'image') ? undefined : a,
     jobs,
     commits: commit?.commits,
     pull: github?.pull,

@@ -1,9 +1,13 @@
 <script setup lang="ts">
+// What a finished turn changed, and the checks omp ran on it (plans/W78-calmer-workspace.md §6).
+import type { DropdownMenuItem } from '@nuxt/ui'
+import type { Session } from '~/composables/useSession'
+import type { Check } from '~/utils/omp/checks'
 import type { ChangedFile } from '~/utils/omp/insights'
 import { parseDiff } from '~/utils/omp/tools'
 import { inside } from '~/utils/paths'
 
-const props = defineProps<{ files: ChangedFile[], cwd: string }>()
+const props = defineProps<{ files: ChangedFile[], checks: Check[], session: Session, cwd: string }>()
 const reviewing = ref(false)
 const total = computed(() => {
   let adds = 0
@@ -15,30 +19,71 @@ const total = computed(() => {
   return { adds, dels }
 })
 const short = (path: string) => inside(props.cwd, path) || path
+
+const NAMED = 2
+const ended = (c: Check) => `${c.ok ? 'passed' : 'failed'}${c.stale ? ' before the last edit' : ''}`
+// A failure files changed after may be mended: only one that still stands is in the error colour.
+const failing = (c: Check) => !c.ok && !c.stale
+const show = (c: Check) => revealCall(props.session, c.entryId, c.callId)
+const more = (): DropdownMenuItem[] => props.checks.slice(NAMED).map(c => ({
+  label: `${c.name} ${ended(c)}`,
+  icon: c.ok ? 'i-lucide-check' : 'i-lucide-x',
+  color: failing(c) ? 'error' : undefined,
+  onSelect: () => show(c),
+}))
 </script>
 
 <template>
-  <button
-    type="button"
-    class="turn-changes flex min-h-8 flex-wrap items-center gap-x-2 self-start rounded-md text-[13px] text-muted hover:text-highlighted focus-visible:outline-2"
-    aria-haspopup="dialog"
-    @click="reviewing = true"
-  >
-    <UIcon
-      name="i-lucide-file-diff"
-      class="size-4"
-    />
-    {{ files.length }} {{ files.length === 1 ? 'file' : 'files' }} changed
-    <span
-      v-if="total.adds"
-      class="num text-success"
-    >+{{ total.adds }}</span>
-    <span
-      v-if="total.dels"
-      class="num text-error"
-    >−{{ total.dels }}</span>
-    <span class="rounded-md bg-elevated px-2 py-1 font-medium text-default">Review</span>
-  </button>
+  <div class="flex max-w-full flex-wrap items-center gap-x-3 self-start text-[13px] text-muted">
+    <button
+      type="button"
+      class="turn-changes flex min-h-8 flex-wrap items-center gap-x-2 rounded-md hover:text-highlighted focus-visible:outline-2"
+      aria-haspopup="dialog"
+      @click="reviewing = true"
+    >
+      <UIcon
+        name="i-lucide-file-diff"
+        class="size-4"
+      />
+      {{ files.length }} {{ files.length === 1 ? 'file' : 'files' }} changed
+      <span
+        v-if="total.adds"
+        class="num text-success"
+      >+{{ total.adds }}</span>
+      <span
+        v-if="total.dels"
+        class="num text-error"
+      >−{{ total.dels }}</span>
+      <span class="rounded-md bg-elevated px-2 py-1 font-medium text-default">Review</span>
+    </button>
+    <button
+      v-for="(c, i) in checks.slice(0, NAMED)"
+      :key="i"
+      type="button"
+      class="flex min-h-8 max-w-full items-center gap-1.5 rounded-md text-left focus-visible:outline-2"
+      :class="failing(c) ? 'text-error' : 'hover:text-highlighted'"
+      :title="c.command"
+      @click="show(c)"
+    >
+      <UIcon
+        :name="c.ok ? 'i-lucide-check' : 'i-lucide-x'"
+        class="size-4 shrink-0"
+      />
+      <span class="min-w-0 wrap-anywhere"><span class="font-mono text-xs">{{ c.name }}</span> {{ ended(c) }}</span>
+    </button>
+    <UDropdownMenu
+      v-if="checks.length > NAMED"
+      :items="more()"
+    >
+      <button
+        type="button"
+        class="num min-h-8 rounded-md px-1 hover:text-highlighted focus-visible:outline-2"
+        :aria-label="`${checks.length - NAMED} more checks`"
+      >
+        +{{ checks.length - NAMED }}
+      </button>
+    </UDropdownMenu>
+  </div>
   <UModal
     v-if="reviewing"
     default-open

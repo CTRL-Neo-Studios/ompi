@@ -77,7 +77,8 @@ Drawn in [mockups/W34-browser-pip.svg](mockups/W34-browser-pip.svg).
 
 - A small window over the conversation, at the bottom right above the composer, 320 by 240 to
   start. It shows the page omp is working in now. Its head: a dot that is the accent while omp
-  acts in the page, the tab's name and the site; Expand (into the sidebar's tab, larger);
+  acts in the page, the tab's name and the site; Expand (into the sidebar's tab, larger; since
+  [W80](W80-focus-mode.md) it fills the conversation, and the menu has the sidebar);
   Hide; a menu with the tab's other pages (when omp has several), Open in your browser, Copy
   address.
 - It is the real page: the user scrolls, clicks, selects and types in it. omp's next look sees

@@ -158,7 +158,7 @@ Drawn in [mockups/W42-composer.svg](mockups/W42-composer.svg).
 | W42.6 | Magic keywords, Find | Tests; the harness |
 | W42.7 | README, the backlog | The full checks; the built app |
 
-**Not in W42:** dictation and live voice; double Escape; model tags beyond the `^` list; a
+**Not in W42:** live voice; double Escape; model tags beyond the `^` list; a
 mention as a chip inside the text while writing (W15.D3 stands); templates answered aside;
 `/skill:` mid-sentence; how steering is delivered.
 

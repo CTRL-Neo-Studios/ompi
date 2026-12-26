@@ -42,6 +42,7 @@ export function useActions(scope: Ref<string>) {
   const move = useMoveSession()
   const tools = useSessionTools()
   const collab = useOpenCollab()
+  const clearContext = useClearContext()
   const pluginViews = usePluginViews()
   const livePages = useLivePages()
 
@@ -120,6 +121,8 @@ export function useActions(scope: Ref<string>) {
           { label: 'Change model…', icon: 'i-lucide-cpu', kbds: kbds('model'), onSelect: () => u.modelPickerRequest.value++ },
           { label: 'Go to message…', icon: 'i-lucide-text-search', kbds: kbds('goToMessage'), children: promptItems(s.items.value) },
           { label: 'Show the outline', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') },
+          ...(newsOf(s) ? [{ label: 'Go to what\'s new', icon: 'i-lucide-arrow-up', onSelect: () => revealEntry(newsOf(s)!.entryId) }] : []),
+          toolCallsItem(s),
           // The page omp acted in last, live in its sidebar tab (plans/W34-browser-pip.md §3.4); else the Browser view.
           {
             label: 'Show omp\'s browser',
@@ -134,7 +137,9 @@ export function useActions(scope: Ref<string>) {
             icon: 'i-lucide-shield',
             children: SCOPES.map(sc => ({ label: sc.label, description: sc.description, icon: sc.icon, onSelect: () => s.setScope(sc.value) })),
           },
-          { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.prompt('/compact') },
+          { label: 'Compact context', icon: 'i-lucide-shrink', onSelect: () => s.makeRoom({ how: 'summary' }) },
+          { label: 'Clear context…', suffix: '/clear', icon: 'i-lucide-history', disabled: !s.context.idle.value || s.controlBusy.value, onSelect: () => clearContext(s, () => tabs.activeSession.value === s) },
+          { label: 'Reconnect to provider', suffix: '/fresh', icon: 'i-lucide-refresh-cw', disabled: !s.context.idle.value || s.controlBusy.value || !s.context.reconnectSupported.value, onSelect: () => s.context.reconnect(() => tabs.activeSession.value === s) },
           { label: 'Show what this session loads', icon: 'i-lucide-layers', onSelect: () => openView('loaded') },
           { label: 'Show the agents', icon: 'i-lucide-bot', disabled: !s.agents.value.length, onSelect: () => openView('agents') },
           { label: 'Open the terminal', icon: 'i-lucide-square-terminal', kbds: kbds('terminal'), onSelect: () => openView('terminal') },
@@ -152,12 +157,12 @@ export function useActions(scope: Ref<string>) {
           ...pluginViews.views.value.map(v => ({ label: `Show ${v.title}`, suffix: v.plugin, icon: v.icon, onSelect: () => openView('plugin-view', v.key) })),
           { label: 'Review changes…', icon: 'i-lucide-scan-search', disabled: s.streaming.value, onSelect: () => s.prompt('/review') },
           { label: 'Forget remembered approvals', icon: 'i-lucide-eraser', onSelect: () => s.prompt('/forget-approvals') },
-          { label: 'Fork session', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
+          { label: 'Fork session', description: 'Continue in this tab', icon: 'i-lucide-git-fork', onSelect: () => s.fork() },
           { label: 'Move to a new worktree…', icon: 'i-lucide-git-branch-plus', onSelect: () => move.toWorktree(s) },
           { label: 'Move to another project…', icon: 'i-lucide-folder-input', onSelect: () => move.toFolder(s) },
           // Pin, export, share, copy (plans/W50-sessions.md §3.2), once omp has written the file.
-          ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
-          { label: 'Abort', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value, onSelect: () => s.abort() },
+          ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : [tools.duplicateItem()]),
+          { label: s.queueSupported.value ? 'Stop and take back queued messages' : 'Stop · queued input may start another turn', icon: 'i-lucide-square', kbds: kbds('stop'), disabled: !s.streaming.value || s.controlBusy.value, onSelect: () => s.stopAndRecover() },
         ],
       })
       const bySource = new Map<string, CommandPaletteItem[]>()
@@ -197,7 +202,8 @@ export function useActions(scope: Ref<string>) {
       items: [
         { label: 'Settings', icon: 'i-lucide-settings', kbds: kbds('settings'), onSelect: () => tabs.open({ kind: 'settings' }) },
         { label: 'Usage', icon: 'i-lucide-gauge', onSelect: () => (u.usageOpen.value = true) },
-        { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: kbds('sidebar'), onSelect: () => (u.sidebarCollapsed.value = !u.sidebarCollapsed.value) },
+        { label: 'Toggle sessions sidebar', icon: 'i-lucide-panel-left', kbds: kbds('sidebar'), onSelect: toggleSessions },
+        ...(tabs.active.value?.kind === 'session' ? [{ label: u.focus.value ? 'Leave focus mode' : 'Focus mode', icon: 'i-lucide-focus', kbds: kbds('focus'), onSelect: () => (u.focus.value = !u.focus.value) }] : []),
         ...(tabs.active.value?.kind === 'session' ? [{ label: 'Toggle details sidebar', icon: 'i-lucide-panel-right', kbds: kbds('details'), onSelect: () => (u.sidePanelOpen.value = !u.sidePanelOpen.value) }] : []),
         { label: 'Refresh sessions', icon: 'i-lucide-refresh-cw', onSelect: () => ws.refresh() },
       ],

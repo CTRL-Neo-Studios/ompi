@@ -63,12 +63,15 @@ impl Events for AppHandle {
 pub struct SpawnArgs {
     /// The omp executable and the environment it runs in (from discovery, or a fake in tests).
     pub program: PathBuf,
+    pub omp_version: String,
     pub env: HashMap<String, String>,
     /// Stable per-tab key from the webview. A reloaded webview reattaches to the process it
     /// already owns instead of spawning a duplicate omp for the same tab.
     pub key: String,
     pub cwd: String,
     pub resume: Option<String>,
+    /// Only on the one launch creating a copy; `key` is its new session id.
+    pub fork: Option<String>,
     pub model: Option<String>,
     /// `--api-key` for `model`'s provider (see `OpenArgs::api_key`).
     pub api_key: Option<String>,
@@ -81,8 +84,12 @@ pub struct SpawnArgs {
 
 struct Proc {
     key: String,
+    omp_version: String,
+    session_id: Option<String>,
     stdin: mpsc::UnboundedSender<String>,
     pending: HashMap<String, oneshot::Sender<Box<RawValue>>>,
+    /// A duplicate reads this writer's saved revision without accepting mutations or closing it.
+    snapshot: Arc<tokio::sync::Mutex<()>>,
     dialogs: Vec<(String, String)>,
     /// The bridge's notes on approvals about to open, `(title, tag)`, oldest first. Each tags the
     /// next `select` with that title. Capped: a note whose dialog never opens must not pile up.
@@ -129,6 +136,39 @@ impl Host {
         out
     }
 
+    pub fn owner(&self, id: &str) -> Option<String> {
+        self.procs.lock().values().find(|p| p.phase != Phase::Exited && p.session_id.as_deref() == Some(id)).map(|p| p.key.clone())
+    }
+
+    pub fn omp_version(&self, handle: u64) -> Option<String> {
+        self.procs.lock().get(&handle).map(|p| p.omp_version.clone())
+    }
+
+    /// Serialize session opens across tab keys, including aliases of a file. The process gate
+    /// below still handles new sessions, which don't have a saved identity.
+    pub async fn reserve(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.session_gate(id).lock_owned().await
+    }
+
+    fn session_gate(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut gates = self.opening.lock();
+        gates.retain(|_, g| Arc::strong_count(g) > 1);
+        gates.entry(format!("session:{id}")).or_default().clone()
+    }
+
+    pub(crate) fn try_reserve(&self, id: &str) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+        self.session_gate(id).try_lock_owned().map_err(|_| "This session is already being opened or duplicated.".into())
+    }
+
+    pub(crate) fn hold_idle(&self, handle: u64) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+        let mut procs = self.procs.lock();
+        let p = live(&mut procs, handle)?;
+        if p.phase != Phase::Idle || !p.settled || !p.dialogs.is_empty() || !p.pending.is_empty() {
+            return Err("Wait for this session to finish its pending work before duplicating it.".into());
+        }
+        p.snapshot.clone().try_lock_owned().map_err(|_| "This session is closing or being duplicated.".into())
+    }
+
     /// The running process opened under `key`, if any.
     pub fn live_handle(&self, key: &str) -> Option<u64> {
         self.procs.lock().iter().find(|(_, p)| p.key == key && p.phase != Phase::Exited).map(|(h, _)| *h)
@@ -157,15 +197,16 @@ impl Host {
         if let Some(file) = &args.resume {
             self.wait_closed(file).await;
         }
-        // omp writes a session's file with its first message. A session nothing was sent to (a
-        // new one reopened after a restart, or stopped by the idle reaper) has no file to resume,
-        // and `--resume` on a missing file fails: it starts as a new session instead. Checked
-        // after the wait, which a closing process may end by writing the file.
-        let resume = args.resume.as_deref().filter(|f| std::path::Path::new(f).exists());
+        // Only the caller knows whether a file was ever written. A missing saved file must
+        // fail, even if it disappeared between checking the lease and launching omp.
+        let resume = args.resume.as_deref();
         let mut cmd = crate::omp::command(&args.program);
         cmd.args(["--mode", "rpc-ui"]);
         if let Some(f) = resume {
             cmd.args(["--resume", f]);
+        }
+        if let Some(f) = &args.fork {
+            cmd.args(["--fork", f, "--session-id", &args.key]);
         }
         // With `--resume`, an explicit model replaces the session's own: how a session whose
         // model omp can no longer restore is opened again.
@@ -205,8 +246,11 @@ impl Host {
             handle,
             Proc {
                 key: args.key.clone(),
+                omp_version: args.omp_version,
+                session_id: None,
                 stdin: tx,
                 pending: HashMap::new(),
+                snapshot: Arc::default(),
                 dialogs: Vec::new(),
                 approval_tags: VecDeque::new(),
                 status_frames: HashMap::new(),
@@ -260,7 +304,7 @@ impl Host {
             (r#"{"type":"set_event_filter","events":null,"messageUpdates":"delta"}"#, "enable delta updates"),
             (r#"{"type":"set_ask_dialog","enabled":true}"#, "enable ask dialogs"),
         ] {
-            let reply = self.request(handle, cmd.to_string()).await?;
+            let reply = self.request(handle, cmd.to_string()).await.map_err(|e| self.fail(handle, e))?;
             if !is_success(&reply) {
                 return Err(self.fail(handle, format!("omp refused to {what}: {}", reply.get())));
             }
@@ -295,6 +339,9 @@ impl Host {
         {
             let mut procs = self.procs.lock();
             let p = live(&mut procs, handle)?;
+            if !kind.starts_with("get_") && p.snapshot.try_lock().is_err() {
+                return Err("Wait for this session to finish duplicating.".into());
+            }
             insert_id(&mut cmd, &id)?;
             p.pending.insert(id.clone(), tx);
             p.stdin.send(cmd).map_err(|_| "session process stdin is closed")?;
@@ -314,6 +361,9 @@ impl Host {
     pub fn send(&self, handle: u64, frame: String) -> Result<(), String> {
         let mut procs = self.procs.lock();
         let p = live(&mut procs, handle)?;
+        if p.snapshot.try_lock().is_err() {
+            return Err("Wait for this session to finish duplicating.".into());
+        }
         if let Some(id) = dialog_response_id(&frame) {
             p.dialogs.retain(|(d, _)| d != &id);
         }
@@ -361,10 +411,12 @@ impl Host {
     /// Re-read `get_state.sessionFile`; `new_session` and `fork` move a process to another file.
     pub async fn refresh_session_file(&self, events: &dyn Events, handle: u64) {
         let Ok(raw) = self.request(handle, r#"{"type":"get_state"}"#.into()).await else { return };
-        let file = session_file_of(&raw);
+        let Some(data) = session_identity(&raw) else { return };
+        let file = data.session_file;
         let status = {
             let mut procs = self.procs.lock();
             let Some(p) = procs.get_mut(&handle) else { return };
+            p.session_id = data.session_id;
             if p.session_file == file {
                 return;
             }
@@ -377,11 +429,14 @@ impl Host {
     /// Close stdin: omp rejects pending dialogs, drains accepted commands and exits 0. Until it
     /// has, its session file is marked closing (`wait_closed`).
     pub async fn close(&self, handle: u64) {
+        let gate = self.procs.lock().get(&handle).map(|p| p.snapshot.clone());
+        let Some(gate) = gate else { return };
+        let _guard = gate.lock().await;
         // omp names a new session's file only once it has written one, after the first turn, so
         // the file may be unknown here: ask, briefly, so a reopen can wait for this process.
         let unknown = self.procs.lock().get(&handle).is_some_and(|p| p.session_file.is_none() && p.phase != Phase::Exited);
         let asked = if unknown {
-            self.request_within(handle, r#"{"type":"get_state"}"#.into(), Duration::from_secs(2)).await.ok().and_then(|raw| session_file_of(&raw))
+            self.request_within(handle, r#"{"type":"get_state"}"#.into(), Duration::from_secs(2)).await.ok().and_then(|raw| session_identity(&raw)?.session_file)
         } else {
             None
         };
@@ -408,7 +463,7 @@ impl Host {
 
     /// Wait for the process closing `file`, if any, to exit. Bounded: `wait_or_kill` ends it
     /// within the shutdown grace.
-    async fn wait_closed(&self, file: &str) {
+    pub(crate) async fn wait_closed(&self, file: &str) {
         let Some(mut rx) = self.closing.lock().get(&file_key(file)).map(|tx| tx.subscribe()) else { return };
         let _ = tokio::time::timeout(SHUTDOWN_GRACE + Duration::from_secs(2), rx.wait_for(|done| *done)).await;
     }
@@ -436,7 +491,7 @@ impl Host {
             .procs
             .lock()
             .iter()
-            .filter(|(_, p)| !p.visible && p.settled && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() >= after)
+            .filter(|(_, p)| !p.visible && p.settled && p.phase == Phase::Idle && p.dialogs.is_empty() && p.settled_since.elapsed() >= after && p.snapshot.try_lock().is_ok())
             .map(|(h, _)| *h)
             .collect();
         for h in stale {
@@ -533,6 +588,16 @@ impl Host {
             "agent_start" => self.set_phase(events, handle, Phase::Streaming),
             "agent_end" if head.is_terminal != Some(false) => self.set_phase(events, handle, Phase::Idle),
             _ => {}
+        }
+        // Both pending requests and unsolicited events cross IPC. Filter after reassembly and
+        // before taking the process lock, so a large history reply doesn't block other tabs.
+        match crate::frame::for_webview(raw.get()) {
+            Ok(std::borrow::Cow::Borrowed(_)) => {}
+            Ok(std::borrow::Cow::Owned(clean)) => match RawValue::from_string(clean) {
+                Ok(filtered) => raw = filtered,
+                Err(_) => return self.forward_error(handle, "couldn't prepare the message for display"),
+            },
+            Err(_) => return self.forward_error(handle, "couldn't prepare the message for display"),
         }
         let mut status_change = None;
         let channel = {
@@ -656,18 +721,20 @@ fn live(procs: &mut HashMap<u64, Proc>, handle: u64) -> Result<&mut Proc, String
     Ok(p)
 }
 
-/// `get_state`'s `sessionFile`, if the reply has one.
-fn session_file_of(raw: &RawValue) -> Option<String> {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Identity {
+    pub session_file: Option<String>,
+    pub session_id: Option<String>,
+}
+
+pub(crate) fn session_identity(raw: &RawValue) -> Option<Identity> {
     #[derive(serde::Deserialize)]
-    struct S {
-        data: Option<D>,
+    struct State {
+        success: bool,
+        data: Option<Identity>,
     }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct D {
-        session_file: Option<String>,
-    }
-    serde_json::from_str::<S>(raw.get()).ok().and_then(|s| s.data).and_then(|d| d.session_file)
+    serde_json::from_str::<State>(raw.get()).ok().filter(|s| s.success)?.data
 }
 
 /// One spelling per session file: omp and the index may name the same file through a symlink.

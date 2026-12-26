@@ -60,10 +60,12 @@ fn fake(scenario: &str) -> SpawnArgs {
     SpawnArgs {
         // Windows can't run a `#!` script: `fake-omp.cmd` hands it to bun.
         program: root().join(if cfg!(windows) { "test/fake-omp.cmd" } else { "test/fake-omp.ts" }),
+        omp_version: "19.8.6".into(),
         env,
         key: format!("test-{}", KEY.fetch_add(1, Ordering::Relaxed)),
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
         resume: None,
+        fork: None,
         model: None,
         api_key: None,
         extra_dirs: vec![],
@@ -101,6 +103,21 @@ async fn opens_and_negotiates() {
 }
 
 #[tokio::test]
+async fn owner_follows_the_running_id_not_the_requested_file() {
+    let host = Arc::new(Host::default());
+    let mut args = fake("recordings/omp-19.4.4-turn.jsonl");
+    args.resume = Some("/work/sessions/other.jsonl".into());
+    let key = args.key.clone();
+    let h = host.open(Arc::new(Seen::default()), args).await.unwrap();
+    let id = "01a24446-fd4d-75e6-a168-5f6c882482e8";
+    assert_eq!(host.owner(id), Some(key));
+    assert!(host.owner("other").is_none());
+    assert_eq!(host.omp_version(h).as_deref(), Some("19.8.6"));
+    host.close(h).await;
+    assert!(host.owner(id).is_none());
+}
+
+#[tokio::test]
 async fn streams_a_recorded_turn() {
     let host = Arc::new(Host::default());
     let seen = Arc::new(Seen::default());
@@ -122,6 +139,10 @@ async fn streams_a_recorded_turn() {
     let end = seen.frames_of("message_end");
     let last = end.last().expect("message_end");
     assert_eq!(last["message"]["role"], "assistant");
+    assert!(last["message"]["providerPayload"].is_null());
+    assert!(last["message"]["responseId"].is_string());
+    let finished = seen.frames_of("agent_end");
+    assert!(finished[0]["messages"][1]["providerPayload"].is_null());
     let final_text: String = last["message"]["content"]
         .as_array()
         .unwrap()
@@ -135,7 +156,10 @@ async fn streams_a_recorded_turn() {
 
     let entries = host.request(h, r#"{"type":"get_entries"}"#.into()).await.unwrap();
     assert!(is_success(&entries));
-    assert!(data(&entries)["entries"].as_array().is_some_and(|e| !e.is_empty()));
+    let page = data(&entries);
+    let reply = page["entries"].as_array().unwrap().iter().find(|e| e["message"]["role"] == "assistant").unwrap();
+    assert_eq!(reply["message"]["responseId"], last["message"]["responseId"]);
+    assert!(reply["message"]["providerPayload"].is_null());
 
     host.close(h).await;
 }
@@ -236,9 +260,7 @@ async fn reopening_a_file_waits_for_its_closing_process() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_session_file_never_written_starts_a_new_session() {
-    // omp writes the file with the first message: a session reopened before one was sent has
-    // a file name and no file, and `--resume` on it would fail.
+async fn a_missing_saved_target_never_silently_starts_a_new_session() {
     let host = Arc::new(Host::default());
     let log = std::env::temp_dir().join(format!("ompi-host-argv-{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -247,9 +269,45 @@ async fn a_session_file_never_written_starts_a_new_session() {
     args.resume = Some("/work/sessions/never-written.jsonl".into());
     let h = host.open(Arc::new(Seen::default()), args).await.unwrap();
     let logged = std::fs::read_to_string(&log).unwrap();
-    assert!(!logged.contains("--resume"), "omp was asked to resume a missing file: {logged}");
+    assert!(logged.contains("--resume") && logged.contains("never-written.jsonl"), "lost the selected file: {logged}");
     host.close(h).await;
     let _ = std::fs::remove_file(&log);
+}
+
+#[tokio::test]
+async fn a_duplicate_opens_the_spaced_source_as_a_fork_not_a_resume() {
+    let host = Arc::new(Host::default());
+    let log = std::env::temp_dir().join(format!("ompi-fork-argv-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let mut args = fake("idle.jsonl");
+    let source = "/work with spaces/sessions/source --resume other.jsonl";
+    let key = "3d11b827-abca-4bbb-8aaa-2bf2cde7306d";
+    args.env.insert("FAKE_OMP_LOG".into(), log.to_string_lossy().into_owned());
+    args.key = key.into();
+    args.fork = Some(source.into());
+    let h = host.open(Arc::new(Seen::default()), args).await.unwrap();
+    host.close(h).await;
+    let logged = std::fs::read_to_string(&log).unwrap();
+    let _ = std::fs::remove_file(&log);
+    let launch: serde_json::Value = serde_json::from_str(logged.lines().next().unwrap()).unwrap();
+    assert_eq!(launch["argv"], serde_json::json!(["--mode", "rpc-ui", "--fork", source, "--session-id", key]));
+}
+
+#[tokio::test]
+async fn an_idle_snapshot_excludes_other_duplicates_sends_switches_and_close() {
+    let host = Arc::new(Host::default());
+    let h = host.open(Arc::new(Seen::default()), fake("idle.jsonl")).await.unwrap();
+    let snapshot = host.hold_idle(h).unwrap();
+    assert!(host.hold_idle(h).is_err());
+    assert!(host.send(h, r#"{"type":"prompt","message":"wrong turn"}"#.into()).is_err());
+    assert!(host.request(h, r#"{"type":"new_session"}"#.into()).await.is_err());
+    let closing = host.close(h);
+    tokio::pin!(closing);
+    assert!(tokio::time::timeout(Duration::from_millis(20), &mut closing).await.is_err());
+    assert_eq!(host.status(h).unwrap().phase, Phase::Idle);
+    drop(snapshot);
+    closing.await;
+    assert!(host.status(h).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -374,10 +432,12 @@ async fn a_real_omp_starts_a_session_with_the_bridge() {
     std::fs::create_dir_all(&cwd).unwrap();
     let args = SpawnArgs {
         program: omp.info.path.clone().into(),
+        omp_version: omp.info.version.clone(),
         env: omp.env.clone(),
         key: "real".into(),
         cwd: cwd.to_string_lossy().into_owned(),
         resume: None,
+        fork: None,
         model: None,
         api_key: None,
         extra_dirs: vec![],

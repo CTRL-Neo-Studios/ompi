@@ -70,6 +70,14 @@ describe('@ mentions', () => {
     ])
   })
 
+  test('an old clipped preview never claims the entire file was attached', () => {
+    const path = 'notes.txt'
+    for (const notice of ['Showing lines 1-1505 of 2047. Use :1506- to continue', 'Line 1 is 60KB, exceeds 50KB limit. Showing first 50KB of the line.']) {
+      const kind = readKind({ path, content: `[notes.txt#0127]\n1:one\n\n[${notice}]` })
+      expect(chipOf({ kind, lines: 2047 }, path)).toMatchObject({ warn: true, note: 'partially attached' })
+    }
+  })
+
   test('what omp did with each mention, in the chip\'s words', () => {
     // As omp 19.4's `fileMention` message has them (plans/W15 §6).
     expect(readKind({ path: 'notes.txt', content: '[notes.txt#0127]\n1:one' })).toBe('file')

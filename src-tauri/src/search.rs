@@ -212,7 +212,8 @@ mod tests {
     }
 
     fn session(d: &Path, name: &str, lines: &[String]) -> String {
-        let path = d.join(format!("sessions/-proj/{name}.jsonl"));
+        // Joined one by one: Windows gives them back with its own separator.
+        let path = d.join("sessions").join("-proj").join(format!("{name}.jsonl"));
         let mut text = format!("{{\"type\":\"session\",\"id\":\"{name}\",\"cwd\":\"/p\"}}\n");
         for l in lines {
             text += l;

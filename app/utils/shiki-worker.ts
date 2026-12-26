@@ -59,6 +59,22 @@ export const startShiki = (): Highlight =>
   (shared ??= viaWorker(new Worker(new URL('../workers/shiki.ts', import.meta.url), { type: 'module' })))
 
 let reported = false
+// Don't hold the answer behind a multi-second tokenization or send tens of thousands of
+// spans through the Markdown renderer. OmpPre shows the source first and colours visible lines.
+function deferLargeFences(node: Node) {
+  if (!Array.isArray(node)) return
+  if (node[0] === 'pre') {
+    const code = node[2]
+    const language = node[1].language
+    if (!Array.isArray(code) || code[0] !== 'code' || code.length !== 3 || typeof code[2] !== 'string'
+      || code[2].length < 32_768 || language === 'svg' || language === 'mermaid') return
+    node[1].deferredCode = code[2]
+    node.length = 2
+    return
+  }
+  for (let i = 2; i < node.length; i++) deferLargeFences(node[i] as Node)
+}
+
 /** The `shiki` plugin, highlighting through `highlight` (the app's worker unless given). A failure
  *  leaves the code plain and is logged once (D2): falling back to the main thread would bring
  *  back the freezes. */
@@ -71,6 +87,10 @@ export function shikiPlugin(highlight: Highlight = nodes => startShiki()(nodes))
       const kept = state.reusableNodes?.length ?? 0
       const fresh = state.tree.nodes.slice(kept)
       if (!fresh.length) return
+      if (state.markdown.length >= 32_768) {
+        for (const node of fresh) deferLargeFences(node)
+        if (fresh.every(n => Array.isArray(n) && n[1].deferredCode)) return
+      }
       try {
         state.tree = { ...state.tree, nodes: [...state.tree.nodes.slice(0, kept), ...await highlight(fresh)] }
       }

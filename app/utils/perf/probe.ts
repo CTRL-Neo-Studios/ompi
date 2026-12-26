@@ -5,15 +5,23 @@ import type { NuxtApp } from '#app'
 import { invoke } from '@tauri-apps/api/core'
 import type { Editor } from '@tiptap/core'
 import type { ComponentPublicInstance, VNode } from 'vue'
+import { PhysicalPosition } from '@tauri-apps/api/dpi'
+import { useDropRouter } from '~/composables/useDropRouter'
 import { useSettings } from '~/composables/useSettings'
 import { useTabs } from '~/composables/useTabs'
 import { openView, useUi } from '~/composables/useUi'
 import { useWorkspaces, workspaceId } from '~/composables/useWorkspaces'
 import { host } from '~/utils/omp/host'
 import { enablePerf, perfSpan } from '~/utils/perf'
+import { isWindows } from '~/utils/platform'
 import type { Layout } from '~/utils/settings'
 import { STREAM_PAGE, pasteText, streamOf } from './streams'
 import type { Stream } from './streams'
+import { queueActions } from './queue-actions'
+import { manyTabs, recovery } from './tabs'
+
+// Shared by the native scenarios; this module only loads for an opted-in run.
+export { composer, feeds, frames, heapMB, nextFrame, nodes, painted, reset, round, settle, shown, sleep, stats, stream, transcript, type, waitFor, wheelTo }
 
 export interface RunConfig {
   name: string
@@ -63,11 +71,12 @@ const OFF_CSS: Record<string, string> = {
   blur: '*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
   // The canvas stops painting; its JS loop runs on unless it checks `perfOff('field')`.
   field: '.field-under{display:none!important}',
-  // `--rim` is written inline on `.island` and drawn by its `::after`; the write itself goes on
+  // `--rim` is written inline on `.composer` and drawn by its `::after`; the write itself goes on
   // unless the field checks `perfOff('rim')`.
-  rim: '.island{--rim:none!important}.island::after{display:none!important}',
+  rim: '.composer{--rim:none!important}.composer::after{display:none!important}',
   fade: '.comark-fade,.comark-fade-marker::marker{animation:none!important}',
   layer: '.view-in,.view-enter-active{will-change:auto!important;animation:none!important}',
+  motion: '*,*::before,*::after{transition:none!important;animation:none!important}',
   acts: '.acts{display:none!important}',
   // `useField` switches to the static patch and `useLightsRow` stops the worker.
   life: '',
@@ -125,7 +134,7 @@ const feeds = new Map<number, (raw: unknown) => void>()
 /** What a workload measured beyond the common fields (latencies by step, counts), by name. */
 let detail: Record<string, unknown> = {}
 
-function reset(): void {
+function reset(): Record<string, unknown> {
   frames.length = 0
   frameAt.length = 0
   inputs.length = 0
@@ -145,6 +154,7 @@ function reset(): void {
   sinceWall = Date.now()
   idleWho = undefined
   detail = {}
+  return detail
 }
 
 function report() {
@@ -157,6 +167,9 @@ function report() {
     engine: navigator.userAgent,
     build,
     preset: document.documentElement.dataset.preset,
+    viewport: [innerWidth, innerHeight, devicePixelRatio],
+    tabs: useTabs().tabs.value.length,
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     off: offNow,
     workload: current?.workload ?? 'manual',
     frames: { ...f, over16: over(16.7), over33: over(33.4), over50: over(50) },
@@ -452,12 +465,22 @@ async function type(chars = 200, perSecond = 12): Promise<void> {
   const box = composer()
   const t0 = performance.now()
   let k = 0
-  for (const key of TYPED.repeat(Math.ceil(chars / TYPED.length)).slice(0, chars)) {
+  const expected = TYPED.repeat(Math.ceil(chars / TYPED.length)).slice(0, chars)
+  for (const key of expected) {
     const due = t0 + (k++ * 1000) / perSecond
     await sleep(Math.max(0, due - performance.now()))
     press(box, key, due, inputs)
   }
+  await nextFrame()
+  const value = box.el instanceof HTMLTextAreaElement ? box.el.value : box.el.textContent
+  if (document.activeElement !== box.el || value !== expected) throw new Error('Typing lost focus or changed the draft')
   box.clear()
+}
+
+/** A synthetic wheel has no default action. Supply its movement, not a bare programmatic jump. */
+function wheelTo(el: HTMLElement, top: number) {
+  el.dispatchEvent(new WheelEvent('wheel', { deltaY: top - el.scrollTop, bubbles: true }))
+  el.scrollTo({ top, behavior: 'instant' })
 }
 
 /** Scroll `el` (the transcript in front by default) to one end at `step` px per frame for at most
@@ -469,11 +492,11 @@ async function scroll(seconds: number, el = shown('.island')?.closest<HTMLElemen
   const down = atTop()
   const until = performance.now() + seconds * 500
   while (!(down ? atEnd() : atTop()) && performance.now() < until) {
-    el.scrollTo({ top: el.scrollTop + (down ? step : -step), behavior: 'instant' })
+    wheelTo(el, el.scrollTop + (down ? step : -step))
     await nextFrame()
   }
   while (!(down ? atTop() : atEnd())) {
-    el.scrollTo({ top: el.scrollTop + (down ? -step : step), behavior: 'instant' })
+    wheelTo(el, el.scrollTop + (down ? -step : step))
     await nextFrame()
   }
 }
@@ -558,7 +581,7 @@ function watchTranscript(el: HTMLElement, log: HTMLElement) {
  *  until the top with nothing more to mount or `seconds`, then back to the end (at most `seconds`).
  *  Frame times of each half apart (`up`, `down`: down has everything mounted on the way up), and
  *  at the turn: DOM nodes, components and blocks mounted. */
-async function scrollAll(seconds: number, step: number): Promise<void> {
+async function scrollAll(seconds: number, step: number, sample = false): Promise<void> {
   const { el, log } = transcript()
   const w = watchTranscript(el, log)
   const t0 = performance.now()
@@ -566,16 +589,32 @@ async function scrollAll(seconds: number, step: number): Promise<void> {
   const atEnd = () => el.scrollTop + el.clientHeight >= el.scrollHeight - 1
   let from = frames.length
   for (const until = t0 + seconds * 1000; !atTop() && performance.now() < until;) {
-    el.scrollTo({ top: el.scrollTop - step, behavior: 'instant' })
+    wheelTo(el, el.scrollTop - step)
     await nextFrame()
   }
-  Object.assign(detail, { up: stats(frames.slice(from)), upMs: round(performance.now() - t0), reachedTop: atTop(), nodesAtTurn: nodes(), componentsAtTurn: components(), blocksAtTurn: w.blocks() })
+  // A bounded run reads both ends at normal speed. Time the intervening jump separately.
+  const up = stats(frames.slice(from))
+  const upMs = round(performance.now() - t0)
+  if (sample && !atTop()) {
+    const jump = performance.now()
+    while (!atTop() && performance.now() - jump < 30000) {
+      wheelTo(el, 0)
+      await nextFrame()
+    }
+    detail.jumpMs = round(performance.now() - jump)
+  }
+  Object.assign(detail, { up, upMs, reachedTop: atTop(), nodesAtTurn: nodes(), componentsAtTurn: components(), blocksAtTurn: w.blocks() })
   from = frames.length
   for (const until = performance.now() + seconds * 1000; !atEnd() && performance.now() < until;) {
-    el.scrollTo({ top: el.scrollTop + step, behavior: 'instant' })
+    wheelTo(el, el.scrollTop + step)
     await nextFrame()
   }
   detail.down = stats(frames.slice(from))
+  if (sample && !atEnd()) {
+    wheelTo(el, el.scrollHeight)
+    await sleep(1500)
+  }
+  detail.returnedToEnd = atEnd()
   w.finish()
 }
 
@@ -593,16 +632,17 @@ async function scrollJump(seconds: number): Promise<void> {
   }
   const start = performance.now()
   const from = frames.length
-  el.scrollTo({ top: 0, behavior: 'instant' })
+  wheelTo(el, 0)
   // Each mount above holds the view where it was: dragging to the top again is what a user does.
   while (w.more() && performance.now() - start < seconds * 1000) {
     await nextFrame()
-    if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: 'instant' })
+    if (el.scrollTop > 0) wheelTo(el, 0)
   }
-  Object.assign(detail, { toTopMs: round(performance.now() - start), reachedTop: !w.more(), topLongest: round(Math.max(0, ...frames.slice(from))), nodesAtTop: nodes(), componentsAtTop: components(), blocksAtTop: w.blocks() })
+  Object.assign(detail, { toTopMs: round(performance.now() - start), reachedTop: !w.more() && el.scrollTop <= 1, topLongest: round(Math.max(0, ...frames.slice(from))), nodesAtTop: nodes(), componentsAtTop: components(), blocksAtTop: w.blocks() })
   await sleep(1500)
-  detail.middleLongest = await longestAfter(() => el.scrollTo({ top: el.scrollHeight / 2, behavior: 'instant' }))
-  detail.endLongest = await longestAfter(() => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }))
+  detail.middleLongest = await longestAfter(() => wheelTo(el, el.scrollHeight / 2))
+  detail.endLongest = await longestAfter(() => wheelTo(el, el.scrollHeight))
+  detail.returnedToEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
   w.finish()
 }
 
@@ -645,45 +685,48 @@ async function tabSwitch(times = 10): Promise<void> {
   t.activate(here)
 }
 
-/** Open `files` beside the session in front, stream prose-200 into the two shown most recently
- *  before it (the host stops quiet hidden sessions beyond the newest few, so older ones have no
- *  process to feed) while typing in front, then switch across all of them `switches` times. */
-async function manyTabs(files: string[], cwd: string, seconds: number, switches = 10): Promise<void> {
-  const t = useTabs()
-  const front = t.activeId.value
-  if (!front) throw new Error('no view')
-  const ids: string[] = []
+/** Unlike the fixed-rate runs, leave the live turn in place until the last delta is visible.
+ *  The synthetic session has no saved replacement, so turn_end would otherwise discard the tail. */
+async function finishStream(shape: string, seconds: number) {
+  const handle = useTabs().activeSession.value?.handle.value
+  const feed = handle !== undefined && feeds.get(handle)
+  const source = streamOf(shape, seconds)
+  if (!feed || !source) throw new Error(`Cannot feed ${shape}`)
+  const end: unknown[] = []
+  const start = performance.now()
+  await play((frame) => {
+    const kind = (frame as { type: string }).type
+    if (kind === 'turn_end' || kind === 'agent_end' || kind === 'session_settled') end.push(frame)
+    else feed(frame)
+  }, source)
+  detail.deliveryMs = round(performance.now() - start)
+  const live = shown('[data-live-turn]')
+  if (!live) throw new Error('Missing live turn')
   try {
-    const start = performance.now()
-    for (const file of files) {
-      const id = t.openSession({ cwd, workspaceId: workspaceId(cwd), file })
-      ids.push(id)
-      await waitFor(() => !!t.sessionOf(id) && t.sessionOf(id)!.phase.value !== 'starting', `session ${ids.length} did not start`)
+    const from = frames.length
+    const last = performance.now()
+    if (shape === 'code-5000') {
+      // The first frame with the last line, including any delay waiting for highlighting.
+      detail.tailMs = round(await painted(last, () => !!live.querySelector('pre code')?.textContent.trimEnd().endsWith('// line 4999'), 'Missing final line', 30000))
+      const code = live.querySelector('pre code')!
+      const source = code.textContent
+      if (source.trimEnd().split('\n').length !== 5000) throw new Error('Lost code lines')
+      detail.colourMs = round(await painted(last, () => !!code.querySelector('.line span[style]'), 'Visible code never highlighted', 20_000))
+      if (code.textContent !== source) throw new Error('Highlighting changed the source')
+      detail.tokenNodes = code.getElementsByTagName('*').length
     }
-    t.activate(front)
-    // Opening is measured by the open runs; this one starts once all of them have settled.
-    const { settledMs } = await settle(start, 1500, () => true)
-    reset()
-    detail.openedMs = settledMs
-    const background = ids.slice(-2).map(id => t.sessionOf(id)?.handle.value)
-    if (background.some(h => h === undefined)) throw new Error('a background session has no process')
-    await Promise.all([...background.map(h => stream('prose-200', seconds, h)), type()])
-    const order = [...ids, front]
-    const took: number[] = []
-    for (let i = 0; i < switches; i++) {
-      const start = performance.now()
-      t.activate(order[i % order.length]!)
-      await nextFrame()
-      took.push(performance.now() - start)
-      await sleep(500)
+    else {
+      const type = shape === 'thinking' ? 'thinking_delta' : 'text_delta'
+      feed({ type: 'message_update', messageId: 'perf-reply', assistantMessageEvent: { type, contentIndex: 0, delta: '\n\nEnd of fixture.' } })
+      detail.tailMs = round(await painted(last, () => live.textContent.includes('End of fixture.'), 'Missing final delta'))
     }
-    t.activate(front)
-    detail.switch = stats(took)
-    detail.sessions = ids.length + 1
+    await nextFrame()
+    detail.finishMax = round(Math.max(0, ...frames.slice(from)))
   }
   finally {
-    await Promise.all(ids.map(id => t.close(id)))
+    for (const frame of end) feed(frame)
   }
+  detail.settleMs = round(await painted(performance.now(), () => !live.isConnected, 'Turn did not settle'))
 }
 
 /** Paste 50,000 characters into the composer `times` times: paste → next frame, then the frames
@@ -1071,6 +1114,58 @@ async function startup(path: string, seconds: number): Promise<void> {
   }
 }
 
+/** Cross the target, cancel, then drop a real fixture file and folder without sending them. */
+async function fileDrag() {
+  const target = shown('.composer')!
+  const router = useDropRouter()
+  const { x, y, width, height } = target.getBoundingClientRect()
+  const scale = isWindows ? devicePixelRatio : 1
+  try {
+    for (let i = 0; i < 10; i++) {
+      const position = new PhysicalPosition((x + width / 2) * scale, (y + (i % 2 ? -12 : height / 2)) * scale)
+      const start = performance.now()
+      router.dispatch({ type: 'over', position })
+      await nextFrame()
+      inputs.push(performance.now() - start)
+      if (!!target.querySelector('.drop-target.over') !== !(i % 2)) throw new Error('Drop target disagrees with pointer')
+      await sleep(180)
+    }
+  }
+  finally {
+    router.dispatch({ type: 'leave' })
+  }
+  await nextFrame()
+  if (target.querySelector('.drop-target')) throw new Error('Cancelled drag did not clear')
+  const s = useTabs().activeSession.value
+  const open = current?.open
+  if (!s || s.drafting.value || !open?.file || open.file !== s.sessionFile.value) throw new Error('Expected an empty draft on a fixture')
+  const position = new PhysicalPosition((x + width / 2) * scale, (y + height / 2) * scale)
+  const measure = current?.workload === 'attachment-input'
+  const paths = measure ? [open.file] : [open.file, open.cwd]
+  router.dispatch({ type: 'enter', position, paths })
+  if (router.hovered.value?.el() !== target) throw new Error('Drop missed the editor')
+  const start = performance.now()
+  router.dispatch({ type: 'drop', position, paths })
+  if (measure) {
+    detail.feedbackMs = round(await painted(start, () => !!target.querySelector('[data-attachment]'), 'No attachment feedback'))
+    inputs.length = 0
+    const typing = type(48)
+    detail.estimateMs = round(await painted(start, () => !!target.querySelector('[data-attachment]:not([data-attachment="busy"], [data-attachment="error"])'), 'No attachment estimate'))
+    await typing
+    const remove = target.querySelector<HTMLButtonElement>('button[aria-label^="Remove "]')
+    if (!remove || !s.draft.files.value.includes(open.file)) throw new Error('Missing attached file or Remove control')
+    remove.click()
+    await painted(performance.now(), () => !s.draft.files.value.length && !target.querySelector('[data-attachment]'), 'Attachment did not clear')
+    detail.cleared = Date.now()
+    await sleep(3000)
+    return
+  }
+  await waitFor(() => s.draft.files.value.includes(paths[0]!) && s.draft.text.value.includes(open.cwd), 'Missing attachment or folder path')
+  s.draft.files.value = []
+  composer().clear()
+  await nextFrame()
+}
+
 /** `home-N` (QoL1 P2): N projects under `path`, 20 sessions each. Adds the project folders (the
  *  sidebar hides the temp folder), then opens Settings and Home in turn, twice, keeping the
  *  longest frame of each opening; filters Home's projects as typed; and counts the sidebar's
@@ -1124,6 +1219,49 @@ async function home(path: string): Promise<void> {
     filter.value = ''
     filter.dispatchEvent(new Event('input', { bubbles: true }))
   }
+  await nextFrame()
+  await sleep(350)
+  const card = shown('.home .card:not(.add):not(:hover)')
+  if (!filter) throw new Error('Expected project filter')
+  if (card) {
+    const { x, y, width, height } = card.getBoundingClientRect()
+    const start = frames.length
+    let painted = 0
+    for (let i = 0; i < 60; i++) {
+      card.dispatchEvent(new PointerEvent(i ? 'pointermove' : 'pointerenter', {
+        clientX: x + 1 + (width - 2) * i / 59, clientY: y + height / 2, pointerType: 'mouse', bubbles: !!i,
+      }))
+      await nextFrame()
+      if (card.hasAttribute('data-lit') && card.style.getPropertyValue('--spot')) painted++
+    }
+    const expected = current?.preset !== 'minimal' && matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches
+    if (painted !== (expected ? 60 : 0)) throw new Error(`Spotlight: ${painted}/60 frames, expected ${expected}, visible ${document.visibilityState}, card ${!!card.dataset.project}, connected ${card.isConnected}`)
+    detail.litFrames = painted
+    card.dispatchEvent(new PointerEvent('pointerleave'))
+    if (card.hasAttribute('data-lit')) throw new Error('Spotlight remained after leaving')
+    detail.spotlight = stats(frames.slice(start))
+  }
+  else throw new Error('Expected project cards')
+  ui.paletteOpen.value = true
+  await waitFor(() => !!shown('[aria-label="Result type"]'), 'No search filters')
+  const filters = shown('[aria-label="Result type"]')!.querySelectorAll('button')
+  const from = frames.length
+  for (const filter of [...filters].reverse()) {
+    filter.click()
+    await nextFrame()
+    if (filter.getAttribute('aria-pressed') !== 'true') throw new Error('Late filter selection')
+    await sleep(200)
+  }
+  detail.filters = stats(frames.slice(from))
+  if (filters.length < 2) throw new Error('Missing filter choices')
+  for (const button of [filters[1]!, filters[0]!, filters[1]!]) {
+    button.click()
+    await nextFrame()
+  }
+  await sleep(300)
+  if (filters[1]!.getAttribute('aria-pressed') !== 'true') throw new Error('Filter reversal lost')
+  ui.paletteOpen.value = false
+  await nextFrame()
   // A session open in the oldest project keeps that project in the sidebar.
   const oldest = ws.workspaces.value.filter(w => w.path.startsWith(`${path}/`)).at(-1)
   const latest = oldest?.sessions[0]
@@ -1165,6 +1303,354 @@ async function sweep(): Promise<void> {
   if (front) t.activate(front)
 }
 
+/** `question-scroll@t40`: exercise the real request controls and reducer on a generated history.
+ *  No answers or prompts leave the fixture. Only ids, geometry and input kinds enter the trace. */
+async function questionScroll(): Promise<void> {
+  const tabs = useTabs()
+  const s = tabs.activeSession.value
+  const file = current?.open?.file
+  const handle = s?.handle.value
+  const feed = handle !== undefined && feeds.get(handle)
+  if (!s || !feed || !file || s.sessionFile.value !== file || s.drafting.value || s.dialogs.value.length
+    || !(await host.sessionList()).some(m => m.file === file && m.title?.startsWith('perf '))) throw new Error('Expected an empty composer on a generated session')
+  const { el, log } = transcript()
+  const island = el.querySelector<HTMLElement>('.island')!
+  const slot = island.querySelector<HTMLElement>('.slot')!
+  const card = () => slot.querySelector<HTMLElement>('.ask')!
+  const following = () => log.dataset.following === 'true'
+  const point = () => {
+    const line = el.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(el).scrollPaddingTop)
+    const entry = [...log.querySelectorAll<HTMLElement>('.msg, [data-live-turn]')].find(n => n.getBoundingClientRect().bottom > line)
+    return entry && ([...entry.querySelectorAll<HTMLElement>(':scope > .answer > *')].find(n => n.getBoundingClientRect().bottom > line) ?? entry)
+  }
+  const offset = (n: Element) => n.getBoundingClientRect().top - el.getBoundingClientRect().top
+  let reading: { node: Element, at: number } | undefined
+  let phase = 'opening'
+  let awayMax = 0
+  let driftMax = 0
+  let settledMax = 0
+  let moving = false
+  let wrongIntent = false
+  let stolenFocus = false
+  let queuedWithDraft = false
+  const scrollTrace: object[] = []
+  const verbose = current?.workload !== 'question-light'
+  const actions: { phase: string, action: string, at: number, ms: number, worst: number }[] = []
+  const mark = (action: string) => {
+    const start = performance.now()
+    const from = frames.length
+    const name = phase
+    return () => actions.push({ phase: name, action, at: round(start - since), ms: round(performance.now() - start), worst: round(Math.max(0, ...frames.slice(from))) })
+  }
+  function sample(event: string, check = false) {
+    if (tabs.activeSession.value !== s) {
+      if (event === 'focusin') stolenFocus = true
+      return
+    }
+    if (!verbose && !check) return
+    const top = el.scrollTop
+    const range = el.scrollHeight - el.clientHeight
+    const delta = reading ? offset(reading.node) - reading.at : range - top
+    // While the card folds the old offset may be outside the scroll range. Keep testing the
+    // original anchor: as soon as output restores that range, it must come back.
+    const drift = reading ? Math.abs(Math.max(0, Math.min(range, top + delta)) - top) : Math.abs(delta)
+    if (check) {
+      if (reading) driftMax = Math.max(driftMax, drift)
+      else awayMax = Math.max(awayMax, drift)
+      if (event === 'settled') settledMax = Math.max(settledMax, drift)
+      if ((!moving && following() === !!reading) || (reading && !reading.node.isConnected)) wrongIntent = true
+    }
+    if (!verbose) return
+    const visible = point()
+    scrollTrace.push({
+      ms: round(performance.now() - since), phase, event, focus: document.activeElement?.tagName,
+      dialog: s?.dialogs.value[0]?.id, entry: visible?.closest('.msg')?.id ?? 'live', offset: visible && round(offset(visible)),
+      following: following(), top, height: el.scrollHeight, viewport: el.clientHeight, composer: island.offsetHeight,
+      check, delta: round(delta), drift: round(drift),
+    })
+  }
+  const box = composer()
+  const record = (e: Event) => sample(e.type)
+  const events = verbose ? ['focusin', 'click', 'keydown', 'wheel', 'scroll', 'transcript-write'] : ['focusin']
+  for (const type of events) el.addEventListener(type, record, true)
+  // As in heldEnd, after Transcript's correction but before paint. Also observe the island:
+  // its collapse and simultaneous growth of the reply can cancel one another out.
+  const sizes = new ResizeObserver(() => sample('layout', true))
+  for (const n of [el, log, log.parentElement!, island]) sizes.observe(n)
+  const send = host.send
+  const prompt = s.prompt
+  const answered: string[] = []
+  let notes = 0
+  host.send = async (h, frame) => {
+    if (h !== handle || !('id' in frame) || typeof frame.id !== 'string' || !frame.id.startsWith('perf-scroll-')) return send(h, frame)
+    answered.push(frame.id)
+    if (frame.id === 'perf-scroll-form') queuedWithDraft = s.queue.value?.followUp.length === 3 && !!s.draft.text.value
+    sample('answer')
+    if (frame.id === 'perf-scroll-fail') throw new Error('Perf fixture: answer rejected')
+  }
+  s.prompt = async (text) => {
+    if (!text.startsWith('Notes on my answers:')) throw new Error('Unexpected fixture prompt')
+    notes++
+    sample('notes')
+  }
+  const options = Array.from({ length: 18 }, (_, i) => ({ label: `Option ${i}` }))
+  const ask = { method: 'ask', questions: [{ id: 'q', question: 'Pick one', options }] }
+  const form = { method: 'form', html: `<form><fieldset><legend>Choose</legend>${options.map((o, i) => `<label><input type="radio" name="pick" value="${i}">${o.label}</label>`).join('')}</fieldset></form>` }
+  const dialog = (id: string, request: object) => feed({ type: 'extension_ui_request', id: `perf-scroll-${id}`, ...request })
+  const until = (test: () => boolean, what: string) => painted(performance.now(), test, `${phase}: ${what}`)
+  const open = async (id: string, request: object) => {
+    phase = id
+    feed({ type: 'agent_start' })
+    const feedback = mark('first feedback')
+    const ready = mark('choices visible')
+    dialog(id, request)
+    await until(() => slot.classList.contains('open') && slot.offsetHeight > 0, 'no visible request')
+    feedback()
+    if (slot.offsetHeight < card().offsetHeight) await until(() => slot.offsetHeight >= card().offsetHeight, 'card did not open')
+    ready()
+    const body = card().querySelector<HTMLElement>('.q')!
+    const choices = body.querySelectorAll<HTMLButtonElement>('.qopt')
+    const footer = card().querySelector<HTMLElement>('.qfoot')!
+    if (choices[0]!.querySelector('span')!.offsetLeft !== choices[9]!.querySelector('span')!.offsetLeft) throw new Error('Choices lose alignment after 9')
+    for (const top of [body.scrollHeight, 0]) {
+      body.scrollTop = top
+      const rect = footer.getBoundingClientRect()
+      if (rect.top < body.getBoundingClientRect().bottom - 1 || rect.bottom > Math.min(innerHeight, card().getBoundingClientRect().bottom)) throw new Error('Question actions not visible')
+    }
+    sample('open')
+  }
+  const key = (key: string) => card().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  const click = (selector: string) => {
+    const panel = card()
+    const button = panel.querySelector<HTMLElement>(selector)!
+    if (button.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom) panel.scrollTop = panel.scrollHeight
+    button.focus({ preventScroll: true })
+    button.click()
+  }
+  const readUp = async (px: number) => {
+    moving = true
+    wheelTo(el, el.scrollTop - px)
+    const node = point()
+    if (!node) throw new Error('No reading anchor')
+    reading = { node, at: offset(node) }
+    await until(() => !following(), 'manual scroll lost')
+    moving = false
+    sample('reading', true)
+  }
+  let dismissal: Promise<void> | undefined
+  const submit = (byKey = true) => {
+    const feedback = mark('dismiss feedback')
+    const done = mark('dismiss complete')
+    if (byKey) key('Enter')
+    else click('.qfoot button:last-child')
+    dismissal = (async () => {
+      await until(() => !slot.classList.contains('open'), 'dismiss not acknowledged')
+      feedback()
+      if (slot.offsetHeight) await until(() => !slot.offsetHeight, 'card did not close')
+      done()
+    })()
+  }
+  const closed = async () => {
+    await dismissal
+    if (s.dialogs.value.length) throw new Error('Dialog still pending')
+  }
+  const resume = async (thought = false) => {
+    sample('resume')
+    const delta = `${TYPED}\n\n`.repeat(18)
+    if (thought) {
+      feed({ type: 'message_update', messageId: 'perf-scroll', assistantMessageEvent: { type: 'thinking_delta', delta } })
+      await until(() => (log.querySelector<HTMLElement>('[data-live-turn] .thought-row.live')?.offsetHeight ?? 0) > el.clientHeight, 'thought did not grow')
+    }
+    const resumed = mark('resumed and anchored')
+    feed({ type: 'message_update', messageId: 'perf-scroll', assistantMessageEvent: { type: 'text_delta', delta } })
+    await closed()
+    await until(() => (log.querySelector<HTMLElement>('[data-live-turn] .answer')?.offsetHeight ?? 0) > el.clientHeight, 'reply did not resume')
+    await nextFrame()
+    sample('resumed', true)
+    resumed()
+    await sleep(500)
+    sample('settled', true)
+    for (const type of ['turn_end', 'agent_end', 'session_settled']) feed({ type })
+    await until(() => !s.streaming.value && !s.live.value.messages.length, 'reply did not settle')
+    await nextFrame()
+    sample('settled', true)
+  }
+  const latest = async () => {
+    moving = true
+    if (!following()) island.querySelector<HTMLElement>('.to-end')!.click()
+    reading = undefined
+    await until(following, 'Jump to latest failed')
+    moving = false
+    sample('latest', true)
+  }
+  try {
+    detail.width = island.offsetWidth
+    await open('ask', ask)
+    key('1')
+    submit()
+    await resume(true)
+
+    // Regression: the browser clamps a reader 225px above the end when a 490px slot closes.
+    // The first resumed output used to carry that reader a full reply away.
+    await open('clamp', ask)
+    await readUp(225)
+    key('1')
+    submit()
+    await closed()
+    await resume()
+    await latest()
+
+    phase = 'queue'
+    box.insert(TYPED.repeat(2).trim())
+    feed({ type: 'queue_update', steering: [], followUp: ['One', 'One', 'Three'] })
+    await until(() => !!s.draft.text.value && !!island.querySelector('[aria-label="Queued messages"]'), 'draft or queue missing')
+    const draft = s.draft.text.value
+    const expand = island.querySelector<HTMLElement>('[aria-label="Queued messages"] [aria-expanded]')!
+    const expanded = mark('expand duplicates')
+    expand.click()
+    await until(() => island.querySelectorAll('.queue-shelf li').length === 3 && !!island.querySelector('.queue-shelf li:nth-child(2) button')?.textContent?.includes('Duplicate'), 'missing duplicate')
+    expanded()
+    if (current?.workload !== 'question-tight') {
+      const collapsed = mark('collapse')
+      expand.click()
+      await until(() => island.querySelectorAll('.queue-shelf li').length === 1, 'queue did not collapse')
+      collapsed()
+    }
+    await open('form', { ...form, html: form.html.replace('</form>', '<label>Detail<input name="detail"></label></form>') })
+    const selected = mark('choice')
+    click('.qopt')
+    await until(() => !!card().querySelector('.qopt[aria-pressed="true"]'), 'choice not checked')
+    selected()
+    click('.qnote button')
+    await nextFrame()
+    const note = card().querySelector<HTMLInputElement>('.qnote input')!
+    note.value = 'Fixture note'
+    note.dispatchEvent(new Event('input', { bubbles: true }))
+    const focused = mark('next field')
+    click('.qfoot button:last-child')
+    await until(() => !!card().querySelector('.q input:focus'), 'next field did not take focus')
+    focused()
+    submit(false)
+    await resume()
+    detail.draftPreserved = s.draft.text.value === draft
+    feed({ type: 'queue_update', steering: [], followUp: [] })
+    box.clear()
+    await nextFrame()
+
+    await open('override', form)
+    click('.qopt')
+    submit(false)
+    await nextFrame()
+    await readUp(950)
+    await resume()
+
+    const work = [...log.querySelectorAll<HTMLElement>('.work[aria-expanded="false"]')].findLast(n => n.getBoundingClientRect().bottom < el.getBoundingClientRect().top)
+    if (work) {
+      work.click()
+      await nextFrame()
+      const tool = work.parentElement?.querySelector<HTMLElement>('.tool-row[aria-expanded="false"]')
+      tool?.click()
+      await nextFrame()
+      work.click()
+      await nextFrame()
+      sample('settled', true)
+    }
+    phase = 'cancel'
+    const away = mark('switch away')
+    let returned: () => void
+    const here = tabs.activeId.value!
+    const hadHome = tabs.tabs.value.some(t => t.kind === 'empty')
+    const other = tabs.open({ kind: 'empty' })
+    try {
+      await nextFrame()
+      away()
+      feed({ type: 'agent_start' })
+      dialog('cancel', ask)
+      dialog('approval', { method: 'select', title: 'Allow tool: read', approval: true, options: ['Approve', 'Deny'] })
+      dialog('fail', ask)
+      await until(() => s.dialogs.value.length === 3, 'missing consecutive requests')
+      await nextFrame()
+    }
+    finally {
+      returned = mark('return to request')
+      tabs.activate(here)
+      if (!hadHome) await tabs.close(other)
+    }
+    await until(() => slot.offsetHeight > 0 && !!card().querySelector('.qopt'), 'request did not survive switching tabs')
+    returned()
+    card().focus({ preventScroll: true })
+    const cancelled = mark('cancel')
+    key('Escape')
+    await until(() => s.dialogs.value[0]?.method === 'select' && !card().querySelector('.qopt'), 'cancel failed')
+    cancelled()
+    const approval = mark('dismiss approval')
+    key('Escape')
+    await until(() => s.dialogs.value[0]?.id === 'perf-scroll-fail' && !!card().querySelector('.qopt'), 'approval did not close')
+    approval()
+    key('1')
+    submit()
+    await resume()
+    await latest()
+    const scrollPass = !wrongIntent && !stolenFocus && queuedWithDraft && detail.draftPreserved && notes === 1 && answered.length === 7
+      && Math.max(awayMax, driftMax) <= 1 && settledMax === 0
+    detail.actions = actions
+    detail.slowFrames = frames.flatMap((ms, i) => {
+      if (ms <= 33.4) return []
+      const at = round(frameAt[i]!)
+      const overlaps = actions.filter(a => a.at <= at && a.at + a.ms >= at - ms)
+      return [{ at, ms: round(ms), during: overlaps.map(a => `${a.phase}: ${a.action}`) }]
+    })
+    Object.assign(detail, {
+      scrollPass, awayMax: round(awayMax), driftMax: round(driftMax), settledMax: round(settledMax), wrongIntent, stolenFocus,
+      reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, queuedWithDraft, notes, answered, scrollTrace,
+    })
+  }
+  finally {
+    host.send = send
+    s.prompt = prompt
+    sizes.disconnect()
+    for (const type of events) el.removeEventListener(type, record, true)
+  }
+}
+
+/** Duplicate the generated conversation without moving its writer, then return to its draft. */
+async function duplicateSession(): Promise<void> {
+  const tabs = useTabs()
+  const original = tabs.activeId.value
+  const s = tabs.activeSession.value
+  const file = current?.open?.file
+  const meta = file && (await host.sessionList()).find(m => m.file === file)
+  if (!original || !s || !meta || s.sessionFile.value !== file || !meta.title?.startsWith('perf ')) throw new Error('Expected a generated session')
+  const before = s.handle.value
+  const draft = 'Keep in original'
+  const input = composer()
+  input.insert(draft)
+  await nextFrame()
+  const start = performance.now()
+  const pending = tabs.duplicateSession(meta)
+  const blocked = !!tabs.duplicateBlock(meta)
+  await pending
+  const id = tabs.activeId.value
+  if (!id || id === original) throw new Error('Duplicate did not open a new tab')
+  try {
+    const copy = tabs.activeSession.value
+    if (!blocked || !copy || copy.handle.value === before || copy.sessionFile.value === file
+      || copy.state.value?.sessionName !== `Copy of ${meta.title}` || copy.draft.text.value) {
+      throw new Error('Copy did not retain independent identity, name and draft')
+    }
+    await waitFor(() => copy.items.value.length === s.items.value.length, 'Copy history did not finish loading', 10_000)
+    detail.duplicateMs = round(performance.now() - start)
+    tabs.activate(original)
+    await nextFrame()
+    if (s.handle.value !== before || s.sessionFile.value !== file || s.draft.text.value !== draft) throw new Error('Original writer or draft changed')
+    detail.sourcePreserved = true
+  }
+  finally {
+    input.clear()
+    await tabs.close(id)
+  }
+}
+
 async function workload(name: string, seconds: number): Promise<void> {
   switch (name) {
     case 'open': return
@@ -1174,7 +1660,11 @@ async function workload(name: string, seconds: number): Promise<void> {
     // `idle-cpu-blur`: the same with nothing focused, so no caret blinks.
     case 'idle-cpu-blur':
     case 'idle-cpu': {
-      if (name === 'idle-cpu-blur' && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      if (name === 'idle-cpu') {
+        const box = composer()
+        await painted(performance.now(), () => document.activeElement === box.el, 'Missing idle caret')
+      }
+      else if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       recording = false
       // Whatever still asks for frames, and running animations, keep an idle webview drawing.
       const raf = window.requestAnimationFrame
@@ -1199,16 +1689,26 @@ async function workload(name: string, seconds: number): Promise<void> {
       return resumeFrames()
     }
     case 'scroll': return scroll(seconds)
+    case 'queue-actions': return queueActions(current!, detail)
+    case 'recovery': return recovery(current!.files!, current!.workspace!, detail)
+    case 'question-scroll':
+    case 'question-light':
+    case 'question-tight': return questionScroll()
     case 'scroll-read': return scrollAll(seconds, 60)
     case 'scroll-fast': return scrollAll(seconds, 400)
+    case 'scroll-read-sample': return scrollAll(seconds, 60, true)
+    case 'scroll-fast-sample': return scrollAll(seconds, 400, true)
     case 'scroll-jump': return scrollJump(seconds)
     case 'scroll-hand': return scrollHand(seconds)
     case 'sweep': return sweep()
-    case 'type': return type()
+    case 'duplicate': return duplicateSession()
+    case 'type': return type(Math.min(200, seconds * 12))
     case 'type-during-stream':
-      await Promise.all([stream('prose-200', seconds), type()])
+      await Promise.all([stream('prose-200', seconds), type(Math.min(200, seconds * 12))])
       return
     case 'tab-switch': return tabSwitch()
+    case 'attachment-input':
+    case 'file-drag': return fileDrag()
     case 'paste-50k': return paste()
     case 'slash-menu': return slashMenu()
     case 'overlays': return overlays()
@@ -1218,7 +1718,7 @@ async function workload(name: string, seconds: number): Promise<void> {
     case 'resize': return resize(seconds)
     case 'soak':
     case 'soak-fast': return soak(seconds, name === 'soak-fast')
-    default: return heldEnd(() => stream(name, seconds))
+    default: return heldEnd(() => name.startsWith('finish-') ? finishStream(name.slice(7), seconds) : stream(name, seconds))
   }
 }
 
@@ -1266,6 +1766,10 @@ async function run(cfg: RunConfig) {
   let id: string | undefined
   try {
     const seconds = cfg.seconds ?? 20
+    if (cfg.workload === 'question-tight') {
+      await invoke('perf_resize', { width: 780, height: 560 })
+      await waitFor(() => innerWidth === 780 && innerHeight <= 560, 'short window not applied')
+    }
     if (/^(startup|home)-\d+$/.test(cfg.workload)) {
       if (!cfg.workspace) throw new Error(`${cfg.workload} runs need a workspace`)
       await (cfg.workload.startsWith('home') ? home(cfg.workspace) : startup(cfg.workspace, seconds))
@@ -1283,6 +1787,7 @@ async function run(cfg: RunConfig) {
         if (s?.phase.value === 'exited') throw new Error(s.exit.value ?? 'the session exited')
         return !!s && s.phase.value !== 'starting'
       })
+      if (t.activeId.value !== tab || (file && t.activeSession.value?.sessionFile.value !== file)) throw new Error('Wrong foreground session')
       if (open.firstContentMs !== null) performance.measure('open:first-content', { start, duration: open.firstContentMs })
       performance.measure('open:settled', { start, duration: open.settledMs })
     }
@@ -1291,6 +1796,9 @@ async function run(cfg: RunConfig) {
       await settle(start, cfg.settleMs ?? 1500, () => true)
     }
     if (cfg.workload !== 'open') reset()
+    if (cfg.markdown !== undefined && !!shown('.composer .ProseMirror') !== cfg.markdown) throw new Error('Wrong composer editor')
+    detail.markdown = !!shown('.composer .ProseMirror')
+    detail.startNodes = nodes()
     // Opening only: the transcript's whole style and layout from scratch, timed apart from any
     // script: taken out of the layout, then put back and laid out at once.
     const scroller = cfg.trace && cfg.workload === 'open' && open && shown('.island')?.closest<HTMLElement>('.overflow-y-auto')
@@ -1304,9 +1812,19 @@ async function run(cfg: RunConfig) {
       detail.coldLayout = round(performance.now() - t0)
       scroller.scrollTop = top
     }
-    if (/^tabs-\d+$/.test(cfg.workload)) await manyTabs(cfg.files ?? [], cfg.open?.cwd ?? '', seconds)
-    else await workload(cfg.workload, seconds)
-    return { ...report(), ...(open && { open }) }
+    let focusChanged = false
+    const changed = () => (focusChanged = true)
+    window.addEventListener('blur', changed)
+    window.addEventListener('focus', changed)
+    try {
+      if (/^tabs-\d+$/.test(cfg.workload)) await manyTabs(cfg.files ?? [], cfg.open?.cwd ?? '', seconds)
+      else await workload(cfg.workload, seconds)
+      return { ...report(), focusChanged, ...(open && { open }) }
+    }
+    finally {
+      window.removeEventListener('blur', changed)
+      window.removeEventListener('focus', changed)
+    }
   }
   finally {
     current = undefined
@@ -1314,6 +1832,7 @@ async function run(cfg: RunConfig) {
     off([])
     settings.value = { ...settings.value, appearance, composer: composerSettings }
     if (id) await t.close(id)
+    if (cfg.workload === 'question-tight') await invoke('perf_resize', { width: 1280, height: 820 })
   }
 }
 

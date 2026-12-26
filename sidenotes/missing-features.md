@@ -10,6 +10,7 @@ from reading all of omp's docs against ompi's code.
 W67. [§8](#8-slash-commands-where-each-one-goes) is the new command inventory. The original
 notes used 19.4.5 and 19.4.7; the dated findings below describe those versions unless updated.
 This is a backlog, not the order of work. That lives in [the roadmap](../ROADMAP.md).
+W81 ran the contract tests on 19.8.12 and read the release notes since 19.8.4.
 
 **Where to look for more:** <https://omp.sh/docs> (added at the user's word, 6 December 2026),
 source at <https://github.com/can1357/oh-my-pi/tree/main/docs>. It covers everything omp does,
@@ -24,7 +25,7 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
 | 2 | Computer use | Built as W36: the switch, cards in words, the live line with Stop, Settings › Computer use. Left: §2's "Missing" | `plans/W36-computer-use.md` |
 | 3 | Hub | Built as W39: the Agents view, messaging a finished or parked agent. Left: §3's "Missing" not covered by W39 (see the plan's §6) | `plans/W39-agent-hub.md` |
 | 4 | Collab | Built as W67: join in the browser and copy invites from existing local hosts. Left: hosting and joining inside ompi (§4) | [plans/W67-collab.md](../plans/W67-collab.md) |
-| 5 | Sessions | Built as W50 (12 December): search by what was said (the palette), export as a page, share a link and copy as text, pins, moving a closed session, unfinished marks, Settings › Storage. Left out: importing Claude Code or Codex sessions, `--restore`, `/clear` and `/fresh`, a list of archived sessions | `plans/W50-sessions.md` |
+| 5 | Sessions | W50: search, export, share, copy, pins, move, unfinished marks and storage. W72: ownership, continue a main turn, clear context and reconnect. Left out: import, full tool recovery, archived sessions | `plans/W50-sessions.md`, `plans/W72-queue-and-session-control.md` |
 | 6 | Composer: `@` mentions, pastes, suggestions | Built: W15 (files), W35 (the suggestion, the recap, ↑ ↓), W42 (every other kind of `@`, pastes, picture markers, Ctrl+R, side questions, Send later, keywords, find). Left: §6.1's "Missing" | `plans/W15-mentions.md`, `plans/W35-empty-composer.md`, `plans/W42-composer.md` |
 | 7 | Everything else in omp's docs (144 entries, §7) | Built in part: jobs and to-dos, W5 (what is loaded), W8 (accounts), W9 (memory), W10, W17 and W33 (git, review), W11 (approvals), W16 (worktrees), W34 (the browser), W41 (`!cmd`, a terminal), W42 (§7.2's composer rows), W43 (§7.3, modes: all but Vibe, Autoresearch and Ratchet), W44 (§7.1, seeing what omp is doing: all but commands that need typing) | each row says |
 
@@ -108,9 +109,10 @@ Export as a page…, Share a snapshot…, Copy as text, pins, moving a closed se
 storage cleanup. A snapshot isn't a live room (§4), or a bundle another machine can resume.
 
 Still missing: import from Claude Code, Codex or Antigravity CLI (`--from-claude`,
-`--from-codex`, `--from-agy`), `--restore` of interrupted work and its subagents, and the
-distinction between **Clear context** and **Reconnect to the provider** (§24). See §7.4
-for ownership, transfer, missing folders, archives and the session tree.
+`--from-codex`, `--from-agy`) and safe restoration of interrupted tools and subagents.
+[W72](../plans/W72-queue-and-session-control.md#8-findings-and-limits) covers ownership,
+main-turn continuation and separate **Clear context** and **Reconnect to provider** actions.
+[W73](../plans/W73-duplicate-session-and-better-queuing.md) adds **Duplicate session** in a separate tab for a saved conversation, not a project copy.
 
 ## 6. Composer
 
@@ -128,16 +130,25 @@ terminal UI (6 December 2026).
   the project's files and folders with omp's own search, ranked as omp ranks them; ↑ ↓, Enter or
   Tab, a click; a folder opens inside. A sent message keeps its mentions in place as chips saying
   what omp did with each (lines, a folder's entries, too large, binary, not read in a steer).
-  The paperclip and dropping still attach files as chips above the text.
+  [W76](../plans/W76-attachment-limits-and-model-context.md#results-and-limits) separates explicit
+  UTF-8 text attachments from typed mentions. Settings → Appearance → Composer → Attachments
+  controls per-file limits and Full, Preview or progressive delivery. A full request still
+  needs room in the model and the combined 16 MiB text transfer budget. Unread ranges expire
+  on process exit or after 30 minutes idle. Ordinary typed mentions keep omp’s preview limits.
+  A clipped mention says “partially attached”, not the whole file’s line count.
 - **Built as W42 ([plans/W42-composer.md](../plans/W42-composer.md)):** the terminal's other
   kinds join the list with a scopes row (models, chats, git, pull requests and issues,
   integrations, SSH, secrets), gathered by ompi because omp's engine can't be loaded from an
   extension; a pick writes omp's own text (`^provider/id`, `pr://3`, `git://branch/main`…), and
   the sent message shows these as chips.
-- **Missing:** omp's full list of preludes; a mention as a chip while it is being written (W15.D3); `@~/` and
-  `@/` listing folders outside the project; line ranges (`@a.ts:12-40`), which omp
+- **Built as W77 ([plans/W77-composer-drafts-and-tray.md](../plans/W77-composer-drafts-and-tray.md)):**
+  a file's chip opens it, and lines chosen there go in its place.
+- **Missing:** omp's full list of preludes; `@~/` and
+  `@/` listing folders outside the project; typed line ranges (`@a.ts:12-40`), which omp
   doesn't resolve over RPC. omp reads mentions only in a message that starts a turn, so a steer's
-  or a follow-up's mentions, the paperclip's included, are paths only.
+  or a follow-up's mentions are paths only. Explicit attachments require agreement to send
+  just paths on these routes. Restoring unread snapshots after a restart and suppressing
+  omp’s own raw HTTP 400/413 diagnostic files are not supported.
 
 ### 6.2 Pasting images
 
@@ -222,13 +233,13 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
 | **Running jobs** (the user, 6 December: "omp shows me what jobs are running"; `ui-ux/screenshots/11-omp-running-jobs.png`) | While omp waits: "waiting on 2 of 3 jobs, 1 done" over one tile per job, with its name, a spinner or a check, how long it has run and its latest progress line. When one ends: a row with its name, "finished", duration, cost and the first line of its result. Above the composer: the running job (name, time and requests, the call it is on, model, context used) beside "16 done" with their names, and a bar of running against done. `/jobs`, `/jobs full`, `/jobs kill <id>` or `all` (RPC). A shell command over 60 s becomes a job. | **Done** (`plans/JOBS-TODOS.md`): the line above the composer (count, the job in front, its last printed line, time); Overview › Jobs with Stop and the ones that ended; the `wait` row "Waiting on 2 of 3 jobs · 1 done" with a tile per job. Subagents stay in Agents. | A finish row with duration and cost; a latest line for jobs other than shell commands (omp doesn't give extensions one). |
-| To-do list | The `todo` tool keeps a task list in view. `/todo` and its `edit`, `append`, `start`, `done`, `drop`, `rm`, `copy`, `export`, `import`, `expand`, `collapse` (RPC). | **Done** (`plans/JOBS-TODOS.md`): "1 of 3 done · the task in hand" above the composer, Overview › To-do by phase, and `todo` rows saying what changed. | The user's own edits to the list (`set_todos`). |
+| To-do list | The `todo` tool and `/todo` manage the current branch’s tasks. | The work line and Session › To-do, including editing, reordering and conflict review (W72). | Atomic compare-and-set requires omp support. Changes made outside the `todo` tool show at once ([W83](../plans/W83-what-fills-the-context.md)). |
 | Pictures and tables a tool returns | `read` returns images, PDF pages, video frames, SVG renders, SQLite rows, archive listings; `eval` returns screenshots and figures. | **Pictures done** (7 December): under the call (`ToolCard.vue`), open by default in Preview. A saved session's `blob:sha256:` references are read from omp's blob store (`omp_blob`, `OmpImage.vue`). `eval`'s tables, JSON and Markdown views show in place of their text (W44). | Tables for `read`'s SQLite rows. |
 | What a call is for | Each call carries a short purpose ("Locating the P1 exit line"). | **Done** (W32): the purpose is the row's wording, and ompi asks omp for it. | — |
 | `eval` cells | Python or JavaScript in a kernel that keeps state; browser and desktop control run inside it. | **Done** (W44): "Ran Python" or its purpose, exit code and time; opened, the code highlighted, its output, tables and pictures. | Status events (`statusEvents[]`). |
 | Shell calls | Command, live output, exit code, whether it read, wrote or ran a program, and a diff of each file it changed. | **Done** (W44): exit code in red, "timed out after N s", time; changed files with diffs, counted in Changes; "Cut short · Open the full output". | omp 19.5.1 sent no `changes[]` in the probe, so the changed files weren't seen. |
 | Services | omp starts a dev server as a named service, waits for a port or a log line, reads its logs, restarts or stops it. | **Done** (W44): "Started web · ready" on its row, "N services running" by the composer, Session › Services with state, log, Restart and Stop. | Its port; readiness after a restart. |
-| Commands that need typing | A command that asks for input opens a Console to type into; `pty.notify` tells you when it waits. | Not over RPC: omp's console needs its terminal (W44.D5). ompi's own Terminal (W41) says when it waits. | — |
+| Commands that need typing | A command that asks for input opens a Console to type into; `pty.notify` tells you when it waits. | **Done** (W81): omp asks for a terminal of ompi's own (`ask_in_terminal`), and you answer there. | — |
 | How much tool activity shows | `display.toolActivity`: detailed, concise or hidden; a key cycles it; another shows or hides thinking. | **Done** (W44): Settings › Appearance › Tool calls has Hidden, and the header a switch for the session. | — |
 | Web search | Results with their sources and the engine used. | **Done** (W44): the answer, then each source as a link with its site and date, and the engine. Not seen in the app. | — |
 | Debugger | The `debug` tool launches or attaches, sets breakpoints, steps, reads stack and variables; one session at a time, and a stopped program stays paused. | **Done** (W44): words for each action, "Stopped at …", stack and variables, "Paused" while stopped. Action names are guesses; not seen. | "Paused" only on the newest debug call; a way to end it from the row. |
@@ -249,7 +260,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Edit a queued message | A key pulls the last queued message back into the prompt. | Built as W42: Edit on a queued message (button and menu) takes it back into the composer with its pictures. | — |
+| Edit a queued message | A key pulls the last queued message back into the prompt. | Send queues while working. Expand the queue to Edit, Remove or Send now. Both Stop paths and separate recovered drafts with pictures (W72, W73). | — |
 | Continue or retry | `.` or `c` continues after an interrupt; `/retry` (RPC) reruns a failed turn. | Built as W42: Continue on a stopped turn (RPC `resume`), Retry on a failed one (`/retry`). | — |
 | Pause everything | `/pause` freezes the main agent, subagents and advisor until resumed. | "TUI only". | A pause and resume control. |
 | Side questions | `/btw <question>`, or a leading `?`, asks against the current context without touching the transcript, even mid-turn; the answer can be copied, followed up, branched from, or sent in as steering. Bare `/btw` lists earlier ones. | Built as W42: `?q` and `/btw q` answered in a card over the composer, streaming; Ask more, Copy, Send as steering, and Earlier for the history. | Branching from an answer. |
@@ -257,16 +268,14 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Run a command yourself | `!cmd` runs in your shell and adds the output to the conversation; `!!` keeps it out. `$code` and `$$` do the same in the Python kernel. | Built as W41: `!cmd` and `!!cmd` through omp's `bash`, shown as rows; a terminal of one's own in the sidebar. | `$code` and `$$`. |
 | Send later | `/schedule <2h30m, 14:05 or reset> <prompt>`; `list`; `cancel`. `reset` waits for the usage limit. | Built as W42: Send later by the send button (in 30 minutes, an hour, 2 hours, at a time, when the usage limit resets) through omp's scheduler; "1 message at 14:05" on the live line opens the list with Cancel; omp is kept running while one waits. | — |
 | Force a tool | `/force <tool> [prompt]` (RPC). | Sent as typed. | Optional: a tool picker for the next message. |
-| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | ↑ and ↓ in an empty composer recall this project's prompts from omp's own history (W35); Ctrl+R searches them with omp's search (W42). | A cleared draft back with Up. |
+| Prompt history | Up in an empty prompt browses earlier prompts; Ctrl+R searches them; a cleared draft comes back with Up. | ↑ and ↓ in an empty composer recall this project's prompts from omp's own history (W35); Ctrl+R searches them with omp's search (W42). A cleared or closed draft comes first (W77). | — |
 | Double Escape | On an empty prompt: rewind, open the tree, or nothing (`doubleEscapeAction`). | Escape stops a turn or dismisses a request. | The shortcut. |
 | Model tags | `^opus`, `^slow:high` in a prompt name a model for a delegated step; `^` opens a picker. | Built as W42: `^` lists the models and writes `^provider/id`. | Thinking levels after the model. |
 | Issue and PR references | `#123` completes to an issue or PR; `pr://`, `issue://` in prompts. | Built as W42: `#` lists them (from `gh`), and a sent `pr://N` is a chip that opens the pull request in Git. | — |
 | Magic keywords | `ultrathink`, `chillax`, `orchestrate`, `workflowz`, `jevify` add hidden instructions; the prompt marks a recognised one. | Built as W42: a line under the text names each one and what it does; the sent message tints it. | — |
 | `/skill:` mid-sentence | Works anywhere in the prompt. | The `/` menu only opens at the start. | Completion mid-sentence. |
-| Templates answered aside | A prompt template with `side: true` is answered outside the transcript. | Templates show in the `/` menu; no aside handling. | The aside answer. |
 | Talking to agents | `@agent message` from the main prompt; `@` also finds live omp sessions on the machine (`task.crossInstance`). | An opened agent can be steered while it runs. | `@agent` from the main composer; a picker of live sessions. |
 | Find in the transcript | A key searches the transcript; others jump to the previous or next prompt you sent. | Built as W42: ⌘F finds in the conversation ("3 of 4", Enter and ⇧Enter); ⌥⌘↑ and ⌥⌘↓ jump between your prompts. | Filling the field from the selection. |
-| Dictation | Record and transcribe (`dictation_start`, `dictation_stop`; `stt.*`, local or cloud models). | No microphone control. | Record into a draft, cancel and review before sending; model and language settings. |
 | Live voice | `/live` in the terminal; RPC `live_start` or `live_connect`, `live_mute`, `live_stop`. | The slash command says "TUI only". | A separate call with mute, end and transcript. |
 | Replies read aloud | `speech.*` (which messages, voice, speed). | Raw keys. | A switch in the session; voice and speed. |
 | How steering is delivered | `steeringMode`, `followUpMode`, `interruptMode` (at once, or after tools finish). | Raw keys. | A labelled setting. |
@@ -300,7 +309,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Move a session | `/move <path>` (RPC); `omp mv` moves a project folder with its sessions. | Move to another folder… (the palette, `/move` typed bare) and, since W50, Move to another project… on any session's row: a folder dialog, then `/move`, in a background omp for a closed session; the session follows, with a row "Moved to …" (W16, [plans/W16-worktrees.md](../plans/W16-worktrees.md)). | `omp mv`. |
 | Worktrees | `/wt [branch]` (RPC) moves the session and its uncommitted changes into a new worktree; `omp worktree` lists and clears them; `worktree.onStart`. | Move to a new worktree… (the palette, an open session's row, `/wt` typed bare) asks for the branch and says what goes along; the session follows and lists under its project with a branch mark; This session has a Folder line; the Git view lists the repository's worktrees with Open a session there and Remove… (W16). | `worktree.onStart` and `onExit` (they act only in omp's terminal); `omp worktree clear` across repositories; merging a worktree's branch back. |
 | More folders in a live session | `/add-dir`, `/remove-dir`, `/dirs` (RPC). | Project settings edits the list passed at start; Session shows each folder's state (W66). Give it a folder… in No project. | Add or remove a folder just for this running session. |
-| Move between machines | `omp session pack`, `unpack`, `moved`; `omp session lease` and RPC `get_session_lease` check ownership. | No bundle transfer or ownership check. | Export and import a bundle; distinguish another owner from our own process or an inconclusive check. |
+| Move between machines | `omp session pack`, `unpack`, `moved`; `omp session lease` and RPC `get_session_lease` check ownership. | W72 checks ownership and offers read-only history when blocked. | Export and import a bundle. |
 | Fork beside the original | `/fork pane`, `window` or `tab`. | Fork replaces the session in its tab. | "Fork into a new tab". |
 | Fork a session file | `omp --fork <file>`. | Nothing. | "Open a copy of a session file…". |
 | The session's scratch files | `/local [name]` opens a `local://` file. | The Artifacts tab covers `local/artifacts/` only. | A browser for the rest. |
@@ -317,12 +326,12 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Context by file | `/context` (RPC) shows what each loaded file and skill uses, and how often the session compacted. | The breakdown by category, free space, the threshold (`OverviewPanel.vue`). | Per-file rows; the compaction count. |
+| Context by file | `/context` (RPC) shows what each loaded file and skill uses, and how often the session compacted. | The breakdown by category, free space, the threshold (`OverviewPanel.vue`). | **Done** ([W83](../plans/W83-what-fills-the-context.md)): what the conversation holds, by tool, and the compaction count. Not per file: files and skills were 0.3% of the window. |
 | Larger window | `/extended-context on`, `off` (RPC), possibly at a higher price. | Sent as typed. | A switch by the model or the context meter. |
-| How to compact | `/compact` (RPC) advertised `remote`, `snapcompact`, `handoff`, `shake`, `smolscan`, `soft` in the probe. | Compact with "what to keep"; off while a turn runs. | Choose from the current session's methods; queue behind a turn. |
-| Handoff | `/handoff [focus]` compacts with a summary. `/handoff --local` saves a brief without a model call or a session change. | Sent as typed. | Separate Save a brief… from Compact; open the saved file. |
-| Shake | `/shake elide`, `images`, `thinking` (RPC) drops heavy content without summarizing; only tool output can be recovered. | Sent as typed. | "Free space" with the three choices and the warning. |
-| Compaction settings | Method order, keep-recent tokens, idle threshold and delay, auto-continue, per-model thresholds. | Four settings curated; the rest raw keys. | The rest, curated. |
+| How to compact | `/compact` (RPC) advertised `remote`, `snapcompact`, `handoff`, `shake`, `smolscan`, `soft` in the probe. | **Done** (W82): Make room… offers this session's methods and a note, and waits behind a turn. | — |
+| Handoff | `/handoff [focus]` compacts with a summary. `/handoff --local` saves a brief without a model call or a session change. | Session › Context › Save handoff, with Open and Reveal (W72). | — |
+| Shake | `/shake elide`, `images`, `thinking` (RPC) drops heavy content without summarizing; only tool output can be recovered. | **Done** (W82): Make room… › Drop without summarising. | — |
+| Compaction settings | Method order, keep-recent tokens, idle threshold and delay, auto-continue, per-model thresholds. | Curated: on or off, threshold, mid-turn, recent messages kept, order of methods (W82). Idle compaction is off in ompi's sessions (W35.D5). | Per-model thresholds, auto-continue. |
 | Memory | `/memory` (RPC) advertises maintenance and Hindsight's `mm` commands in 19.8.4. | [W9](../plans/W9-memory.md): Settings › Memory and the Memory view (search, add, edit, forget, clear, reports and files). `/memory` opens it even with arguments. | Hindsight's mental models; export and import; derived facts; every project's memory from Settings. |
 
 ### 7.6 Accounts, models and usage
@@ -335,7 +344,7 @@ The user's notes on this are in `sidenotes/ui-ux/watching-the-work.md`.
 | Limiting providers and models | `disabledProviders`, `enabledModels`, `modelProviderOrder`. | Raw keys. | Switches and an order. |
 | Refresh the model list | `omp models refresh`; it also reports `models.yml` errors. | Read once per app run. | Refresh; the errors. |
 | Sign-in expiring | A warning in the last 7 days of a Claude sign-in. | Nothing. | The warning, with "sign in again". |
-| Roles | Roles for image, speech and dictation too; ordered lists and `@role` aliases; saved globally or per project; new custom roles. | 13 roles, one model each, saved globally. | Those. Also `off` for the default thinking level and `auto` per role. |
+| Roles | Roles for image and speech too; ordered lists and `@role` aliases; saved globally or per project; new custom roles. | 13 roles, one model each, saved globally. | Those. Also `off` for the default thinking level and `auto` per role. |
 | Cycle models | A key steps through `cycleOrder`. | Nothing. | The shortcut and the order. |
 | Presets in a session | `/modelpreset switch <name>` (RPC); `--preset` at start. | Presets are saved and applied in Settings, for new sessions. | Applying one to the open session. |
 | Fallback chains | `retry.fallbackChains` per role, model or provider; usage-aware fallback with a reserve and a confirmation. | Raw keys. | A list per role; the settings as a group. Not checked: whether the confirmation arrives as a dialog. |
@@ -406,7 +415,6 @@ Agent Hub is §3.
 | Starting without things | `--no-context-files`, `--no-skills`, `--no-rules`, `--skills <patterns>`, `--tools`, `--no-lsp`. | Nothing. | Options when starting a session. |
 | Tools in use | `/tools` (RPC); switches under Available Tools. | Sent as typed. | The session's tools, built-in and MCP, and why one is off. |
 | Skills | Listed with source and state; registry search, install, update; review or forget learned skills; `/skillful` (RPC). | Skill commands in the `/` menu and palette, per-skill switches in Loaded; `/skills` is "TUI only". | Registry and learned skills. |
-| Prompt templates | Markdown files become `/name` commands. | They show in the `/` menu. | A list with create and edit. |
 | Stream rules | Files in `.omp/rules/`; `omp ttsr list`, `test`, `scan`; `/omfg <complaint>` drafts one and asks where to save it. | Raw keys; `/omfg` is "TUI only". | A Rules section: list, on and off, try a text, edit; "stop this happening again". |
 | MCP: beyond the user file | Servers from project files and other tools' configs, with live state; `/mcp enable`, `disable`, `reconnect`, `reload`, `reauth`, `unauth`, `resources`, `prompts` (RPC). | Add, edit, remove and test in the user's `mcp.json` (`McpSection.vue`). | Project scope; every server with its source and state; a switch; reload for the open session; sign in and out; resources; the full tool list. |
 | Plugins | `/marketplace` browses and installs; `/plugins` lists, enables and disables (RPC); `omp plugin features`, `config`, `doctor`. `/reload keep` replaces `/reload-plugins`. | Settings › Plugins: Installed (W21) with switches, features, settings, Check, Upgrade, Remove, Check for updates; Find (W22), pi's catalog and the marketplaces added, installing after a warning. Bare `/plugins` and `/marketplace` open them. Creator Mode (W24): omp makes a plugin and offers it; views in sidebar tabs; load failures shown. | Installing for one project; updates noticed without asking; a plugin's terminal drawing (renderers, overlays), which RPC doesn't carry; publishing a made plugin. |
@@ -458,16 +466,15 @@ routing, not whether a command's picker or result works in the app.
 
 ## 9. Performance, left by W25
 
-From `plans/W25-performance.md` §6.7, 9 December 2026: built app, WKWebView.
+Updated by [W75’s native comparison](../plans/W75-performance.md#results), production frontend in macOS WKWebView.
 
 | What | Measured | Where to start |
 |---|---|---|
-| WebKit's memory while replies stream | [W65](../plans/W65-stability-settings-workspace.md#native-memory-retention): idle growth across six rests fell from 245 to 165 MB; 603 MB after close. WebKit had not collected any of the six replies or their controls. | Check the longer-run plateau across launches, comparing reply and control counts alongside physical footprint. |
-| Single heavy turns while scrolling | Frames of 37–59 ms (generated) and 58–93 ms (a real conversation) when one turn mounts; a real turn holds about 200 components. | Cheaper turns: a settled thought without its collapsible and idle indicator, then prose without Nuxt UI's components (`plans/PERFORMANCE-2.md` D4) |
-| `prose-1000` | Frames of 349 ms at 1,000 deltas a second. | Not traced since `PERFORMANCE.md` |
-| `code-5000` | 41 fps, p95 47 ms: laying out the growing `pre`. | — |
-| Typing at 200 turns | Key p95 19 ms against 16. | — |
-| Idle CPU in front | 5–7 % of a core for all four processes: the caret's blink, and omp's own 0.7 %. | — |
+| Memory after closing growing histories | Six rests at Home: 403 → 733 MB RSS, 333 → 520 MB footprint. No reply or control samples left at the end. | Compare longer rests across launches and identify retained owners before changing lifetimes. |
+| First question and busy tabs | Choices visible in 18–48 ms, but repeated frames over 50 ms. One switch to a background request took 109 ms. | Separate first mounts and layout from switching and compositor work. |
+| Single heavy turns while scrolling | Mixed fast traversal had a 100 ms frame. At 1,000 turns the oldest boundary still took about 10 s to reach. | Measure the heavy mount and traversal separately; preserve Find and reading anchors. |
+| Long code after busy sessions | 5,000 lines visible in 420–428 ms in fresh comparisons. Colour still takes about 3.6 s; after eight tabs one 200-turn run hit a 161 ms frame. | Trace worker delivery, memory pressure and the growing fence together. |
+| Typing during a reply | Plain input p95 sometimes exceeded 20 ms at 40 and 200 turns. Fewer Markdown toolbar updates did not guarantee faster keys. | Pair scheduled key latency with missed frames, separating editors. |
 
 ## 10. Errors, left by W26
 
@@ -642,7 +649,9 @@ with ompi through W67. §§3, 5, 7 and 8 above include the corrections. No app b
 ### Where a control could become a prompt through W67
 
 [W69](../plans/W69-command-safety-and-models.md) fixed the routes below, added Extended context
-and pinned favorites. Protected secret entry and Precise itself still require the terminal.
+and pinned favorites. [W76](../plans/W76-attachment-limits-and-model-context.md) adds exact
+profile-level model input overrides. These do not change server limits. Protected secret
+entry and Precise itself still require the terminal.
 
 - **Secrets and Precise.** `/secrets add` should open hidden input. `/precise` should turn
   on a mode that checks the agent's work. Both handlers are terminal-only; neither name was
@@ -663,14 +672,14 @@ and pinned favorites. Protected secret entry and Precise itself still require th
 
 ### Interfaces omp can support now
 
+[W72](../plans/W72-queue-and-session-control.md) built queue controls, to-do editing, local
+handoff, clear, reconnect, ownership checks and explicit continuation of unanswered turns.
+Full tool and subagent recovery still needs an exclusive, fail-if-held restore path in omp.
+
 | Where | What the user still needs | What to respect |
 |---|---|---|
-| Queued message | Steer with this follow-up now; on Stop, take queued drafts back or carry on with them. Edit, Remove and Continue already exist. | `promote_queued_message` moves the first exact match with its attachments. `abort_and_restore_queue` returns both queues; `abort_and_deliver_queue` interrupts and continues. Preserve the unsent draft and handle a message already delivered. |
-| Session › To-do | Edit the list, not just watch it. | `set_todos` replaces the branch's whole list. No stable task IDs; notes and details don't round-trip. Don't overwrite concurrent agent changes silently. |
-| Session › Context | Save a brief for another session without buying another turn. Clear context without deleting the file. Reconnect without clearing anything. | `handoff` with `local: true` returns `savedPath`. `clear_context` keeps the ID and file but drops queued input; warn first. `/fresh` resets provider stream state only. |
-| Open or resume | Say when another omp owns a session; distinguish reopening history from resuming interrupted work. | `get_session_lease` includes this process and can return `unknown`. `--restore` can restart work, unlike simply opening the file. Offer it explicitly. |
 | Model picker | Show available speeds and actual speed. | `get_state` distinguishes `fastModeSupported`, `fastModeEnabled` and `fastModeActive` (even always-fast), plus Slow support and state. |
-| Composer | Dictate into a draft. A live voice conversation is a separate action. | `dictationAvailable`, capture IDs and a final transcription event for dictation. With `live_connect` the client owns audio and must actually mute its microphone track. No microphone or account was tested. |
+| Composer | A live voice conversation. | With `live_connect` the client owns audio and must actually mute its microphone track. No microphone or account was tested. |
 | Composer and questions | Respect large-paste preferences; edit a folded paste; paste a picture into an ask answer or note. | 19.8.4 adds `paste.autoFileThreshold` (2,000 lines by default, 0 disables). [ompi](../app/utils/omp/composer-extras.ts) uses a fixed 100-line menu threshold. Check the form response format before promising image answers. |
 | Loaded and Settings | Switch or reconnect an MCP server, see its source and sign-in state; manage registry and learned skills. | `/mcp` advertises these operations. Loaded points to a switch that Settings › MCP servers doesn't have; that editor manages only the user file. Loaded already switches individual skills. |
 

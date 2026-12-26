@@ -9,9 +9,11 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 const HOST_COMMANDS = new Set([
   'omp_info', 'omp_redetect', 'omp_models', 'omp_usage', 'omp_stats', 'omp_history', 'session_artifacts', 'artifact_read', 'artifact_preview', 'artifact_history', 'artifact_version', 'artifact_save', 'artifact_write', 'artifact_comments', 'artifact_comment', 'artifact_page', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_live', 'session_send',
   'session_visible', 'session_request', 'session_refresh_file', 'session_close', 'session_delete', 'session_versions', 'plan_read', 'plan_write', 'plan_save', 'palette_read', 'palette_write',
-  'scope_set', 'workspace_rules_set', 'omp_candidates', 'omp_choose', 'omp_check_update', 'session_page',
-  'session_pin', 'session_search', 'session_text', 'storage_report', 'storage_clean',
+  'scope_set', 'browser_allow', 'workspace_rules_set', 'omp_candidates', 'omp_choose', 'omp_check_update', 'session_page',
+  'session_access', 'session_pin', 'session_search', 'session_text', 'storage_report', 'storage_clean',
   'omp_config_list', 'omp_config_set', 'omp_config_reset', 'omp_config_options', 'mcp_servers', 'mcp_save', 'mcp_test', 'omp_blob', 'omp_auth_key', 'dir_bytes', 'memory_list',
+  'model_context', 'save_model_context',
+  'drafts_load', 'draft_write', 'draft_picture_write', 'draft_picture', 'drafts_bytes', 'drafts_clear',
   'folders', 'folder_editors', 'open_folder', 'clipboard_files',
   'collab_list', 'collab_link',
   'plugin_list', 'plugin_set_enabled', 'plugin_features', 'plugin_set_features', 'plugin_settings', 'plugin_set_setting', 'plugin_doctor', 'plugin_upgrade', 'plugin_uninstall',

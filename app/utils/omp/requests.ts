@@ -70,9 +70,11 @@ export interface ApprovalAction {
   label: string
   /** A second line, in the Remember menu: the folder a grant covers. */
   description?: string
-  /** The option sent to omp; absent for ompi's own "Always allow here". */
+  /** The option sent to omp; absent for ompi's own "Always allow here", and for the browser "Allow
+   *  for this session", which omp's card leaves out. */
   answer?: string
   always?: true
+  session?: true
   /** Enter picks the primary action, Esc the dismissing one. */
   primary?: true
   dismiss?: true
@@ -90,7 +92,7 @@ export interface ApprovalView {
   remember: ApprovalAction[]
 }
 
-const ASKS: Record<string, string> = { bash: 'Run this command?', eval: 'Run this code?', write: 'Write this file?', edit: 'Change this file?', browser: 'Use the browser?', goal: 'Change the goal: update it or mark it complete?' }
+const ASKS: Record<string, string> = { bash: 'Run this command?', ask_in_terminal: 'Run this command in the terminal, for you to answer?', eval: 'Run this code?', write: 'Write this file?', edit: 'Change this file?', browser: 'Use the browser?', goal: 'Change the goal: update it or mark it complete?' }
 /** What a grant covers, as its menu item starts. */
 const COVERS: Record<NonNullable<Choice['grant']>['covers'], string> = { folder: 'This folder', file: 'This file', target: 'This one' }
 /** A folder by its last two names (`…/workspace/notes`), with the separator the path uses: a
@@ -129,6 +131,8 @@ export function approvalView(d: ApprovalDialog, subject?: string, apps?: Readonl
     else if (c.kind === 'remember' && c.grant) remember.push({ label: `${COVERS[c.grant.covers]}, ${c.grant.always ? 'always' : 'for this session'}`, answer: c.value, description: c.grant.folder && folderEnd(c.grant.folder) })
     else if (c.kind === 'other') actions.push({ label: c.value, answer: c.value })
   }
+  // Each step in a page asks. Only the browser: elsewhere omp leaves it out where every call must ask.
+  if (tool === 'browser' && !remember.length && actions.some(a => a.primary) && !choices.some(c => c.kind === 'approve-session')) actions.push({ label: 'Allow for this session', session: true })
   if (tool && actions.some(a => a.primary)) (remember.length ? remember : actions).push({ label: remember.length ? `Always allow ${tool} here` : 'Always allow here', always: true })
   for (const c of choices) if (c.kind === 'deny') actions.push({ label: 'Deny', answer: c.value, dismiss: true })
   actions.sort((a, b) => Number(!!b.primary) - Number(!!a.primary))

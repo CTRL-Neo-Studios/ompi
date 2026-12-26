@@ -12,19 +12,41 @@ export const holdsFiles = (dt: DataTransfer | null | undefined): boolean => !!dt
  *  shortcut: omp's default, not the user's setting; read the setting if anyone changes it. */
 export const PASTE_MENU_LINES = 100
 
-export interface Paste { text: string, /** Sent in omp's `<ATT>` tags, as its "wrapped block". */ wrapped: boolean }
+export interface Paste {
+  text: string
+  /** Sent in omp's `<ATT>` tags, as its "wrapped block". */
+  wrapped: boolean
+  /** Lines chosen from a file rather than pasted (plans/W77 §5), and the file as it was then. */
+  source?: { path: string, from: number, to: number, stamp: string }
+}
 
-export const pasteToken = (paste: Paste, n: number): string => `[Pasted ${paste.text.split('\n').length} lines #${n}]`
+/** A folded paste's or chosen lines' token in the text. */
+export const PASTE_TOKEN = /\[(?:Pasted \d+ lines|[^[\]\n#]+ \d+–\d+) #(\d+)\]/g
+export const pasteToken = ({ text, source }: Paste, n: number): string => source
+  ? `[${source.path.split(/[\\/]/).at(-1)!.replace(/[[\]\n#]/g, '_')} ${source.from}–${source.to} #${n}]`
+  : `[Pasted ${text.split('\n').length} lines #${n}]`
+
+/** omp reads every `@path` in a message as a file to attach (`utils/file-mentions.ts`), code or not.
+ *  Lines chosen from a file must bring no other file along: an invisible joiner before the `@`
+ *  keeps the text as it reads and takes it off a word's start, where omp looks. */
+const inert = (text: string): string => text.replace(/(^|[\s([{<"'`])@(?=["']|[^\s@]*[./])/gm, '$1\u2060@')
 
 /** The text omp is sent: each paste's token replaced by its content, in `<ATT id="n">` tags when
  *  wrapped, as omp's editor sends it (`atoms/format.ts`). A token the user deleted is dropped with
- *  its paste. */
+ *  its paste. Chosen lines are named in place and follow the message, so a sentence stays whole. */
 export function expandPastes(text: string, pastes: ReadonlyMap<number, Paste>): string {
-  return text.replace(/\[Pasted \d+ lines #(\d+)\]/g, (token, n: string) => {
+  const after: string[] = []
+  const out = text.replace(PASTE_TOKEN, (token, n: string) => {
     const p = pastes.get(Number(n))
     if (!p) return token
-    return p.wrapped ? `<ATT id="${n}">\n${p.text}\n</ATT>` : p.text
+    if (!p.source) return p.wrapped ? `<ATT id="${n}">\n${p.text}\n</ATT>` : p.text
+    const { path, from, to } = p.source
+    const where = `\`${path}\` ${from === to ? `line ${from}` : `lines ${from}–${to}`}`
+    const fence = '`'.repeat(Math.max(3, ...[...p.text.matchAll(/`+/g)].map(m => m[0].length + 1)))
+    after.push(`${where}:\n${fence}${/\.(\w+)$/.exec(path)?.[1] ?? ''}\n${inert(p.text)}\n${fence}`)
+    return where
   })
+  return [out, ...after].join('\n\n')
 }
 
 // ── Pictures (§3.3) ──

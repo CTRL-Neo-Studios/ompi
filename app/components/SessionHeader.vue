@@ -22,8 +22,7 @@ const report = useReport()()
 const view = computed(() => tabs.active.value)
 const session = computed(() => tabs.activeSession.value)
 // Tool calls hidden in this session, over Settings (plans/W44 §3.11).
-const { settings } = useSettings()
-const toolsHidden = computed(() => session.value?.toolsHidden.value ?? settings.value.transcript.tools === 'hidden')
+const toolsHidden = computed(() => !!session.value && toolCallsHidden(session.value))
 const project = computed(() => (session.value ? ws.byId(session.value.target.workspaceId) : undefined))
 const create = useNewProject()
 const title = computed(() => (view.value ? useTabTitle(view.value.id) : ''))
@@ -122,7 +121,7 @@ function titleMenu(): MenuItems {
     copyItem('Copy title', title.value),
     ...(versions ? [{ label: 'Show versions', icon: 'i-lucide-list-tree', onSelect: () => openView('outline') }] : []),
     // Pin, export, share, copy (plans/W50-sessions.md §3.2).
-    ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : []),
+    ...(meta ? tools.items(meta, conversationOf(ws.sessions.value, meta.file)) : [tools.duplicateItem()]),
   ]
 }
 const tools = useSessionTools()
@@ -158,6 +157,7 @@ const readout = computed(() => {
 <template>
   <header
     data-tauri-drag-region
+    data-header
     class="@container absolute inset-x-0 top-0 z-20 flex h-(--ui-header-height) items-center gap-1.5 px-2.5 text-sm"
   >
     <!-- The transcript scrolls under the header and dissolves into a blur that grows upward. -->
@@ -177,7 +177,7 @@ const readout = computed(() => {
         size="sm"
         class="text-muted"
         aria-label="Toggle the sessions sidebar"
-        @click="ui.sidebarCollapsed.value = !ui.sidebarCollapsed.value"
+        @click="toggleSessions"
       />
     </UTooltip>
 
@@ -331,19 +331,21 @@ const readout = computed(() => {
       :key="view?.id"
       :session="session"
     />
+    <!-- Under 34rem the title needs the room; the palette and right-click menu have it at any width. -->
     <UTooltip
       v-if="session"
-      :text="toolsHidden ? 'Show routine tool calls in this conversation' : 'Hide routine tool calls in this conversation'"
+      :text="toolsHidden ? 'Show routine tool calls' : 'Hide routine tool calls'"
     >
       <UButton
-        :icon="toolsHidden ? 'i-lucide-wrench' : 'i-lucide-text'"
+        icon="i-lucide-wrench"
         color="neutral"
         variant="ghost"
         size="sm"
-        class="text-muted"
-        :aria-pressed="toolsHidden"
-        aria-label="Hide tool calls"
-        @click="session.toolsHidden.value = !toolsHidden"
+        class="@max-[34rem]:hidden"
+        :class="toolsHidden ? 'text-dimmed' : 'text-default'"
+        :aria-pressed="!toolsHidden"
+        aria-label="Tool calls"
+        @click="toggleToolCalls(session)"
       />
     </UTooltip>
     <UTooltip

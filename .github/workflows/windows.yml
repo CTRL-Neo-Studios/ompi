@@ -1,64 +1,20 @@
-name: CI
+# The tests on Windows (plans/W27-windows.md), and a real omp through the host. The contract tests
+# run against omp's newest release, so one of its updates can fail them. The probe's other steps
+# (what omp sends, the built app and its window) keep what they saw in the `windows-probe` artifact
+# and don't fail the run. Lint and types are checked in linux.yml. A check runs even after another
+# failed (`!cancelled()`), so one can't hide the next.
+name: Windows tests
 
 on:
   push:
-    branches: [dev, main, w27]
+    branches: [dev, main]
   pull_request:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    # macOS, the main target. GitHub often has no macOS runner free: the job then waits 15
-    # minutes and is cancelled ("not acquired by Runner"). That says nothing about the code, so
-    # it doesn't fail the run; the Windows job runs every check that must pass, lint and
-    # typecheck included.
-    runs-on: macos-latest
-    timeout-minutes: 30
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      - run: bun install --frozen-lockfile
-
-      - name: Lint
-        run: bun run lint
-
-      - name: Typecheck
-        run: bun run typecheck
-
-      # The Rust crate embeds ../dist at compile time, so the front end is built first.
-      - name: Build front end
-        run: bun run generate
-
-      - name: TypeScript tests
-        run: bun test ./app ./test
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      # Includes the host tests, which drive test/fake-omp.ts through bun.
-      - name: Rust tests
-        working-directory: src-tauri
-        run: cargo test --locked
-
-      # The browser e2e host (`bun run e2e`) is debug-only; keep it compiling.
-      - name: Check the e2e host
-        working-directory: src-tauri
-        run: cargo check --locked --features e2e --bin ompi-e2e
-
-  # Windows (plans/W27-windows.md): the same checks, required, and a real omp through the host.
-  # The probe's steps (what omp sends, the contract tests without a model, the built app's
-  # window) keep what they saw in the `windows-probe` artifact and don't fail the run.
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -76,34 +32,35 @@ jobs:
 
       - run: New-Item -ItemType Directory probe | Out-Null
 
-      - name: Lint
-        run: bun run lint
-
-      - name: Typecheck
-        run: bun run typecheck
-
+      # The Rust crate embeds ../dist at compile time, so the front end is built first.
       - name: Build front end
         run: bun run generate
 
       - name: TypeScript tests
+        if: ${{ !cancelled() }}
         run: bun test ./app ./test
 
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() }}
 
       - uses: Swatinem/rust-cache@v2
+        if: ${{ !cancelled() }}
         with:
           workspaces: src-tauri
 
       - name: Rust tests
+        if: ${{ !cancelled() }}
         working-directory: src-tauri
         run: cargo test --locked
 
       - name: Check the e2e host
+        if: ${{ !cancelled() }}
         working-directory: src-tauri
         run: cargo check --locked --features e2e --bin ompi-e2e
 
       # omp's own installer, as a user runs it; it adds omp to the user's PATH for later sessions.
       - name: Install omp
+        if: ${{ !cancelled() }}
         run: |
           "$env:LOCALAPPDATA\omp" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           irm https://omp.sh/install.ps1 | iex
@@ -111,6 +68,7 @@ jobs:
       # omp starts only with a model: a made-up key picks its default one, and `--offline`
       # keeps it from being used.
       - name: What omp sends
+        if: ${{ !cancelled() }}
         env:
           ANTHROPIC_API_KEY: probe-not-a-key
         continue-on-error: true
@@ -119,7 +77,7 @@ jobs:
           bun test/windows-probe.ts | Tee-Object probe/omp.json
 
       - name: Contract tests
-        continue-on-error: true
+        if: ${{ !cancelled() }}
         env:
           OMPI_CONTRACT: '1'
           OMPI_CONTRACT_MODEL: ''
@@ -128,6 +86,7 @@ jobs:
 
       # W27.1: omp found as the app finds it, a session started as the app starts one.
       - name: A real omp through the host
+        if: ${{ !cancelled() }}
         working-directory: src-tauri
         env:
           OMPI_REAL_OMP: '1'
@@ -135,10 +94,12 @@ jobs:
         run: cargo test --locked a_real_omp -- --nocapture 2>&1 | Tee-Object ../probe/real-omp.txt
 
       - name: Build the app
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: bun run tauri build --debug --no-bundle 2>&1 | Tee-Object probe/tauri-build.txt
 
       - name: The app's window
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: ./test/windows-probe.ps1 -Out probe 2>&1 | Tee-Object probe/window.txt
 

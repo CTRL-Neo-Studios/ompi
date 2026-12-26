@@ -1,8 +1,9 @@
 //! Tauri commands exposed to the webview.
 
 use crate::host::{Events, Host, SpawnArgs, Status};
+use crate::ownership::{self, Block};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, made, market, noproject, omp, ompcfg, plugins, search, sessions, watch};
+use crate::{artifacts, drafts, made, market, model_context, noproject, omp, ompcfg, plugins, search, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -24,16 +25,27 @@ pub struct Runs(Mutex<HashMap<String, RunScope>>);
 pub struct RunScope {
     pub scope: Scope,
     pub planning: bool,
+    /// The browser is allowed for this process, as omp's own session answers are.
+    #[serde(skip)]
+    pub browser: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opened {
     handle: u64,
+    omp_version: String,
     /// True when the key already had a live process; `scope` is then the one it runs with.
     reattached: bool,
     #[serde(flatten)]
     run: RunScope,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum OpenResult {
+    Open(Opened),
+    Blocked(Block),
 }
 
 fn app_data(app: &AppHandle) -> Res<PathBuf> {
@@ -118,6 +130,16 @@ pub fn watch_sessions(app: &AppHandle, agent_dir: &str) {
 pub async fn omp_models() -> Res<serde_json::Value> {
     let v = omp_json("models", &["models", "--json"], 30).await?;
     Ok(v.get("models").cloned().unwrap_or(v))
+}
+
+#[tauri::command]
+pub async fn model_context(provider: String, model_id: String) -> Res<model_context::ModelOverride> {
+    model_context::access(&provider, &model_id, None).await
+}
+
+#[tauri::command]
+pub async fn save_model_context(provider: String, model_id: String, revision: String, input: model_context::ModelWindow) -> Res<model_context::ModelOverride> {
+    model_context::access(&provider, &model_id, Some((&revision, input))).await
 }
 
 /// Every omp config key with its value, type and description (`omp config list --json`).
@@ -550,6 +572,13 @@ pub async fn storage_clean() -> Res<serde_json::Value> {
 pub struct OpenArgs {
     cwd: String,
     pub(crate) resume: Option<String>,
+    duplicate: Option<ownership::Duplicate>,
+    session_id: Option<String>,
+    /// omp can name a file before the first prompt writes it. Only such a tab may start new.
+    #[serde(default)]
+    provisional: bool,
+    #[serde(default)]
+    open_for_chat: bool,
     model: Option<String>,
     /// omp's `--api-key` for `model`'s provider, held in memory only. Accounts sends a
     /// placeholder so omp starts on a machine with no model yet (plans/W8 §6); never a real key,
@@ -622,12 +651,61 @@ fn iso_of(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", rest / 3_600_000, rest / 60_000 % 60, rest / 1000 % 60, rest % 1000)
 }
 
-pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: OpenArgs) -> Res<Opened> {
-    // Reattach: leave the live process and its overlay alone, and report the scope it has.
-    if let Some(handle) = host.live_handle(&args.run_key) {
-        let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning });
-        return Ok(Opened { handle, reattached: true, run });
+fn reattach(host: &Host, runs: &Runs, args: &OpenArgs) -> Option<OpenResult> {
+    let handle = host.live_handle(&args.run_key)?;
+    let omp_version = host.omp_version(handle)?;
+    let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning, browser: false });
+    Some(OpenResult::Open(Opened { handle, omp_version, reattached: true, run }))
+}
+
+pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: OpenArgs) -> Res<OpenResult> {
+    if args.duplicate.is_some() && (args.resume.is_some() || args.session_id.is_some() || args.provisional || args.open_for_chat || args.model.is_some() || args.api_key.is_some()) {
+        return Err("Duplicate the saved session without a resume or model override.".into());
     }
+    // A reload during startup must not see a process before its identity has been verified.
+    let _tab = host.reserve(&format!("tab:{}", args.run_key)).await;
+    // Reattach: leave the live process and its overlay alone, and report the scope it has.
+    if let Some(open) = reattach(host, runs, &args) {
+        if args.duplicate.is_some() {
+            return Err("This copy is already open. No new copy was created.".into());
+        }
+        return Ok(open);
+    }
+    let omp = omp::get().await?;
+    if !omp.info.supported {
+        return Err(format!("omp {} is too old; ompi needs {} or later", omp.info.version, omp.info.min_version));
+    }
+    let resume = if let Some(file) = &args.resume {
+        host.wait_closed(file).await;
+        sessions::resume_path(&omp.info.agent_dir, file, args.provisional)
+    } else {
+        None
+    };
+    let mut reservation = None;
+    if let Some(file) = &resume {
+        let id = match ownership::identity(&omp.info.agent_dir, file, args.session_id.as_deref()) {
+            Ok(id) => id,
+            Err(block) => return Ok(OpenResult::Blocked(block)),
+        };
+        let guard = host.reserve(&id).await;
+        if let Some(open) = reattach(host, runs, &args) {
+            return Ok(open);
+        }
+        if let Err(block) = ownership::free(host, &omp, &id).await {
+            return Ok(OpenResult::Blocked(block));
+        }
+        if !args.open_for_chat {
+            if let Err(block) = ownership::protect_tools(file) {
+                return Ok(OpenResult::Blocked(block));
+            }
+        }
+        reservation = Some((guard, id));
+    }
+    let copy = if let Some(source) = args.duplicate {
+        Some(source.prepare(host, &omp, &args.run_key, &args.cwd).await?)
+    } else {
+        None
+    };
     // A conversation without a project: its folder again if it went, and memory off for it (W23.D5).
     let mut configs = ctx.configs;
     if noproject::contains(&ctx.data, &args.cwd) {
@@ -639,13 +717,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     let ws = overlays::workspace_path(&ctx.data, &args.workspace_id)?;
     overlays::write_atomic(&ws, &overlays::workspace_body(&args.rules))?;
     let run = overlays::run_path(&ctx.data, &args.run_key)?;
-    overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning))?;
-    let omp = omp::get().await?;
-    if !omp.info.supported {
-        return Err(format!("omp {} is too old; ompi needs {} or later", omp.info.version, omp.info.min_version));
-    }
-    // A file `/wt` or `/move` moved since the tab saved it is gone: open it where it went.
-    let resume = args.resume.map(|f| if Path::new(&f).exists() { f } else { sessions::moved(&omp.info.agent_dir, &f).unwrap_or(f) });
+    overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning, false))?;
     // omp's pages in ompi's window, unless the setting is off (plans/W34-browser-pip.md, W34.D7).
     let mut env = omp.env.clone();
     // The bridge's `ompi_report` tool appends here: what omp found missing or wrong in ompi.
@@ -660,10 +732,12 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
     });
     let spawn = SpawnArgs {
         program: omp.info.path.clone().into(),
+        omp_version: omp.info.version.clone(),
         env,
         key: args.run_key.clone(),
         cwd: args.cwd,
-        resume,
+        resume: resume.clone(),
+        fork: copy.as_ref().map(|c| c.file().to_owned()),
         model: args.model,
         api_key: args.api_key,
         extra_dirs: args.extra_dirs,
@@ -671,19 +745,63 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         extensions: vec![ctx.bridge],
         owned_files: vec![run],
     };
-    let run = RunScope { scope: args.scope, planning: args.planning };
-    let handle = host.open(ctx.events, spawn).await?;
+    let run = RunScope { scope: args.scope, planning: args.planning, browser: false };
+    let handle = match host.open(ctx.events, spawn).await {
+        Ok(handle) => handle,
+        Err(error) => {
+            if copy.is_some() {
+                return Err(ownership::copy_error(&omp.info.agent_dir, &args.run_key, error));
+            }
+            if let Some((_, id)) = &reservation {
+                if let Err(block) = ownership::free(host, &omp, id).await {
+                    return Ok(OpenResult::Blocked(block));
+                }
+            }
+            return Err(error);
+        }
+    };
+    if let Some(copy) = copy {
+        if let Err(error) = copy.finish(host, &omp, handle, &args.run_key).await {
+            host.close(handle).await;
+            return Err(ownership::copy_error(&omp.info.agent_dir, &args.run_key, error));
+        }
+    }
+    if let (Some(file), Some((_, id))) = (&resume, &reservation) {
+        if let Err(block) = ownership::verify(host, handle, file, id).await {
+            host.close(handle).await;
+            return Ok(OpenResult::Blocked(ownership::free(host, &omp, id).await.err().unwrap_or(block)));
+        }
+    }
     if let Some(pane) = pane {
         crate::tern::bind(pane, handle);
     }
     runs.0.lock().insert(args.run_key, run);
-    Ok(Opened { handle, reattached: false, run })
+    Ok(OpenResult::Open(Opened { handle, omp_version: omp.info.version.clone(), reattached: false, run }))
 }
 
 #[tauri::command]
-pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, runs: State<'_, Runs>, args: OpenArgs) -> Res<Opened> {
+pub async fn session_open(app: AppHandle, host: State<'_, Arc<Host>>, runs: State<'_, Runs>, args: OpenArgs) -> Res<OpenResult> {
     let ctx = OpenCtx { data: app_data(&app)?, bridge: bridge_path(&app)?, events: Arc::new(app), configs: Vec::new() };
     open_session(host.inner(), runs.inner(), ctx, args).await
+}
+
+/// A change of version stays in the running process. Check before switching, then confirm
+/// that omp didn't redirect the switch to a copy.
+pub async fn access(host: &Host, file: &str, handle: Option<u64>) -> Res<Option<Block>> {
+    let omp = omp::get().await?;
+    let id = match ownership::identity(&omp.info.agent_dir, file, None) {
+        Ok(id) => id,
+        Err(block) => return Ok(Some(block)),
+    };
+    Ok(match handle {
+        Some(h) => ownership::verify(host, h, file, &id).await.err(),
+        None => ownership::free(host, &omp, &id).await.and_then(|()| ownership::protect_tools(file)).err(),
+    })
+}
+
+#[tauri::command]
+pub async fn session_access(host: State<'_, Arc<Host>>, file: String, handle: Option<u64>) -> Res<Option<Block>> {
+    access(&host, &file, handle).await
 }
 
 #[tauri::command]
@@ -799,9 +917,25 @@ pub async fn omp_blob(hash: String) -> Res<String> {
 }
 
 pub fn set_scope(data: &Path, runs: &Runs, run_key: String, scope: Scope, planning: bool) -> Res<()> {
-    overlays::write_atomic(&overlays::run_path(data, &run_key)?, &overlays::run_body(scope, planning))?;
-    runs.0.lock().insert(run_key, RunScope { scope, planning });
+    let browser = runs.0.lock().get(&run_key).is_some_and(|r| r.browser);
+    write_run(data, runs, run_key, RunScope { scope, planning, browser })
+}
+
+fn write_run(data: &Path, runs: &Runs, run_key: String, run: RunScope) -> Res<()> {
+    overlays::write_atomic(&overlays::run_path(data, &run_key)?, &overlays::run_body(run.scope, run.planning, run.browser))?;
+    runs.0.lock().insert(run_key, run);
     Ok(())
+}
+
+/// Allow the browser for a session that is running (`overlays::run_body`).
+pub fn allow_browser(data: &Path, runs: &Runs, run_key: String) -> Res<()> {
+    let run = runs.0.lock().get(&run_key).copied().ok_or("This session isn't running.")?;
+    write_run(data, runs, run_key, RunScope { browser: true, ..run })
+}
+
+#[tauri::command]
+pub fn browser_allow(app: AppHandle, runs: State<'_, Runs>, run_key: String) -> Res<()> {
+    allow_browser(&app_data(&app)?, runs.inner(), run_key)
 }
 
 #[tauri::command]
@@ -846,6 +980,43 @@ pub async fn palette_write(path: String, content: String) -> Res<()> {
         return Err(format!("{path} is not an absolute .json path"));
     }
     tokio::fs::write(&p, content).await.map_err(|e| format!("{path}: {e}"))
+}
+
+// Unsent messages (plans/W77-composer-drafts-and-tray.md §3).
+
+async fn in_drafts<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&Path) -> Res<T> + Send + 'static) -> Res<T> {
+    let data = app_data(app)?;
+    tokio::task::spawn_blocking(move || f(&data)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn drafts_load(app: AppHandle) -> Res<drafts::Loaded> {
+    in_drafts(&app, drafts::load).await
+}
+
+#[tauri::command]
+pub async fn draft_write(app: AppHandle, id: String, body: Option<String>) -> Res<()> {
+    in_drafts(&app, move |d| drafts::write(d, &id, body.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn draft_picture_write(app: AppHandle, id: String, data: Option<String>) -> Res<()> {
+    in_drafts(&app, move |d| drafts::write_picture(d, &id, data.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn draft_picture(app: AppHandle, id: String) -> Res<String> {
+    in_drafts(&app, move |d| drafts::picture(d, &id)).await
+}
+
+#[tauri::command]
+pub async fn drafts_bytes(app: AppHandle) -> Res<u64> {
+    in_drafts(&app, |d| Ok(drafts::bytes(d))).await
+}
+
+#[tauri::command]
+pub async fn drafts_clear(app: AppHandle) -> Res<()> {
+    in_drafts(&app, drafts::clear).await
 }
 
 #[cfg(test)]

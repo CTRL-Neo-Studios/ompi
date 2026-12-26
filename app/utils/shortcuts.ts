@@ -26,6 +26,7 @@ export const SHORTCUTS = {
   prevView: { chord: 'ctrl_shift_tab', label: 'The tab shown longest ago', group: 'App' },
   sidebar: { chord: 'meta_b', label: 'Show or hide sessions', group: 'App' },
   details: { chord: 'meta_\\', label: 'Show or hide details', group: 'App' },
+  focus: { chord: 'meta_shift_b', label: 'Focus mode: only the conversation', group: 'App' },
   terminal: { chord: 'ctrl_`', label: 'Show or hide the terminal', group: 'App' },
   settings: { chord: 'meta_,', label: 'Settings', group: 'App' },
   goToMessage: { chord: 'meta_g', label: 'Go to a message in this session', group: 'App' },
@@ -46,10 +47,10 @@ export const SHORTCUTS = {
   stageChange: { chord: 'meta_shift_e', label: 'Ask omp to change the open artifact', group: 'Artifact' },
   stageComments: { chord: 'meta_shift_c', label: 'Show or hide the open document\'s comments', group: 'Artifact' },
   stagePrint: { chord: 'meta_p', label: 'Print the open document', group: 'Artifact' },
-  send: { chord: 'enter', label: 'Send', group: 'Composer' },
+  send: { chord: 'enter', label: 'Send, or queue a follow-up during a turn', group: 'Composer' },
   newline: { chord: 'shift_enter', label: 'New line', group: 'Composer' },
-  queue: { chord: 'meta_enter', label: 'Queue a follow-up while a turn runs', group: 'Composer' },
-  stop: { chord: 'escape', label: 'Stop the turn', group: 'Composer' },
+  queue: { chord: 'meta_enter', label: 'Send, or queue a follow-up during a turn', group: 'Composer' },
+  stop: { chord: 'escape', label: 'Stop and take back queued messages', group: 'Composer' },
 } as const satisfies Record<string, Shortcut>
 
 export type ShortcutId = keyof typeof SHORTCUTS

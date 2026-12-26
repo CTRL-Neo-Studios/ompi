@@ -54,6 +54,10 @@ describe('agents from frames', () => {
     const irc = { type: 'irc_message', message: { role: 'custom', customType: 'irc:relay', details: { from: 'A', to: 'B', body: 'apple' }, timestamp: 500 } }
     const s = feed([[1, lifecycle('A', 0, 'started')], [2, irc], [3, irc]])
     expect(s.mail).toEqual([{ from: 'A', to: 'B', body: 'apple', at: 500 }])
+    // To the main conversation: omp's other shape is read, and left to the line its saved entry draws.
+    const main = parseFrame({ type: 'irc_message', message: { role: 'custom', customType: 'irc:incoming', content: '<irc>…', details: { id: 'x', from: 'A', message: 'pear' }, timestamp: 600 } })
+    expect(main.type).toBe('irc_message')
+    expect(agentsOnFrame(s, main, 4)).toBe(s)
     const stopped = agentsStopped(s, 900)
     expect(stopped.byId.A).toMatchObject({ status: 'ended', spans: [[1, 900]] })
   })

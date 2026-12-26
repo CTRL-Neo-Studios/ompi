@@ -4,6 +4,7 @@ import { ProposeDetails } from './schema'
 import type { AudioBlock, ContentBlock, Entry, ImageBlock, MessageEntry, ProposedPlan, ToolResult } from './schema'
 import { turnText } from './memory'
 import { splitAttachments } from './mentions'
+import { DOCUMENT_MARKER, DocumentRange } from './documents'
 import type { FileRead } from './mentions'
 import { reviewOf, taskOutputs } from './review'
 import type { Review } from './review'
@@ -56,6 +57,7 @@ export type Item
     /** What omp did with each mentioned path (its `fileMention` message), by the path as
      *  written; absent when it read none, as for a steer. */
     read?: Record<string, FileRead>
+    documentMissing?: boolean
     siblings: Siblings
     time: string
   }
@@ -100,14 +102,15 @@ export function buildTree(entries: Entry[]): Tree {
   return { byId, children, order }
 }
 
-/** Root-to-leaf chain. Stops on missing parents and cycles instead of looping. */
-export function activePath(tree: Tree, leafId: string | null): Entry[] {
+/** Root-to-leaf chain. For live context, stop at the branch's latest persisted reset. */
+export function activePath(tree: Tree, leafId: string | null, contextOnly = false): Entry[] {
   const out: Entry[] = []
   const seen = new Set<string>()
   let cur = leafId ? tree.byId.get(leafId) : undefined
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id)
     out.push(cur)
+    if (contextOnly && cur.type === 'reset_boundary') break
     cur = cur.parentId ? tree.byId.get(cur.parentId) : undefined
   }
   return out.reverse()
@@ -140,7 +143,7 @@ export function continueTarget(tree: Tree, entryId: string): string | undefined 
   const e = tree.byId.get(entryId)
   if (!e || messageRole(e) !== 'user') return e?.id
   let cur = e
-  for (let next = tree.children.get(cur.id)?.[0]; next && messageRole(next) !== 'user'; next = tree.children.get(cur.id)?.[0]) cur = next
+  for (let next = tree.children.get(cur.id)?.[0]; next && next.type !== 'reset_boundary' && messageRole(next) !== 'user'; next = tree.children.get(cur.id)?.[0]) cur = next
   return cur === e ? undefined : cur.id
 }
 
@@ -231,18 +234,30 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
     case 'thinking_level_change':
       return e.thinkingLevel ? { icon: 'i-lucide-brain', text: `Thinking: ${e.thinkingLevel}` } : undefined
     case 'compaction': {
-      const tokens = e.tokensAfter === undefined ? `${k(e.tokensBefore)} tokens before` : `${k(e.tokensBefore)} → ${k(e.tokensAfter)} tokens`
+      // 0 before: a model that doesn't report its usage.
+      const tokens = e.tokensAfter === undefined ? e.tokensBefore && `${k(e.tokensBefore)} tokens before` : e.tokensBefore ? `${k(e.tokensBefore)} → ${k(e.tokensAfter)} tokens` : `${k(e.tokensAfter)} tokens now`
       return {
         icon: 'i-lucide-shrink',
-        text: `${(e.method && COMPACTED[e.method]) || 'Context compacted'} · ${tokens} · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}`,
+        text: `${(e.method && COMPACTED[e.method]) || 'Context compacted'}${tokens ? ` · ${tokens}` : ''} · the model now sees a summary of what is above${e.firstKeptEntryId ? ' "Kept from here"' : ''}`,
         ...(e.summary.trim() && { more: { label: 'Read the summary', text: e.summary, markdown: true } }),
       }
     }
+    case 'reset_boundary':
+      return { icon: 'i-lucide-history', text: 'Context cleared · earlier messages are outside the model’s context' }
     case 'branch_summary':
       return { icon: 'i-lucide-git-branch', text: 'Summary of the abandoned branch', ...(e.summary.trim() && { more: { label: 'Read it', text: e.summary, markdown: true } }) }
     case 'ttsr_injection':
       return e.injectedRules.length ? { icon: 'i-lucide-scroll-text', text: `${e.injectedRules.length === 1 ? 'Rule' : 'Rules'} applied: ${e.injectedRules.join(', ')} · omp dropped the reply and tried again` } : undefined
     case 'custom': {
+      if (e.customType === 'shake-delta-v1') {
+        const m = e.data.marker
+        if (!m) return undefined
+        const only = (kind: string) => e.data.ops.every(o => o.kind === kind)
+        // omp's count of freed thinking can be far off what its provider counts (plans/W83 §1).
+        if (only('thinking')) return { icon: 'i-lucide-shrink', text: 'Dropped thinking · the model no longer sees it' }
+        const what = only('images') ? 'pictures' : 'old tool output'
+        return { icon: 'i-lucide-shrink', text: `Dropped ${what} · ${k(m.tokensBefore)} → ${k(Math.max(0, m.tokensBefore - m.tokensFreed))} tokens · the model no longer sees it` }
+      }
       if (e.customType !== 'memory_recall') return undefined
       const n = e.data.memories.length
       return n ? { icon: 'i-lucide-brain-circuit', text: `Started with ${n} ${n === 1 ? 'memory' : 'memories'}`, memories: e.data.memories.map(m => ({ id: m.id, text: turnText(m.text) })) } : undefined
@@ -253,7 +268,7 @@ function event(e: Entry): { icon: string, text: string, memories?: { id: string,
 }
 
 /** Equal as JSON data. Shared objects (an entry's arguments, a result's content) match at once. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
   const ka = Object.keys(a)
@@ -267,7 +282,7 @@ function same(a: unknown, b: unknown): boolean {
  * itself: a sync or a branch switch re-renders only what it changed.
  */
 export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): Item[] {
-  const path = activePath(tree, leafId)
+  const path = activePath(tree, leafId, true)
   const results = new Map<string, ToolResult>()
   /** Background `task` calls whose agents have ended, by call id, and each agent's answer. */
   const jobs = new Map<string, unknown[]>()
@@ -284,6 +299,12 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     else if (e.type === 'compaction') kept = e.firstKeptEntryId ? { from: e.firstKeptEntryId, by: e.id } : undefined
   }
   const items: Item[] = []
+  const documents = new Map<string, DocumentRange>()
+  let waiting: { id: string, user: Extract<Item, { kind: 'user' }> } | undefined
+  function advance(next: DocumentRange) {
+    const range = documents.get(next.id)
+    if (range?.mode === 'progressive' && range.end === next.start && range.size === next.size && range.path === next.path) range.end = next.end
+  }
   let seenMessage = false
   /** The last mode change on the path, and the last goal end shown (by goal and status). */
   let lastMode: string | undefined
@@ -295,12 +316,33 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       const m = e.message
       if (m.role === 'user') {
         seenMessage = true
-        const { text, files } = splitAttachments(textOf(m.content))
-        items.push({ kind: 'user', entryId: e.id, text, ...mediaOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp })
+        const raw = textOf(m.content)
+        const marker = DOCUMENT_MARKER.exec(raw)
+        const { text, files } = splitAttachments(marker ? raw.slice(0, marker.index) : raw)
+        const user: Extract<Item, { kind: 'user' }> = { kind: 'user', entryId: e.id, text, ...mediaOf(m.content), files, siblings: siblingsOf(tree, e), time: e.timestamp }
+        const paths = /(?:^|\n\n)File paths only: (\[.*\])$/.exec(text)
+        if (paths) {
+          try {
+            const list: unknown = JSON.parse(paths[1]!)
+            if (Array.isArray(list) && list.length && list.every(f => typeof f === 'string')) {
+              user.text = text.slice(0, paths.index)
+              user.files = list
+              user.read = Object.fromEntries(list.map(f => [f, { kind: 'file', pathOnly: true }]))
+            }
+          }
+          catch { /* Ordinary prose, not a path list. */ }
+        }
+        items.push(user)
+        waiting = marker ? { id: marker[1]!, user } : undefined
+        if (marker) user.documentMissing = true
+      }
+      else if (m.role === 'toolResult' && m.toolName === 'read_attachment' && !m.isError) {
+        const range = DocumentRange.safeParse(m.details?.documentRange)
+        if (range.success) advance(range.data)
       }
       else if (m.role === 'fileMention') {
         const user = items.at(-1)
-        if (user?.kind === 'user') user.read = Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }]))
+        if (user?.kind === 'user') user.read = { ...user.read, ...Object.fromEntries(m.files.map(f => [f.path, { kind: f.kind, lines: f.lines }])) }
       }
       else if (m.role === 'bashExecution') {
         seenMessage = true
@@ -329,6 +371,33 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
     if (e.type === 'custom_message') {
       if (e.customType === 'async-result') continue
+      if (e.customType === 'ompi-document') {
+        if (waiting?.id === e.details.id) {
+          const { user } = waiting
+          delete user.documentMissing
+          const reads: Record<string, FileRead> = Object.assign(Object.create(null), user.read)
+          for (const file of e.details.files) {
+            if (e.details.continued) advance(file)
+            else if (file.start === 0) {
+              const range = { ...file }
+              documents.set(range.id, range)
+              if (!user.files.includes(file.path)) user.files.push(file.path)
+              reads[file.path] = { kind: 'file', document: range }
+            }
+          }
+          user.read = reads
+          waiting = undefined
+        }
+        continue
+      }
+      if (e.customType === 'ompi-attachments') {
+        const user = items.findLast(item => item.kind === 'user')
+        for (const path of e.details.paths) {
+          const file = user?.read?.[path]
+          if (file?.kind === 'partial') file.kind = 'file'
+        }
+        continue
+      }
       if (e.customType === 'btw-inject') {
         seenMessage = true
         items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-message-circle-question', text: `btw → main: ${textOf(e.content)}` })
@@ -388,6 +457,20 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
     }
   })
   return reused === items.length && items.length === prev.length ? prev : items
+}
+
+/** Render prior contexts only on request, pairing tools separately across each reset. */
+export function earlierItems(tree: Tree, boundary: Entry): Item[] {
+  const segments: Item[][] = []
+  const seen = new Set<string>()
+  let reset: Entry | undefined = boundary
+  while (reset?.type === 'reset_boundary' && reset.parentId && !seen.has(reset.id)) {
+    seen.add(reset.id)
+    const items = buildItems(tree, reset.parentId)
+    segments.push(items)
+    reset = items[0] && tree.byId.get(items[0].entryId)
+  }
+  return segments.length === 1 ? segments[0]! : segments.reverse().flat()
 }
 
 /** A saved conversation's `wait` that is still waiting has no report: omp writes one when it
@@ -490,7 +573,7 @@ export function planModeOnPath(tree: Tree, leafId: string | null): { enabled: bo
 
 /** The plan proposed since the last user message on the active path: the newest `propose` result. */
 export function proposedPlanOnPath(tree: Tree, leafId: string | null): ProposedPlan | undefined {
-  const path = activePath(tree, leafId)
+  const path = activePath(tree, leafId, true)
   for (let i = path.length - 1; i >= 0; i--) {
     const e = path[i]!
     if (e.type !== 'message') continue

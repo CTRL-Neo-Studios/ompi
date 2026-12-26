@@ -1,7 +1,7 @@
-// App settings that belong to ompi, not omp: appearance, the transcript, notifications and
-// artifacts. Stored in `settings.json`; anything missing or unreadable falls back to the
-// defaults field by field.
+// App settings that belong to ompi, not omp. Stored in `settings.json`; anything missing or
+// unreadable falls back to the defaults field by field.
 import { z } from 'zod'
+import type { AttachmentPolicy } from './attachment-policy'
 
 /** What is drawn (W31): decoration, glass, mono labels, the dot field. A layout owns no colour;
  *  `<html data-preset>` carries it for the stylesheet. */
@@ -73,6 +73,19 @@ export function updateChannel(setting: UpdateChannel, version: string | undefine
   return tag === 'alpha' || tag === 'beta' ? tag : 'stable'
 }
 
+const LIMITS = [5, 10, 25, 50, 0] as const
+export const ATTACHMENT_LIMITS = LIMITS.map(value => ({ value, label: value ? `${value} MiB` : 'Unlimited' }))
+export const ATTACHMENT_INCLUDE = [
+  { value: 'always', label: 'Always' },
+  { value: 'auto', label: 'When possible' },
+  { value: 'preview', label: 'Preview only' },
+] satisfies { value: AttachmentPolicy['include'], label: string }[]
+export const ATTACHMENT_OVERFLOW = [
+  { value: 'ask', label: 'Ask first' },
+  { value: 'progressive', label: 'Read progressively' },
+  { value: 'refuse', label: 'Refuse' },
+] satisfies { value: AttachmentPolicy['overflow'], label: string }[]
+
 export interface Settings {
   appearance: { layout: Layout, mode: DayNight, day: string, night: string, accent: Accent }
   transcript: {
@@ -117,6 +130,7 @@ export interface Settings {
     markdown: boolean
     /** The drifting glow and typing lights in Clean and Digitization. */
     living: boolean
+    attachments: AttachmentPolicy
   }
   updates: {
     /** Which releases ompi offers to install. */
@@ -134,7 +148,7 @@ export const DEFAULT_SETTINGS: Settings = {
   artifacts: { make: true },
   browser: { live: true },
   sidebar: { projects: 12, deleteEmpty: true },
-  composer: { markdown: true, living: true },
+  composer: { markdown: true, living: true, attachments: { limit: 0, include: 'auto', overflow: 'ask' } },
   updates: { channel: 'auto' },
 }
 
@@ -189,6 +203,11 @@ const Schema = z.object({
   composer: z.object({
     markdown: field(z.boolean(), d.composer.markdown),
     living: field(z.boolean(), d.composer.living),
+    attachments: z.object({
+      limit: field(z.literal(LIMITS), d.composer.attachments.limit),
+      include: field(z.enum(ATTACHMENT_INCLUDE.map(c => c.value)), d.composer.attachments.include),
+      overflow: field(z.enum(ATTACHMENT_OVERFLOW.map(c => c.value)), d.composer.attachments.overflow),
+    }).catch(d.composer.attachments),
   }).catch(d.composer),
   updates: z.object({
     channel: field(z.enum(UPDATE_CHANNELS.map(c => c.value) as [UpdateChannel, ...UpdateChannel[]]), d.updates.channel),

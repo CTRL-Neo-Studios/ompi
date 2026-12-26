@@ -1,10 +1,8 @@
 <script setup lang="ts">
 // One thought as a row of work (plans/W32-work-rows.md §3.2): the thought's icon, then its own
 // words, italic and dimmed, on as many lines as Settings › Appearance › Thinking says (one, a
-// few, all). A click opens the rest; another folds it. While the thought streams it shows in
-// full as it arrives, under the thinking glyph, in a short window on its newest lines (so
-// folding it moves the page little); it folds AUTO_CLOSE_MS after it ends, unless every line
-// shows anyway or the user toggled it while it streamed. Its edges fade where there is more.
+// few, all). Live reasoning grows with the transcript, unless folded by hand. It folds
+// AUTO_CLOSE_MS after it ends, unless every line shows or the user toggled it while it streamed.
 import { copyItem, vMenu } from '~/utils/menus'
 import { thoughtLine } from '~/utils/omp/work'
 
@@ -14,9 +12,7 @@ const open = defineModel<boolean>('open', { required: true })
 const AUTO_CLOSE_MS = 500
 let userToggled = false
 let closing: ReturnType<typeof setTimeout> | undefined
-const handOpened = ref(false)
 const whole = computed(() => open.value || props.lines === 'all')
-const short = computed(() => props.streaming && props.lines !== 'all' && !handOpened.value)
 
 watch(() => props.streaming, (now, was) => {
   clearTimeout(closing)
@@ -33,16 +29,8 @@ onBeforeUnmount(() => clearTimeout(closing))
 function setOpen(v: boolean): void {
   clearTimeout(closing)
   if (props.streaming) userToggled = true
-  if (v) handOpened.value = true
   open.value = v
 }
-
-const body = useTemplateRef<HTMLElement>('body')
-watch(() => props.text, () => {
-  const el = body.value
-  if (!props.streaming || !el || el.scrollHeight - el.scrollTop - el.clientHeight >= 50) return
-  void nextTick(() => (el.scrollTop = el.scrollHeight))
-})
 </script>
 
 <template>
@@ -60,22 +48,12 @@ watch(() => props.text, () => {
       :aria-label="streaming ? 'Thinking; fold the thought' : 'Fold the thought'"
       @click="setOpen(false)"
     >
-      <ThinkingIndicator
-        v-if="streaming"
-        text="Thinking"
-        bare
-        active
-      />
-      <UIcon
-        v-else
-        name="i-lucide-brain"
-      />
+      <UIcon name="i-lucide-brain" />
     </button>
     <div
-      ref="body"
-      v-fade-edges
-      class="s overflow-x-hidden overflow-y-auto wrap-anywhere"
-      :class="short ? 'max-h-24' : 'max-h-[200px]'"
+      v-fade-edges="!streaming"
+      class="s wrap-anywhere"
+      :class="{ 'max-h-[200px] overflow-x-hidden overflow-y-auto': !streaming }"
     >
       <slot />
     </div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The request slot (UI-OVERHAUL §7, Island): anything blocking the model waits in one card that
-// grows out of the top of the composer, rounded on top and fused to it below. In order: a rewind
+// sits above the queue and draft. In order: a rewind
 // waiting for confirmation, omp's dialogs as they arrived (approvals, questions, choices), then
 // plan review. Enter picks the primary action and Esc the dismissing one, from inside the card or
 // from an empty composer (`primary`, `dismiss`). Dialog time limits are enforced here.
@@ -18,8 +18,9 @@ import { toolTexts, windowApps } from '~/utils/omp/computer'
 import { host } from '~/utils/omp/host'
 import { OFFER_NOT_NOW, OFFER_PREFIX } from '~/utils/omp/plugins'
 import { errorText } from '~/utils/background'
+import { terminalAsk } from '~/utils/terminal'
 
-const props = defineProps<{ session: Session, rewind?: { text: string } }>()
+const props = defineProps<{ session: Session, active: boolean, rewind?: { text: string } }>()
 const emit = defineEmits<{ rewindConfirm: [], rewindCancel: [] }>()
 const ws = useWorkspaces()
 const toast = useToast()
@@ -31,23 +32,31 @@ type Request
     | { key: string, kind: 'dialog', dialog: Dialog }
     | { key: string, kind: 'offer', dialog: Extract<Dialog, { method: 'select' }> }
     | { key: string, kind: 'plan' }
+    | { key: string, kind: 'terminal' }
 
+const terminal = useTerminalAsks(props.session)
 const queue = computed<Request[]>(() => {
   const out: Request[] = []
   if (props.rewind) out.push({ key: 'rewind', kind: 'rewind', text: props.rewind.text })
   for (const d of props.session.dialogs.value) {
     if (d.method === 'select' && d.title.startsWith(OFFER_PREFIX)) out.push({ key: d.id, kind: 'offer', dialog: d })
+    else if (terminalAsk(d)) continue
     else if (isApproval(d)) out.push({ key: d.id, kind: 'approval', dialog: d })
     else if (d.method === 'ask' || d.method === 'form') out.push({ key: d.id, kind: 'questions', dialog: d })
     else out.push({ key: d.id, kind: 'dialog', dialog: d })
   }
   if (props.session.pendingPlan.value) out.push({ key: `plan:${props.session.pendingPlan.value.planFilePath}`, kind: 'plan' })
+  // Last, as one card: these already run, and can take long.
+  if (terminal.asks.value.length) out.push({ key: `terminal:${terminal.asks.value[0]!.id}`, kind: 'terminal' })
   return out
 })
 const current = computed(() => queue.value[0])
-/** The last card stays drawn while the slot folds shut. */
+/** Other cards stay drawn while folding. Questions release their controls immediately. */
 const shown = shallowRef<Request>()
-watch(current, r => r && (shown.value = r), { immediate: true })
+watch(current, (r) => {
+  // A terminal's card draws the commands themselves, which are gone by then.
+  if (r || shown.value?.kind === 'questions' || shown.value?.kind === 'terminal') shown.value = r
+}, { immediate: true })
 const open = computed(() => !!current.value)
 
 // --- answers
@@ -63,6 +72,11 @@ const callByDialog = computed(() => {
   const byId = new Map(calls.map(c => [c.id, c]))
   return new Map([...approvalsByCall(s.dialogs.value, calls)].map(([callId, d]) => [d.id, byId.get(callId)]))
 })
+/** The project a lasting rule is kept in. A conversation without one has nowhere to keep it. */
+const keeper = computed(() => {
+  const w = ws.byId(props.session.target.workspaceId)
+  return w && w.id !== NO_PROJECT ? w : undefined
+})
 const approval = computed(() => {
   const r = shown.value
   if (r?.kind !== 'approval') return undefined
@@ -72,7 +86,8 @@ const approval = computed(() => {
   const v = approvalView(r.dialog, call ? toolCallView(call).subject : undefined, apps)
   // A file in another of the project's folders says which (plans/W66 §3.3); the whole path is on hover.
   const detail = v.detail.replace(/^(File|Path): (.+)$/gm, (_, k: string, p: string) => `${k}: ${placedPath(props.session, p, home.value)}`)
-  return { ...v, detail, fullDetail: v.detail }
+  const holds = (a: ApprovalAction) => !a.always || !!keeper.value
+  return { ...v, actions: v.actions.filter(holds), remember: v.remember.filter(holds), detail, fullDetail: v.detail }
 })
 const { home } = useWorkspaces()
 /** The Remember… menu (Ask and remember's grants, plans/W11). */
@@ -85,18 +100,18 @@ const rememberItems = computed(() => {
 /** "Always allow <tool> here": a workspace rule, then this call approved once. */
 async function alwaysAllow(d: ApprovalDialog) {
   const tool = approvalTool(d)
-  const w = ws.byId(props.session.target.workspaceId)
-  if (tool && w) {
-    const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
-    await ws.setPrefs(w.id, { rules })
-    await host.setWorkspaceRules(w.id, rules)
-  }
+  const w = keeper.value
+  if (!tool || !w) return
+  const rules = { ...(w.prefs.rules ?? {}), [tool]: 'allow' as const }
+  await ws.setPrefs(w.id, { rules })
+  await host.setWorkspaceRules(w.id, rules)
   await props.session.answer(d, approveOnce(d))
-  if (tool) toast.add({ title: `${tool} is always allowed in ${w?.name ?? 'this workspace'}`, icon: 'i-lucide-shield-check' })
+  toast.add({ title: `${tool} is always allowed in ${w.name}`, icon: 'i-lucide-shield-check' })
 }
 
 function act(d: ApprovalDialog, a: ApprovalAction) {
-  if (a.always) void alwaysAllow(d).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
+  if (a.session) void props.session.allowBrowser().then(() => props.session.answer(d, approveOnce(d))).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
+  else if (a.always) void alwaysAllow(d).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
   else if (a.answer) void reply(d, choose(a.answer))
 }
 
@@ -104,7 +119,7 @@ function act(d: ApprovalDialog, a: ApprovalAction) {
 async function submitQuestions(d: Dialog, input: FormInput, notes: Record<number, string | undefined>) {
   if (d.method === 'ask') return void reply(d, askReply(d.questions, input))
   if (d.method !== 'form') return
-  const form = parseHtmlForm(d.html)
+  const form = questionsForm.value!
   const sent = await props.session.answer(d, formAnswer(form, input)).then(() => true, (e: unknown) => {
     toast.add({ title: 'Couldn\'t send the answers', description: errorText(e), color: 'error' })
     return false
@@ -164,12 +179,13 @@ function primary(): boolean {
     if (!a) return false
     act(r.dialog, a)
   }
+  else if (r.kind === 'terminal') terminal.show(terminal.asks.value[0]!)
   else if (r.kind === 'dialog' && view.value?.kind === 'confirm') void reply(r.dialog, confirm(true))
   else if (r.kind === 'dialog' && view.value?.kind === 'text') void reply(r.dialog, typedText(typed.value))
   else return false
   return true
 }
-/** Esc: deny, cancel or close. Plan review has no dismissing action. */
+/** Esc: deny, cancel or close. Plan review has no dismissing action, nor has a command that runs. */
 function dismiss(): boolean {
   const r = current.value
   if (!r) return false
@@ -203,15 +219,38 @@ function onKey(e: KeyboardEvent) {
 
 // A new card takes the keyboard, unless the user is in the middle of typing a message.
 const card = useTemplateRef<HTMLElement>('card')
+const filterInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('filterInput')
 const ping = ref(false)
+function focusControl(field?: HTMLElement) {
+  const el = card.value
+  if (!el || !props.active || !open.value || (field && !el.contains(field))) return
+  const body = el.querySelector<HTMLElement>('.q') ?? el
+  if (!field) body.scrollTop = 0
+  const target = field ?? el
+  target.focus({ preventScroll: true })
+  if (!field) return
+  // Reveal an overflowing input inside the card, never by scrolling its sticky ancestors.
+  const box = body.getBoundingClientRect()
+  const rect = field.getBoundingClientRect()
+  if (rect.bottom > box.bottom) body.scrollTop += rect.bottom - box.bottom + 12
+  else if (rect.top < box.top) body.scrollTop += rect.top - box.top - 12
+}
 watch(() => current.value?.key, async (k) => {
-  if (!k) return
+  const hadFocus = card.value?.contains(document.activeElement)
+  const island = !k && hadFocus ? card.value?.closest('.island') : undefined
   ping.value = false
   await nextTick()
-  ping.value = true
+  if (!props.active || k !== current.value?.key) return
   const active = document.activeElement
-  const typing = active instanceof HTMLTextAreaElement && !!active.value.trim()
-  if (!typing && card.value && !card.value.contains(active)) card.value.focus({ preventScroll: true })
+  if (!k) {
+    if (hadFocus && (active === document.body || card.value?.contains(active))) {
+      island?.querySelector<HTMLElement>('.composer textarea, .composer [contenteditable="true"]')?.focus({ preventScroll: true })
+    }
+    return
+  }
+  ping.value = true
+  const typing = active instanceof HTMLTextAreaElement ? active.value.trim() : active instanceof HTMLElement && active.isContentEditable && active.textContent.trim()
+  if (!typing || hadFocus) focusControl(filterInput.value?.inputRef)
 })
 </script>
 
@@ -227,9 +266,9 @@ watch(() => current.value?.key, async (k) => {
         ref="card"
         tabindex="-1"
         class="ask"
-        :class="{ calm: shown.kind !== 'approval', ping }"
+        :class="{ calm: shown.kind !== 'approval', questions: shown.kind === 'questions' && questionsForm, ping }"
         role="dialog"
-        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : shown.kind === 'offer' ? 'omp made a plugin' : 'Question from omp'"
+        :aria-label="shown.kind === 'approval' ? approval?.what : shown.kind === 'rewind' ? 'Rewind to here?' : shown.kind === 'plan' ? 'Review the plan' : shown.kind === 'offer' ? 'omp made a plugin' : shown.kind === 'terminal' ? 'Waiting for you in the terminal' : 'Question from omp'"
         @keydown="onKey"
       >
         <p
@@ -244,6 +283,12 @@ watch(() => current.value?.key, async (k) => {
           :key="shown.key"
           :session="session"
           :dialog="shown.dialog"
+        />
+        <TerminalAskCard
+          v-else-if="shown.kind === 'terminal'"
+          :asks="terminal.asks.value"
+          @show="terminal.show"
+          @stop="terminal.stop"
         />
         <template v-else-if="shown.kind === 'rewind'">
           <div class="what">
@@ -331,6 +376,7 @@ watch(() => current.value?.key, async (k) => {
           ref="questions"
           :key="shown.key"
           :form="questionsForm"
+          @focus-control="focusControl"
           @submit="(input, notes) => submitQuestions((shown as { dialog: Dialog }).dialog, input, notes)"
           @cancel="reply((shown as { dialog: Dialog }).dialog, cancelled())"
         />
@@ -345,13 +391,13 @@ watch(() => current.value?.key, async (k) => {
           <template v-if="view.kind === 'choice'">
             <UInput
               v-if="view.options.length > LONG"
+              ref="filterInput"
               v-model="filter"
               placeholder="Filter"
               aria-label="Filter the choices"
               size="sm"
               icon="i-lucide-search"
               class="mt-2.5 w-full"
-              autofocus
             />
             <div
               class="mt-2.5 flex flex-col gap-1"
@@ -463,22 +509,34 @@ watch(() => current.value?.key, async (k) => {
 </template>
 
 <style scoped>
-/* Grows out of the composer when a request arrives and folds back when it is answered. */
+/* The gap folds away with the request, not with the queue. */
 .slot { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .22s var(--ease-out); }
 .slot.open { grid-template-rows: 1fr; }
+/* Reserve the question's final height once; the footer must be usable on the first frame. */
+.slot:has(.ask.questions) { transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .ask.questions { animation: question-in .14s var(--ease-out); }
+}
+@keyframes question-in { from { opacity: .75; translate: 0 3px; } }
 .slot > div { overflow: hidden; min-height: 0; }
 .ask {
   max-height: min(60vh, 34rem);
   overflow-y: auto;
   background: var(--ask);
   border: 1px solid var(--ask-line);
-  border-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  margin-bottom: 8px;
+  border-radius: 12px;
   padding: 12px;
   font-size: 14px;
   opacity: 0;
   outline: none;
   transition: opacity .18s ease-out, background-color .18s, border-color .18s;
+}
+.ask.questions:has(.q) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: clamp(9.5rem, var(--request-room, 60dvh) - 8px, 21rem);
 }
 .slot.open .ask { opacity: 1; }
 .ask.calm { background: var(--ui-bg); border-color: var(--ui-border); }

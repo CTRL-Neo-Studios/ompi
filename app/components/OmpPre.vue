@@ -8,7 +8,7 @@ import { copyItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ drawing?: string, diagram?: string }>()
+const props = defineProps<{ drawing?: string, diagram?: string, deferredCode?: string }>()
 const { src, alt, failed, broken } = useDrawing(() => props.drawing, () => props.diagram)
 const code = ref(false)
 const source = () => props.drawing ?? props.diagram ?? ''
@@ -68,7 +68,13 @@ const codeMenu = (el: Element, drawn: boolean): MenuItems => [
     v-menu="(el: Element) => codeMenu(el, false)"
     v-bind="$attrs"
   >
-    <slot />
+    <LargeCode
+      v-if="deferredCode"
+      :source="deferredCode"
+      :language="$attrs.language as string"
+      :highlights="($attrs.highlights as number[] | undefined)"
+    />
+    <slot v-else />
   </ProsePre>
 </template>
 

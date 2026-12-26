@@ -2,6 +2,7 @@ mod artifacts;
 mod collab;
 mod commands;
 mod computer;
+mod drafts;
 #[cfg(feature = "e2e")]
 pub mod e2e;
 mod frame;
@@ -12,12 +13,14 @@ mod host_tests;
 mod made;
 mod market;
 mod memory;
+mod model_context;
 mod nets;
 mod noproject;
 mod omp;
 mod ompcfg;
 mod open_in;
 mod overlays;
+mod ownership;
 mod pages;
 mod perf;
 mod plugins;
@@ -137,6 +140,8 @@ pub fn run() {
             commands::omp_candidates,
             commands::omp_choose,
             commands::omp_models,
+            commands::model_context,
+            commands::save_model_context,
             commands::omp_usage,
             commands::omp_stats,
             commands::omp_history,
@@ -157,6 +162,7 @@ pub fn run() {
             commands::storage_report,
             commands::storage_clean,
             commands::session_open,
+            commands::session_access,
             commands::session_attach,
             commands::session_detach,
             commands::session_status,
@@ -174,7 +180,14 @@ pub fn run() {
             commands::plan_save,
             commands::palette_read,
             commands::palette_write,
+            commands::drafts_load,
+            commands::draft_write,
+            commands::draft_picture_write,
+            commands::draft_picture,
+            commands::drafts_bytes,
+            commands::drafts_clear,
             commands::scope_set,
+            commands::browser_allow,
             commands::workspace_rules_set,
             commands::omp_config_list,
             commands::omp_config_set,

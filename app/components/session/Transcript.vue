@@ -15,11 +15,13 @@
 // ~150 ms per tab switch in WKWebView. While hidden it renders only the live turn, if any.
 import type { Session } from '~/composables/useSession'
 import type { ItemGroup } from '~/utils/omp/transcript'
-import { groupItems, rewindable } from '~/utils/omp/transcript'
+import { activePath, earlierItems, groupItems, rewindable } from '~/utils/omp/transcript'
 import { reviewSteps } from '~/utils/omp/insights'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { findMatches, firstFrom, occurrences, promptNear, stepMatch } from '~/utils/find'
 import { matchPattern, searchTerms } from '~/utils/search'
+import { vMenu } from '~/utils/menus'
+import { newLine } from '~/utils/whats-new'
 
 const props = defineProps<{
   session: Session
@@ -46,7 +48,19 @@ const FAR = 6000
 const BUDGET = 8
 
 // Groups keep their identity across a sync, so the blocks that didn't change don't re-render.
-const groups = computed<ItemGroup[]>(prev => groupItems(props.session.items.value, prev))
+const currentGroups = computed<ItemGroup[]>(prev => groupItems(props.session.items.value, prev))
+// Keep history out of session.items: opening it must not revive prompts, work or Continue.
+const boundary = computed(() => {
+  const first = props.session.items.value[0]
+  const entry = first && props.session.tree.value.byId.get(first.entryId)
+  return entry?.type === 'reset_boundary' ? entry : undefined
+})
+const historyOpen = ref(false)
+const history = computed(() => historyOpen.value && boundary.value ? earlierItems(props.session.tree.value, boundary.value) : [])
+const visibleItems = computed(() => history.value.length ? history.value.concat(props.session.items.value) : props.session.items.value)
+const historical = computed(() => new Set(groupItems(history.value)))
+const noRewind = new Set<number>()
+const groups = computed(() => historical.value.size ? [...historical.value, ...currentGroups.value] : currentGroups.value)
 const canRewind = computed(() => rewindable(props.session.tree.value, props.session.items.value))
 /** The turn goes on and continues the reply above it, unless a prompt came in between. Between
  *  two steps nothing is live, and it still does: the reply's work stays "Working" and the
@@ -109,34 +123,97 @@ const blocks = computed(() => {
 // scrolls up.
 const root = useTemplateRef<HTMLElement>('root')
 const scroller = shallowRef<HTMLElement | null>(null)
-let stuck = true
+const stuck = ref(true)
+const away = computed(() => !stuck.value)
 let lastTop = 0
-/** A jump to an entry is under way: blocks changing size must not move the view under it. */
-let jumping = false
-function toEnd() {
-  const el = scroller.value
-  if (el) scrolledTo(el, el.scrollHeight)
-}
-/** Where the last scroll this component made left the view: its own scroll events don't move
- *  the anchor (blocks still growing above would take it over and the view would drift). */
-let ownTop = -1
+let going = 0
+/** A Find request goes to its entry first if the text isn't mounted yet. */
+let seek: 'entry' | 'match' | false = false
+
 function scrolledTo(el: HTMLElement, y: number) {
-  el.scrollTop = y
-  lastTop = ownTop = el.scrollTop
+  if (!props.active) return
+  const top = Math.max(0, Math.min(y, el.scrollHeight - el.clientHeight))
+  if (Math.abs(el.scrollTop - top) >= 0.5) {
+    el.scrollTop = top
+    if (window.__ompiPerf) el.dispatchEvent(new Event('transcript-write'))
+  }
+  lastTop = el.scrollTop
+}
+function follow() {
+  stuck.value = true
+  anchor = undefined
+}
+
+// A scroll event alone says nothing about intent. Closing a tall request can clamp scrollTop
+// several times, even to the end, before the reply resumes. Only accept movement from input.
+let direction = 0
+let dragging = false
+function cancelMove() {
+  direction = 0
+  seek = false
+  return ++going
+}
+function gesture(dir: number) {
+  if (!props.active || !dir) return
+  cancelMove()
+  ui.searchTarget.value = undefined
+  direction = Math.sign(dir)
+}
+useEventListener(scroller, 'wheel', (e) => {
+  if (e.ctrlKey || e.defaultPrevented) return
+  const inner = e.target instanceof Element && e.target.closest('.ask, textarea, .composer-editor, .overflow-y-auto, .overflow-auto, pre')
+  if (inner && inner !== scroller.value && (e.deltaY < 0 ? inner.scrollTop > 0 : inner.scrollTop + inner.clientHeight < inner.scrollHeight)) return
+  gesture(e.deltaY)
+}, { passive: true })
+let touchY = 0
+useEventListener(scroller, 'touchstart', e => (touchY = e.touches[0]!.clientY), { passive: true })
+useEventListener(scroller, 'touchmove', (e) => {
+  const y = e.touches[0]!.clientY
+  gesture(touchY - y)
+  touchY = y
+}, { passive: true })
+useEventListener(scroller, 'pointerdown', (e) => {
+  direction = 0
+  dragging = e.target === scroller.value && e.button === 0
+  if (dragging) cancelMove()
+})
+useEventListener(scroller, 'pointermove', (e) => {
+  if (dragging || e.buttons !== 1 || e.pointerType !== 'mouse' || !(e.target instanceof Element) || e.target.closest('.island')) return
+  dragging = true // extending a selection past the edge
+  cancelMove()
+}, { passive: true })
+useEventListener(window, ['pointerup', 'pointercancel'], () => (dragging = false))
+useEventListener(scroller, 'keydown', (e) => {
+  if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable], .island'))) return
+  if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) gesture(-1)
+  else if (['ArrowDown', 'PageDown', 'End', ' '].includes(e.key)) gesture(1)
+})
+useEventListener(scroller, ['scrollend', 'focusin'], () => (direction = 0))
+
+/** Input can already have moved the view when the resize observer runs, before `scroll`. */
+function readGesture(el: HTMLElement) {
+  const delta = el.scrollTop - lastTop
+  if (!delta || (!dragging && Math.sign(delta) !== direction)) return false
+  const remaining = el.scrollHeight - el.scrollTop - el.clientHeight
+  if (delta < 0 && remaining <= 1) return false // a layout clamp, not scrolling up
+  lastTop = el.scrollTop
+  if (delta > 0 && remaining <= 100) {
+    follow()
+    scrolledTo(el, el.scrollHeight)
+  }
+  else {
+    stuck.value = false
+    noteAnchor(el)
+  }
+  schedule()
+  return true
 }
 
 useEventListener(scroller, 'scroll', () => {
-  const el = scroller.value!
+  const el = scroller.value
+  if (!props.active || !el) return
   noteInView()
-  if (Math.abs(el.scrollTop - ownTop) < 1) return
-  ownTop = -1
-  const away = el.scrollHeight - el.scrollTop - el.clientHeight
-  // Scrolling up lets go of the end; coming back near it takes hold again.
-  if (el.scrollTop < lastTop && away > 1) stuck = false
-  else if (away <= 100) stuck = true
-  lastTop = el.scrollTop
-  noteAnchor(el)
-  schedule()
+  if (el.scrollTop !== lastTop && !readGesture(el)) keepAnchor()
 }, { passive: true })
 
 // Blocks change size as they lay out, stream, mount above the view (`tend`), or highlight late.
@@ -145,7 +222,16 @@ useEventListener(scroller, 'scroll', () => {
 // following only while a step streamed let those put the view back where the user last
 // scrolled (QOL1-PATCH1 §3.8). Otherwise keep the block being read where it is: WebKit has no
 // CSS scroll anchoring. The anchor is the first step in view, noted at every scroll the user makes.
-let anchor: { el: Element, top: number } | undefined
+type Pin = { node: HTMLElement, offset: number, key?: string }
+type Anchor = {
+  target: Pin
+  step: Pin
+  answer: number
+  paragraph: number
+  after?: string
+  neighbors: Pin[]
+}
+let anchor: Anchor | undefined
 /** The first block reaching the reading line. Both articles and prose blocks are in order. */
 function firstBelow<T extends Element>(blocks: ArrayLike<T>, viewTop: number): T | undefined {
   if (!blocks.length) return
@@ -161,22 +247,80 @@ function firstBelow<T extends Element>(blocks: ArrayLike<T>, viewTop: number): T
 function blockInView(viewTop: number) {
   return root.value && firstBelow(root.value.querySelectorAll<HTMLElement>(':scope > article'), viewTop)
 }
-/** A long answer rewraps when a sidebar opens. Hold the paragraph being read, not the start of the answer. */
-function readingTarget(el: HTMLElement) {
-  const top = readingLine(el)
+// Streamed blocks have display:contents wrappers. Their saved counterparts are direct children.
+function paragraphs(answer: HTMLElement) {
+  return answer.classList.contains('stream-blocks') ? answer.querySelectorAll<HTMLElement>(':scope > .contents > *') : answer.children
+}
+/** Hold the paragraph, not the start of a long answer. Keep the entry and neighboring steps
+ *  as well: a highlight, a fold or replacing a live reply can remove the actual DOM node. */
+function readingTarget(el: HTMLElement, top = readingLine(el)): Anchor | undefined {
   const block = blockInView(top)
-  if (!block) return
-  for (const step of block.querySelectorAll<HTMLElement>('.msg')) {
-    const rect = step.getBoundingClientRect()
-    if (rect.bottom <= top) continue
-    if (rect.top >= top) return step
-    for (const answer of step.querySelectorAll<HTMLElement>(':scope > .answer')) {
-      const bounds = answer.getBoundingClientRect()
-      if (bounds.top <= top && bounds.bottom > top) return firstBelow(answer.children, top) ?? step
-    }
-    return step
+  if (!block || block.getBoundingClientRect().bottom <= top) return
+  const origin = el.getBoundingClientRect().top
+  const pin = (node: HTMLElement): Pin => ({ node, key: node.id || node.dataset.group, offset: node.getBoundingClientRect().top - origin })
+  const steps = block.querySelectorAll<HTMLElement>('.msg, [data-live-turn]')
+  const step = firstBelow(steps, top) ?? block
+  const index = Array.prototype.indexOf.call(steps, step)
+  const neighbors: Pin[] = []
+  for (const n of [steps[index + 1] ?? block.nextElementSibling, steps[index - 1] ?? block.previousElementSibling, block]) {
+    if (n instanceof HTMLElement && n !== step && (n.id || n.dataset.group)) neighbors.push(pin(n))
   }
-  return block
+  const base = pin(step)
+  const a: Anchor = { target: base, step: base, answer: -1, paragraph: -1, neighbors }
+  if (step.hasAttribute('data-live-turn') || !block.dataset.group) a.after = props.session.items.value.at(-1)?.entryId ?? ''
+  const answers = step.querySelectorAll<HTMLElement>(':scope > .answer')
+  for (let i = 0; i < answers.length; i++) {
+    const answer = answers[i]!
+    const bounds = answer.getBoundingClientRect()
+    if (bounds.top > top || bounds.bottom <= top) continue
+    const parts = paragraphs(answer)
+    const part = firstBelow<Element>(parts, top)
+    a.answer = i
+    a.paragraph = Array.prototype.indexOf.call(parts, part)
+    a.target = pin(part instanceof HTMLElement ? part : answer)
+    break
+  }
+  return a
+}
+function resolvePin(p: Pin) {
+  if (p.node.isConnected) return p.node
+  if (!p.key) return
+  const key = CSS.escape(p.key)
+  return root.value?.querySelector<HTMLElement>(`#${key}, :scope > article[data-group="${key}"]`)
+}
+function restore(a: Anchor): Pin | undefined {
+  if (a.target.node.isConnected) return a.target
+  let step = resolvePin(a.step)
+  if (!step && a.after !== undefined) {
+    // A live turn has no entry id. Its saved steps follow the last entry seen before it.
+    const items = props.session.items.value
+    const kind = a.step.node.hasAttribute('data-live-turn') ? 'assistant' : 'user'
+    let from = a.after ? items.findLastIndex(s => s.entryId === a.after) + 1 : 0
+    if (a.after && !from) from = items.length // a different branch, not a saved replacement
+    for (let i = from; i < items.length; i++) {
+      const item = items[i]!
+      if (item.kind !== kind) continue
+      step = root.value?.querySelector<HTMLElement>(`#entry-${CSS.escape(item.entryId)}`)
+      if (step) {
+        a.step = { ...a.step, node: step, key: step.id }
+        a.after = undefined
+        break
+      }
+    }
+  }
+  if (step) {
+    const answer = a.answer >= 0 && step.querySelectorAll<HTMLElement>(':scope > .answer')[a.answer]
+    const part = answer && (a.paragraph < 0 ? answer : paragraphs(answer)[a.paragraph])
+    if (part instanceof HTMLElement) {
+      a.target.node = part
+      return a.target
+    }
+    return { node: step, offset: a.step.offset }
+  }
+  for (const neighbor of a.neighbors) {
+    const node = resolvePin(neighbor)
+    if (node) return { node, offset: neighbor.offset }
+  }
 }
 // Where the view is, for the outline's mark (plans/W29 §3.3): the entry of the block at the
 // reading line, just under the header (the scroller's scroll padding), where a jump to an entry
@@ -194,22 +338,50 @@ function noteInView() {
     noting = false
     const el = scroller.value
     noteGroup(el && props.active ? blockInView(readingLine(el))?.dataset.group : undefined)
+    if (el && props.active) noteNews(el)
   })
 }
+// What is new since the user left (plans/W79 §2): a line above it, and while that is above the
+// view the button beside the arrow (`SessionTab`) that goes there. Two seconds with the line in
+// view is having been there; coming back can last a tenth of a second.
+const news = computed(() => newsOf(props.session))
+/** A line this small is lost in the header's blur, which reaches past the reading line. */
+const NEWS_CLEAR = 28
+const newsAbove = ref(false)
+let seeing: ReturnType<typeof setTimeout> | undefined
+function noteNews(el: HTMLElement) {
+  const n = news.value
+  const at = n && !n.seen ? indexOf(n.group) : -1
+  const line = at >= start.value ? root.value?.querySelector('[data-news]')?.getBoundingClientRect() : undefined
+  newsAbove.value = at >= 0 && (line ? line.top < readingLine(el) + NEWS_CLEAR / 2 : at < start.value)
+  const inView = !!line && !newsAbove.value && line.top < el.getBoundingClientRect().bottom
+  if (!inView) {
+    clearTimeout(seeing)
+    seeing = undefined
+  }
+  else seeing ??= setTimeout(() => {
+    seeing = undefined
+    if (document.hasFocus()) newsSeen(props.session)
+  }, 2000)
+}
+watch(news, noteInView, { flush: 'post' })
+onBeforeUnmount(() => clearTimeout(seeing))
 function noteAnchor(el: HTMLElement) {
-  const t = readingTarget(el)
-  anchor = t && { el: t, top: t.getBoundingClientRect().top }
+  anchor = readingTarget(el)
 }
 function keepAnchor() {
   const el = scroller.value
-  // Hidden, every block measures 0: nothing to keep (showing the tab restores the place).
-  if (!el || !props.active || jumping) return
-  if (stuck) return toEnd()
-  if (!anchor?.el.isConnected) return
-  const moved = anchor.el.getBoundingClientRect().top - anchor.top
-  if (Math.abs(moved) >= 0.5) scrolledTo(el, el.scrollTop + moved)
+  if (!el || !props.active || !el.clientHeight || readGesture(el)) return
+  if (stuck.value) return scrolledTo(el, el.scrollHeight)
+  const pin = anchor && restore(anchor)
+  if (pin) scrolledTo(el, el.scrollTop + pin.node.getBoundingClientRect().top - el.getBoundingClientRect().top - pin.offset)
+  else {
+    scrolledTo(el, lastTop)
+    noteAnchor(el)
+  }
 }
 const sizes = new ResizeObserver(() => {
+  if (props.active && promptSpace !== undefined) fitReply()
   keepAnchor()
   schedule()
 })
@@ -238,10 +410,11 @@ onMounted(() => {
   // The sticky composer can grow after the last article has settled.
   if (root.value?.parentElement) sizes.observe(root.value.parentElement)
   if (scroller.value) sizes.observe(scroller.value)
+  const island = scroller.value?.querySelector('.island')
+  if (island) sizes.observe(island)
   track()
   // At the end, before the first paint unless the pane isn't laid out yet.
-  if (scroller.value?.clientHeight) toEnd()
-  else requestAnimationFrame(toEnd)
+  keepAnchor()
   schedule()
   noteInView()
 })
@@ -269,7 +442,8 @@ function seat(from: number, to: number) {
 }
 /** Change the window keeping what is in view where it is. */
 async function change(el: HTMLElement, apply: () => void): Promise<true> {
-  noteAnchor(el)
+  // A window change isn't a gesture: never overwrite the reader's anchor with a clamped one.
+  readGesture(el)
   // The ids may still be unset (the window is the newest by default): pin them first.
   loId.value = groups.value[lo.value]?.id
   startId.value = groups.value[start.value]?.id
@@ -343,7 +517,7 @@ function schedule() {
 async function tend() {
   const el = scroller.value
   let due = false
-  if (el && props.active && !jumping) {
+  if (el && props.active) {
     const t0 = performance.now()
     do due = await step(el)
     while (due && performance.now() - t0 < BUDGET)
@@ -352,21 +526,19 @@ async function tend() {
   if (due) schedule()
 }
 
-/** "Scroll to bottom": hold the end again. Far up, the band is seated on the newest block and the
- *  view goes there at once: a smooth scroll through the spacer would stop where the band first
- *  mounted blocks under it. Near the end, the scroll is smooth as before. */
+/** An explicit jump replaces both the previous reading anchor and any pending navigation. */
 async function toNewest() {
   const el = scroller.value
-  if (!el) return
-  stuck = true
+  if (!el || !props.active) return
+  cancelMove()
+  ui.searchTarget.value = undefined
+  follow()
   const g = groups.value
-  if (end.value < g.length) {
-    await change(el, () => seat(g.length - 1, g.length))
-    return toEnd()
-  }
-  el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  if (end.value < g.length) await change(el, () => seat(g.length - 1, g.length))
+  else keepAnchor()
 }
-defineExpose({ toNewest, find: openFind, prompt: toPrompt })
+const toNews = () => news.value && revealEntry(news.value.entryId)
+defineExpose({ toNewest, away, newsAbove, toNews, find: openFind, prompt: toPrompt })
 
 /** Mount the block at `index`, keeping what is in view where it is. A block never mounted is
  *  mounted with every block down to those in the document, which go to the spacer below. */
@@ -382,62 +554,89 @@ async function extendTo(index: number) {
 // streamed in the document.
 watch(groups, (g) => {
   if (indexOf(startId.value) < 0 || indexOf(loId.value) < 0 || (endId.value !== undefined && indexOf(endId.value) < 0)) reset()
-  else if (stuck && !props.live && lo.value < g.length - 2 * WINDOW) {
+  else if (stuck.value && !props.live && lo.value < g.length - 2 * WINDOW) {
     reset()
-    void nextTick(toEnd)
+    void nextTick(keepAnchor)
   }
   schedule()
 })
 
-// A new prompt moves to the top of the view with room under it for the reply: the last block is
-// at least the view's height less the prompt, the header over the list's top (its top padding)
-// and the island (UChatMessages' `spacing-offset`).
-const ISLAND = 188
-const room = ref(0)
+// Leave room under a new prompt for the reply. Queue rows and recovered drafts can grow the
+// sticky composer mid-turn; a fixed spacer would scroll both prompt and reply out of view.
+let promptSpace: number | undefined
+let room = 0
+function fitReply() {
+  const list = root.value
+  const height = scroller.value?.clientHeight
+  if (!height || !list?.parentElement || promptSpace === undefined) return
+  const footer = list.parentElement.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom
+  const next = Math.max(height - promptSpace - Math.max(188, Math.ceil(footer) + 24), 0)
+  if (next === room) return
+  // Resolve the spacer in this layout pass, before measuring the scroll range.
+  room = next
+  list.style.setProperty('--room', `${room}px`)
+}
+watch(() => boundary.value?.id, () => {
+  historyOpen.value = false
+  promptSpace = undefined
+  room = 0
+  root.value?.style.removeProperty('--room')
+}, { flush: 'sync' })
+let sentAt = going
+watch(() => props.session.pendingPrompt.value, (p) => {
+  if (p) sentAt = going
+}, { flush: 'sync' })
 watch(thinking, async (on) => {
   const el = scroller.value
   const list = root.value
-  if (!on || !el || !list || !props.session.pendingPrompt.value) return
+  if (!on || sentAt !== going || !props.active || !el || !list || !props.session.pendingPrompt.value) return
+  const mine = cancelMove()
+  follow()
   // Sent from far up: the band goes back to the newest blocks, where the prompt shows.
   if (end.value < groups.value.length) {
     reset()
     await nextTick()
   }
+  if (mine !== going || !props.active) return
   // The prompt is the block before "Thinking…".
   const prompt = list.lastElementChild?.previousElementSibling?.getBoundingClientRect().height ?? 0
-  room.value = Math.max(el.clientHeight - prompt - Number.parseFloat(getComputedStyle(list).paddingTop) - ISLAND, 0)
-  await nextTick()
-  stuck = true
-  el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  promptSpace = prompt + Number.parseFloat(getComputedStyle(list).paddingTop)
+  fitReply()
+  keepAnchor()
 }, { flush: 'post' })
 
-// Hidden, a pane is `display: none`, which can drop its scroller's offset. Note where the view
-// was while it is still laid out (before the update hides it), and put it back once shown.
-let place: { end: true } | { el: Element, offset: number } | undefined
+// Hidden panes can lose their scrollTop, but keep the same logical anchor for remounts.
 watch(() => props.active, (on) => {
-  const el = scroller.value
-  if (on || !el) return
-  const t = stuck ? undefined : readingTarget(el)
-  place = t ? { el: t, offset: t.getBoundingClientRect().top - el.getBoundingClientRect().top } : { end: true }
-})
-watch(() => props.active, (on) => {
-  noteInView()
-  const el = scroller.value
-  const p = place
-  if (!on || !el || !p) return
-  place = undefined
-  if ('end' in p || !p.el.isConnected) {
-    stuck = true
-    return toEnd()
+  cancelMove()
+  dragging = false
+  if (on) {
+    keepAnchor()
+    noteInView()
+    schedule()
   }
-  scrolledTo(el, el.scrollTop + p.el.getBoundingClientRect().top - el.getBoundingClientRect().top - p.offset)
-  noteAnchor(el)
 }, { flush: 'post' })
+
+async function toggleHistory() {
+  historyOpen.value = !historyOpen.value
+  if (!historyOpen.value) return
+  const last = history.value.at(-1)
+  if (last) await jumpTo({ entryId: last.entryId })
+}
+
+// A hit in the saved file is itself a request to see earlier history.
+function revealHistory(entryId: string) {
+  const b = boundary.value
+  if (!b || historyOpen.value || groupOf(entryId) >= 0) return
+  const tree = props.session.tree.value
+  if (tree.byId.has(entryId) && activePath(tree, b.parentId).some(e => e.id === entryId)) historyOpen.value = true
+}
 
 // A deep result may arrive before the tab mounts or before its older pages have loaded.
 watchPostEffect(() => {
   const hit = ui.searchTarget.value
-  if (!hit || !props.active || !scroller.value || groupOf(hit.entryId) < 0) return
+  if (!hit || !props.active || !scroller.value) return
+  revealHistory(hit.entryId)
+  if (groupOf(hit.entryId) < 0) return
   ui.searchTarget.value = undefined
   void jumpTo(hit, hit.query)
 })
@@ -457,7 +656,8 @@ function flashMatch(target: HTMLElement, query: string) {
     const mark = new Highlight(range)
     CSS.highlights.set('search-result', mark)
     const el = scroller.value!
-    el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
+    scrolledTo(el, el.scrollTop + rect.top - el.getBoundingClientRect().top - el.clientHeight / 2)
+    anchor = readingTarget(el, range.getBoundingClientRect().top)
     setTimeout(() => {
       if (CSS.highlights.get('search-result') === mark) CSS.highlights.delete('search-result')
     }, 1800)
@@ -469,32 +669,46 @@ function flashMatch(target: HTMLElement, query: string) {
 
 // Show in transcript (the sidebar's changed files, the browser's screenshot, the outline): mount
 // the block, then scroll it to the reading line, under the header, where the outline's mark reads
-// (§3.3); a step folded into a run of work (W18) has its block gone to. Blocks it passes may change
-// size on the way (late highlighting, blocks never mounted before filling in), so it checks once
-// the scroll has settled and goes again until the block is there, or the view can't go further;
-// the band is tended once it has landed. The outline's Rewind to here asks for the rewind's
-// preview as it goes.
+// (§3.3); a step folded into a run of work (W18) has its block gone to. Late layout then uses
+// the same reading anchor as a manual scroll, not smooth-scroll retries.
 watch(ui.revealRequest, r => r && jumpTo(r))
-async function jumpTo(r: { entryId: string, action?: string }, search?: string) {
+function locate(target: HTMLElement | Range, y: number) {
+  const el = scroller.value!
+  stuck.value = false
+  scrolledTo(el, el.scrollTop + target.getBoundingClientRect().top - y)
+  // A Find result is centred. Anchor that paragraph, not a still-loading image above it.
+  anchor = readingTarget(el, target instanceof Range ? target.getBoundingClientRect().top : undefined)
+  noteInView()
+  schedule()
+}
+async function jumpTo(r: { entryId: string, action?: string, call?: string }, search?: string) {
   const el = scroller.value
   if (!props.active || !el) return
+  revealHistory(r.entryId)
   const i = groupOf(r.entryId)
   if (i < 0) return
-  if (r.action === 'rewind') emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
+  if (r.action === 'rewind' && !historical.value.has(groups.value[i]!)) emit('rewind', props.session.items.value.findIndex(s => s.entryId === r.entryId))
+  const mine = cancelMove()
   await extendTo(i)
   await nextTick()
-  const target = entryEl(r.entryId)
+  if (mine !== going || !props.active || !el.isConnected) return
+  const line = news.value?.entryId === r.entryId ? root.value?.querySelector<HTMLElement>('[data-news]') : undefined
+  const target = line ?? entryEl(r.entryId)
   if (!target) return
-  jumping = true
-  for (let tries = 0; tries < 4; tries++) {
-    target.scrollIntoView({ behavior: search ? 'instant' : 'smooth', block: 'start' })
-    await new Promise(resolve => setTimeout(resolve, 600))
-    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
-    if (atEnd || Math.abs(target.getBoundingClientRect().top - readingLine(el)) <= 24) break
+  if (line) newsSeen(props.session)
+  const row = r.call ? target.querySelector<HTMLElement>(`[data-call="${CSS.escape(r.call)}"] > .tool-row`) : undefined
+  if (row?.ariaExpanded === 'false') {
+    row.click()
+    await nextTick()
   }
-  jumping = false
-  if (!props.active || !target.isConnected) return
-  if (search) flashMatch(target, search)
+  locate(row ?? target, readingLine(el) + (line ? NEWS_CLEAR : 0))
+  row?.focus({ preventScroll: true })
+  if (search) {
+    // A newly mounted result's Markdown can still be resolving at nextTick.
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    if (mine !== going || !props.active || !target.isConnected) return
+    flashMatch(target, search)
+  }
   // The turn gone to is the one marked, also when the view ends before it reaches the line.
   const group = groups.value[groupOf(r.entryId)]
   if (group) noteGroup(group.id)
@@ -520,35 +734,32 @@ const findBar = useTemplateRef<{ focus: () => void }>('findBar')
 const finding = ref(false)
 const query = ref('')
 const current = ref(0)
-const matches = computed(() => (finding.value ? findMatches(props.session.items.value, query.value) : []))
+const matches = computed(() => (finding.value ? findMatches(visibleItems.value, query.value) : []))
 watch(() => matches.value.length, (n) => {
   if (current.value >= n) current.value = 0
 })
-/** Scroll to the current match once marked: `entry` goes to its entry first, while its text may
- *  not be in the document yet. */
-let seek: 'entry' | 'match' | false = false
-let going = 0
 
 async function openFind() {
   finding.value = true
   await nextTick()
-  findBar.value?.focus()
+  if (props.active) findBar.value?.focus()
 }
 function closeFind() {
   finding.value = false
-  seek = false
+  cancelMove()
   // Back to the composer: it is this session's, below the transcript in the same panel.
-  root.value?.closest('[id^="chat-"]')?.querySelector<HTMLElement>('.composer textarea, .composer [contenteditable="true"]')?.focus()
+  if (props.active) root.value?.closest('[id^="chat-"]')?.querySelector<HTMLElement>('.composer textarea, .composer [contenteditable="true"]')?.focus({ preventScroll: true })
 }
 async function goTo(i: number) {
+  if (!props.active || !finding.value) return
+  const mine = cancelMove()
   current.value = i
   const m = matches.value[i]
-  seek = m ? 'entry' : false
   if (m) {
-    const mine = ++going
     await extendTo(groupOf(m.entryId))
     await nextTick()
     if (mine !== going) return
+    seek = 'entry'
   }
   remark()
 }
@@ -556,9 +767,10 @@ function stepFind(dir: 1 | -1) {
   if (matches.value.length) void goTo(stepMatch(current.value, matches.value.length, dir))
 }
 // A new search starts at the view.
-watchDebounced(query, () => {
-  void goTo(firstFrom(matches.value, props.session.items.value.findIndex(x => x.entryId === ui.inView.value)))
-}, { debounce: 200 })
+const findFromHere = useDebounceFn((mine: number) => {
+  if (mine === going) void goTo(firstFrom(matches.value, visibleItems.value.findIndex(x => x.entryId === ui.inView.value)))
+}, 200)
+watch(query, () => findFromHere(cancelMove()))
 
 /** This transcript's marks: the registry is the document's, shared with hidden tabs. */
 let marks: [Highlight, Highlight] | undefined
@@ -598,12 +810,13 @@ function mark() {
   marks = [new Highlight(...all), new Highlight(...(r ? [r] : []))]
   marks[1].priority = 1
   CSS.highlights.set('find', marks[0]).set('find-current', marks[1])
-  if (seek && r) {
-    r.startContainer.parentElement?.scrollIntoView({ block: 'center' })
+  const view = scroller.value
+  if (view && seek && r) {
+    locate(r, view.getBoundingClientRect().top + view.clientHeight / 2)
     seek = false
   }
-  else if (seek === 'entry' && el) {
-    el.scrollIntoView({ block: 'start' })
+  else if (view && seek === 'entry' && el) {
+    locate(el, readingLine(view))
     seek = 'match'
   }
 }
@@ -621,7 +834,7 @@ onBeforeUnmount(() => {
 
 /** ⌥⌘↑ and ⌥⌘↓: to the prompt before or after the entry at the top of the view. */
 function toPrompt(dir: 1 | -1) {
-  const id = promptNear(props.session.items.value, ui.inView.value, dir)
+  const id = promptNear(visibleItems.value, ui.inView.value, dir)
   if (id) revealEntry(id)
 }
 </script>
@@ -629,10 +842,11 @@ function toPrompt(dir: 1 | -1) {
 <template>
   <div
     ref="root"
+    v-menu="() => [toolCallsItem(session)]"
     role="log"
+    :data-following="stuck"
     :aria-busy="session.streaming.value || undefined"
     class="flex w-full flex-1 flex-col gap-1 [&>article:last-of-type]:min-h-(--room)"
-    :style="{ '--room': `${room}px` }"
   >
     <!-- Find, over the conversation under the header wherever it is scrolled. -->
     <div
@@ -671,6 +885,32 @@ function toPrompt(dir: 1 | -1) {
       class="relative w-full px-[13px]"
       :class="{ 'mt-4': b.role === 'user' }"
     >
+      <p
+        v-if="news?.group === b.id"
+        data-news
+        class="mb-5 flex items-center gap-3 text-xs text-muted before:h-px before:flex-1 before:bg-(--ui-border-accented) after:h-px after:flex-1 after:bg-(--ui-border-accented)"
+      >
+        {{ newLine(news) }}
+      </p>
+      <p
+        v-if="b === blocks[0] && 'steps' in b && historical.has(b)"
+        class="mb-1 text-xs text-dimmed"
+      >
+        Earlier history · outside the active context
+      </p>
+      <div
+        v-if="boundary?.parentId && b === currentGroups[0] && session.tree.value.byId.has(boundary.parentId)"
+        class="mb-1 text-center"
+      >
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          :label="historyOpen ? 'Hide earlier history' : 'Show earlier history'"
+          :aria-expanded="historyOpen"
+          @click="toggleHistory"
+        />
+      </div>
       <div
         data-slot="container"
         class="relative flex items-start pb-7"
@@ -682,11 +922,12 @@ function toPrompt(dir: 1 | -1) {
             v-if="'steps' in b"
             :session="session"
             :group="b"
-            :review-steps="reviewSteps(session.items.value, b)"
+            :historical="historical.has(b)"
+            :review-steps="reviewSteps(historical.has(b) ? history : session.items.value, b)"
             :live="joins && b === groups.at(-1)"
             :going="continues && b === groups.at(-1)"
-            :cut-from="cutFrom"
-            :rewindable="canRewind"
+            :cut-from="historical.has(b) ? Infinity : cutFrom"
+            :rewindable="historical.has(b) ? noRewind : canRewind"
             @rewind="emit('rewind', $event)"
           />
           <OmpMarkdown
@@ -727,11 +968,15 @@ function toPrompt(dir: 1 | -1) {
 [role="log"] :is(.answer, .you) { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
 [role="log"] .answer { width: 100%; }
 [role="log"] .answer :is(p, ul, ol, blockquote) { max-width: 74ch; margin-block: .75em; line-height: inherit; }
+[role="log"] .thought-prose :is(p, ul, ol, blockquote) { margin-block: .45em; line-height: inherit; }
+[role="log"] .thought-prose li { margin-block: .15em; line-height: inherit; }
 [role="log"] .answer :is(ul, ol) { padding-inline-start: 1.4em; }
 [role="log"] .answer li { margin-block: .25em; line-height: inherit; }
 [role="log"] :is(.answer, .you) li::marker { color: var(--ui-text-muted); }
 [role="log"] .you :is(p, li) { line-height: inherit; }
-[role="log"] .answer pre { overflow-x: auto; white-space: pre; font-size: 13px; line-height: 1.6; }
+/* Reserve the horizontal track. With auto WebKit changes the wrapper's height by a scrollbar
+   when a wide fence scrolls into view, between the wheel gesture and its scroll event. */
+[role="log"] .answer pre { overflow-x: scroll; white-space: pre; font-size: 13px; line-height: 1.6; }
 [role="log"] .answer li > :is(p, ul, ol) { margin-block: .25em; }
 [role="log"] :is(.answer, .you) :is(h1, h2, h3, h4) {
   margin-block: 1.35em .4em;
@@ -746,10 +991,10 @@ function toPrompt(dir: 1 | -1) {
 [role="log"] .answer h3 { font-size: 1.07em; }
 [role="log"] .answer h4, [role="log"] .you :is(h1, h2, h3, h4) { font-size: 1em; }
 [role="log"] .answer :is(h1, h2, h3, h4) + :is(p, ul, ol) { margin-top: 0; }
-[role="log"] :is(.answer, .you) > :first-child,
-[role="log"] .answer.stream-water > :first-child > :first-child { margin-top: 0; }
-[role="log"] :is(.answer, .you) > :last-child,
-[role="log"] .answer.stream-water > :last-child > :last-child { margin-bottom: 0; }
+[role="log"] :is(.answer, .you, .thought-prose) > :first-child,
+[role="log"] :is(.answer, .thought-prose).stream-blocks > :first-child > :first-child { margin-top: 0; }
+[role="log"] :is(.answer, .you, .thought-prose) > :last-child,
+[role="log"] :is(.answer, .thought-prose).stream-blocks > :last-child > :last-child { margin-bottom: 0; }
 
 /* Find's matches (FindBar), the current one stronger. */
 ::highlight(search-result) { background-color: color-mix(in oklab, var(--ui-primary) 40%, transparent); }
