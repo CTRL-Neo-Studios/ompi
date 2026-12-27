@@ -418,7 +418,10 @@ watch(
     :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden [overflow-anchor:none] scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
   >
     <template #body>
-      <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
+      <UContainer
+        class="flex flex-1 flex-col gap-4 sm:gap-6"
+        :class="{ 'max-w-4xl': !atStart }"
+      >
         <UAlert
           v-if="!session.readOnly.value && session.phase.value === 'exited' && session.exit.value"
           color="error"
@@ -784,11 +787,13 @@ watch(
   /* Outside the centering calculation: late history and the first keystroke never move the editor. */
   .start-extra { position: absolute; inset: calc(100% - 1rem) 0 auto; margin: 0; }
 }
+/* The conversation is wider than what is written in: these keep the start page's width. */
+.crew, .island { width: 100%; max-width: 44rem; margin-inline: auto; }
 /* The live line begins 36px into the blur, regardless of the editor's height. */
 .live-backdrop { background: linear-gradient(transparent, var(--blur-tint) 36px); }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; translate: 0 4px; }
-.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
+.crew { display: flex; align-items: center; gap: 8px; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
 .crew .part { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; text-align: left; white-space: nowrap; transition: color .15s ease-out; }
 .crew .part.lead { flex: 0 1 auto; min-width: auto; }
 :root[data-preset="digitization"] .crew .compress {

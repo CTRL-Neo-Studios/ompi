@@ -223,15 +223,37 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .shell > .side.right { position: relative; }
 /* The strip keeps to the window's edge: the panel folds by its column closing over it. */
 .shell > .side.right > .ctx { position: absolute; top: 0; right: 0; bottom: 0; }
-.shell > .side.right.floating { overflow: visible; z-index: 31; }
-.shell > .side.right > .details-backdrop { position: absolute; inset-block: 0; right: 0; width: 100vw; background: rgb(0 0 0 / .12); }
-.shell > .side.right.floating > .ctx {
+.shell > .side.right:is(.floating, .closing, .strip-over) { overflow: visible; z-index: 31; transition: none; }
+/* Only takes the click that closes the panel: a tint here would end in a line under the top row. */
+.shell > .side.right > .details-backdrop { position: absolute; inset-block: 0; right: 0; width: 100vw; }
+.shell > .side.right:is(.floating, .closing) > .ctx, .shell > .side.right.strip-over > .ctx > .strip {
   background: var(--ground);
   border-radius: 10px 0 0 10px;
   box-shadow: var(--float-shadow), 0 0 0 1px var(--ui-border);
 }
+.shell > .side.right:is(.floating, .closing) > .ctx { transition: translate .24s var(--ease-out), clip-path .24s var(--ease-out); }
+.shell > .side.right:is(.floating, .closing) > .ctx > .pane { opacity: 1; transition: none; }
+/* Over the conversation it comes out from behind its strip; in focus, where the strip is away,
+   from past the window's edge. The 48 px are its shadow's. */
+.shell > .side.right.floating > .ctx { clip-path: inset(-48px); }
+.shell:not(.focus-mode) > .side.right.over:not(.floating) > .ctx { clip-path: inset(-48px -48px -48px calc(100% - 40px)); }
+.shell.focus-mode > .side.right:not(.floating) > .ctx { translate: calc(100% + 48px); }
+/* Entering focus folds a docked panel by its column first. */
+.shell.focus-mode > .side.right:not(.floating, .closing) > .ctx { transition: translate 0s .24s; }
+/* In focus the strip alone, for the pointer resting there: the pane beside it is clear and inert,
+   and the clip leaves room for the strip's shadow. A panel opened from it unrolls from there. */
+.shell.focus-mode > .side.right.strip-over:not(.floating) > .ctx {
+  background: transparent;
+  box-shadow: none;
+  clip-path: inset(-48px -48px -48px calc(100% - 88px));
+  translate: 88px;
+  transition: translate .24s var(--ease-out), clip-path .24s var(--ease-out), background-color .24s var(--ease-out), box-shadow .24s var(--ease-out);
+}
+.shell.focus-mode > .side.right.strip-over:not(.floating) > .ctx > .pane { opacity: 0; }
+.shell.focus-mode.peek-right > .side.right.strip-over:not(.floating) > .ctx { translate: none; }
+.shell.focus-mode.peek-right > .side.right.strip-over > .ctx > .strip { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
-  .shell, .shell > .side { transition: none; }
+  .shell, .shell > .side, .shell > .side.right > .ctx { transition: none !important; }
 }
 /* The sidebar's inner edge: a strip beside the panel, shown on hover, that sets the view's width. */
 .shell > .side.right > .stage-grip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 10px; flex: none; cursor: col-resize; }
@@ -239,26 +261,33 @@ html:not([data-preset="minimal"]) { --num: var(--font-mono); }
 .stage-grip:hover::after, .shell.resizing .stage-grip::after { opacity: 1; }
 .shell.no-left > .side:first-child,
 .shell.no-right > .side.right { opacity: 0; pointer-events: none; }
+.shell.no-right > .side.right:is(.closing, .strip-over) { opacity: 1; }
 
 /* Focus mode (plans/W80-focus-mode.md): the tabs and the header are clear until the pointer or the
    keyboard is there. The row itself stays, to drag the window by, and the header's blur does, for
    what scrolls under it. */
-.shell > .top-tabs-cell > *, [data-header] > :not(:first-child) { transition: opacity .15s ease-out; }
+.shell > .top-tabs-cell > *, [data-header] > :not(:first-child) { transition: opacity .24s var(--ease-out), translate .24s var(--ease-out); }
 .shell.focus-mode:not(.peek-top) > .top-tabs-cell:not(:focus-within) > *,
-.shell.focus-mode:not(.peek-top) [data-header]:not(:focus-within) > :not(:first-child) { opacity: 0; pointer-events: none; }
-.shell > .focus-exit { grid-row: 1; grid-column: 1 / -1; place-self: center end; margin-inline-end: 10px; color: var(--ui-text-dimmed); transition: opacity .15s ease-out; }
+.shell.focus-mode:not(.peek-top) [data-header]:not(:focus-within) > :not(:first-child) { opacity: 0; translate: 0 -12px; pointer-events: none; }
+.shell > .focus-exit { grid-row: 1; grid-column: 1 / -1; place-self: center end; margin-inline-end: 10px; color: var(--ui-text-dimmed); transition: opacity .24s var(--ease-out); }
 .shell:is(.peek-top, :has(> .top-tabs-cell:focus-within)) > .focus-exit { opacity: 0; pointer-events: none; }
-.shell.peek-left > .side:first-child {
+.shell.focus-mode > .side:first-child {
   z-index: 32;
   width: 256px;
   padding-inline-start: 8px;
-  opacity: 1;
-  pointer-events: auto;
   background: var(--ground);
   border-radius: 0 10px 10px 0;
   box-shadow: var(--float-shadow), 0 0 0 1px var(--ui-border);
+  translate: calc(-100% - 48px);
+  transition: translate .24s var(--ease-out), opacity 0s .24s;
 }
-@media (prefers-reduced-motion: reduce) { .shell > :is(.top-tabs-cell > *, .focus-exit), [data-header] > * { transition: none; } }
+.shell.peek-left > .side:first-child {
+  opacity: 1;
+  pointer-events: auto;
+  translate: none;
+  transition: translate .24s var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) { .shell > .top-tabs-cell > *, .shell > .focus-exit, [data-header] > :not(:first-child) { transition: none; } }
 
 /* Printing a document (plans/W14-artifacts.md §3.2): paper gets the copy the stage puts in the
    body, in the light theme's colours, and nothing of the app. */

@@ -9,11 +9,12 @@ test('the sidebar keeps the live page across a late PiP snapshot and rapid tab s
   let id = 0
   let covered = true
   let hidden = false
+  let sliding = false
   let edge = 480
   const sidebar = { classList: { contains: () => false }, getBoundingClientRect: () => ({ left: edge }) }
   const globals = {
     window: {},
-    document: { querySelectorAll: () => covered ? [{ getAttribute: () => 'true', closest: () => hidden ? {} : null }] : [] },
+    document: { querySelectorAll: () => covered ? [{ getAttribute: () => 'true', closest: () => hidden ? {} : null, getAnimations: () => sliding ? [{}] : [] }] : [] },
     getComputedStyle: () => ({ borderLeftWidth: '1px', borderTopLeftRadius: '8px' }),
     requestAnimationFrame: (callback: () => void) => {
       frames.set(++id, callback)
@@ -89,7 +90,8 @@ test('the sidebar keeps the live page across a late PiP snapshot and rapid tab s
     await frame()
     expect(captured).toHaveLength(2)
     expect(moves.at(-1)).toEqual([41, 501])
-    hidden = false
+    // One still sliding out of sight does.
+    sliding = true
     await frame()
     expect(captured).toHaveLength(4)
     covered = false

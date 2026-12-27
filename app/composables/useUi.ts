@@ -34,7 +34,7 @@ export interface UiState {
   sidebarCollapsed: Ref<boolean>
   /** Focus mode, and what the pointer brought back in it (`useFocusMode`). */
   focus: Ref<boolean>
-  peek: Ref<'top' | 'left' | undefined>
+  peek: Ref<'top' | 'left' | 'right' | undefined>
   /** Set to show a view in the right sidebar; the active session's panel follows it. `arg` is
    *  the entry whose turn the outline picks out, or the artifact to open; `lines`, the lines of
    *  the file Git shows to pick out (a review's finding); `quiet`, open an artifact's tab without

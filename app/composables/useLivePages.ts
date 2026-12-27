@@ -66,12 +66,12 @@ export function useLivePages() {
 }
 
 /** What reaches over a live page: menus, listboxes, tooltips, toasts, and modal dialogs anywhere.
- *  What is inert is out of sight: an answered request's card stays in the page, and behind a page
- *  at full width the whole conversation does. */
-const OVER = '[role=menu],[role=listbox],[role=dialog],[role=alertdialog],[role=tooltip],[data-state=delayed-open],[data-state=instant-open],ol[data-slot=viewport] li,.peek-left > .side:first-child'
+ *  What is inert is out of sight, unless it is still sliding there: an answered request's card
+ *  stays in the page, and behind a page at full width the whole conversation does. */
+const OVER = '[role=menu],[role=listbox],[role=dialog],[role=alertdialog],[role=tooltip],[data-state=delayed-open],[data-state=instant-open],ol[data-slot=viewport] li,.focus-mode > .side:first-child,.side.right.closing:not(.strip-over) > .ctx,.strip-over .strip'
 function covered(box: DOMRect): boolean {
   for (const el of document.querySelectorAll(OVER)) {
-    if (el.closest('[inert]')) continue
+    if (el.closest('[inert]') && !el.getAnimations().length) continue
     if (el.getAttribute('aria-modal') === 'true') return true
     const r = el.getBoundingClientRect()
     if (r.width && r.height && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) return true
@@ -159,7 +159,9 @@ export function useLivePlace(block: () => number | undefined, el: Ref<HTMLElemen
       }
       // AppKit can present a frame before the grid does. Let CSS reveal one still with the
       // panel, then give the first fully open frame a chance to paint before going live.
-      const clipped = !!sidebar && !sidebar.classList.contains('floating') && sidebar.getBoundingClientRect().left > x
+      const clipped = !!sidebar && (sidebar.classList.contains('floating')
+        ? !!node.closest('.ctx')?.getAnimations().length
+        : sidebar.getBoundingClientRect().left > x)
       const revealing = clipped || opening
       opening = clipped
       if (revealing) hide()

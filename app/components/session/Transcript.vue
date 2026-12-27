@@ -964,10 +964,10 @@ function toPrompt(dir: 1 | -1) {
 </template>
 
 <style>
-/* Keep prose at reading width. Tables, code, images and diffs can use the full column. */
+/* The column sets the reading width (SessionTab.vue); prose fills it as tables and code do. */
 [role="log"] :is(.answer, .you) { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
 [role="log"] .answer { width: 100%; }
-[role="log"] .answer :is(p, ul, ol, blockquote) { max-width: 74ch; margin-block: .75em; line-height: inherit; }
+[role="log"] .answer :is(p, ul, ol, blockquote) { margin-block: .75em; line-height: inherit; }
 [role="log"] .thought-prose :is(p, ul, ol, blockquote) { margin-block: .45em; line-height: inherit; }
 [role="log"] .thought-prose li { margin-block: .15em; line-height: inherit; }
 [role="log"] .answer :is(ul, ol) { padding-inline-start: 1.4em; }

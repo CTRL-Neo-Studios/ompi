@@ -136,7 +136,6 @@ const VIEW_MIN: Partial<Record<SideView, number>> = { artifact: 360, terminal: 3
 const VIEW_START: Partial<Record<SideView, number>> = { git: 440, artifacts: 360, terminal: 560 }
 const LIST_WIDTH = 272
 const CHAT_MIN = 400
-const STRIP = 40
 const viewWidths = useLocalStorage<Partial<Record<SideView, number>>>('ompi:view-widths', {})
 const { width: windowWidth } = useWindowSize()
 // Known while the panel is folded too, so folding keeps the panel's width and nothing reflows.
@@ -149,7 +148,13 @@ const viewMin = (v: SideView) => VIEW_MIN[v] ?? LIST_WIDTH
 const stageWide = computed(() => showRight.value && ui.stageWide.value && viewNow.value === 'artifact')
 // If the split won't fit, float over the unchanged transcript instead of shrinking either pane.
 const canDock = computed(() => !viewNow.value || panelMax.value >= viewMin(viewNow.value))
-const floating = computed(() => showRight.value && !stageWide.value && (focusing.value || !canDock.value))
+const over = computed(() => hasDetails.value && !stageWide.value && (focusing.value || !canDock.value))
+const floating = computed(() => showRight.value && over.value)
+/** What is over the conversation at the right: the panel, or in focus only its strip. */
+const overRight = computed(() => (floating.value ? 'panel' : over.value && focusing.value && ui.peek.value === 'right' ? 'strip' : undefined))
+/** Closed, it stays there while it slides out (.24 s, main.css). */
+const closing = refAutoReset<typeof overRight.value>(undefined, 260)
+watch(overRight, (now, was) => (closing.value = !now && over.value ? was : undefined))
 const showLeft = computed(() => !focusing.value && leftFits.value && (wideForRight.value || !showRight.value || floating.value))
 const panelPx = computed(() => {
   const v = viewNow.value
@@ -311,9 +316,9 @@ useEventListener(document, 'contextmenu', (e: MouseEvent) => {
 
           <aside
             class="side right"
-            :class="{ floating }"
+            :class="{ over, floating, 'closing': !!closing, 'strip-over': (overRight ?? closing) === 'strip' }"
             aria-label="Conversation details"
-            :inert="!hasDetails || (focusing && !showRight)"
+            :inert="!hasDetails || (focusing && !overRight && !closing)"
           >
             <button
               v-if="floating"
