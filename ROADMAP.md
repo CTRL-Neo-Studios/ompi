@@ -75,6 +75,7 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | ID | Item | Plan |
 |---|---|---|
 | W85 | Compatibility with omp 19.9.1: check sessions and queues across an update, keep approvals narrow, use omp's compaction threshold and open saved command output. Keep 19.4.0 as the minimum. Proposed | [plans/W85-omp-19-9-1.md](plans/W85-omp-19-9-1.md) |
+| W86 | Folders in Artifacts: create and browse nested folders, ask omp to write into them, and move existing work without losing versions, comments or links from earlier replies. Proposed | [plans/W86-artifact-folders.md](plans/W86-artifact-folders.md) |
 
 ## Later
 
