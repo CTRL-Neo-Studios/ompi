@@ -2,7 +2,9 @@
 
 A desktop app for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 2. It runs your installed `omp` (19.4.0 or later), so it uses your existing logins, config, MCP servers and sessions. Sessions you start here show up in the omp TUI and vice versa.
 
-In **Settings → About**, **Check for omp updates** checks the selected installation without installing anything. For installations managed by Tern, ompi checks the latest stable release on npm; update through Tern. After updating, choose **Check again** to refresh the detected version. Open sessions keep the version they started with.
+If omp isn't installed, ompi offers **Install omp** ([plans/W84-install-omp.md](plans/W84-install-omp.md)): it runs omp's own installer, about 350 MB, with its progress and **Stop**. An omp older than ompi needs is updated the same way.
+
+In **Settings → About**, **Check for omp updates** looks for a newer omp and **Update omp** installs it. An omp managed by Tern is updated through Tern. Open sessions keep the version they started with. On macOS and Linux, if a terminal doesn't find `omp` yet, About has the line that fixes it.
 
 **Interface first, commands second.** ([AGENTS.md](AGENTS.md))
 
@@ -10,7 +12,7 @@ In **Settings → About**, **Check for omp updates** checks the selected install
 
 ## Requirements
 
-- omp 19.4.0 or later on your login shell's `PATH` (or set `OMPI_OMP_PATH`). On Windows, omp's installer (`irm https://omp.sh/install.ps1 | iex` in PowerShell) puts it on `PATH`; ompi also looks in the installer's folder, bun's and npm's.
+- omp 19.4.0 or later. ompi uses the first on your login shell's `PATH`, then looks where omp is usually installed: its own installer's folder, bun's, npm's, and Homebrew's and Cargo's on macOS and Linux. To install it yourself, run `curl -fsSL https://omp.sh/install | sh`, or on Windows `irm https://omp.sh/install.ps1 | iex` in PowerShell. Pick another one in **Settings → About**, or set `OMPI_OMP_PATH`.
 - Bun, and Rust 1.82 or later via rustup. On Windows, Rust's MSVC toolchain with Visual Studio's C++ build tools, and Git.
 
 On Windows 10 and 11 the installer isn't code-signed: SmartScreen warns before it runs ("More info", then "Run anyway").

@@ -36,6 +36,7 @@ const SHOWN_PER_WORKSPACE = 8
 /** Rows each "Show more" adds: a project with thousands of sessions mounted at once froze the
  *  window for seconds (PERFORMANCE.md, startup-5000). */
 const MORE_STEP = 100
+const { need: needsOmp, running: gettingOmp } = useOmpSetup()
 const recheckAction = computed(() => [{ label: 'Check again', color: 'neutral' as const, variant: 'outline' as const, size: 'xs' as const, loading: ws.loading.value, onClick: () => void ws.recheck() }])
 /** How many top-level sessions each project lists, when more than SHOWN_PER_WORKSPACE. */
 const limits = ref<Record<string, number>>({})
@@ -318,23 +319,25 @@ onBeforeUnmount(() => unregister?.())
       class="flex min-h-0 flex-1 flex-col px-2 text-sm"
       :class="{ 'rounded-lg ring-2 ring-primary ring-inset': drop.hovered.value?.priority === 1 }"
     >
+      <button
+        v-if="needsOmp"
+        type="button"
+        class="mb-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-warning hover:bg-elevated"
+        @click="tabs.open({ kind: 'empty' })"
+      >
+        <UIcon
+          :name="gettingOmp ? 'i-lucide-download' : 'i-lucide-triangle-alert'"
+          class="size-4 shrink-0"
+        />
+        {{ gettingOmp ? 'Getting omp…' : needsOmp === 'install' ? 'omp isn’t installed' : 'omp is too old' }}
+      </button>
       <UAlert
-        v-if="ws.ompError.value"
+        v-else-if="ws.ompError.value"
         color="error"
         variant="subtle"
         icon="i-lucide-circle-alert"
         title="omp isn't available"
         :description="ws.ompError.value"
-        :actions="recheckAction"
-        class="mb-2"
-      />
-      <UAlert
-        v-else-if="ws.omp.value && !ws.omp.value.supported"
-        color="warning"
-        variant="subtle"
-        icon="i-lucide-triangle-alert"
-        :title="`omp ${ws.omp.value.version} is too old`"
-        :description="`ompi needs omp ${ws.omp.value.minVersion} or later. Run \`omp update\`.`"
         :actions="recheckAction"
         class="mb-2"
       />

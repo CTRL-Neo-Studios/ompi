@@ -27,6 +27,7 @@ const greeting = computed(() => {
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })
 const create = useNewProject()
+const { need: needsOmp } = useOmpSetup()
 const collab = useOpenCollab()
 const openHistory = useOpenHistory()
 const expanded = ref<string>()
@@ -177,7 +178,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             <SessionHorizon :tab="tab" />
           </h1>
           <UInput
-            v-if="returning"
+            v-if="returning && !needsOmp"
             icon="i-lucide-search"
             placeholder="Search projects, conversations, messages…"
             aria-label="Search projects, conversations, messages"
@@ -200,6 +201,8 @@ function actions(w: Workspace): DropdownMenuItem[][] {
             </template>
           </UInput>
         </header>
+
+        <OmpSetup v-if="needsOmp" />
 
         <section
           v-if="!all && rows.length"
@@ -391,7 +394,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
         </section>
 
         <section
-          v-else
+          v-else-if="!needsOmp"
           class="flex flex-col gap-2"
           aria-label="Start a conversation"
         >
@@ -426,7 +429,7 @@ function actions(w: Workspace): DropdownMenuItem[][] {
         </section>
 
         <button
-          v-if="!all"
+          v-if="!all && !needsOmp"
           type="button"
           class="link self-start"
           aria-haspopup="dialog"

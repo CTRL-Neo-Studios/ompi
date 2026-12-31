@@ -425,7 +425,8 @@ Agent Hub is §3.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Updating omp | `omp update`, `--check`, channels stable and canary; `update.auto`. | About checks for omp updates and names the package manager or tells you how to update. | Install the update where supported; choose a channel. |
+| Updating omp | `omp update`, `--check`, channels stable and canary; `update.auto`. | About checks for omp updates and installs them, or names the program that owns omp ([W84](../plans/W84-install-omp.md)). | Choose a channel. |
+| A project folder that is gone | omp needs its folder. | A new session there says "failed to start omp: No such file or directory", which reads as if omp were missing (seen 31 December 2026). | Say that the folder is gone, and offer Folders…. |
 | What changed | `/changelog` (RPC). | Sent as typed. | Release notes after an update. |
 | Optional parts | `omp setup python`, `omp setup speech`, with `--check`. | Nothing. | Their state and "install". |
 | Diagnostics | `/debug`: logs, system information, report bundles; `/dump anon` (RPC) writes a redacted session for a bug report. | `/debug` is "TUI only". | "Report a problem" that gathers them. |

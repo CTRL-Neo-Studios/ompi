@@ -58,12 +58,16 @@ jobs:
         working-directory: src-tauri
         run: cargo check --locked --features e2e --bin ompi-e2e
 
-      # omp's own installer, as a user runs it; it adds omp to the user's PATH for later sessions.
+      # As ompi's Install omp button does (plans/W84-install-omp.md): omp's own installer, which
+      # adds omp to the user's PATH for later sessions. The steps below use this omp.
       - name: Install omp
         if: ${{ !cancelled() }}
+        working-directory: src-tauri
+        env:
+          OMPI_REAL_INSTALL: '1'
         run: |
           "$env:LOCALAPPDATA\omp" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          irm https://omp.sh/install.ps1 | iex
+          cargo test --locked a_real_install -- --nocapture 2>&1 | Tee-Object ../probe/install.txt
 
       # omp starts only with a model: a made-up key picks its default one, and `--offline`
       # keeps it from being used.

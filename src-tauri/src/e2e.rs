@@ -283,6 +283,10 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
     match cmd.as_str() {
         "omp_info" => to_value(commands::omp_info().await?),
         "omp_check_update" => to_value(commands::omp_check_update().await?),
+        "omp_setup_plan" => to_value(commands::omp_setup_plan().await?),
+        "omp_setup_start" => to_value(commands::omp_setup_start(arg(&args, "kind")?).await?),
+        "omp_setup_state" => to_value(commands::omp_setup_state().await?),
+        "omp_setup_stop" => to_value(commands::omp_setup_stop().await?),
         "collab_list" => match collab_home() {
             Some(home) => to_value(crate::collab::list(Some(&home)).await?),
             None => Ok(json!([])),

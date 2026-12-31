@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
 import { OwnershipError } from './ownership'
-import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, OwnershipBlock, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
+import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, OmpSetupState, OwnershipBlock, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
 import type { ModelOverride, ModelWindow } from './model-context'
 import type { CollabAccess, CollabRoom } from './collab'
@@ -96,9 +96,16 @@ export const host = {
   /** Look for omp again, after it was installed or updated. */
   ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
   ompCheckUpdate: () => invoke<{ kind: 'current' } | { kind: 'available', version: string } | { kind: 'managed', manager: string, latest: string }>('omp_check_update'),
+  /** Where omp would be installed, and its size when known. */
+  ompSetupPlan: () => invoke<{ dir: string, bytes: number | null }>('omp_setup_plan'),
+  /** Install or update omp in the background; joins one that runs already. */
+  ompSetupStart: (kind: 'install' | 'update') => invoke('omp_setup_start', { kind }),
+  ompSetupState: () => invoke<OmpSetupState>('omp_setup_state'),
+  /** Resolves once it has stopped and its unfinished file is gone. */
+  ompSetupStop: () => invoke('omp_setup_stop'),
   /** Every omp install found (PATH, then the usual places), with versions. */
   ompCandidates: () => invoke<OmpCandidate[]>('omp_candidates'),
-  /** Run this omp from now on; `null` goes back to the first on PATH. */
+  /** Run this omp from now on; `null` goes back to the one ompi finds itself. */
   ompChoose: (path: string | null) => invoke<OmpInfo>('omp_choose', { path }),
   /** `deleteEmpty`: also delete sessions nothing was asked in, untouched for a day. */
   sessionList: (deleteEmpty = false) => invoke<SessionMeta[]>('session_list', { deleteEmpty }),

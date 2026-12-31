@@ -10,9 +10,17 @@ export interface OmpInfo {
   agentDir: string
   supported: boolean
   minVersion: string
-  /** How this omp was picked: OMPI_OMP_PATH, the choice in Settings, or the first on PATH. */
+  /** How this omp was picked: OMPI_OMP_PATH, the choice in Settings, or found on PATH or where omp is usually installed. */
   pickedBy: 'env' | 'chosen' | 'path'
+  /** The line that makes `omp` work in the user's terminal, when it doesn't yet. */
+  terminalLine: string | null
 }
+
+/** Installing or updating omp, as the host keeps it (`omp_setup.rs`). */
+export type OmpSetupState
+  = | { phase: 'idle' }
+    | { phase: 'running', kind: 'install' | 'update', got: number }
+    | { phase: 'failed', kind: 'install' | 'update', text: string }
 
 /** An omp install found on this computer (Settings › About). */
 export interface OmpCandidate {
@@ -20,8 +28,8 @@ export interface OmpCandidate {
   /** What installed it, from where it lives: bun, Homebrew, npm, Cargo, or the folder. */
   source: string
   version: string | null
-  /** The first omp on PATH: what runs when none is chosen. */
-  onPath: boolean
+  /** What runs when none is chosen: the first on PATH, else in the usual places. */
+  automatic: boolean
 }
 
 export type OmpConfigType = 'boolean' | 'number' | 'enum' | 'string' | 'array' | 'record'

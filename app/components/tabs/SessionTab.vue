@@ -35,6 +35,13 @@ const resumePicker = ref(false)
 /** omp exits at start when no provider gives it a model (`sdk.ts`): "No default model selected",
  *  or none matching `enabledModels`. The way out is signing in, so the alert offers Accounts. */
 const noModel = computed(() => /^No default model selected|^No model available matching/m.test(session.value.exit.value ?? ''))
+/** It couldn't start for want of a usable omp (`omp::discover`, `open_session`). Once there is one
+ *  the session shown starts by itself. */
+const lacksOmp = computed(() => session.value.phase.value === 'exited' && /^omp (not found|\S+ is too old)/.test(session.value.exit.value ?? ''))
+const { need: needsOmp } = useOmpSetup()
+watch(() => lacksOmp.value && !needsOmp.value && !ws.loading.value && tabs.activeId.value === props.tab.id, (ready) => {
+  if (ready) background(() => session.value.ensureRunning(), report)
+})
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
 const report = useReport()()
@@ -422,8 +429,12 @@ watch(
         class="flex flex-1 flex-col gap-4 sm:gap-6"
         :class="{ 'max-w-4xl': !atStart }"
       >
+        <OmpSetup
+          v-if="lacksOmp && needsOmp"
+          class="mt-[calc(var(--ui-header-height)+0.5rem)]"
+        />
         <UAlert
-          v-if="!session.readOnly.value && session.phase.value === 'exited' && session.exit.value"
+          v-else-if="!session.readOnly.value && session.phase.value === 'exited' && session.exit.value"
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"

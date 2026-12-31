@@ -4,8 +4,10 @@ Written 25 December 2026, at the user's word: "I want a sort of unified guiding 
 allows me to build interesting UI/UX the way I need it to, like how I've build ompi and its
 composer and dithering."
 
-Status: a proposal, not agreed. It is about the whole studio, not ompi; it sits here until it has
-a home of its own. Read from the code of ompi, the site (`prism`) and Vertex on this date.
+Status: merged on 28 December 2026 into the studio's guidelines, section 06 of
+`docs/ctrl-neo-visual-identity.md` in the `prism` repository. Those are what counts now. This note
+stays for the ideas under "What could come first" and the doubts, which are still not agreed work.
+Read from the code of ompi, the site (`prism`) and Vertex on 25 December.
 
 ## The principle
 

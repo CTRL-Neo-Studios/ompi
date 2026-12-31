@@ -3,7 +3,7 @@
 use crate::host::{Events, Host, SpawnArgs, Status};
 use crate::ownership::{self, Block};
 use crate::overlays::{self, Policy, Scope};
-use crate::{artifacts, drafts, made, market, model_context, noproject, omp, ompcfg, plugins, search, sessions, watch};
+use crate::{artifacts, drafts, made, market, model_context, noproject, omp, omp_setup, ompcfg, plugins, search, sessions, watch};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -70,6 +70,30 @@ pub async fn omp_check_update() -> Res<omp::UpdateCheck> {
     omp::check_update().await
 }
 
+/// Where omp would be installed, and how big it is.
+#[tauri::command]
+pub async fn omp_setup_plan() -> Res<omp_setup::Plan> {
+    omp_setup::plan().await
+}
+
+/// Install or update omp in the background; `omp_setup_state` says how it goes.
+#[tauri::command]
+pub async fn omp_setup_start(kind: omp_setup::Kind) -> Res<()> {
+    omp_setup::start(kind);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn omp_setup_state() -> Res<omp_setup::State> {
+    Ok(omp_setup::state())
+}
+
+#[tauri::command]
+pub async fn omp_setup_stop() -> Res<()> {
+    omp_setup::stop().await;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn collab_list() -> Res<Vec<crate::collab::Room>> {
     Ok(crate::collab::list(None).await?)
@@ -86,7 +110,7 @@ pub async fn omp_candidates() -> Res<Vec<omp::Candidate>> {
     Ok(omp::candidates().await)
 }
 
-/// Run `path` from now on (`None`: the first omp on PATH). New sessions use it.
+/// Run `path` from now on (`None`: the one ompi finds itself). New sessions use it.
 #[tauri::command]
 pub async fn omp_choose(app: AppHandle, path: Option<String>) -> Res<omp::OmpInfo> {
     let omp = omp::choose(path).await?;

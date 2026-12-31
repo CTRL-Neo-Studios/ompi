@@ -1,7 +1,7 @@
 //! Locate the user's omp install and the environment to run it in.
 //! Apps launched from Finder get launchd's minimal PATH, so both come from a login shell; on
 //! Windows from the process itself (`login_env`). Which omp: `OMPI_OMP_PATH` if set, else the
-//! one chosen in Settings (`choice`), else the first on PATH, else (Windows) the usual places.
+//! one chosen in Settings (`choice`), else the first on PATH, else in the usual places.
 //! Several can be installed at once (bun, Homebrew, npm, a build).
 
 use serde::Serialize;
@@ -29,6 +29,8 @@ pub struct OmpInfo {
     pub min_version: String,
     /// How this omp was picked: `env` (OMPI_OMP_PATH), `chosen` (Settings) or `path`.
     pub picked_by: String,
+    /// The line that makes `omp` work in the user's terminal, when it doesn't yet.
+    pub terminal_line: Option<String>,
 }
 
 pub struct Omp {
@@ -61,7 +63,7 @@ pub fn choice() -> Option<PathBuf> {
     c.path.map(PathBuf::from).filter(|p| p.is_file())
 }
 
-/// Use `path` from now on (`None`: the first on PATH again). The binary must answer `--version`.
+/// Use `path` from now on (`None`: the one `automatic` finds again). The binary must answer `--version`.
 /// New sessions use it; running ones keep the omp they started with.
 pub async fn choose(path: Option<String>) -> Result<Arc<Omp>, String> {
     let file = CHOICE_FILE.get().ok_or("ompi has no settings folder")?;
@@ -87,21 +89,27 @@ pub struct Candidate {
     /// What installed it, guessed from where it lives: bun, Homebrew, npm, Cargo, or the folder.
     pub source: String,
     pub version: Option<String>,
-    /// The first `omp` on the login shell's PATH: what runs when nothing is chosen.
-    pub on_path: bool,
+    /// What runs when nothing is chosen: the first on the login shell's PATH, else in the usual places.
+    pub automatic: bool,
 }
 
 /// Places omp is often installed besides PATH, relative to the home folder or absolute.
 const USUAL: &[&str] = &["~/.bun/bin/omp", "~/.local/bin/omp", "/opt/homebrew/bin/omp", "/usr/local/bin/omp", "~/.npm-global/bin/omp", "~/.cargo/bin/omp"];
 
 /// The usual places on this system. On Windows: omp's installer, bun, npm.
-fn usual(env: &HashMap<String, String>) -> Vec<PathBuf> {
+pub(crate) fn usual(env: &HashMap<String, String>) -> Vec<PathBuf> {
     if cfg!(windows) {
         let at = |var: &str, rel: &str| env.get(var).map(|base| Path::new(base).join(rel));
         return [at("LOCALAPPDATA", r"omp\omp.exe"), at("USERPROFILE", r".bun\bin\omp.exe"), at("APPDATA", r"npm\omp.cmd")].into_iter().flatten().collect();
     }
     let home = home(env);
     USUAL.iter().map(|u| PathBuf::from(u.replacen('~', &home, 1))).collect()
+}
+
+/// The omp that runs when none is chosen. The usual places count too: omp's installer doesn't put
+/// its folder on PATH on macOS and Linux, and on Windows a running ompi doesn't see the change.
+fn automatic(env: &HashMap<String, String>) -> Option<PathBuf> {
+    env.get("PATH").and_then(|path| which("omp", path)).or_else(|| usual(env).into_iter().find(|p| p.is_file()))
 }
 
 /// The user's home folder: `HOME`, which Windows doesn't set, else `USERPROFILE`.
@@ -123,14 +131,14 @@ pub async fn candidates() -> Vec<Candidate> {
         .get("PATH")
         .map(|p| std::env::split_paths(p).flat_map(|d| exe_names("omp").into_iter().map(move |n| d.join(n))).filter(|p| p.is_file()).collect())
         .unwrap_or_default();
-    let first = paths.first().cloned();
+    let first = automatic(&env);
     paths.extend(usual(&env).into_iter().filter(|p| p.is_file()));
     let mut seen = std::collections::HashSet::new();
     paths.retain(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())));
     let mut out = Vec::new();
     for p in paths {
         let version = run(&p, &["--version"], &env).await.ok().map(|v| v.trim().trim_start_matches("omp/").to_string());
-        out.push(Candidate { source: source_of(&p, &home), version, on_path: Some(&p) == first.as_ref(), path: p.to_string_lossy().into_owned() });
+        out.push(Candidate { source: source_of(&p, &home), version, automatic: Some(&p) == first.as_ref(), path: p.to_string_lossy().into_owned() });
     }
     out
 }
@@ -170,31 +178,29 @@ async fn discover() -> Result<Omp, String> {
         log::warn!("login shell environment unavailable ({e}); using the process environment");
         std::env::vars().collect()
     });
-    // On Windows omp's installer adds its folder to the user's PATH, which a running ompi
-    // doesn't see until it is started again: its usual places come after PATH there.
     let (path, picked_by) = env
         .get("OMPI_OMP_PATH")
         .map(|p| (PathBuf::from(p), "env"))
         .or_else(|| choice().map(|p| (p, "chosen")))
-        .or_else(|| which("omp", env.get("PATH")?).map(|p| (p, "path")))
-        .or_else(|| usual(&env).into_iter().find(|p| cfg!(windows) && p.is_file()).map(|p| (p, "path")))
+        .or_else(|| automatic(&env).map(|p| (p, "path")))
         .ok_or(if cfg!(windows) {
             "omp not found. Install it in PowerShell with `irm https://omp.sh/install.ps1 | iex` (https://omp.sh), or set OMPI_OMP_PATH."
         } else {
-            "omp not found on PATH. Install it from https://omp.sh, or set OMPI_OMP_PATH."
+            "omp not found. Install it from https://omp.sh, or set OMPI_OMP_PATH."
         })?;
     let version_out = run(&path, &["--version"], &env).await?;
     let version = version_out.trim().trim_start_matches("omp/").to_string();
     let agent_dir = run(&path, &["config", "path"], &env).await?.trim().to_string();
     let supported = parse_version(&version).is_some_and(|v| v >= MIN_VERSION);
+    let terminal_line = crate::omp_setup::terminal_line(&env, &path);
     let [a, b, c] = MIN_VERSION;
     Ok(Omp {
-        info: OmpInfo { path: path.to_string_lossy().into_owned(), version, agent_dir, supported, min_version: format!("{a}.{b}.{c}"), picked_by: picked_by.into() },
+        info: OmpInfo { path: path.to_string_lossy().into_owned(), version, agent_dir, supported, min_version: format!("{a}.{b}.{c}"), picked_by: picked_by.into(), terminal_line },
         env,
     })
 }
 
-async fn login_env() -> Result<HashMap<String, String>, String> {
+pub(crate) async fn login_env() -> Result<HashMap<String, String>, String> {
     // Windows has no login shell to ask, and needs none: a program started from the Start menu
     // gets the user's environment. Its names are case-insensitive (`Path`); they are kept in
     // capitals, as this file looks them up, which Windows reads the same.
@@ -222,7 +228,7 @@ async fn login_env() -> Result<HashMap<String, String>, String> {
 }
 
 /// The first `bin` on `path`, by the names it goes by here.
-fn which(bin: &str, path: &str) -> Option<PathBuf> {
+pub(crate) fn which(bin: &str, path: &str) -> Option<PathBuf> {
     std::env::split_paths(path).find_map(|d| exe_names(bin).into_iter().map(|n| d.join(n)).find(|p| p.is_file()))
 }
 
@@ -326,22 +332,23 @@ pub enum UpdateCheck {
     Managed { manager: String, latest: String },
 }
 
-pub async fn check_update() -> Result<UpdateCheck, String> {
-    let omp = get().await?;
-    if !omp.info.supported {
-        return Err(format!("Update omp to {} or later first.", omp.info.min_version));
-    }
-    let bin = Path::new(&omp.info.path);
+/// The environment `omp update` runs in: omp looks itself up on PATH to decide which installer or
+/// manager owns the update.
+pub(crate) fn update_env(omp: &Omp) -> Result<HashMap<String, String>, String> {
     let mut env = omp.env.clone();
-    // omp looks itself up on PATH to decide which installer or manager owns the update.
-    if let Some(dir) = bin.parent().filter(|d| !d.as_os_str().is_empty()) {
+    if let Some(dir) = Path::new(&omp.info.path).parent().filter(|d| !d.as_os_str().is_empty()) {
         let paths = env.get("PATH").into_iter().flat_map(std::env::split_paths);
         let path = std::env::join_paths(std::iter::once(dir.to_owned()).chain(paths)).map_err(|e| e.to_string())?;
         env.insert("PATH".into(), path.to_string_lossy().into_owned());
     }
     env.remove("FORCE_COLOR");
     env.insert("NO_COLOR".into(), "1".into());
-    let ran = exec(bin, &["update", "--check"], &env, None, None).await?;
+    Ok(env)
+}
+
+pub async fn check_update() -> Result<UpdateCheck, String> {
+    let omp = get().await?;
+    let ran = exec(Path::new(&omp.info.path), &["update", "--check"], &update_env(&omp)?, None, None).await?;
     // Tern owns its binary: omp reports the manager instead of looking up a release.
     if let Some(manager) = update_manager(&ran.stdout).filter(|_| ran.ok) {
         let package = crate::market::package("@oh-my-pi/pi-coding-agent").await.map_err(|e| format!("Managed by {manager}. {e}"))?;
@@ -425,6 +432,22 @@ mod tests {
         let env = HashMap::from([("PATH".to_string(), path(&[&npm]))]);
         assert_eq!(resolve("omp", &env), npm.join("omp.cmd"));
         assert_eq!(resolve("node", &env), PathBuf::from("node"), "not found: as given");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// omp's installer leaves its folder off PATH on macOS and Linux.
+    #[cfg(unix)]
+    #[test]
+    fn omp_is_found_off_path_after_path() {
+        let d = std::env::temp_dir().join(format!("ompi-usual-{}", std::process::id()));
+        let (installed, on_path) = (d.join(".local/bin/omp"), d.join("tools/omp"));
+        for p in [&installed, &on_path] {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+        }
+        let env = |path: &str| HashMap::from([("HOME".to_string(), d.to_string_lossy().into_owned()), ("PATH".to_string(), path.to_string())]);
+        assert_eq!(automatic(&env("/nowhere")), Some(installed));
+        assert_eq!(automatic(&env(&d.join("tools").to_string_lossy())), Some(on_path));
         let _ = std::fs::remove_dir_all(&d);
     }
 
