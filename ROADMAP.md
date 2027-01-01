@@ -69,13 +69,14 @@ The order of work, and the only place it is kept. "Continue" means the top of **
 | W82 | omp's keys and room in the context: no key omp presses in its browser reaches ompi or macOS, an app's own shortcuts work, and you choose how a conversation makes room, now or after the turn. Built | [plans/W82-keys-and-context.md](plans/W82-keys-and-context.md) |
 | W83 | What fills the context: the conversation split into tool output, by tool, and everything else; how often it compacted; to-dos changed from code show at once. Built | [plans/W83-what-fills-the-context.md](plans/W83-what-fills-the-context.md) |
 | W84 | Install omp from ompi: one button where omp is missing or too old, using omp's own installer, with its progress, Stop and what went wrong; Settings › About updates omp and shows the line that makes it work in a terminal; an omp that isn't on `PATH` is found. Built; not yet run on Windows | [plans/W84-install-omp.md](plans/W84-install-omp.md) |
+| W85 | Compatibility with omp 19.9.1: scoped approvals, context thresholds and saved command output. Minimum still 19.4.0. Built and checked on macOS | [plans/W85-omp-19-9-1.md](plans/W85-omp-19-9-1.md) |
+| W86 | Folders in Artifacts: create, browse and search nested folders, ask omp to write into them, and move work with its versions, comments and earlier links. Built and checked on macOS | [plans/W86-artifact-folders.md](plans/W86-artifact-folders.md) |
 
 ## Next
 
 | ID | Item | Plan |
 |---|---|---|
-| W85 | Compatibility with omp 19.9.1: check sessions and queues across an update, keep approvals narrow, use omp's compaction threshold and open saved command output. Keep 19.4.0 as the minimum. Proposed | [plans/W85-omp-19-9-1.md](plans/W85-omp-19-9-1.md) |
-| W86 | Folders in Artifacts: create and browse nested folders, ask omp to write into them, and move existing work without losing versions, comments or links from earlier replies. Proposed | [plans/W86-artifact-folders.md](plans/W86-artifact-folders.md) |
+| — | Nothing planned | |
 
 ## Later
 

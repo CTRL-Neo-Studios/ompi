@@ -177,37 +177,17 @@ function showCrew() {
   openView('agents')
 }
 
-// Where omp compacts, in percent of the window, for the live line's context part. The point comes
-// from the bridge's context breakdown (as Overview's), read after a turn once context is past half
-// the window. ponytail: a bridge call per turn past half; a compaction point in `get_state`
-// would replace it.
-const usage = computed(() => session.value.state.value?.contextUsage)
-const usedPercent = computed(() => (usage.value?.contextWindow ? Math.round((usage.value.tokens / usage.value.contextWindow) * 100) : undefined))
-const compactAt = ref<number>()
-watch([
-  () => (usedPercent.value ?? 0) >= 50,
-  () => usage.value?.contextWindow,
-  () => session.value.phase.value === 'idle',
-  () => session.value.handle.value,
-  () => session.value.state.value?.model?.id,
-  () => session.value.state.value?.model?.provider,
-], async ([past, limit, idle, handle, id, provider], previous, cleanup) => {
-  const s = session.value
-  if (!past || limit !== previous[1] || handle !== previous[3] || id !== previous[4] || provider !== previous[5]) compactAt.value = undefined
-  if (!past || !idle || !s.caps.value.context) return
-  let stale = false
-  cleanup(() => {
-    stale = true
-  })
-  const b = await s.contextBreakdown().catch(() => undefined)
-  if (stale || b?.contextWindow !== limit) return
-  const keep = b && !b.unavailable ? b.autoCompactBufferTokens : 0
-  compactAt.value = b && keep && keep < b.contextWindow ? Math.round(((b.contextWindow - keep) / b.contextWindow) * 100) : undefined
-}, { immediate: true })
-
 // Cached tabs keep running jobs, but only a visible countdown needs a clock.
 const visibility = useDocumentVisibility()
 const visible = computed(() => tabs.activeId.value === props.tab.id && visibility.value === 'visible')
+// Only older sessions need a breakdown to estimate the threshold, and only past half full.
+const figures = computed(() => session.value.figures.value)
+watchEffect(() => {
+  const f = figures.value
+  if (f?.legacy && f.available && visible.value && session.value.phase.value === 'idle' && (f.percent.value ?? 0) >= 50) {
+    void f.breakdown().catch(() => undefined)
+  }
+})
 const liveNow = ref(Date.now())
 watch(() => {
   if (!visible.value || resolved.openAgent.value) return 0
@@ -267,7 +247,7 @@ const live = computed(() => (session.value.openAgent.value
       loop: session.value.loop.value && loopLine(session.value.loop.value, liveNow.value),
       changed: turnChanged.value.length,
       compacting: compacting.value,
-      context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
+      context: figures.value?.percent.value === undefined ? undefined : { percent: figures.value.percent.value, compactAt: figures.value.threshold.value?.percent },
       room: !!session.value.roomNext.value,
     })))
 const strip = computed(() => live.value.length > 0)

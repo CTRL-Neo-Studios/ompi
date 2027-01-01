@@ -21,7 +21,7 @@ const revision = useState('omp-model-revision', () => 0)
 const jump = useState('attachment-settings-request', () => false)
 const active = computed(() => tabs.activeSession.value === s)
 const model = computed(() => s.state.value?.model)
-const scan = shallowRef<{ id: string, info: Inspection, compactAt?: number }>()
+const scan = shallowRef<{ id: string, info: Inspection }>()
 const progress = ref('')
 const failure = ref('')
 const request = shallowRef<{ title: string, reason: string, choices: string[], plain?: boolean, answer: (choice?: string) => void }>()
@@ -38,6 +38,16 @@ const information = computed(() => scan.value?.info)
 const blocked = computed(() => information.value?.files.filter(f => f.kind === 'over' || f.kind === 'binary') ?? [])
 const decision = computed(() => information.value && fileDecision(information.value, policy.value, editing.value?.text ?? props.text, editing.value?.images ?? props.images))
 const destination = computed(() => information.value?.destination)
+const threshold = computed(() => {
+  const d = destination.value
+  const f = s.figures.value
+  if (d && f && d.window === f.capacity && d.sessionId === s.state.value?.sessionId && d.provider === model.value?.provider && d.modelId === model.value.id) return f.threshold.value
+  return undefined
+})
+watchEffect(() => {
+  const f = s.figures.value
+  if (f?.legacy && f.available && active.value && destination.value) void f.breakdown().catch(() => undefined)
+})
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 const total = computed(() => information.value?.files.reduce((sum, f) => sum + f.size, 0) ?? 0)
 /** Input left once this message is in, by the estimate; below zero, it doesn't fit. */
@@ -108,11 +118,9 @@ function inspect(paths: string[]) {
   const mine = generation
   job = id
   progress.value = 'Checking attachments…'
-  pending = Promise.all([s.inspectDocuments(id, paths, policy.value.limit), s.contextBreakdown().catch(() => undefined)])
-    .then(([info, usage]) => {
-      if (mine !== generation) return
-      const compactAt = usage?.contextWindow && usage.contextWindow === info.destination.window && usage.autoCompactBufferTokens ? usage.contextWindow - usage.autoCompactBufferTokens : undefined
-      scan.value = { id, info, compactAt }
+  pending = s.inspectDocuments(id, paths, policy.value.limit)
+    .then((info) => {
+      if (mine === generation) scan.value = { id, info }
     })
     .catch((e: unknown) => {
       if (mine === generation) failure.value = errorText(e)
@@ -128,9 +136,9 @@ function inspect(paths: string[]) {
 }
 function refresh() {
   invalidate()
-  if (props.paths.length && active.value && model.value && !editing.value) void inspect(props.paths)
+  if (props.paths.length && active.value && model.value && s.figures.value && !editing.value) void inspect(props.paths)
 }
-watch([() => props.paths, active, s.handle, () => s.state.value?.sessionId, () => model.value?.id, () => model.value?.provider, () => model.value?.contextWindow, () => s.state.value?.contextUsage?.tokens, revision, policy], refresh, { immediate: true, deep: true })
+watch([() => props.paths, active, s.handle, () => s.state.value?.sessionId, () => model.value?.id, () => model.value?.provider, () => s.figures.value?.capacity, () => s.state.value?.contextUsage?.tokens, revision, policy], refresh, { immediate: true, deep: true })
 watch([() => props.text, () => props.images], () => {
   if ((reviewing.value || request.value) && !editing.value) cancel()
 })
@@ -325,7 +333,7 @@ onBeforeUnmount(() => {
               Estimated, with your draft. Files and model formatting can change the actual count. Pictures and native media are not counted.
             </p>
             <p class="text-xs text-muted">
-              {{ destination.used?.toLocaleString() ?? 'Unknown' }} used · {{ destination.window?.toLocaleString() || 'unknown' }} input limit<span v-if="scan?.compactAt"> · compacts near {{ scan.compactAt.toLocaleString() }}</span>
+              {{ destination.used?.toLocaleString() ?? 'Unknown' }} used · {{ destination.window ? destination.window.toLocaleString() : 'unknown' }} input limit<span v-if="threshold"> · threshold {{ threshold.tokens.toLocaleString() }} ({{ threshold.percent }}%)</span>
             </p>
           </div>
         </template>
@@ -353,10 +361,10 @@ onBeforeUnmount(() => {
       />
     </div>
     <p
-      v-else-if="scan?.compactAt && destination?.used !== undefined && decision && decision.action !== 'native' && decision.tokens + destination.used > scan.compactAt"
+      v-else-if="threshold && destination?.used !== undefined && decision && decision.action !== 'native' && decision.tokens + destination.used >= threshold.tokens"
       class="ps-1.5 text-warning"
     >
-      omp may compact the conversation first.
+      This may reach the {{ threshold.percent }}% context threshold.
     </p>
     <div
       v-if="request"

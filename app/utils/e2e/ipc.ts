@@ -7,6 +7,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 
 /** Commands the Rust host serves; the rest are plugin calls handled in the page. */
 const HOST_COMMANDS = new Set([
+  'artifact_folder', 'artifact_moves', 'artifact_organize',
   'omp_info', 'omp_redetect', 'omp_models', 'omp_usage', 'omp_stats', 'omp_history', 'session_artifacts', 'artifact_read', 'artifact_preview', 'artifact_history', 'artifact_version', 'artifact_save', 'artifact_write', 'artifact_comments', 'artifact_comment', 'artifact_page', 'session_list', 'session_open', 'session_attach', 'session_detach', 'session_status', 'session_live', 'session_send',
   'session_visible', 'session_request', 'session_refresh_file', 'session_close', 'session_delete', 'session_versions', 'plan_read', 'plan_write', 'plan_save', 'palette_read', 'palette_write',
   'scope_set', 'browser_allow', 'workspace_rules_set', 'omp_candidates', 'omp_choose', 'omp_check_update', 'omp_setup_plan', 'omp_setup_start', 'omp_setup_state', 'omp_setup_stop', 'session_page',

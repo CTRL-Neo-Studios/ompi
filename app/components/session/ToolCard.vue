@@ -8,8 +8,8 @@
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { artifactPath } from '~/utils/omp/artifacts'
-import { openPath, openUrl } from '@tauri-apps/plugin-opener'
-import { baseName, join } from '~/utils/paths'
+import { openUrl } from '@tauri-apps/plugin-opener'
+import { baseName } from '~/utils/paths'
 import { MEMORY_TOOLS, toolCallView } from '~/utils/omp/tools'
 import { changesOf } from '~/utils/omp/insights'
 import { clockText } from '~/utils/omp/agents'
@@ -61,14 +61,8 @@ const extra = computed(() => {
   return !!(v.code || v.views || v.changes?.length || v.problems || v.answer || v.sources?.length || v.log)
 })
 const hasBody = computed(() => !isBrowser.value && !artifact.value && (!!view.value.diff?.length || blocks.value.length > 0 || !!view.value.jobs?.length || view.value.images.length > 0 || extra.value))
-// The whole output omp kept when it cut one short: `local://<id>.log` sits in the session's
-// `local/` folder, beside its artifacts, so it opens in the default app.
-const logPath = computed(() => {
-  const file = session?.sessionFile.value
-  return view.value.log && file ? join(join(file.replace(/\.jsonl$/, ''), 'local'), view.value.log.slice('local://'.length)) : undefined
-})
+const logId = computed(() => view.value.log?.match(/^local:\/\/(\d+)\.log$/)?.[1])
 const report = useReport()
-const openLog = () => void openPath(logPath.value!).catch(report('open the full output'))
 const openLink = (url: string) => void openUrl(url).catch(report('open the page'))
 /** A cell's code as a fenced block, so it highlights as a reply's code does; the fence is longer
  *  than any run of backticks inside. */
@@ -396,14 +390,11 @@ function contextMenu(): MenuItems {
         class="foot"
       >
         Cut short ·
-        <button
-          v-if="logPath"
-          type="button"
-          class="more"
-          @click="openLog"
-        >
-          Open the full output
-        </button>
+        <OutputLog
+          v-if="logId && session?.sessionFile.value"
+          :id="logId"
+          :file="session.sessionFile.value"
+        />
         <span
           v-else
           class="font-mono"
@@ -498,5 +489,4 @@ function contextMenu(): MenuItems {
 .sources a:hover { text-decoration-color: currentColor; }
 .sources small { margin-left: 8px; color: var(--ui-text-dimmed); }
 .foot { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--ui-text-dimmed); }
-.foot .more { margin: 0; }
 </style>

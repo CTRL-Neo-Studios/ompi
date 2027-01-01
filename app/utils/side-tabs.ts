@@ -1,6 +1,6 @@
 // What the user opened in a session's sidebar tabs (plans/W20-sidebar-tabs.md §3.2): artifacts by
-// name, and pull requests (plans/W47-pull-requests.md, W47.D4) by a key with a `/`, which an
-// artifact's name can't have. In the order they were opened. Each remembers when it was last
+// relative path, and pull requests (plans/W47-pull-requests.md, W47.D4) by an absolute key.
+// In the order they were opened. Each remembers when it was last
 // shown, so the cap closes the one shown longest ago.
 
 import type { EditorPosition } from './codemirror'

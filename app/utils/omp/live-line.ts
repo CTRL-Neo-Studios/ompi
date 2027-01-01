@@ -26,7 +26,7 @@ export interface LiveInput {
   loop?: string
   changed: number
   compacting?: boolean
-  /** Context used, and where omp compacts (both in percent of the window); `compactAt` is absent
+  /** Context used and the automatic threshold (both in percent of the window); `compactAt` is absent
    *  when omp doesn't compact on its own or it isn't known. */
   context?: { percent: number, compactAt?: number }
   /** Room is made in the context once this turn ends (plans/W82 §4). */
@@ -60,7 +60,7 @@ export function liveParts(s: LiveInput): LivePart[] {
   const c = s.context
   if (s.room) parts.push({ kind: 'room', text: 'Makes room after this turn' })
   else if (!s.compacting && c && c.percent >= (c.compactAt === undefined ? NO_POINT : c.compactAt - NEAR)) {
-    parts.push({ kind: 'context', text: c.compactAt === undefined ? `Context ${c.percent}%` : `Context ${c.percent}%, compacts at ${c.compactAt}%` })
+    parts.push({ kind: 'context', text: c.compactAt === undefined ? `Context ${c.percent}%` : `Context ${c.percent}%, threshold ${c.compactAt}%` })
   }
   return parts
 }

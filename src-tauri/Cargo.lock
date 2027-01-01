@@ -3180,6 +3180,7 @@ dependencies = [
  "portable-pty",
  "reqwest",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",
@@ -3197,6 +3198,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

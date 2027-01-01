@@ -418,6 +418,13 @@ mod tests {
         assert_eq!(header("Cache-Control"), Some("no-store"));
         assert!(String::from_utf8(s.body).unwrap().starts_with(&format!("<!doctype html><head>{PRELUDE}</head><body>chart")));
         assert_eq!(pages.last().as_deref(), Some(format!("chart.html ({file})").as_str()));
+        std::fs::create_dir_all(project.join("s1/local/artifacts/June")).unwrap();
+        std::fs::write(project.join("s1/local/artifacts/June/chart.html"), "nested chart").unwrap();
+        let sub = pages.register(&agent, &file, "June/chart.html", 0, vec![]).unwrap();
+        assert!(String::from_utf8(pages.serve(&sub).body).unwrap().contains("nested chart"));
+        assert_eq!(pages.serve(&format!("{sub}/../chart.html")).status, 404);
+        let bad = pages.register(&agent, &file, "June/../chart.html", 0, vec![]).unwrap();
+        assert_eq!(pages.serve(&bad).status, 404);
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

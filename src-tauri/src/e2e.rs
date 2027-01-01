@@ -380,6 +380,9 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "session_artifacts" => to_value(commands::session_artifacts(arg(&args, "file")?).await?),
         "artifact_read" => to_value(commands::artifact_read(arg(&args, "file")?, arg(&args, "name")?).await?),
         "artifact_preview" => to_value(commands::artifact_preview(arg(&args, "file")?, arg(&args, "name")?).await?),
+        "artifact_folder" => to_value(commands::artifact_folder(arg(&args, "file")?, arg(&args, "folder")?, arg(&args, "search")?).await?),
+        "artifact_moves" => to_value(commands::artifact_moves(arg(&args, "file")?).await?),
+        "artifact_organize" => to_value(commands::artifact_organize(arg(&args, "file")?, arg(&args, "action")?, arg(&args, "name")?, arg(&args, "destination")?).await?),
         "artifact_history" => to_value(commands::artifact_history(arg(&args, "file")?, arg(&args, "name")?).await?),
         "artifact_version" => to_value(commands::artifact_version(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?).await?),
         "artifact_save" => to_value(commands::artifact_save(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?, arg(&args, "dest")?, arg(&args, "converted")?, arg(&args, "picture")?).await?),
@@ -434,6 +437,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             Ok(Value::Null)
         }
         "session_status" => to_value(host.status(arg(&args, "handle")?)),
+        "session_log" => to_value(commands::session_log(arg(&args, "file")?, arg(&args, "id")?).await?),
         "session_send" => {
             host.send(arg(&args, "handle")?, arg(&args, "frame")?)?;
             Ok(Value::Null)

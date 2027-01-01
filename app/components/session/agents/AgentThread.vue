@@ -44,7 +44,7 @@ const { pause, resume } = useIntervalFn(pull, 1500, { immediate: false })
 // One more read when it stops: its last message is written as it ends.
 watch(busy, b => (b ? resume() : (pause(), void pull())), { immediate: true })
 
-const items = computed(() => buildItems(buildTree(entries.value), entries.value.at(-1)?.id ?? null))
+const items = computed(() => buildItems(buildTree(entries.value), entries.value.at(-1)?.id ?? null, undefined, props.session.artifactMoves.value))
 const firstUser = computed(() => items.value.findIndex(i => i.kind === 'user'))
 /** The thread ends on a call still running: its row says what the agent is doing, so the
  *  status line under it would only say it again. */

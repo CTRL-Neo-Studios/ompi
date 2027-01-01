@@ -1,6 +1,6 @@
 # W86 — Folders in Artifacts
 
-Written 31 December 2026. Status: proposed. Follows [Artifacts](ARTIFACTS.md), [editing and comments](W14-artifacts.md), [artifacts in replies](W19-artifact-fold.md) and [the artifact workspace](W65-stability-settings-workspace.md#artifacts-and-workspace).
+Written 31 December 2026. Status: built (§9). Follows [Artifacts](ARTIFACTS.md), [editing and comments](W14-artifacts.md), [artifacts in replies](W19-artifact-fold.md) and [the artifact workspace](W65-stability-settings-workspace.md#artifacts-and-workspace).
 
 **Organize a conversation's artifacts into folders, and ask omp to put new work straight into one.** Move an existing document into `Research` and its comments, versions and links from earlier replies still belong to that document. Nothing goes into the project or Git.
 
@@ -91,3 +91,15 @@ Use the existing Rust artifact and page tests, app tests for links, tabs and edi
 - **Multi-file websites and tabs inside a document.** Folders organize independent artifacts; [document tabs](../sidenotes/artifact-tabs.md) are a different idea.
 - **Cross-conversation moves, project sync and bulk deletion.** They change ownership or remove work. **Save as…** remains the explicit way to export a file.
 - **Drag and drop.** The menu covers the same move with a visible destination and works from the keyboard.
+
+## 9. Results and limits
+
+**The probe.** On macOS with omp 19.9.1, `write` created missing parents. A single edit, multi-file edit and a subagent edit returned absolute paths. Spaces and Unicode survived. A provider reused a call ID after a restart. The saved message IDs remained distinct and survived both duplication and forking, so earlier calls follow moves by message and path, not call ID alone. Both kinds of fork copied the current files, empty folders and `.ompi` data. An earlier branch point shortened the transcript, not the folder. A fork can answer before the copy finishes.
+
+**Seen at 780 × 560 with the real host and omp:** keyboard creation of two levels, Escape, duplicate refusal, empty-folder removal, the exact folder appended to an unsent draft, search across folders and clear, 67 tiles with Show more, and 2,001 unrelated logs. An unreadable folder kept the last listing and offered Retry. A missing folder returned to its parent and explained why.
+
+Two `notes.md` files opened independently. After a file move, parent rename, new write at the original URL and page reload, the original inline link still opened the original text. An unfinished grid edit survived renaming its parent as version two. A page in that folder opened, but its attempt to frame `notes.md` was blocked by the page policy.
+
+**Tests:** nested comments with the bridge, history and export, conflicting edits, unsafe paths and symlinks, Windows path spelling, destination races and restarting a move before and after the visible rename. All six page tests passed in the release profile, including refusal to serve a sibling. The release-profile tests exercise the host, not a packaged WebKit window.
+
+**Limits:** moves made outside ompi are not tracked. If a move into a new folder fails after creation, the empty folder remains for retry. If both locations change during an interrupted move, ompi reports it rather than guessing which file to use. Windows junctions and native Windows moves, Linux and the packaged desktop window were not exercised.

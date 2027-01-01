@@ -130,6 +130,24 @@ describe('slash commands', () => {
     }
   })
 
+  test('controls missing on 19.4 and disabled Review never turn into prompts', () => {
+    const old = [{ name: 'reload-plugins', source: 'builtin' }, { name: 'move', source: 'builtin' }]
+    const live = [{ name: 'reload', aliases: ['refresh'], source: 'builtin' }, { name: 'move', aliases: ['cd'], source: 'builtin' }]
+    for (const text of ['/reload', '/reload keep', '/refresh keep', '/cd elsewhere', '/text-tools', '/sampling', '/dose', '/perf', '/review']) {
+      expect(routeSlash(text, false, old).kind).toBe('refuse')
+    }
+    expect(routeSlash('/reload-plugins', false, old).kind).toBe('send')
+    for (const text of ['/reload', '/reload keep', '/refresh keep', '/cd elsewhere']) {
+      expect(routeSlash(text, false, live).kind).toBe('send')
+      expect(routeSlash(text, true, live).kind).toBe('refuse')
+      expect(routeSlash(`/queue ${text}`, false, live).kind).toBe('refuse')
+    }
+    for (const text of ['/Reload', ' /reload keep', '/REFRESH', '/Move here', '? /refresh']) {
+      expect(routeSlash(text, false, live).kind).toBe('refuse')
+    }
+    expect(routeSlash('/refresh keep', false, live, true).kind).toBe('refuse')
+  })
+
   test('retired commands need a live name or alias; only offer an explicit supported replacement', () => {
     for (const name of ['precise', 'reload-plugins']) {
       for (const restricted of [true, false]) {
@@ -213,5 +231,8 @@ describe('slash commands', () => {
     expect(shellCommand('! echo "a!b"', false)).toEqual({ command: 'echo "a!b"', exclude: false })
     for (const text of ['!', '!!', '!!!', 'hi !ls']) expect(shellCommand(text, false)).toBeUndefined()
     expect(shellCommand('!ls', true)).toBeUndefined()
+    expect(routeSlash('!!echo local', true).kind).toBe('refuse')
+    expect(routeSlash('/queue: !!echo local', false).kind).toBe('refuse')
+    expect(routeSlash('[Image #1] !!echo local', false).kind).toBe('refuse')
   })
 })

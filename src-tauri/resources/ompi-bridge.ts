@@ -14,8 +14,8 @@ import { basename as pathBase, dirname as pathDirname, isAbsolute, join as pathJ
 import { homedir } from 'node:os'
 import { documentDelivery } from './document-delivery'
 import { existingFiles, lookAt, peekDocument } from './documents'
-import { realpathSync, statSync } from 'node:fs'
-import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { constants, realpathSync, statSync } from 'node:fs'
+import { appendFile, lstat, mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { conflictDiff, hasUnmerged, listConflicts, readConflict, saveConflict } from './git-conflicts'
 
@@ -110,7 +110,7 @@ const ARTIFACTS = `# Artifacts
 
 An artifact is a file the user keeps and opens beside the chat: a page, a document, a standalone program, a data file. Make one only when the user asks for it ("make it an artifact", "as a page", "a file I can keep") or asks you to change one they have. Everything else is answered in the conversation, as the Visuals section says: diagrams as \`mermaid\` or \`svg\` code blocks, numbers as a Markdown table, code as a code block, explanations as prose. Changes to the project's own files are made where those files are.
 
-When asked, write one file with the \`write\` tool to \`local://artifacts/<name>.<ext>\`. The path always starts with \`local://artifacts/\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`, \`local://artifacts/http-status-codes.csv\`.
+When asked, write one file with the \`write\` tool to \`local://artifacts/<name>.<ext>\` (not the project folder, not bare \`local://\`). Name it like a title: \`local://artifacts/pomodoro-timer.html\`. Keep it at the root unless the user asks for a folder. Include the requested folders in the path, e.g. \`local://artifacts/Research/June/notes.md\`; write creates the folders. Use / between names, never backslashes, hidden names, . or ..
 
 Pick the kind by extension:
 - \`.html\` page: one self-contained file with its CSS and JS inline. It has no network: no CDN scripts or styles, no web fonts, no remote images; write what you need yourself. It has no storage either (localStorage, cookies): keep state in variables.
@@ -119,11 +119,11 @@ Pick the kind by extension:
 - \`.csv\` or \`.tsv\` table: the first row names the columns.
 - any other text extension: code.
 
-To change an artifact, use \`edit\` on that same file: not \`bash\`, not a second file. The user edits artifacts too: read one again before you change it, and keep their changes.
+To change an artifact, use \`edit\` with its full current \`local://artifacts/…\` path: not \`bash\`, not a second file. The user edits artifacts too: read one again before you change it, and keep their changes.
 
 The user can comment on a document artifact. Read and answer comments with the \`artifact_comments\` tool, not by editing files: for each, change the document, reply, or both, and say in the reply what you changed.
 
-Reply with one line saying what you made or changed, naming the artifact by its file name in code (\`pomodoro-timer.html\`): the user sees it as a link that opens it. Don't repeat its content in the reply.`
+Reply with one line saying what you made or changed, naming the artifact by its full path in code (\`local://artifacts/Research/June/notes.md\`): the user sees it as a link that opens it. Don't repeat its content in the reply.`
 
 /** How to show things in a reply. omp's own prompt has this only for its terminal (`tui.renderSvg`,
  *  `renderMermaid`, `autoGraph`), so in RPC mode the model isn't told; ompi draws ```svg and
@@ -435,10 +435,10 @@ interface Job {
 }
 
 interface ApprovalRequested {
-  approvalId: string
+  approvalId?: string
   toolCallId: string
   toolName: string
-  prompt: { full: string }
+  prompt?: { full: string }
 }
 
 interface ExtensionApi {
@@ -478,6 +478,46 @@ interface ToolDefinition {
   approval?: 'read' | 'write' | 'exec'
   formatApprovalDetails?(params: Record<string, unknown>): string[]
   execute(toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: unknown, ctx?: CommandContext): Promise<{ content: { type: 'text', text: string }[], details?: unknown }>
+}
+
+function artifactName(value: unknown): string {
+  const name = str(value, 'artifact')
+  if (/[\\\p{Cc}]/u.test(name) || name.split('/').some(p => !p || p.startsWith('.') || /^[a-z]:/i.test(p)
+    || (process.platform === 'win32' && /:|[. ]$/.test(p)))) throw new Error('Invalid artifact path. Use local://artifacts/ followed by a relative file name.')
+  return name
+}
+
+/** Both the document and its log must stay in this session. Walk one directory at a time:
+ *  recursive mkdir would follow a link even when the final file doesn't exist yet. */
+async function artifactFile(folder: string, parts: string[], action: 'check' | 'read' | { append: string }): Promise<string> {
+  if (!(await lstat(folder)).isDirectory()) throw new Error('Unsafe session folder.')
+  const root = await realpath(folder)
+  let dir = root
+  const writing = typeof action === 'object'
+  for (const part of parts.slice(0, -1)) {
+    dir = pathJoin(dir, part)
+    if (writing) await mkdir(dir).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'EEXIST') throw e
+    })
+    if (!(await lstat(dir)).isDirectory()) throw new Error('Unsafe artifact folder.')
+  }
+  if (!inside(await realpath(dir), root)) throw new Error('Outside this session.')
+  const path = pathJoin(dir, parts.at(-1)!)
+  const info = await lstat(path).catch((e: NodeJS.ErrnoException) => {
+    if (!writing || e.code !== 'ENOENT') throw e
+  })
+  if (info && (!info.isFile() || info.nlink !== 1)) throw new Error('Unsafe artifact file.')
+  if (action === 'check') return ''
+  const flags = writing ? constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT : constants.O_RDONLY
+  const file = await open(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const current = await file.stat()
+    if (!current.isFile() || current.nlink !== 1 || (info && (current.dev !== info.dev || current.ino !== info.ino))) throw new Error('Artifact changed. Try again.')
+    if (!writing) return await file.readFile('utf8')
+    await file.writeFile(action.append)
+    return ''
+  }
+  finally { await file.close() }
 }
 
 /** A thread of comments, as `app/utils/omp/comments.ts` folds them (keep the two in step). */
@@ -568,17 +608,28 @@ async function approvalMode(): Promise<string | undefined> {
   return undefined
 }
 
-/** Absolute paths a file tool call names. URIs (`local://`, `xd://`) are omp's own and skipped;
- *  a trailing `:line` or `:from-to` range is dropped. */
-function callPaths(input: Record<string, unknown>, cwd: string): string[] {
+/** Resolve links in an existing target, or in the parents of a file about to be created. */
+function targetPath(path: string): string {
+  try {
+    return realpathSync.native(path)
+  }
+  catch (error) {
+    const parent = pathDirname(path)
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) throw error
+    return pathJoin(targetPath(parent), pathBase(path))
+  }
+}
+
+/** Edit hooks give exact names; only read accepts a trailing line range. */
+function callPaths({ input, toolName }: ToolCall, cwd: string): string[] {
   const raw = [input.path, ...(Array.isArray(input.paths) ? input.paths : [])]
   const out: string[] = []
   for (const p of raw) {
     if (typeof p !== 'string' || p === '' || /^[a-z][\w+.-]*:\/\//i.test(p)) continue
-    const bare = p.replace(/:\d+(?:-\d+)?$/, '')
+    const bare = toolName === 'read' ? p.replace(/:\d+(?:-\d+)?$/, '') : p
     const home = homedir()
     const expanded = bare === '~' ? home : /^~[/\\]/.test(bare) ? home + bare.slice(1) : bare
-    out.push(pathResolve(cwd, expanded))
+    out.push(targetPath(pathResolve(cwd, expanded)))
   }
   return out
 }
@@ -793,6 +844,13 @@ export default function ompiBridge(pi: ExtensionApi): void {
   let artifactsTold = false
   /** Artifacts the user edited in ompi since the last turn began (plans/W14-artifacts.md §3.1). */
   const edited = new Set<string>()
+  const moves: { from: string, to: string }[] = []
+  function clearArtifactChanges() {
+    edited.clear()
+    moves.length = 0
+  }
+  pi.on?.('session_switch', clearArtifactChanges)
+  pi.on?.('session_clear', clearArtifactChanges)
   /** The project's folders and what the user says each is (plans/W56-projects.md §3.4); none for
    *  a project of one folder without words. This process only: ompi sets it at every start. */
   let project: { text: string } | undefined
@@ -827,13 +885,16 @@ export default function ompiBridge(pi: ExtensionApi): void {
       const had = main()?.sessionManager?.getEntries?.().some(x => x.type === 'custom_message' && typeof x.content === 'string' && x.content.includes(PROJECT_MARK))
       if (!had) projectNote = project.text
     }
-    const content = [tell, announce, note, projectNote].filter(Boolean).join('\n\n')
+    const moved = moves.length
+      ? `The user moved artifacts, in order:\n${moves.map(m => `local://artifacts/${m.from} → local://artifacts/${m.to}`).join('\n')}\nUse their new paths. A new file at an old path is a different artifact.`
+      : undefined
+    const content = [tell, announce, moved, note, projectNote].filter(Boolean).join('\n\n')
     // ompi shows `details.edited` in the conversation ("You edited …").
     const message = content
-      ? { customType: tell ? 'ompi-artifacts' : note ? 'ompi-edited' : projectNote && !announce ? 'ompi-project' : 'ompi-mode', content, display: false, ...(note ? { details: { edited: [...edited] } } : {}) }
+      ? { customType: tell ? 'ompi-artifacts' : note || moved ? 'ompi-edited' : projectNote && !announce ? 'ompi-project' : 'ompi-mode', content, display: false, ...(note ? { details: { edited: [...edited] } } : {}) }
       : undefined
     announce = undefined
-    edited.clear()
+    clearArtifactChanges()
     const added = [
       DRAWINGS,
       ...(artifacts ? [ARTIFACTS] : []),
@@ -885,7 +946,7 @@ export default function ompiBridge(pi: ExtensionApi): void {
       description: 'Read, answer and add comments on a document artifact (local://artifacts/<name>.md). op "list": its open threads, each with an id, the words it is on and its messages. op "reply": answer thread `id` with `text`. op "add": a new comment `text` on the exact words `quote` of the document (no quote: on the whole document). The user resolves threads.',
       parameters: Type.Object({
         op: Type.Union([Type.Literal('list'), Type.Literal('reply'), Type.Literal('add')]),
-        artifact: Type.String({ description: 'local://artifacts/<name>' }),
+        artifact: Type.String({ description: 'Full current path, e.g. local://artifacts/Research/June/notes.md' }),
         id: Type.Optional(Type.String()),
         text: Type.Optional(Type.String()),
         quote: Type.Optional(Type.String()),
@@ -893,17 +954,22 @@ export default function ompiBridge(pi: ExtensionApi): void {
       loadMode: 'essential',
       approval: 'write',
       async execute(_id, p) {
-        const name = str(p.artifact, 'artifact').replace(/^local:\/\/artifacts\//, '')
-        if (!/^[^/\\.][^/\\]*$/.test(name)) throw new Error(`${String(p.artifact)} is not an artifact: name one as local://artifacts/<name>`)
+        const name = artifactName(str(p.artifact, 'artifact').replace(/^local:\/\/artifacts\//, ''))
         const file = main()?.sessionManager?.getSessionFile?.()
         if (!file) throw new Error('This session has no folder yet.')
         const folder = file.replace(/\.jsonl$/, '')
-        const log = pathJoin(folder, '.ompi', 'comments', `${name}.jsonl`)
-        const threads = foldComments(await readFile(log, 'utf8').catch(() => ''))
-        const append = async (e: object) => {
-          await mkdir(pathDirname(log), { recursive: true })
-          await appendFile(log, `${JSON.stringify({ ...e, at: Date.now() })}\n`)
-        }
+        const parts = name.split('/')
+        const quote = p.op === 'add' && typeof p.quote === 'string' ? p.quote : ''
+        const doc = await artifactFile(folder, ['local', 'artifacts', ...parts], quote ? 'read' : 'check')
+        const leaf = parts.pop()!
+        const log = ['.ompi', parts.length ? 'nested-comments' : 'comments', ...parts.map(p => `${p}.dir`), `${leaf}.jsonl`]
+        const append = (e: object) => artifactFile(folder, log, { append: `${JSON.stringify({ ...e, at: Date.now() })}\n` })
+        const threads = p.op === 'add'
+          ? []
+          : foldComments(await artifactFile(folder, log, 'read').catch((e: NodeJS.ErrnoException) => {
+              if (e.code !== 'ENOENT') throw e
+              return ''
+            }))
         const done = (text: string, details: object) => ({ content: [{ type: 'text' as const, text }], details: { artifact: name, op: p.op, ...details } })
         if (p.op === 'reply') {
           const id = str(p.id, 'id')
@@ -913,11 +979,9 @@ export default function ompiBridge(pi: ExtensionApi): void {
         }
         if (p.op === 'add') {
           const text = str(p.text, 'text')
-          const quote = typeof p.quote === 'string' ? p.quote : ''
           let prefix = ''
           let suffix = ''
           if (quote) {
-            const doc = await readFile(pathJoin(folder, 'local', 'artifacts', name), 'utf8')
             const at = doc.indexOf(quote)
             if (at < 0) throw new Error('The quote isn\'t in the document word for word; copy the words as they are.')
             prefix = doc.slice(Math.max(0, at - 32), at)
@@ -1988,11 +2052,20 @@ export default function ompiBridge(pi: ExtensionApi): void {
       return { on: artifacts }
     },
 
-    /** The user edited these artifacts (file names in `local://artifacts/`); the next turn is told. */
+    /** Paths are relative to local://artifacts/. Names in the same batch are already current. */
     async 'artifacts.edited'(a) {
-      for (const n of Array.isArray(a.names) ? a.names : []) {
-        if (typeof n === 'string') edited.add(n)
+      const names = Array.isArray(a.names) ? a.names.map(artifactName) : []
+      const changes = Array.isArray(a.moves) ? a.moves.map(m => ({ from: artifactName(m?.from), to: artifactName(m?.to) })) : []
+      for (const move of changes) {
+        const { from, to } = move
+        for (const name of [...edited]) {
+          if (name !== from && !name.startsWith(`${from}/`)) continue
+          edited.delete(name)
+          edited.add(to + name.slice(from.length))
+        }
+        moves.push(move)
       }
+      for (const name of names) edited.add(name)
       return { edited: [...edited] }
     },
 
@@ -2116,11 +2189,11 @@ export default function ompiBridge(pi: ExtensionApi): void {
     },
   }
 
-  // omp's RPC approval is a `select` titled with the prompt text and carries no call id. omp
-  // awaits this event before it opens that dialog, so the note always arrives first; the host
-  // matches it to the dialog by title and tags the dialog with the call id, replays included.
+  // omp awaits this event before its select. The host can tag a matching dialog by title.
+  // 19.4.0 supplies neither prompt nor approval id: leave its select untagged.
   // Cost: any approval handler turns off omp's speculative tool execution.
   pi.on?.('tool_approval_requested', (e, ctx) => {
+    if (!e.approvalId || !e.prompt?.full) return
     const tag = { approvalId: e.approvalId, toolCallId: e.toolCallId, toolName: e.toolName, title: e.prompt.full }
     ctx.ui.notify('ompi-approval:' + JSON.stringify(tag), 'info')
   })
@@ -2133,37 +2206,50 @@ export default function ompiBridge(pi: ExtensionApi): void {
     const s = main()
     const sm = s?.sessionManager
     const cwd = sm?.getCwd?.() ?? ctx.cwd
-    if (!cwd || !ctx.ui.select) return undefined
-    const roots = [cwd, ...(sm?.getAdditionalDirectories?.() ?? [])].map(r => pathResolve(r))
-    const outside = callPaths(e.input, cwd).filter(p => !roots.some(r => inside(p, r)))
-    if (outside.length === 0 || (await approvalMode()) === 'yolo') return undefined
-    const target = outside[0]!
-    let folder = target
+    const session = sm?.getSessionId?.()
+    const changed = () => s !== main() || sm?.getSessionId?.() !== session || (sm?.getCwd?.() ?? ctx.cwd) !== cwd
+    const stopped = { block: true, reason: 'Workspace approval cancelled.' }
+    if (!cwd) return stopped
     try {
-      if (!statSync(target).isDirectory()) folder = pathDirname(target)
-    }
-    catch {
-      folder = pathDirname(target)
-    }
-    const title = [
-      `Allow tool: ${e.toolName}`,
-      `Outside the workspace: ${outside.join(', ')}`,
-      `Allowing adds ${folder} to this session's workspace.`,
-    ].join('\n')
-    // Tag the dialog with its call, like omp's own approvals, so it shows on the tool call.
-    ctx.ui.notify('ompi-approval:' + JSON.stringify({ approvalId: `guard-${e.toolCallId}`, toolCallId: e.toolCallId, toolName: e.toolName, title }), 'info')
-    const choice = await ctx.ui.select(title, [GUARD_ALLOW, GUARD_FULL, GUARD_DENY])
-    if (choice === GUARD_ALLOW && sm?.addWorkspaceDirectory) {
-      await sm.addWorkspaceDirectory(folder)
-      await refreshPrompt(s)
+      const paths = callPaths(e, cwd)
+      if (!paths.length) return undefined
+      const roots = [cwd, ...(sm?.getAdditionalDirectories?.() ?? [])].map(r => targetPath(pathResolve(r)))
+      const outside = paths.filter(p => !roots.some(r => inside(p, r)))
+      if (!outside.length) return undefined
+      const full = await approvalMode() === 'yolo'
+      if (changed()) return stopped
+      const planning = s?.getPlanModeState?.()?.enabled
+      if (full && !planning) return undefined
+      if (!ctx.ui.select) return stopped
+      const options = planning ? [GUARD_ALLOW, GUARD_DENY] : [GUARD_ALLOW, GUARD_FULL, GUARD_DENY]
+      const display = (p: string) => /[\r\n]/.test(p) ? JSON.stringify(p) : p
+      const targets = outside.map(display).join('\n')
+      const allowed: string[] = []
+      for (const target of outside) {
+        if (allowed.some(folder => inside(target, folder))) continue
+        const folder = statSync(target, { throwIfNoEntry: false })?.isDirectory() ? target : pathDirname(target)
+        const title = `Allow tool: ${e.toolName}\nOutside the workspace: ${targets}\nAllowing adds ${display(folder)} to this session's workspace.`
+        const tag = { approvalId: `guard-${e.toolCallId}-${allowed.length}`, toolCallId: e.toolCallId, toolName: e.toolName, title }
+        ctx.ui.notify('ompi-approval:' + JSON.stringify(tag), 'info')
+        const choice = await ctx.ui.select(title, options)
+        if (changed()) return stopped
+        if (choice === GUARD_FULL && !planning && !s?.getPlanModeState?.()?.enabled) {
+          ctx.ui.notify('ompi-access:' + JSON.stringify({ scope: 'yolo' }), 'info')
+          return undefined
+        }
+        if (choice !== GUARD_ALLOW || !sm?.addWorkspaceDirectory) return { block: true, reason: `The user did not allow access outside the workspace (${folder}).` }
+        await sm.addWorkspaceDirectory(folder)
+        if (changed()) return stopped
+        await refreshPrompt(s)
+        if (changed()) return stopped
+        allowed.push(folder)
+      }
       return undefined
     }
-    if (choice === GUARD_FULL) {
-      // ompi owns the access overlay: ask it to switch, and let this call through.
-      ctx.ui.notify('ompi-access:' + JSON.stringify({ scope: 'yolo' }), 'info')
-      return undefined
+    catch (error) {
+      // An exception escaping an extension hook is not a veto.
+      return { block: true, reason: `Couldn't verify workspace access: ${error instanceof Error ? error.message : String(error)}` }
     }
-    return { block: true, reason: `The user did not allow access outside the workspace (${outside.join(', ')}).` }
   })
 
   pi.registerCommand('ompi', {

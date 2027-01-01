@@ -41,6 +41,7 @@ For performance runs in the app's own webview, see "Reproduce" in [plans/PERFORM
 ```bash
 bun run test        # bun test app + cargo test
 bun run typecheck
+bun run test:contract  # full compatibility checks need omp 19.9.1+; OMPI_OMP selects it
 ```
 
 ### In a browser, end to end
@@ -62,6 +63,9 @@ Update bundles are signed with `~/.tauri/ompi.key`. CI has it and its password a
 The macOS app is signed with `~/.tauri/ompi-codesign.p12`, a self-signed certificate ("ompi Code Signing", until 2036) whose password is `~/.tauri/ompi-codesign.p12.password`. macOS keeps what someone allows ompi (their Documents folder, and later screen recording and accessibility) only while each build is signed with the same certificate; a self-signed one is enough for that, though Gatekeeper still asks at first open. CI has it as the `MACOS_CERTIFICATE` (base64), `MACOS_CERTIFICATE_PASSWORD` and `MACOS_SIGNING_IDENTITY` secrets; without them, or in a local build, `tauri.conf.json` signs ad hoc, and macOS asks again after each update. Keep the certificate and its password backed up: a new one makes every installed ompi ask again once.
 
 ## How it works
+
+- **[omp 19.9.1](plans/W85-omp-19-9-1.md)** reports the automatic compaction threshold for the active model. The context meter, attachment preview and near-full warning use it. Older versions keep an estimate. Long `!` and `!!` commands offer **Open the full output** when omp saved a log. `!!` runs only if omp confirms it can exclude the command from the model's context; the local transcript still records it.
+- **[Artifact folders](plans/W86-artifact-folders.md)** belong to one conversation, not the project. In **Artifacts**, choose **New folder…** or open a folder and ask omp to create something there. Use the item menu to move a file or folder, rename a folder or remove an empty one. Move through ompi to keep versions, comments and old chat links together. Pages still need to be self-contained.
 
 - **One omp process per open session tab**, run as `omp --mode rpc-ui` and owned by Rust (`src-tauri/src/host.rs`). Processes survive webview reloads; unanswered approvals are replayed when the tab reattaches. Idle background sessions are stopped after 10 minutes and resume on demand.
 - **Access scopes** (Always ask / Write / Full access) are omp `--config` overlay files ompi writes; omp picks up changes live. "Always allow `<tool>` here" writes a per-workspace overlay.

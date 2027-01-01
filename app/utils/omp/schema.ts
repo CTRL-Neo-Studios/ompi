@@ -81,6 +81,7 @@ export const Message = z.union([
     cancelled: z.boolean().catch(false),
     truncated: z.boolean().catch(false),
     excludeFromContext: z.boolean().catch(false),
+    meta: z.object({ truncation: z.object({ artifactId: z.string().regex(/^\d+$/) }) }).optional().catch(undefined),
   }),
   z.object({ role: z.string() }).transform(m => ({ role: 'other' as const, originalRole: m.role })),
 ])
@@ -226,7 +227,9 @@ export const SessionState = z.object({
   sessionName: z.string().optional(),
   followUpMode: z.enum(['one-at-a-time', 'all']).optional().catch(undefined),
   queuedMessages: z.object({ steering: z.array(z.string()), followUp: z.array(z.string()) }).optional().catch(undefined),
-  contextUsage: z.object({ tokens: z.number(), contextWindow: z.number(), percent: z.number() }).optional().catch(undefined),
+  contextUsage: z.object({ tokens: z.number().nonnegative(), contextWindow: z.number().nonnegative(), percent: z.number() }).optional().catch(undefined),
+  /** Absent on older omp; null means no automatic compaction. Never use the earlier speculation point. */
+  compactionBoundaries: z.object({ thresholdPercent: z.number().min(0).max(100) }).nullish().catch(null),
   extendedContextEnabled: z.boolean().optional().catch(undefined),
   fastModeEnabled: z.boolean().optional(),
   /** Fast mode is on and the active model honours it. */

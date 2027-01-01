@@ -985,6 +985,23 @@ pub fn delete_empty(agent_dir: &str, idle: Duration) -> usize {
         .count()
 }
 
+/// The first !command can write a log before omp creates the session's JSONL.
+pub fn log_path(agent_dir: &str, file: &str, id: &str) -> Result<PathBuf, String> {
+    let file = Path::new(file);
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || file.extension().is_none_or(|e| e != "jsonl") {
+        return Err("Invalid session log.".into());
+    }
+    let root = root(agent_dir).canonicalize().map_err(|e| format!("session store: {e}"))?;
+    let project = file.parent().and_then(|p| p.canonicalize().ok()).filter(|p| p.parent() == Some(root.as_path()))
+        .ok_or("This log isn't in the session store.")?;
+    let stem = file.file_stem().filter(|s| *s != "." && *s != "..").ok_or("Invalid session name.")?;
+    let log = project.join(stem).join("local").join(format!("{id}.log"));
+    if log.canonicalize().as_ref().ok() != Some(&log) || !log.is_file() {
+        return Err("The full output is missing or isn't a regular log in this session.".into());
+    }
+    Ok(log)
+}
+
 /// A plan artifact's path, `<stem>/local/<slug>-plan.md`; the slug can't name a path.
 fn plan_path(agent_dir: &str, file: &str, slug: &str) -> Result<PathBuf, String> {
     if slug.is_empty() || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -1461,6 +1478,29 @@ mod tests {
         assert_eq!((v.branch_at.as_deref(), v.first.as_str(), v.prompt.as_deref(), v.turns, v.answered), (Some("b"), "c", Some("second"), 1, false));
         let back = versions(&agent, &name("old"), &[name("new")]).unwrap();
         assert_eq!((back[0].first.as_str(), back[0].prompt.as_deref(), back[0].answered), ("c2", Some("second again"), true));
+    }
+
+    #[test]
+    fn only_a_regular_log_in_this_session_opens_even_before_the_first_turn() {
+        let (d, agent) = store();
+        let project = d.path.join("sessions/-proj");
+        let file = project.join("a.jsonl");
+        let file = file.to_str().unwrap();
+        let local = project.join("a/local");
+        std::fs::create_dir_all(&local).unwrap();
+        let log = local.join("0.log");
+        std::fs::write(&log, "first").unwrap();
+        assert_eq!(log_path(&agent, file, "0").unwrap(), log.canonicalize().unwrap());
+        assert!(log_path(&agent, file, "1").is_err());
+        assert!(log_path(&agent, file, "../../a/local/0").is_err());
+        assert!(log_path(&agent, project.join("b.jsonl").to_str().unwrap(), "0").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&log, local.join("2.log")).unwrap();
+            assert!(log_path(&agent, file, "2").is_err());
+            std::os::unix::fs::symlink(project.join("a"), project.join("b")).unwrap();
+            assert!(log_path(&agent, project.join("b.jsonl").to_str().unwrap(), "0").is_err());
+        }
     }
 
     #[test]

@@ -110,6 +110,7 @@ async function alwaysAllow(d: ApprovalDialog) {
 }
 
 function act(d: ApprovalDialog, a: ApprovalAction) {
+  if (!props.active || current.value?.kind !== 'approval' || current.value.dialog !== d) return
   if (a.session) void props.session.allowBrowser().then(() => props.session.answer(d, approveOnce(d))).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
   else if (a.always) void alwaysAllow(d).catch((e: unknown) => toast.add({ title: 'Couldn\'t allow it', description: errorText(e), color: 'error' }))
   else if (a.answer) void reply(d, choose(a.answer))
@@ -320,7 +321,11 @@ watch(() => current.value?.key, async (k) => {
           </div>
         </template>
 
-        <template v-else-if="shown.kind === 'approval' && approval">
+        <div
+          v-else-if="shown.kind === 'approval' && approval"
+          :key="shown.key"
+          class="contents"
+        >
           <div class="what">
             <i aria-hidden="true" />{{ approval.what }}
           </div>
@@ -369,7 +374,7 @@ watch(() => current.value?.key, async (k) => {
               </UButton>
             </template>
           </div>
-        </template>
+        </div>
 
         <QuestionsCard
           v-else-if="shown.kind === 'questions' && questionsForm"
@@ -545,7 +550,7 @@ watch(() => current.value?.key, async (k) => {
 /* The marker rings once when the request lands. */
 .ask.ping .what i::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 1px var(--ui-warning); animation: ping .25s ease-out .1s both; }
 @keyframes ping { from { opacity: .9; } to { opacity: 0; transform: scale(2.6); } }
-.why { margin-top: 2px; font-size: 13px; color: var(--ui-text-muted); }
+.why { margin-top: 2px; font-size: 13px; overflow-wrap: anywhere; color: var(--ui-text-muted); }
 .detail { margin: 8px 0 12px; max-height: 12rem; overflow: auto; font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; color: var(--ui-text); }
 .why + .btns { margin-top: 12px; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; }

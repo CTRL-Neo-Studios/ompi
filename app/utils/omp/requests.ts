@@ -112,17 +112,34 @@ const CONTROL_ASK = 'Allow foreground computer control?'
 export function approvalView(d: ApprovalDialog, subject?: string, apps?: ReadonlyMap<string, string>): ApprovalView {
   const lines = d.title.split('\n')
   if (d.options.includes(GUARD_ALLOW)) {
-    const paths = lines.find(l => l.startsWith('Outside the workspace: '))?.slice('Outside the workspace: '.length)
+    const paths = lines.slice(1, -1).join('\n').replace(/^Outside the workspace: /, '')
     return {
       what: 'Reach outside this workspace?',
-      why: lines.find(l => l.startsWith('Allowing adds ')),
-      detail: paths ?? subject ?? '',
+      why: lines.at(-1),
+      detail: paths || subject || '',
       actions: d.options.map(o => ({ label: o, answer: o, ...(o === GUARD_ALLOW ? { primary: true as const } : {}), ...(o === 'Deny' ? { dismiss: true as const } : {}) })),
       remember: [],
     }
   }
   const tool = approvalTool(d)
   const choices = approvalChoices(d)
+  if (tool === 'media') {
+    // The nested permission is for one invocation. A workspace grant would cover every
+    // kind of media, not just the action named in the prompt.
+    const detail = approvalDetail(d)
+    const op = /^\s*"op":\s*"([a-z]+\.[a-zA-Z]+)"/m.exec(detail)?.[1]
+    const actions: ApprovalAction[] = []
+    const once = choices.find(c => c.kind === 'approve')
+    if (once) actions.push({ label: 'Allow once', answer: once.value, primary: true })
+    if (d.options.includes('Deny')) actions.push({ label: 'Deny', answer: 'Deny', dismiss: true })
+    return {
+      what: op ? `Allow media.${op}?` : 'Allow this media request?',
+      why: 'Only this request in the running code. The provider may charge for it.',
+      detail,
+      actions,
+      remember: [],
+    }
+  }
   const actions: ApprovalAction[] = []
   const remember: ApprovalAction[] = []
   for (const c of choices) {

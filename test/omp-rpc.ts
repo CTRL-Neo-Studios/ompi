@@ -9,6 +9,8 @@ export interface OmpProcess {
   /** The folder omp runs in, a fresh temporary one. */
   cwd: string
   frames: Frame[]
+  /** Dialog answers carry omp's own id and have no response frame. */
+  send(frame: Frame): void
   request(command: Frame, timeoutMs?: number): Promise<Frame>
   waitFor(pred: (f: Frame) => boolean, timeoutMs?: number): Promise<Frame>
   /** Run a bridge op (`/ompi …`) and return its parsed reply. */
@@ -87,11 +89,15 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
     })
   }
 
+  function send(frame: Frame) {
+    proc.stdin.write(`${JSON.stringify(frame)}\n`)
+    proc.stdin.flush()
+  }
+
   function request(command: Frame, timeoutMs?: number): Promise<Frame> {
     const id = `c${++seq}`
     const reply = waitFor(f => f.type === 'response' && f.id === id, timeoutMs)
-    proc.stdin.write(`${JSON.stringify({ ...command, id })}\n`)
-    proc.stdin.flush()
+    send({ ...command, id })
     return reply
   }
 
@@ -108,6 +114,7 @@ export async function startOmp(opts: { omp?: string, model?: string, extensions?
     ready,
     cwd: work,
     frames,
+    send,
     request,
     waitFor,
     async bridge(op, args = {}) {

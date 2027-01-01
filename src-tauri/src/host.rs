@@ -85,6 +85,7 @@ pub struct SpawnArgs {
 struct Proc {
     key: String,
     omp_version: String,
+    supports_bash_exclude_from_context: bool,
     session_id: Option<String>,
     stdin: mpsc::UnboundedSender<String>,
     pending: HashMap<String, oneshot::Sender<Box<RawValue>>>,
@@ -142,6 +143,10 @@ impl Host {
 
     pub fn omp_version(&self, handle: u64) -> Option<String> {
         self.procs.lock().get(&handle).map(|p| p.omp_version.clone())
+    }
+
+    pub fn supports_bash_exclude_from_context(&self, handle: u64) -> bool {
+        self.procs.lock().get(&handle).is_some_and(|p| p.supports_bash_exclude_from_context)
     }
 
     /// Serialize session opens across tab keys, including aliases of a file. The process gate
@@ -247,6 +252,7 @@ impl Host {
             Proc {
                 key: args.key.clone(),
                 omp_version: args.omp_version,
+                supports_bash_exclude_from_context: false,
                 session_id: None,
                 stdin: tx,
                 pending: HashMap::new(),
@@ -365,7 +371,11 @@ impl Host {
             return Err("Wait for this session to finish duplicating.".into());
         }
         if let Some(id) = dialog_response_id(&frame) {
-            p.dialogs.retain(|(d, _)| d != &id);
+            // omp can cancel a pending approval before the webview sees the switch.
+            let Some(index) = p.dialogs.iter().position(|(d, _)| d == &id) else {
+                return Err("This request is no longer waiting for an answer.".into());
+            };
+            p.dialogs.remove(index);
         }
         p.stdin.send(frame).map_err(|_| "session process stdin is closed".to_string())
     }
@@ -574,6 +584,10 @@ impl Host {
             };
             if head.kind == "ready" {
                 if let Some(r) = ready.take() {
+                    if let Some(p) = self.procs.lock().get_mut(&handle) {
+                        p.supports_bash_exclude_from_context = serde_json::from_str::<serde_json::Value>(raw.get())
+                            .is_ok_and(|v| v["supportsBashExcludeFromContext"] == true);
+                    }
                     let _ = r.send(());
                 }
                 continue;

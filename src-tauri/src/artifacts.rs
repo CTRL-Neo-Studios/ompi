@@ -1,11 +1,14 @@
 //! A session's artifact folder (`<session stem>/` next to its file): tool output omp saved in
 //! full, plans, subagent transcripts, images. Listed and read here; only artifacts are written.
 //!
-//! Ompi Artifacts (plans/ARTIFACTS.md) are the single files directly in its `local/artifacts/`,
+//! Ompi Artifacts (plans/W86-artifact-folders.md) are the files under its `local/artifacts/`,
 //! which omp writes with `write` and `edit`, and the user edits in ompi (plans/W14-artifacts.md
 //! §3.1). omp's versions are rebuilt from the session's transcripts: omp's own change journal
 //! skips the session folder. The user's are kept by ompi in `.ompi/versions/`.
 
+mod folders;
+pub use folders::{catalog, moves, organize, Catalog, Move};
+use folders::{checked, linked, movements, sidecar};
 use crate::sessions::owned_session_file;
 use base64::Engine;
 use serde::Serialize;
@@ -95,6 +98,7 @@ fn folder(agent_dir: &str, file: &str) -> Result<PathBuf, String> {
 /// Every file in the session's artifact folder, newest first. Hidden files (locks) are skipped.
 pub fn list(agent_dir: &str, file: &str) -> Result<Vec<Artifact>, String> {
     let dir = folder(agent_dir, file)?;
+    checked(&dir, dir.clone())?;
     let mut out = Vec::new();
     if dir.is_dir() {
         walk(&dir, &dir, 0, &mut out);
@@ -115,6 +119,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Artifact>) {
         }
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
+        if linked(&meta) { continue; }
         if meta.is_dir() {
             if depth + 1 < MAX_DEPTH {
                 walk(root, &path, depth + 1, out);
@@ -148,7 +153,12 @@ fn read_capped(agent_dir: &str, file: &str, name: &str, cap: u64, image_cap: u64
     if name.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(format!("invalid artifact name {name:?}"));
     }
-    let dir = folder(agent_dir, file)?.canonicalize().map_err(|e| format!("artifact folder: {e}"))?;
+    let root = folder(agent_dir, file)?;
+    if let Some(n) = name.strip_prefix("local/artifacts/") {
+        artifact_name(n).ok_or_else(|| format!("invalid artifact name {n:?}"))?;
+    }
+    checked(&root, root.join(rel))?;
+    let dir = root.canonicalize().map_err(|e| format!("artifact folder: {e}"))?;
     let path = dir.join(rel).canonicalize().map_err(|e| format!("{name}: {e}"))?;
     if !path.starts_with(&dir) || !path.is_file() {
         return Err(format!("{name} is not a file in this session's artifacts"));
@@ -180,23 +190,22 @@ fn read_capped(agent_dir: &str, file: &str, name: &str, cap: u64, image_cap: u64
     Ok(Content::Text { text: String::from_utf8_lossy(&bytes).into_owned(), truncated: size > cap })
 }
 
-/// The artifact a `local://` URL names: a plain file name directly in `local://artifacts/`.
+/// Relative to `local://artifacts/`; never interpret a URL as a native absolute path.
 fn artifact_url(url: &str) -> Option<&str> {
     artifact_name(url.strip_prefix("local://artifacts/")?)
 }
 
 fn artifact_name(name: &str) -> Option<&str> {
-    let mut parts = Path::new(name).components();
-    let one = matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None));
-    (one && !name.contains(['/', '\\']) && !name.starts_with('.')).then_some(name)
+    name.split('/').all(|p| !p.is_empty() && !p.starts_with('.') && !p.contains(['\\', ':']) && !p.contains(char::is_control)).then_some(name)
 }
 
-/// The paths a hashline `edit`'s input targets: one `[path#TAG]` header line per file.
+/// Current edit format and older hashline headers in saved conversations.
 fn edit_targets(input: &str) -> impl Iterator<Item = &str> {
-    input.lines().filter_map(|l| l.strip_prefix('[')?.strip_suffix(']')?.rsplit_once('#').map(|(p, _)| p))
+    input.lines().filter_map(|l| l.strip_prefix("@@:open ").or_else(|| l.strip_prefix('[')?.strip_suffix(']')?.rsplit_once('#').map(|(p, _)| p)))
 }
 
 struct Hit {
+    id: String,
     at: u64,
     agent: String,
     tool: &'static str,
@@ -217,6 +226,7 @@ fn transcripts(session: &Path, folder: &Path) -> Vec<(String, PathBuf)> {
         for entry in rd.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.metadata().is_ok_and(|m| linked(&m)) { continue; }
             if path.is_dir() {
                 if depth < MAX_DEPTH && name != "local" && name != "blobs" && !name.starts_with('.') {
                     walk(&path, depth + 1, out);
@@ -234,11 +244,11 @@ fn transcripts(session: &Path, folder: &Path) -> Vec<(String, PathBuf)> {
 /// Every successful `write` or `edit` of an artifact in the transcripts (of `only`, if given),
 /// oldest first: a write's content from its call, an edit's whole new text from its result.
 /// Keyed by name, not absolute path: transcripts copied into a fork keep the parent's paths.
-fn replay(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
+fn replay(session: &Path, folder: &Path, moves: &[Move], keep: &dyn Fn(&str) -> bool) -> Vec<Hit> {
     let mut hits = Vec::new();
     for (agent, path) in transcripts(session, folder) {
         let Ok(f) = std::fs::File::open(&path) else { continue };
-        let mut calls: HashMap<String, Call> = HashMap::new();
+        let mut calls: HashMap<String, (String, Call)> = HashMap::new();
         for line in BufReader::new(f).split(b'\n').map_while(Result::ok) {
             // Most lines never mention an artifact; only those, and results while a call to one
             // waits (a write's result needn't name its path), are parsed.
@@ -252,35 +262,45 @@ fn replay(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
                 Some("assistant") => {
                     for b in m["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "toolCall") {
                         let (Some(id), a) = (b["id"].as_str(), &b["arguments"]) else { continue };
-                        let keep = |n: &str| only.is_none_or(|o| o == n);
+                        // Providers can reuse tool-call ids after a restart; transcript entry
+                        // ids survive a fork and identify the original assistant message.
+                        let entry = v["id"].as_str().unwrap_or(id);
+                        let relevant = |n: &&str| {
+                            if moves.is_empty() { return keep(n); }
+                            let mut name = n.to_string();
+                            folders::resolve(moves, &mut name, entry);
+                            keep(&name)
+                        };
                         let call = match b["name"].as_str() {
-                            Some("write") => a["path"].as_str().and_then(artifact_url).filter(|n| keep(n)).zip(a["content"].as_str()).map(|(n, t)| Call::Write { name: n.into(), text: t.into() }),
+                            Some("write") => a["path"].as_str().and_then(artifact_url).filter(relevant).zip(a["content"].as_str()).map(|(n, t)| Call::Write { name: n.into(), text: t.into() }),
                             Some("edit") => {
-                                let names: Vec<String> = edit_targets(a["input"].as_str().unwrap_or_default()).chain(a["path"].as_str()).filter_map(artifact_url).filter(|n| keep(n)).map(Into::into).collect();
+                                let names: Vec<String> = edit_targets(a["input"].as_str().unwrap_or_default()).chain(a["path"].as_str()).filter_map(artifact_url).filter(relevant).map(Into::into).collect();
                                 (!names.is_empty()).then_some(Call::Edit(names))
                             }
                             _ => None,
                         };
                         if let Some(call) = call {
-                            calls.insert(id.into(), call);
+                            calls.insert(id.into(), (entry.into(), call));
                         }
                     }
                 }
                 Some("toolResult") => {
-                    let Some(call) = m["toolCallId"].as_str().and_then(|id| calls.remove(id)) else { continue };
+                    let Some(id) = m["toolCallId"].as_str() else { continue };
+                    let Some((entry, call)) = calls.remove(id) else { continue };
                     if m["isError"] == true {
                         continue;
                     }
                     let at = m["timestamp"].as_u64().unwrap_or(0);
                     match call {
-                        Call::Write { name, text } => hits.push(Hit { at, agent: agent.clone(), tool: "write", name, text }),
+                        Call::Write { name, text } => hits.push(Hit { id: entry, at, agent: agent.clone(), tool: "write", name, text }),
                         Call::Edit(names) => {
                             let d = &m["details"];
                             let per = d["perFileResults"].as_array().map_or_else(|| vec![d], |a| a.iter().collect());
                             for r in per {
                                 let (Some(p), Some(text)) = (r["path"].as_str(), r["newText"].as_str()) else { continue };
-                                if let Some(name) = names.iter().find(|n| p.ends_with(&format!("/{ARTIFACTS}/{n}")) || p.ends_with(&format!("\\{ARTIFACTS}\\{n}"))) {
-                                    hits.push(Hit { at, agent: agent.clone(), tool: "edit", name: name.clone(), text: text.into() });
+                                let path = p.replace('\\', "/");
+                                if let Some(name) = names.iter().find(|n| path.ends_with(&format!("/{ARTIFACTS}/{n}"))) {
+                                    hits.push(Hit { id: entry.clone(), at, agent: agent.clone(), tool: "edit", name: name.clone(), text: text.into() });
                                 }
                             }
                         }
@@ -290,38 +310,33 @@ fn replay(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
             }
         }
     }
-    hits.sort_by_key(|h| h.at);
+    for hit in &mut hits { folders::resolve(moves, &mut hit.name, &hit.id); }
     hits
 }
 
-/// The user's versions (of `only`, if given), as hits; a version's time is its file's.
-fn user_hits(folder: &Path, only: Option<&str>) -> Vec<Hit> {
-    let mut hits = Vec::new();
-    let Ok(rd) = std::fs::read_dir(folder.join(USER_VERSIONS)) else { return hits };
-    for dir in rd.flatten() {
-        let name = dir.file_name().to_string_lossy().into_owned();
-        if artifact_name(&name).is_none() || only.is_some_and(|o| o != name) {
-            continue;
-        }
-        let Ok(runs) = std::fs::read_dir(dir.path()) else { continue };
-        // Only numbered files are runs (a dot file is one still being written, by `put`). In the
-        // order they began, so two saved in the same millisecond keep it (`hits` sorts stably).
-        let mut runs: Vec<(u64, PathBuf)> = runs.flatten().filter_map(|r| Some((r.file_name().to_str()?.parse().ok()?, r.path()))).collect();
-        runs.sort();
-        for (_, path) in runs {
-            let (Ok(meta), Ok(text)) = (path.metadata(), std::fs::read_to_string(&path)) else { continue };
-            hits.push(Hit { at: modified_ms(&meta), agent: String::new(), tool: "user", name: name.clone(), text });
-        }
+/// Add the user's numbered runs, ordered by when they began for ties in modification time.
+fn user_hits(folder: &Path, name: &str, hits: &mut Vec<Hit>) -> Result<(), String> {
+    let dir = sidecar(folder, name, false)?;
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(|e| e.to_string())?,
+    };
+    let mut runs: Vec<(u64, PathBuf)> = entries.flatten().filter_map(|r| Some((r.file_name().to_str()?.parse().ok()?, r.path()))).collect();
+    runs.sort();
+    for (_, path) in runs {
+        let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+        if linked(&meta) || !meta.is_file() { return Err(format!("Invalid saved version for {name}")); }
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        hits.push(Hit { id: String::new(), at: modified_ms(&meta), agent: String::new(), tool: "user", name: name.into(), text });
     }
-    hits
+    Ok(())
 }
 
-/// Every version of every artifact (of `only`, if given), omp's and the user's, oldest first.
-fn hits(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
-    let mut all = replay(session, folder, only);
-    all.extend(user_hits(folder, only));
+fn hits(session: &Path, folder: &Path, name: &str) -> Result<Vec<Hit>, String> {
+    let mut all = replay(session, folder, &movements(folder)?, &|n| n == name);
+    user_hits(folder, name, &mut all)?;
     all.sort_by_key(|h| h.at);
-    all
+    Ok(all)
 }
 
 /// Write `text` to `path` whole: into a dot file beside it, then renamed over it, so a reader
@@ -329,11 +344,11 @@ fn hits(session: &Path, folder: &Path, only: Option<&str>) -> Vec<Hit> {
 fn put(path: &Path, text: &str) -> Result<(), String> {
     let dir = path.parent().ok_or("no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let tmp = dir.join(format!(".{}.ompi-tmp", path.file_name().unwrap_or_default().to_string_lossy()));
-    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("{}: {e}", path.display())
-    })
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    tmp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(())
 }
 
 /// Save the user's text of artifact `name` (plans/W14-artifacts.md §3.1). It is kept as version
@@ -343,13 +358,16 @@ fn put(path: &Path, text: &str) -> Result<(), String> {
 pub fn write(agent_dir: &str, file: &str, name: &str, text: &str, base: &str, run: u64) -> Result<bool, String> {
     let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
     let folder = folder(agent_dir, file)?;
+    let _guard = folders::MUTATION.lock();
+    folders::recover_pending(&folder)?;
+    checked(&folder, folder.join(ARTIFACTS).join(name))?;
     // A link in the folder must not lead out of it.
     let dir = folder.join(ARTIFACTS).canonicalize().map_err(|e| format!("artifact folder: {e}"))?;
     let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
     if !path.starts_with(&dir) || !path.is_file() {
         return Err(format!("{name} is not a file in this session's artifacts"));
     }
-    put(&folder.join(USER_VERSIONS).join(name).join(run.to_string()), text)?;
+    put(&sidecar(&folder, name, false)?.join(run.to_string()), text)?;
     if std::fs::read(&path).map_err(|e| format!("{name}: {e}"))? != base.as_bytes() {
         return Ok(false);
     }
@@ -358,12 +376,14 @@ pub fn write(agent_dir: &str, file: &str, name: &str, text: &str, base: &str, ru
 }
 
 fn comments_path(agent_dir: &str, file: &str, name: &str) -> Result<PathBuf, String> {
-    let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
-    Ok(folder(agent_dir, file)?.join(COMMENTS).join(format!("{name}.jsonl")))
+    let root = folder(agent_dir, file)?;
+    folders::recover_pending(&root)?;
+    sidecar(&root, name, true)
 }
 
 /// The comments log of artifact `name`; empty when it has none.
 pub fn comments(agent_dir: &str, file: &str, name: &str) -> Result<String, String> {
+    let _guard = folders::MUTATION.lock();
     let path = comments_path(agent_dir, file, name)?;
     use std::io::Read;
     let mut text = String::new();
@@ -380,6 +400,7 @@ pub fn comment(agent_dir: &str, file: &str, name: &str, event: &str) -> Result<(
     if event.len() > EVENT_CAP || !serde_json::from_str::<Value>(event).is_ok_and(|v| v.is_object()) {
         return Err("a comment event is one JSON object, up to 64 KB".into());
     }
+    let _guard = folders::MUTATION.lock();
     let path = comments_path(agent_dir, file, name)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -400,30 +421,33 @@ fn modified_ms(meta: &std::fs::Metadata) -> u64 {
 // ponytail: re-reads every transcript per call; cache by transcript size if long sessions make it slow.
 pub fn history(agent_dir: &str, file: &str, only: Option<&str>) -> Result<Vec<History>, String> {
     let session = owned_session_file(agent_dir, file)?;
-    let folder = session.with_extension("");
-    let mut by: BTreeMap<String, (Vec<Version>, String)> = BTreeMap::new();
-    for h in hits(&session, &folder, only) {
-        let e = by.entry(h.name).or_default();
-        e.0.push(Version { at: h.at, agent: h.agent, tool: h.tool, size: h.text.len() as u64 });
-        e.1 = h.text;
+    let root = session.with_extension("");
+    let Some(name) = only else { return Ok(catalog(agent_dir, file, "", true)?.history) };
+    let moves = movements(&root)?;
+    let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
+    let path = checked(&root, root.join(ARTIFACTS).join(name))?;
+    if !path.is_file() { return Ok(Vec::new()); }
+    let meta = path.metadata().map_err(|e| e.to_string())?;
+    let a = Artifact { name: format!("{ARTIFACTS}/{name}"), path: path.to_string_lossy().into_owned(), size: meta.len(), modified: modified_ms(&meta) };
+    histories(&session, &root, &[a], &moves)
+}
+
+fn histories(session: &Path, root: &Path, files: &[Artifact], moves: &[Move]) -> Result<Vec<History>, String> {
+    if files.is_empty() { return Ok(Vec::new()); }
+    let mut by: BTreeMap<&str, Vec<Hit>> = files.iter().map(|a| (&a.name[ARTIFACTS.len()+1..], Vec::new())).collect();
+    for hit in replay(session, root, moves, &|n| by.contains_key(n)) {
+        if let Some(v) = by.get_mut(hit.name.as_str()) { v.push(hit); }
     }
-    let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(folder.join(ARTIFACTS)) else { return Ok(out) };
-    for entry in rd.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if only.is_some_and(|o| o != name) {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_file() || artifact_name(&name).is_none() {
-            continue;
-        }
-        let (mut versions, last) = by.remove(&name).unwrap_or_default();
-        let same = versions.last().is_some_and(|v| v.size == meta.len()) && std::fs::read(entry.path()).is_ok_and(|b| b == last.as_bytes());
-        if !same {
-            versions.push(Version { at: modified_ms(&meta), agent: String::new(), tool: "disk", size: meta.len() });
-        }
-        out.push(History { name, versions });
+    let mut out = Vec::with_capacity(files.len());
+    for file in files {
+        let name = &file.name[ARTIFACTS.len()+1..];
+        let mut hits = by.remove(name).unwrap_or_default();
+        user_hits(root, name, &mut hits)?;
+        hits.sort_by_key(|h| h.at);
+        let same = hits.last().is_some_and(|h| h.text.len() as u64 == file.size && std::fs::read(&file.path).is_ok_and(|b| b == h.text.as_bytes()));
+        let mut versions: Vec<_> = hits.into_iter().map(|h| Version { at: h.at, agent: h.agent, tool: h.tool, size: h.text.len() as u64 }).collect();
+        if !same { versions.push(Version { at: file.modified, agent: String::new(), tool: "disk", size: file.size }); }
+        out.push(History { name: name.into(), versions });
     }
     out.sort_by(|a, b| b.versions.last().map(|v| v.at).cmp(&a.versions.last().map(|v| v.at)).then_with(|| a.name.cmp(&b.name)));
     Ok(out)
@@ -433,7 +457,7 @@ pub fn history(agent_dir: &str, file: &str, only: Option<&str>) -> Result<Vec<Hi
 pub fn version(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<Content, String> {
     let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
     let session = owned_session_file(agent_dir, file)?;
-    let hits = hits(&session, &session.with_extension(""), Some(name));
+    let hits = hits(&session, &session.with_extension(""), name)?;
     match hits.get(index) {
         Some(h) => {
             let mut end = h.text.len().min(text_cap(name) as usize);
@@ -458,7 +482,8 @@ fn full(agent_dir: &str, file: &str, name: &str, index: usize) -> Result<Full, S
     let name = artifact_name(name).ok_or_else(|| format!("invalid artifact name {name:?}"))?;
     let session = owned_session_file(agent_dir, file)?;
     let folder = session.with_extension("");
-    let mut hits = hits(&session, &folder, Some(name));
+    checked(&folder, folder.join(ARTIFACTS).join(name))?;
+    let mut hits = hits(&session, &folder, name)?;
     if index < hits.len() {
         return Ok(Full::Text(hits.swap_remove(index).text));
     }
@@ -607,7 +632,7 @@ mod tests {
         std::fs::write(folder.join("Helper.jsonl"), sub.join("\n")).unwrap();
         std::fs::write(folder.join("changes.jsonl"), "{}\n").unwrap();
         // On disk: page.html as the last edit left it; notes.md changed since (bash, say); an
-        // artifact no tool call made; a file in a subfolder, which is not an artifact.
+        // artifact no tool call made; a file in a subfolder.
         std::fs::write(art.join("page.html"), "v3").unwrap();
         std::fs::write(art.join("notes.md"), "n3").unwrap();
         std::fs::write(art.join("found.csv"), "a,b").unwrap();
@@ -630,6 +655,7 @@ mod tests {
             ("found.csv", vec![("disk", "")]),
             ("notes.md", vec![("write", "Main"), ("edit", "Main"), ("disk", "")]),
             ("page.html", vec![("write", "Main"), ("edit", "Main"), ("edit", "Helper")]),
+            ("sub/x.html", vec![("write", "Main")]),
         ]);
 
         let all: Vec<String> = (0..3).map(|i| text(version(&agent, &file, "page.html", i).unwrap())).collect();
@@ -637,7 +663,7 @@ mod tests {
         assert!(version(&agent, &file, "page.html", 4).is_err());
         assert_eq!(text(version(&agent, &file, "notes.md", 2).unwrap()), "n3");
         assert!(version(&agent, &file, "../s1.jsonl", 0).is_err());
-        assert!(version(&agent, &file, "sub/x.html", 0).is_err());
+        assert_eq!(text(version(&agent, &file, "sub/x.html", 0).unwrap()), "nested");
         let out = base.join("saved.md");
         save(&agent, &file, "notes.md", 1, &out.to_string_lossy(), None).unwrap();
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "n2");
@@ -670,7 +696,7 @@ mod tests {
         let file = project.join("s1.jsonl").to_string_lossy().into_owned();
         let tools = |name: &str| history(&agent, &file, Some(name)).unwrap().remove(0).versions.into_iter().map(|v| v.tool).collect::<Vec<_>>();
 
-        // Only an existing artifact, directly in the folder, can be written.
+        // Only an existing artifact can be written.
         for bad in ["../s1.jsonl", "sub/x.md", ".hidden", "missing.md", ""] {
             assert!(write(&agent, &file, bad, "x", "", 1).is_err(), "{bad}");
         }
@@ -696,6 +722,106 @@ mod tests {
         assert_eq!(text(version(&agent, &file, "notes.md", 2).unwrap()), "mine 3");
         assert_eq!(text(version(&agent, &file, "notes.md", 3).unwrap()), "changed by omp");
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn moved_artifacts_keep_history_on_reuse_of_the_old_path_and_call_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("sessions/-proj");
+        let root = project.join("s1");
+        let art = root.join(ARTIFACTS);
+        std::fs::create_dir_all(&art).unwrap();
+        let agent = temp.path().to_str().unwrap();
+        let path = project.join("s1.jsonl");
+        let file = path.to_str().unwrap();
+        let write_call = |entry: &str, text: &str| {
+            let mut row: Value = serde_json::from_str(&call("call_1", "write", serde_json::json!({"path":"local://artifacts/notes.md", "content":text}))).unwrap();
+            row["id"] = entry.into();
+            row.to_string()
+        };
+        let before = [write_call("first", "original"), result("call_1", 1, serde_json::json!({}), false)].join("\n");
+        std::fs::write(file, &before).unwrap();
+        std::fs::write(art.join("notes.md"), "original").unwrap();
+        assert!(write(agent, file, "notes.md", "mine", "original", 1).unwrap());
+        comment(agent, file, "notes.md", r#"{"text":"keep"}"#).unwrap();
+        organize(agent, file, "create", "Research", None).unwrap();
+        organize(agent, file, "create", "Research/Été 1", None).unwrap();
+        organize(agent, file, "move", "notes.md", Some("Research/Été 1/notes.md")).unwrap();
+        organize(agent, file, "move", "Research", Some("Archive")).unwrap();
+        let moved = "Archive/Été 1/notes.md";
+        let next = [before, write_call("second", "new"), result("call_1", 2, serde_json::json!({}), false)].join("\n");
+        std::fs::write(file, next).unwrap();
+        std::fs::write(art.join("notes.md"), "new").unwrap();
+        assert_eq!(text(version(agent, file, "notes.md", 0).unwrap()), "new");
+        assert_eq!(text(version(agent, file, moved, 0).unwrap()), "original");
+        assert_eq!(text(version(agent, file, moved, 1).unwrap()), "mine");
+        assert_eq!(comments(agent, file, "notes.md").unwrap(), "");
+        assert!(comments(agent, file, moved).unwrap().contains("keep"));
+        assert_eq!(catalog(agent, file, "", false).unwrap().files.len(), 1);
+        assert_eq!(catalog(agent, file, "", true).unwrap().files.len(), 2);
+        assert_eq!(catalog(agent, file, "Archive/Été 1", false).unwrap().history[0].versions.len(), 2);
+        assert!(organize(agent, file, "move", moved, Some("notes.md")).is_err());
+        assert!(organize(agent, file, "move", "Archive", Some("Archive/inside")).is_err());
+        assert!(organize(agent, file, "remove", "Archive", None).is_err());
+        assert!(write(agent, file, moved, "changed", "mine", 2).unwrap());
+        assert!(!write(agent, file, moved, "conflict", "mine", 3).unwrap());
+        assert_eq!(std::fs::read_to_string(art.join(moved)).unwrap(), "changed");
+        assert_eq!(std::fs::read_to_string(art.join("notes.md")).unwrap(), "new");
+        let export = temp.path().join("out");
+        save(agent, file, moved, 0, export.to_str().unwrap(), None).unwrap();
+        assert_eq!(std::fs::read_to_string(export).unwrap(), "original");
+    }
+
+    #[test]
+    fn nested_edit_results_and_catalog_are_independent_of_unrelated_session_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("sessions/-proj");
+        let root = project.join("s1");
+        let art = root.join(ARTIFACTS);
+        let file = project.join("s1.jsonl");
+        let agent = temp.path().to_str().unwrap();
+        let file = file.to_str().unwrap();
+        std::fs::create_dir_all(art.join("foo.jsonl")).unwrap();
+        let mut rows = Vec::new();
+        let mut edits = Vec::new();
+        for n in ["foo.jsonl/page.html", "page.html"] {
+            rows.push(format!("{}:open local://artifacts/{n}", "@@"));
+            edits.push(serde_json::json!({ "path": format!("C:\\work\\parent\\local\\artifacts\\{}", n.replace('/', "\\")), "newText": n }));
+            std::fs::write(art.join(n), n).unwrap();
+        }
+        std::fs::write(file, [
+            call("edit", "edit", serde_json::json!({ "input": rows.join("\n") })),
+            result("edit", 3, serde_json::json!({ "perFileResults":edits }), false),
+        ].join("\n")).unwrap();
+        for i in 0..=MAX_ENTRIES { std::fs::File::create(root.join(format!("{i}.log"))).unwrap(); }
+        let both = history(agent, file, None).unwrap();
+        assert_eq!(both.len(), 2);
+        for h in both {
+            assert_eq!(h.versions[0].tool, "edit");
+            assert_eq!(version_text(agent, file, &h.name, 0).unwrap(), h.name);
+        }
+        comment(agent, file, "foo", r#"{"text":"first"}"#).unwrap();
+        comment(agent, file, "foo.jsonl/page.html", r#"{"text":"second"}"#).unwrap();
+        assert!(!comments(agent, file, "foo").unwrap().contains("second"));
+        organize(agent, file, "create", "Empty", None).unwrap();
+        std::fs::write(art.join("Empty/.hidden"), "").unwrap();
+        assert!(organize(agent, file, "remove", "Empty", None).is_err());
+        std::fs::remove_file(art.join("Empty/.hidden")).unwrap();
+        organize(agent, file, "remove", "Empty", None).unwrap();
+        assert!(catalog(agent, file, "Empty", false).err().unwrap().starts_with("Folder not found:"));
+        for n in ["", "../escape", "a/../b", ".ompi", "a/.private", "/root", "C:/a", "a\\b", "a//b", "a/", "a\nb"] {
+            assert!(organize(agent, file, "create", n, None).is_err());
+            assert!(comment(agent, file, n, "{}").is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(temp.path(), art.join("link")).unwrap();
+            std::os::unix::fs::symlink(temp.path(), root.join(".ompi/nested-comments/link.dir")).unwrap();
+            assert!(organize(agent, file, "create", "link/escape", None).is_err());
+            assert!(comment(agent, file, "link/escape", "{}").is_err());
+            assert!(catalog(agent, file, "link", false).is_err());
+            assert!(!temp.path().join("escape").exists());
+        }
     }
 
     #[test]

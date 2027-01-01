@@ -56,6 +56,7 @@ describe('markdown visuals', () => {
     expect(await marked(md, ['artifact'])).toEqual([
       ['code', { artifact: 'sales.csv' }],
       ['code', { artifact: 'trip-plan.md' }],
+      ['code', { artifact: 'a/b.md' }],
     ])
   })
 

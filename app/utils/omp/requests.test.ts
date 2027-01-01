@@ -110,6 +110,20 @@ describe('approval cards', () => {
     expect(approvalView(d).remember.slice(0, 2).map(a => [a.label, a.answer])).toEqual([['This one, for this session', 'Approve'], ['This one, always', 'Always Approve']])
   })
 
+  test('a media call asks about just the inner action, never a grant for the whole tool', () => {
+    const detail = 'Arguments:\n{\n  "op": "speech.speak",\n  "args": ["Hello"]\n}'
+    const d = approval(['Approve', 'Deny'], `Allow tool: media\n${detail}`)
+    expect(approvalView(d)).toMatchObject({
+      what: 'Allow media.speech.speak?',
+      detail,
+      actions: [{ primary: true, answer: 'Approve' }, { dismiss: true, answer: 'Deny' }],
+      remember: [],
+    })
+    const grants = approval(['Approve', 'Always Approve', 'Approve Once', 'Deny'], d.title)
+    expect(approvalView(grants).actions.map(a => a.answer)).toEqual(['Approve Once', 'Deny'])
+    expect(approvalView(grants).remember).toEqual([])
+  })
+
   test('the file guard keeps its own options and says what allowing does', () => {
     const d = approval(['Allow this folder', 'Switch to full access', 'Deny'], 'Allow tool: read\nOutside the workspace: /x/a.ts, /x/b.ts\nAllowing adds /x to this session\'s workspace.')
     const v = approvalView(d)

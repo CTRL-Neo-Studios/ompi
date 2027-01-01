@@ -35,6 +35,7 @@ pub struct RunScope {
 pub struct Opened {
     handle: u64,
     omp_version: String,
+    supports_bash_exclude_from_context: bool,
     /// True when the key already had a live process; `scope` is then the one it runs with.
     reattached: bool,
     #[serde(flatten)]
@@ -468,6 +469,12 @@ async fn omp_json(what: &str, args: &[&str], timeout_secs: u64) -> Res<serde_jso
 }
 
 #[tauri::command]
+pub async fn session_log(file: String, id: String) -> Res<PathBuf> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || sessions::log_path(&agent, &file, &id)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn session_artifacts(file: String) -> Res<Vec<artifacts::Artifact>> {
     let agent = omp::get().await?.info.agent_dir.clone();
     tokio::task::spawn_blocking(move || artifacts::list(&agent, &file)).await.map_err(|e| e.to_string())?
@@ -483,6 +490,24 @@ pub async fn artifact_read(file: String, name: String) -> Res<artifacts::Content
 pub async fn artifact_preview(file: String, name: String) -> Res<artifacts::Content> {
     let agent = omp::get().await?.info.agent_dir.clone();
     tokio::task::spawn_blocking(move || artifacts::preview(&agent, &file, &name)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn artifact_folder(file: String, folder: String, search: bool) -> Res<artifacts::Catalog> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::catalog(&agent, &file, &folder, search)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn artifact_moves(file: String) -> Res<Vec<artifacts::Move>> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::moves(&agent, &file)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn artifact_organize(file: String, action: String, name: String, destination: Option<String>) -> Res<Vec<artifacts::Move>> {
+    let agent = omp::get().await?.info.agent_dir.clone();
+    tokio::task::spawn_blocking(move || artifacts::organize(&agent, &file, &action, &name, destination.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -679,7 +704,8 @@ fn reattach(host: &Host, runs: &Runs, args: &OpenArgs) -> Option<OpenResult> {
     let handle = host.live_handle(&args.run_key)?;
     let omp_version = host.omp_version(handle)?;
     let run = runs.0.lock().get(&args.run_key).copied().unwrap_or(RunScope { scope: args.scope, planning: args.planning, browser: false });
-    Some(OpenResult::Open(Opened { handle, omp_version, reattached: true, run }))
+    let supports_bash_exclude_from_context = host.supports_bash_exclude_from_context(handle);
+    Some(OpenResult::Open(Opened { handle, omp_version, supports_bash_exclude_from_context, reattached: true, run }))
 }
 
 pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: OpenArgs) -> Res<OpenResult> {
@@ -738,8 +764,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         overlays::write_atomic(&off, r#"{"memory":{"backend":"off"}}"#)?;
         configs.push(off.to_string_lossy().into_owned());
     }
-    let ws = overlays::workspace_path(&ctx.data, &args.workspace_id)?;
-    overlays::write_atomic(&ws, &overlays::workspace_body(&args.rules))?;
+    let (grants, restrictions) = overlays::write_workspace(&ctx.data, &args.workspace_id, &args.rules)?;
     let run = overlays::run_path(&ctx.data, &args.run_key)?;
     overlays::write_atomic(&run, &overlays::run_body(args.scope, args.planning, false))?;
     // omp's pages in ompi's window, unless the setting is off (plans/W34-browser-pip.md, W34.D7).
@@ -765,7 +790,7 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         model: args.model,
         api_key: args.api_key,
         extra_dirs: args.extra_dirs,
-        configs: [vec![ws.to_string_lossy().into_owned(), run.to_string_lossy().into_owned()], configs].concat(),
+        configs: [&grants, &run, &restrictions].into_iter().map(|p| p.to_string_lossy().into_owned()).chain(configs).collect(),
         extensions: vec![ctx.bridge],
         owned_files: vec![run],
     };
@@ -800,7 +825,8 @@ pub async fn open_session(host: &Arc<Host>, runs: &Runs, ctx: OpenCtx, args: Ope
         crate::tern::bind(pane, handle);
     }
     runs.0.lock().insert(args.run_key, run);
-    Ok(OpenResult::Open(Opened { handle, omp_version: omp.info.version.clone(), reattached: false, run }))
+    let supports_bash_exclude_from_context = host.supports_bash_exclude_from_context(handle);
+    Ok(OpenResult::Open(Opened { handle, omp_version: omp.info.version.clone(), supports_bash_exclude_from_context, reattached: false, run }))
 }
 
 #[tauri::command]
@@ -968,7 +994,7 @@ pub fn scope_set(app: AppHandle, runs: State<'_, Runs>, run_key: String, scope: 
 }
 
 pub fn set_workspace_rules(data: &Path, workspace_id: &str, rules: &BTreeMap<String, Policy>) -> Res<()> {
-    overlays::write_atomic(&overlays::workspace_path(data, workspace_id)?, &overlays::workspace_body(rules))
+    overlays::write_workspace(data, workspace_id, rules).map(|_| ())
 }
 
 #[tauri::command]

@@ -13,6 +13,7 @@ const KEY: InjectionKey<Session> = Symbol('session')
 const APPROVAL: InjectionKey<(callId: string) => ApprovalDialog | undefined> = Symbol('approval')
 const CREATED: InjectionKey<(name: string, callId: string) => boolean> = Symbol('created')
 const KNOWN: InjectionKey<(name: string) => boolean> = Symbol('known artifact')
+export const ARTIFACT_TIME: InjectionKey<() => number> = Symbol('artifact reference time')
 /** A user message's mention chips by path (plans/W15 §3.2): `MessageItem` provides it, each
  *  `MentionChip` in its bubble reads it. */
 export const MENTION_CHIPS: InjectionKey<(path: string) => Chip | undefined> = Symbol('mention chips')

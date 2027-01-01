@@ -45,6 +45,21 @@ function run(events: SessionEvent[], from: SessionCore = initialCore()): Run {
 const frames = (list: unknown[]): SessionEvent[] => list.map(f => ({ type: 'frame', frame: parseFrame(f) }))
 const started: SessionEvent[] = [{ type: 'starting' }, { type: 'started', activity: 'idle' }]
 
+test('Ask more streams the latest turn and offers only its steering text', () => {
+  const topic = { id: 'topic', question: 'First?', answer: 'One', status: 'complete' }
+  const next = { question: 'Second?', answer: '', status: 'running' }
+  const { state } = run(frames([
+    { type: 'btw_record', record: topic, inject: 'Previous steering' },
+    { type: 'btw_record', record: { ...topic, followUps: [next] } },
+    { type: 'btw_delta', recordId: topic.id, delta: 'Tw' },
+  ]))
+  expect(state.btw).toMatchObject({ id: topic.id, question: 'Second?', answer: 'Tw', status: 'running' })
+  expect(state.btw?.inject).toBeUndefined()
+  const record = { ...topic, followUps: [{ ...next, answer: 'Two', status: 'complete' }] }
+  const done = run(frames([{ type: 'btw_record', record, inject: 'Latest steering' }]), state)
+  expect(done.state.btw).toMatchObject({ id: topic.id, answer: 'Two', status: 'complete', inject: 'Latest steering' })
+})
+
 describe.each(recordings)('replaying %s', (file) => {
   const recorded = framesOf(file)
   const r = run([...started, ...recorded.map(frame => ({ type: 'frame', frame }) as SessionEvent)])

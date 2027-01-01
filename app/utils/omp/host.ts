@@ -50,6 +50,8 @@ export type ArtifactContent
 export interface ArtifactVersion { at: number, agent: string, tool: 'write' | 'edit' | 'user' | 'disk', size: number }
 /** An artifact (a file name in the session's `local/artifacts/`) and its versions, oldest first. */
 export interface ArtifactHistory { name: string, versions: ArtifactVersion[] }
+export interface ArtifactMove { from: string, to: string, calls: string[], at: number }
+export type ArtifactAction = 'create' | 'move' | 'remove'
 
 export type Policy = 'allow' | 'prompt' | 'deny'
 
@@ -57,6 +59,7 @@ export interface Opened {
   handle: number
   /** The executable that started this process, including after a webview reload. */
   ompVersion?: string
+  supportsBashExcludeFromContext?: boolean
   /** The key already had a live process (webview reload); `scope` and `planning` are what it runs with. */
   reattached: boolean
   scope: Scope
@@ -206,7 +209,11 @@ export const host = {
   ompStats: () => invoke<unknown>('omp_stats'),
   /** A year by day and 30 days by model from omp's `stats.db` (runs `omp stats` first to update it). */
   ompHistory: (daysFrom: number, modelsFrom: number) => invoke<unknown>('omp_history', { daysFrom, modelsFrom }),
+  sessionLog: (file: string, id: string) => invoke<string>('session_log', { file, id }),
   artifacts: (file: string) => invoke<Artifact[]>('session_artifacts', { file }),
+  artifactFolder: (file: string, folder: string, search: boolean) => invoke<{ folders: string[], files: Artifact[], history: ArtifactHistory[] }>('artifact_folder', { file, folder, search }),
+  artifactMoves: (file: string) => invoke<ArtifactMove[]>('artifact_moves', { file }),
+  artifactOrganize: (file: string, action: ArtifactAction, name: string, destination?: string) => invoke<ArtifactMove[]>('artifact_organize', { file, action, name, destination }),
   readArtifact: (file: string, name: string) => invoke<ArtifactContent>('artifact_read', { file, name }),
   /** The start of an artifact, for its tile in the Artifacts view (plans/W19 §3.4). */
   artifactPreview: (file: string, name: string) => invoke<ArtifactContent>('artifact_preview', { file, name }),
@@ -314,4 +321,4 @@ export const host = {
 }
 
 /** What a session needs from the host; tests pass a fake. */
-export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession' | 'allowBrowser'>>
+export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession' | 'allowBrowser' | 'artifactMoves' | 'artifactOrganize'>>

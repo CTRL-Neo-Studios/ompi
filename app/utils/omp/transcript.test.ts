@@ -6,6 +6,7 @@ import { ProposeDetails, parseEntries } from './schema'
 import type { Dialog } from './schema'
 import { activePath, buildItems, buildTree, continueTarget, earlierItems, groupItems, labels, newestLeaf, pendingCalls, planModeOnPath, proposedPlanOnPath, rewindable, rewindPlan, stepPlace } from './transcript'
 import { splitAttachments } from './mentions'
+import { artifactAt, permissionKey, replyArtifacts } from './artifacts'
 import type { Item, ToolView, Tree } from './transcript'
 
 const msg = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) => ({
@@ -17,6 +18,18 @@ const msg = (id: string, parentId: string | null, role: string, content: unknown
 })
 
 describe('transcript', () => {
+  test('moves follow the original entry, not the next file with the same name and call id', () => {
+    const create = (id: string, parent: string | null) => msg(id, parent, 'assistant', [{ type: 'toolCall', id: 'call_1', name: 'write', arguments: { path: 'local://artifacts/a.html' } }])
+    const result = (id: string, parent: string, isError: boolean) => msg(id, parent, 'toolResult', [], { toolCallId: 'call_1', toolName: 'write', isError })
+    const tree = buildTree(parseEntries([create('original', null), result('r1', 'original', false), create('second', 'r1'), result('r2', 'second', false), create('third', 'r2'), result('r3', 'third', true)]))
+    const moves = [{ from: 'a.html', to: 'draft/a.html', calls: ['original'], at: 10 }, { from: 'draft', to: 'final', calls: ['original'], at: 20 }]
+    expect(replyArtifacts(buildItems(tree, 'r3', undefined, moves)).map(t => [t.name, t.changes])).toEqual([['final/a.html', 1], ['a.html', 1]])
+    expect(artifactAt('a.html', moves, 5)).toBe('final/a.html')
+    expect(artifactAt('a.html', moves, 15)).toBe('a.html')
+    expect(permissionKey('s', 'final/a.html', moves)).toBe('s#a.html')
+    expect(permissionKey('s', 'a.html', moves)).not.toBe('s#a.html')
+  })
+
   test('follows the active leaf and pairs tool results by id across a branch', () => {
     const entries = parseEntries([
       { type: 'model_change', id: 'm0', parentId: null, timestamp: 't', model: 'a/b' },
@@ -261,6 +274,15 @@ describe('transcript', () => {
       { type: 'custom_message', id: 'm1', parentId: 'u1', timestamp: 't', customType: 'session-move', content: 'moved', display: true, details: { fromCwd: '/p', cwd: '/w/x-1' } },
     ])
     expect(buildItems(buildTree(entries), 'm1').at(-1)).toMatchObject({ kind: 'event', text: 'Moved to /w/x-1', folder: '/w/x-1' })
+  })
+
+  test('only a cut-short shell row’s own numeric log ID counts, never a path printed in output', () => {
+    const output = 'preview\\n[raw output: local://2.log]'
+    for (const [id, truncated, expected] of [['0', true, '0'], ['1', false, undefined], ['../2', true, undefined], [undefined, true, undefined]] as const) {
+      const entries = parseEntries([msg('run', null, 'bashExecution', undefined, { command: 'echo', output, truncated, meta: { truncation: { artifactId: id } } })])
+      const row = buildItems(buildTree(entries), 'run')[0]
+      expect(row).toMatchObject({ kind: 'event', shell: { output, truncated, artifactId: expected } })
+    }
   })
 
   test('a !cmd the user ran through omp is a row with its command, output and how it ended', () => {
