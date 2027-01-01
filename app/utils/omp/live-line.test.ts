@@ -11,7 +11,7 @@ describe('live line', () => {
 
   test('everything true shows, in a fixed order, agents no longer hiding the to-do', () => {
     const parts = liveParts({ context: { percent: 61, compactAt: 70 }, changed: 1, jobs: 2, todo: todo(5, 8), agents: { running: 1, total: 3 }, git: 'Pushing dev' })
-    expect(parts.map(p => p.text)).toEqual(['Pushing dev', '1 of 3 agents running', '5 of 8 done', '2 jobs running', '1 file changed', 'Context 61%, compacts at 70%'])
+    expect(parts.map(p => p.text)).toEqual(['Pushing dev', '1 of 3 agents running', '5 of 8 done', '2 jobs running', '1 file changed', 'Context 61%, threshold 70%'])
   })
 
   test('compaction takes the context slot once, ahead of jobs, even without a usage reading', () => {

@@ -8,7 +8,8 @@ import { DOCUMENT_MARKER, DocumentRange } from './documents'
 import type { FileRead } from './mentions'
 import { reviewOf, taskOutputs } from './review'
 import type { Review } from './review'
-import { titleOf } from './artifacts'
+import { artifactAt, artifactTargets, titleOf } from './artifacts'
+import type { ArtifactMove } from './host'
 import { goalEnd } from './modes'
 
 export type Part
@@ -19,6 +20,8 @@ export type Part
 
 export interface ToolView {
   id: string
+  /** Current paths of previously moved artifacts. Never rewrite the saved tool input. */
+  artifacts?: string[]
   name: string
   args: Record<string, unknown>
   intent?: string
@@ -43,7 +46,15 @@ export interface Siblings {
 }
 
 /** A `!cmd` the user ran through omp: what it printed and how it ended. */
-export interface ShellRun { output: string, exitCode?: number, cancelled: boolean, truncated: boolean, /** `!!`: kept out of the model's context. */ excluded: boolean }
+export interface ShellRun {
+  output: string
+  exitCode?: number
+  cancelled: boolean
+  truncated: boolean
+  artifactId?: string
+  /** `!!`: kept out of the model's context. */
+  excluded: boolean
+}
 
 export type Item
   = | {
@@ -196,7 +207,7 @@ function mediaOf(content: string | readonly UserBlock[]) {
   return media
 }
 
-function assistantParts(content: readonly ContentBlock[], results: Map<string, ToolResult>): Part[] {
+function assistantParts(content: readonly ContentBlock[], results: Map<ContentBlock, ToolResult>, entry: string, moves: readonly ArtifactMove[]): Part[] {
   const parts: Part[] = []
   for (const b of content) {
     switch (b.type) {
@@ -210,9 +221,14 @@ function assistantParts(content: readonly ContentBlock[], results: Map<string, T
         parts.push({ kind: 'image', data: b.data, mimeType: b.mimeType })
         break
       case 'toolCall': {
-        const r = results.get(b.id)
+        const r = results.get(b)
         const status = r ? (r.isError ? 'error' : 'done') : 'running'
-        parts.push({ kind: 'tool', call: { id: b.id, name: b.name, args: b.arguments, intent: b.intent, status, result: r } })
+        const call: ToolView = { id: b.id, name: b.name, args: b.arguments, intent: b.intent, status, result: r }
+        if (moves.length && (b.name === 'write' || b.name === 'edit')) {
+          const targets = artifactTargets(call)
+          if (targets.length) call.artifacts = targets.map(n => artifactAt(n, moves, entry))
+        }
+        parts.push({ kind: 'tool', call })
         break
       }
     }
@@ -281,17 +297,26 @@ export function same(a: unknown, b: unknown): boolean {
  * An item equal to one in `prev` (by entry id) is that object, and when all of them are, `prev`
  * itself: a sync or a branch switch re-renders only what it changed.
  */
-export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): Item[] {
+export function buildItems(tree: Tree, leafId: string | null, prev?: Item[], moves: readonly ArtifactMove[] = []): Item[] {
   const path = activePath(tree, leafId, true)
-  const results = new Map<string, ToolResult>()
+  // Providers sometimes start again at call_1 after a restart.
+  const pending = new Map<string, ContentBlock>()
+  const results = new Map<ContentBlock, ToolResult>()
   /** Background `task` calls whose agents have ended, by call id, and each agent's answer. */
   const jobs = new Map<string, unknown[]>()
   const outputs = new Map<string, string>()
   /** Where the newest compaction on the path starts keeping messages as they are. */
   let kept: { from: string, by: string } | undefined
   for (const e of path) {
-    if (e.type === 'message' && e.message.role === 'toolResult') {
-      results.set(e.message.toolCallId, { content: e.message.content, details: e.message.details, isError: e.message.isError })
+    if (e.type === 'message' && e.message.role === 'assistant') {
+      for (const b of e.message.content) if (b.type === 'toolCall') pending.set(b.id, b)
+    }
+    else if (e.type === 'message' && e.message.role === 'toolResult') {
+      const call = pending.get(e.message.toolCallId)
+      if (call) {
+        results.set(call, { content: e.message.content, details: e.message.details, isError: e.message.isError })
+        pending.delete(e.message.toolCallId)
+      }
       if (e.message.toolName === 'wait' || e.message.toolName === 'task') taskOutputs(textOf(e.message.content), outputs)
     }
     else if (e.type === 'custom' && e.customType === 'job_result') jobs.set(e.toolCallId, e.progress)
@@ -346,14 +371,18 @@ export function buildItems(tree: Tree, leafId: string | null, prev?: Item[]): It
       }
       else if (m.role === 'bashExecution') {
         seenMessage = true
-        items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-square-terminal', text: m.command, shell: { output: m.output, exitCode: m.exitCode, cancelled: m.cancelled, truncated: m.truncated, excluded: m.excludeFromContext } })
+        const shell = {
+          output: m.output, exitCode: m.exitCode, cancelled: m.cancelled, truncated: m.truncated,
+          excluded: m.excludeFromContext, artifactId: m.truncated ? m.meta?.truncation.artifactId : undefined,
+        }
+        items.push({ kind: 'event', entryId: e.id, icon: 'i-lucide-square-terminal', text: m.command, shell })
       }
       else if (m.role === 'assistant') {
         seenMessage = true
         items.push({
           kind: 'assistant',
           entryId: e.id,
-          parts: assistantParts(m.content, results),
+          parts: assistantParts(m.content, results, e.id, moves),
           model: m.model,
           error: m.stopReason === 'error' ? (m.errorMessage ?? 'The model returned an error.') : undefined,
           // shortcut: providers word it differently; the status, else their usual words.

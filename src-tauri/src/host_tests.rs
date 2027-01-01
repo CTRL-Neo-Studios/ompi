@@ -103,6 +103,17 @@ async fn opens_and_negotiates() {
 }
 
 #[tokio::test]
+async fn private_shell_support_belongs_to_the_process_not_the_installed_version() {
+    let host = Arc::new(Host::default());
+    let seen = Arc::new(Seen::default());
+    let supported = host.open(seen.clone(), fake("recordings/omp-19.4.4-turn.jsonl")).await.unwrap();
+    let unknown = host.open(seen, fake("idle.jsonl")).await.unwrap();
+    assert!(host.supports_bash_exclude_from_context(supported));
+    assert!(!host.supports_bash_exclude_from_context(unknown));
+    host.close_all().await;
+}
+
+#[tokio::test]
 async fn owner_follows_the_running_id_not_the_requested_file() {
     let host = Arc::new(Host::default());
     let mut args = fake("recordings/omp-19.4.4-turn.jsonl");
@@ -416,6 +427,7 @@ async fn form_questions_need_input_and_replay_on_attach() {
 
     host.send(h, r#"{"type":"extension_ui_response","id":"f1","values":{"q1":"pg"}}"#.into()).unwrap();
     assert!(!host.status(h).unwrap().needs_input, "answered");
+    assert!(host.send(h, r#"{"type":"extension_ui_response","id":"f1","values":{"q1":"sqlite"}}"#.into()).is_err());
     host.close(h).await;
 }
 

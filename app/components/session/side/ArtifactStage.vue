@@ -12,7 +12,8 @@ import { ask, save } from '@tauri-apps/plugin-dialog'
 import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { Session } from '~/composables/useSession'
 import { background, errorText } from '~/utils/background'
-import { artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, pointPrompt, sourceBlock, titleOf, wrapsByDefault } from '~/utils/omp/artifacts'
+import { artifactTargets, blockedHost, droppedLines, kindOf, pageMessage, permissionKey, pointPrompt, sourceBlock, titleOf, wrapsByDefault } from '~/utils/omp/artifacts'
+import { baseName, parentOf } from '~/utils/paths'
 import { host } from '~/utils/omp/host'
 import type { ArtifactPlace } from '~/utils/side-tabs'
 import { draftTail } from '~/utils/omp/live'
@@ -27,12 +28,18 @@ import type { Thread } from '~/utils/omp/comments'
 /** `active`: its tab is the one shown in the sidebar (plans/W20-sidebar-tabs.md §3.2). */
 const props = defineProps<{ session: Session, name: string, path: string, active: boolean, place: ArtifactPlace, sourceRequest?: number }>()
 /** `needs`: something here waits on the user, which marks the artifact's tab. */
-const emit = defineEmits<{ needs: [on: boolean] }>()
+const emit = defineEmits<{ needs: [on: boolean], parent: [] }>()
 const toast = useToast()
 const report = useReport()()
 
 const kind = computed(() => kindOf(props.name))
 const { versions, index, content, error, newest, text: editorText, pending: unsaved, saving, saveError, keptAt, edit, flush, load, cancelRead, restore, discard } = useArtifactFile(props.session, props.name, report)
+watch(keptAt, (i, _, cleanup) => {
+  if (i === undefined) return
+  const name = props.name
+  props.session.artifactConflicts.add(name)
+  cleanup(() => props.session.artifactConflicts.delete(name))
+}, { flush: 'sync' })
 const place = toRaw(props.place)
 place.editor ??= {}
 const coordinates = shallowRef<ArtifactPlace>(place)
@@ -199,8 +206,8 @@ const front = computed(() => tabs.activeSession.value === props.session)
 const livePage = computed(() => kind.value === 'page' && !showSource.value && front.value && props.active && !!content.value && !writing.value && !unsaved.value && !error.value)
 /** Hosts the user let each page load from, by session file and artifact (D3). */
 const allowedHosts = useLocalStorage<Record<string, string[]>>('ompi:artifact-hosts', {})
-const hostsKey = computed(() => `${props.session.sessionFile.value}#${props.name}`)
-const hosts = computed(() => allowedHosts.value[hostsKey.value] ?? [])
+const hostsKey = computed(() => permissionKey(props.session.sessionFile.value ?? '', props.name, props.session.artifactMoves.value))
+const hosts = computed(() => props.session.artifactReady.value ? allowedHosts.value[hostsKey.value] ?? [] : [])
 const pageError = ref('')
 const pageUrl = ref<string>()
 const frame = useTemplateRef<HTMLIFrameElement>('frame')
@@ -438,7 +445,7 @@ async function saveAs(): Promise<void> {
   const file = props.session.sessionFile.value
   // A document can also go out as a web page, its Markdown drawn (§3.2).
   const filters = kind.value === 'document' ? [{ name: 'Markdown', extensions: ['md'] }, { name: 'Web page', extensions: ['html'] }] : undefined
-  const dest = await save({ defaultPath: props.name, title: 'Save artifact', filters })
+  const dest = await save({ defaultPath: baseName(props.name), title: 'Save artifact', filters })
   if (!file || !dest) return
   const page = kind.value === 'document' && /\.html?$/i.test(dest) ? htmlPage(titleOf(props.name), await documentHtml(text.value)) : undefined
   await host.artifactSave(file, props.name, index.value, dest, page)
@@ -449,7 +456,7 @@ async function savePng(scale: number): Promise<void> {
   const file = props.session.sessionFile.value
   const src = image.value
   if (!file || !src) return
-  const dest = await save({ defaultPath: props.name.replace(/\.svg$/i, scale === 1 ? '.png' : `@${scale}x.png`), title: 'Save as PNG', filters: [{ name: 'PNG', extensions: ['png'] }] })
+  const dest = await save({ defaultPath: baseName(props.name).replace(/\.svg$/i, scale === 1 ? '.png' : `@${scale}x.png`), title: 'Save as PNG', filters: [{ name: 'PNG', extensions: ['png'] }] })
   if (!dest) return
   await host.artifactSave(file, props.name, index.value, dest, undefined, pngBase64(await rasterize(src, scale)))
   toast.add({ title: 'Saved', description: dest, icon: 'i-lucide-check' })
@@ -481,6 +488,18 @@ const menu = computed<DropdownMenuItem[][]>(() => [
   >
     <header class="flex flex-wrap items-center gap-1 px-2 pb-2">
       <div class="flex min-w-0 basis-full items-center gap-2 px-1.5 pb-0.5 text-xs">
+        <UButton
+          size="xs"
+          variant="link"
+          color="neutral"
+          icon="i-lucide-folder-up"
+          class="max-w-1/3 truncate p-0"
+          :title="`Show in ${parentOf(name) || 'Artifacts'}`"
+          :aria-label="`Show in ${parentOf(name) || 'Artifacts'}`"
+          @click="emit('parent')"
+        >
+          <span class="truncate">{{ parentOf(name) || 'Artifacts' }}</span>
+        </UButton>
         <span
           role="status"
           class="shrink-0 font-medium"

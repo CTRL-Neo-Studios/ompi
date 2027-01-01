@@ -29,6 +29,9 @@ const OMPI_HANDLED = new Set(['plan', 'new', 'fork', 'tree', 'branch', 'rewind',
  *  `/marketplace` its Find part (plans/W22). With arguments they go to omp as typed. */
 const BARE_LOCAL = new Set(['wt', 'worktree', 'move', 'cd', 'plugins', 'plugin', 'marketplace'])
 
+// Added after 19.4, or bundled but disabled: an unrecognized command becomes a model prompt.
+const NEEDS_LIVE_COMMAND = /^(?:reload|refresh|cd|text-tools|sampling|dose|perf|review)$/
+
 /** omp builtins that have run only in its terminal UI. Consulted only for a command omp's live
  *  list (`get_available_commands`, which holds just what runs over RPC) does not name, so a
  *  newer omp that adds one over RPC gets it sent. */
@@ -78,6 +81,9 @@ export function routeSlash(text: string, restricted: boolean, fromOmp: readonly 
   let local: Routed = { kind: 'send' }
   let nested = false
   while (input) {
+    if ((restricted || nested) && input.startsWith('!!') && shellCommand(input, false)?.exclude) {
+      return refuse('Run !! commands directly in the session without attachments. Nothing was sent.')
+    }
     const marker = /^(?:<ATT id="\d+">|\[Image #\d+\]|\?{2,})\s*/i.exec(input)
     if (marker) {
       input = input.slice(marker[0].length)
@@ -105,9 +111,16 @@ export function routeSlash(text: string, restricted: boolean, fromOmp: readonly 
       if (name === 'handoff' && !fromOmp.some(c => c.name === token && c.source === 'builtin')) {
         return refuse('This session does not offer /handoff. To save a local brief, use Save handoff in the menu of Session › Context.')
       }
-      if (busy && name === 'reload') return refuse('Wait for the session to be idle before reloading.')
+      const command = fromOmp.find(c => c.name === token || c.aliases?.includes(token))
+      const needsLive = NEEDS_LIVE_COMMAND.test(name)
+      if (!command && (needsLive || fromOmp.some(c => c.name.toLowerCase() === name || c.aliases?.some(a => a.toLowerCase() === name)))) {
+        return refuse(`Not sent. This session does not offer /${token} as typed. Choose a command from the / menu.`)
+      }
+      if (command && !text.startsWith('/')) return refuse('Not sent. Start the command with / at the beginning of the message.')
+      if (needsLive && (nested || restricted)) return restrictedCommand
+      if (busy && (name === 'reload' || name === 'refresh')) return refuse('Wait for the session to be idle before reloading.')
       if (!TUI_ONLY.has(name) && name !== 'precise' && name !== 'reload-plugins') break
-      if (fromOmp.some(c => c.name === token || c.aliases?.includes(token))) {
+      if (command) {
         if (busy && (name === 'precise' || name === 'reload-plugins')) return refuse('Wait for the session to be idle before running this command.')
         break
       }

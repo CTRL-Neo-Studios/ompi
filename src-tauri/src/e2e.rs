@@ -283,6 +283,10 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
     match cmd.as_str() {
         "omp_info" => to_value(commands::omp_info().await?),
         "omp_check_update" => to_value(commands::omp_check_update().await?),
+        "omp_setup_plan" => to_value(commands::omp_setup_plan().await?),
+        "omp_setup_start" => to_value(commands::omp_setup_start(arg(&args, "kind")?).await?),
+        "omp_setup_state" => to_value(commands::omp_setup_state().await?),
+        "omp_setup_stop" => to_value(commands::omp_setup_stop().await?),
         "collab_list" => match collab_home() {
             Some(home) => to_value(crate::collab::list(Some(&home)).await?),
             None => Ok(json!([])),
@@ -376,6 +380,9 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
         "session_artifacts" => to_value(commands::session_artifacts(arg(&args, "file")?).await?),
         "artifact_read" => to_value(commands::artifact_read(arg(&args, "file")?, arg(&args, "name")?).await?),
         "artifact_preview" => to_value(commands::artifact_preview(arg(&args, "file")?, arg(&args, "name")?).await?),
+        "artifact_folder" => to_value(commands::artifact_folder(arg(&args, "file")?, arg(&args, "folder")?, arg(&args, "search")?).await?),
+        "artifact_moves" => to_value(commands::artifact_moves(arg(&args, "file")?).await?),
+        "artifact_organize" => to_value(commands::artifact_organize(arg(&args, "file")?, arg(&args, "action")?, arg(&args, "name")?, arg(&args, "destination")?).await?),
         "artifact_history" => to_value(commands::artifact_history(arg(&args, "file")?, arg(&args, "name")?).await?),
         "artifact_version" => to_value(commands::artifact_version(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?).await?),
         "artifact_save" => to_value(commands::artifact_save(arg(&args, "file")?, arg(&args, "name")?, arg(&args, "index")?, arg(&args, "dest")?, arg(&args, "converted")?, arg(&args, "picture")?).await?),
@@ -430,6 +437,7 @@ async fn dispatch(s: &Server, out: &mpsc::UnboundedSender<String>, cmd: String, 
             Ok(Value::Null)
         }
         "session_status" => to_value(host.status(arg(&args, "handle")?)),
+        "session_log" => to_value(commands::session_log(arg(&args, "file")?, arg(&args, "id")?).await?),
         "session_send" => {
             host.send(arg(&args, "handle")?, arg(&args, "frame")?)?;
             Ok(Value::Null)

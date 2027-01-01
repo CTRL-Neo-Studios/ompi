@@ -5,6 +5,7 @@
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
+import { parentOf } from '~/utils/paths'
 
 const props = defineProps<{
   name: string
@@ -48,7 +49,7 @@ function menu(): MenuItems {
             class="spin work-flow"
             aria-hidden="true"
           />
-          <span class="truncate">{{ note }}</span>
+          <span class="truncate">{{ parentOf(name) ? `${parentOf(name)} · ${note}` : note }}</span>
         </span>
       </span>
     </button>

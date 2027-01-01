@@ -16,7 +16,7 @@ const btw = computed(() => props.session.btw.value)
 const open = computed(() => (!!btw.value && !btw.value.closed) || earlier.value)
 const running = computed(() => btw.value?.status === 'running')
 
-const past = ref<{ id: string, question: string, answer: string }[]>()
+const past = shallowRef<Awaited<ReturnType<Session['sideHistory']>>>()
 const picked = ref<string>()
 watch(earlier, async (on) => {
   picked.value = undefined
@@ -89,11 +89,27 @@ function close(): void {
           >
             {{ r.question }}
           </button>
-          <OmpMarkdown
+          <div
             v-if="picked === r.id"
-            :value="r.answer"
-            class="mb-2 px-1 text-sm text-default *:my-1.5"
-          />
+            class="mb-2 px-1 text-sm"
+          >
+            <OmpMarkdown
+              :value="r.answer"
+              class="text-default *:my-1.5"
+            />
+            <template
+              v-for="(turn, i) in r.followUps"
+              :key="i"
+            >
+              <p class="font-medium text-highlighted">
+                ? {{ turn.question }}
+              </p>
+              <OmpMarkdown
+                :value="turn.answer"
+                class="text-default *:my-1.5"
+              />
+            </template>
+          </div>
         </div>
       </div>
     </template>

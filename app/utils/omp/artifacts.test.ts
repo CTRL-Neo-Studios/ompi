@@ -7,13 +7,17 @@ const view = (name: string, args: object, status: ToolView['status'] = 'done', i
   ({ id: 'c', name, args: args as Record<string, unknown>, status, result: { content: [], isError } })
 
 describe('artifact names', () => {
-  test('only plain files directly in local://artifacts/ are artifacts', () => {
+  test('nested paths stay relative and every component is safe', () => {
     expect(artifactOfUrl('local://artifacts/pomodoro-timer.html')).toBe('pomodoro-timer.html')
-    for (const url of ['local://PLAN.md', 'local://artifacts/', 'local://artifacts/sub/x.html', 'local://artifacts/.hidden', 'artifacts/x.html', '/w/local/artifacts/x.html', 'local://artifacts/..'])
+    expect(artifactOfUrl('local://artifacts/sub/x.html')).toBe('sub/x.html')
+    for (const url of ['local://PLAN.md', 'local://artifacts/', 'local://artifacts/sub/../x.html', 'local://artifacts/.hidden', 'artifacts/x.html', '/w/local/artifacts/x.html', 'local://artifacts/..', 'local://artifacts/sub//x', 'local://artifacts/a/.hidden/x', 'local://artifacts/C:/x', 'local://artifacts/sub\\x'])
       expect(artifactOfUrl(url)).toBeUndefined()
     expect(artifactOfListing('local/artifacts/chart.html')).toBe('chart.html')
     expect(artifactOfListing('local/PLAN.md')).toBeUndefined()
-    expect(artifactOfListing('local/artifacts/sub/x.html')).toBeUndefined()
+    expect(artifactOfListing('local/artifacts/sub/x.html')).toBe('sub/x.html')
+    expect(artifactTargets(view('edit', { input: '@@:open local://artifacts/June/notes.md\n@@:open local://artifacts/May/notes.md' }))).toEqual(['June/notes.md', 'May/notes.md'])
+    expect(titleOf('a.b/June/notes.md')).toBe('Notes')
+    expect(artifactPath('C:\\a\\s\\x.jsonl', 'June/notes.md')).toBe('C:\\a\\s\\x\\local\\artifacts\\June\\notes.md')
   })
 
   test('an artifact\'s file is spelled as its session\'s file', () => {

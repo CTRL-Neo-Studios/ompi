@@ -14,6 +14,15 @@ const ui = z.discriminatedUnion('method', [
   z.object({ method: z.literal('open_url'), id: z.string(), url: z.string(), launchUrl: z.string().optional(), instructions: z.string().optional() }),
 ])
 
+const sideTurn = z.object({
+  question: z.string().catch(''),
+  answer: z.string().catch(''),
+  status: z.string().catch('running'),
+  error: z.string().optional(),
+})
+const sideRecord = sideTurn.extend({ id: z.string(), followUps: z.array(sideTurn).optional() })
+export const SideHistory = z.object({ records: z.array(sideRecord) })
+
 const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('response'), id: z.string().optional(), command: z.string(), success: z.boolean(), data: z.unknown().optional(), error: z.string().optional() }),
   z.object({ type: z.literal('agent_start') }),
@@ -56,7 +65,7 @@ const events = z.discriminatedUnion('type', [
   z.object({ type: z.literal('manual_compaction_start') }),
   z.object({ type: z.literal('manual_compaction_end'), result: z.unknown().optional() }),
   // A side question (omp's `btw`, plans/W42 §3.7): its record on each change, its answer between.
-  z.object({ type: z.literal('btw_record'), record: z.object({ id: z.string(), question: z.string().catch(''), answer: z.string().catch(''), status: z.string().catch('running'), inject: z.string().optional().catch(undefined), error: z.string().optional().catch(undefined) }) }),
+  z.object({ type: z.literal('btw_record'), record: sideRecord, inject: z.string().optional() }),
   z.object({ type: z.literal('btw_delta'), recordId: z.string(), delta: z.string().catch('') }),
   // A goal's every change, the agent's own included; `null` once it is gone (plans/W43 §3.2).
   z.object({ type: z.literal('goal_updated'), goal: Goal.nullable().catch(null) }),

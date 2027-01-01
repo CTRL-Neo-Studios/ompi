@@ -13,7 +13,8 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import type { BrowserTab, Session } from '~/composables/useSession'
 import { viewHandled } from '~/composables/useUi'
 import type { DiffWhere, SideView } from '~/composables/useUi'
-import { KIND_ICON, artifactPath, kindOf, titleOf } from '~/utils/omp/artifacts'
+import { KIND_ICON, artifactPath, kindOf, relocated, titleOf } from '~/utils/omp/artifacts'
+import type { ArtifactAction } from '~/utils/omp/host'
 import { chordMap, kbds } from '~/utils/shortcuts'
 import type { ShortcutId } from '~/utils/shortcuts'
 import { openArtifact, parkedArtifacts, shownAfterClose, stepTab } from '~/utils/side-tabs'
@@ -24,7 +25,7 @@ import { ghTrouble, shortRef } from '~/utils/omp/repo'
 import { gitKey, locateGit, repoTarget } from '~/utils/omp/pulls'
 import type { GitLocation, PullTarget } from '~/utils/omp/pulls'
 import type { IssueState, PullState } from '~/utils/omp/repo'
-import { baseName, inside } from '~/utils/paths'
+import { baseName, inside, parentOf } from '~/utils/paths'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 
 const props = defineProps<{ session: Session, floating: boolean, tab: object }>()
@@ -59,7 +60,7 @@ onBeforeUnmount(() => {
   if (files.length) parkedArtifacts.set(props.tab, { files, shown: files.find(t => t.name === shown.value)?.name })
 })
 const toast = useToast()
-/** A browser tab's key: a `/` can't be in an artifact's name, so the two never meet. */
+/** A leading slash is reserved for non-artifact tabs. */
 const BROWSER = '/browser/'
 const browserKey = (name: string) => BROWSER + name
 /** A plugin view's tab key (plans/W24-creator-mode.md §3.4): `/view/<plugin>/<id>`. */
@@ -101,7 +102,7 @@ const ISSUE_ICON: Record<IssueState, { icon: string, class: string, word: string
 /** A tab's icon, its icon's colour, its name in the strip, and the word its tooltip adds. */
 function tabLook(key: string): { icon: string, class: string, title: string, word?: string } {
   const t = gitTab(key)
-  if (!t) return { icon: KIND_ICON[kindOf(key)], class: '', title: titleOf(key) }
+  if (!t) return { icon: KIND_ICON[kindOf(key)], class: '', title: parentOf(key) ? `${titleOf(key)} · ${parentOf(key)}` : titleOf(key) }
   const l = looks.get(key)
   if (t.kind === 'pull') {
     const n = Number(t.arg)
@@ -276,6 +277,25 @@ function show(key: string, quiet = false): void {
 /** Artifacts whose stage has something waiting on the user (a page's errors, omp's comments):
  *  their tabs are marked. A stage says so again when it mounts. */
 const needs = reactive(new Set<string>())
+const locationRequest = shallowRef<{ folder: string, seq: number }>()
+function browseParent(name: string) {
+  locationRequest.value = { folder: parentOf(name), seq: (locationRequest.value?.seq ?? 0) + 1 }
+  open('artifacts')
+}
+
+async function organize(action: ArtifactAction, name: string, destination?: string) {
+  const file = props.session.sessionFile.value
+  await props.session.organizeArtifact(action, name, destination)
+  if (action !== 'move' || !destination || !file || file !== props.session.sessionFile.value) return
+  for (const tab of staged.value) {
+    const next = relocated(tab.name, name, destination)
+    if (next === tab.name) continue
+    if (needs.delete(tab.name)) needs.add(next)
+    if (shown.value === tab.name) shown.value = next
+    tab.name = next
+    tab.path = artifactPath(file, next)
+  }
+}
 async function close(name: string): Promise<void> {
   if (name.startsWith(BROWSER)) {
     const tab = browserTabs.value.find(t => browserKey(t.name) === name)
@@ -577,6 +597,7 @@ defineShortcuts(chordMap('Sidebar', {
           :place="a.place!"
           :source-request="sourceRequest?.name === a.name ? sourceRequest.seq : undefined"
           :active="!folded && shown === a.name"
+          @parent="browseParent(a.name)"
           @needs="on => (on ? needs.add(a.name) : needs.delete(a.name))"
         />
         <!-- A Git tab scrolls itself, what it is and its actions kept at the top (W47 §3.2, W49). -->
@@ -644,7 +665,10 @@ defineShortcuts(chordMap('Sidebar', {
           v-fade-edges
           class="body"
         >
-          <OverviewPanel :session="session" />
+          <OverviewPanel
+            :session="session"
+            :active="lit(undefined, 'overview') && visibility === 'visible'"
+          />
         </div>
         <div
           v-if="visited.has('agents')"
@@ -670,6 +694,8 @@ defineShortcuts(chordMap('Sidebar', {
         >
           <ArtifactsPanel
             :session="session"
+            :organize="organize"
+            :location="locationRequest"
             :active="!folded && !shown && view === 'artifacts'"
             @open="open('artifact', $event.name)"
           />

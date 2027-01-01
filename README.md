@@ -2,7 +2,9 @@
 
 A desktop app for [omp](https://omp.sh), built with Nuxt 4, Nuxt UI 4 and Tauri 2. It runs your installed `omp` (19.4.0 or later), so it uses your existing logins, config, MCP servers and sessions. Sessions you start here show up in the omp TUI and vice versa.
 
-In **Settings → About**, **Check for omp updates** checks the selected installation without installing anything. For installations managed by Tern, ompi checks the latest stable release on npm; update through Tern. After updating, choose **Check again** to refresh the detected version. Open sessions keep the version they started with.
+If omp isn't installed, ompi offers **Install omp** ([plans/W84-install-omp.md](plans/W84-install-omp.md)): it runs omp's own installer, about 350 MB, with its progress and **Stop**. An omp older than ompi needs is updated the same way.
+
+In **Settings → About**, **Check for omp updates** looks for a newer omp and **Update omp** installs it. An omp managed by Tern is updated through Tern. Open sessions keep the version they started with. On macOS and Linux, if a terminal doesn't find `omp` yet, About has the line that fixes it.
 
 **Interface first, commands second.** ([AGENTS.md](AGENTS.md))
 
@@ -10,7 +12,7 @@ In **Settings → About**, **Check for omp updates** checks the selected install
 
 ## Requirements
 
-- omp 19.4.0 or later on your login shell's `PATH` (or set `OMPI_OMP_PATH`). On Windows, omp's installer (`irm https://omp.sh/install.ps1 | iex` in PowerShell) puts it on `PATH`; ompi also looks in the installer's folder, bun's and npm's.
+- omp 19.4.0 or later. ompi uses the first on your login shell's `PATH`, then looks where omp is usually installed: its own installer's folder, bun's, npm's, and Homebrew's and Cargo's on macOS and Linux. To install it yourself, run `curl -fsSL https://omp.sh/install | sh`, or on Windows `irm https://omp.sh/install.ps1 | iex` in PowerShell. Pick another one in **Settings → About**, or set `OMPI_OMP_PATH`.
 - Bun, and Rust 1.82 or later via rustup. On Windows, Rust's MSVC toolchain with Visual Studio's C++ build tools, and Git.
 
 On Windows 10 and 11 the installer isn't code-signed: SmartScreen warns before it runs ("More info", then "Run anyway").
@@ -39,6 +41,7 @@ For performance runs in the app's own webview, see "Reproduce" in [plans/PERFORM
 ```bash
 bun run test        # bun test app + cargo test
 bun run typecheck
+bun run test:contract  # full compatibility checks need omp 19.9.1+; OMPI_OMP selects it
 ```
 
 ### In a browser, end to end
@@ -61,6 +64,9 @@ The macOS app is signed with `~/.tauri/ompi-codesign.p12`, a self-signed certifi
 
 ## How it works
 
+- **[omp 19.9.1](plans/W85-omp-19-9-1.md)** reports the automatic compaction threshold for the active model. The context meter, attachment preview and near-full warning use it. Older versions keep an estimate. Long `!` and `!!` commands offer **Open the full output** when omp saved a log. `!!` runs only if omp confirms it can exclude the command from the model's context; the local transcript still records it.
+- **[Artifact folders](plans/W86-artifact-folders.md)** belong to one conversation, not the project. In **Artifacts**, choose **New folder…** or open a folder and ask omp to create something there. Use the item menu to move a file or folder, rename a folder or remove an empty one. Move through ompi to keep versions, comments and old chat links together. Pages still need to be self-contained.
+
 - **One omp process per open session tab**, run as `omp --mode rpc-ui` and owned by Rust (`src-tauri/src/host.rs`). Processes survive webview reloads; unanswered approvals are replayed when the tab reattaches. Idle background sessions are stopped after 10 minutes and resume on demand.
 - **Access scopes** (Always ask / Write / Full access) are omp `--config` overlay files ompi writes; omp picks up changes live. "Always allow `<tool>` here" writes a per-workspace overlay.
 - **The bridge** (`src-tauri/resources/ompi-bridge.ts`) is a small omp extension loaded into each process. It adds what omp's RPC protocol lacks: plan mode, branching inside a session file, assistant-message edits, labels and a context breakdown. It uses omp internals, so `hello` reports which features the installed omp supports and the UI hides the rest.
@@ -82,7 +88,7 @@ The macOS app is signed with `~/.tauri/ompi-codesign.p12`, a self-signed certifi
 - **What a turn did** ([W78](plans/W78-calmer-workspace.md)): under a finished reply, **3 files changed** opens the review, and beside it are the tests, linters, type checks and builds omp ran, by their command: `bun test` passed, or failed. Only recorded exit codes count. “Before the last edit” means files changed after it ran. Click one to open the command and its output. A check still running, in the background or run by a subagent isn't mentioned.
 - **Coming back** ([W79](plans/W79-whats-new-and-quick-looks.md)): after a minute or more away from a conversation, a line says **New since 14:32** above the first reply you haven't seen. The view stays where you left it; if the line is above it, a button by the composer goes there. With several replies the line adds up their number, the files changed and the check that matters most. It goes when you send a message.
 - **Files and commits in a reply** open when it is clear which one is meant: a path in the project, a short name of the one file omp touched by that name, or a commit git knows. Click `src/a.ts:42` to open it at that line. Rest the pointer on it, or reach it with Tab, for a look at a dozen lines; Escape closes the look and nothing else. Other names stay plain text.
-- **Focus mode** ([W80](plans/W80-focus-mode.md)): the button beside the bell, or ⌘⇧B, leaves only the conversation. Rest the pointer at the top for the tabs and header, at the left for your sessions. Requests still show; sessions that only finished wait in the bell's list. Leaving puts your layout back.
+- **Focus mode** ([W80](plans/W80-focus-mode.md)): the button beside the bell, or ⌘⇧B, leaves only the conversation. Rest the pointer at the top for the tabs and header, at the left for your sessions, at the right for the details' icons. Requests still show; sessions that only finished wait in the bell's list. Leaving puts your layout back.
 - **omp's browser window**: while omp works in a page, it shows live over the conversation. **Enlarge** fills the conversation with it, and it stays until you make it small or hide it. **…** opens it in the sidebar or your own browser.
 - **Make room…** in Session › Context, or on the live line when the context is nearly full: summarise older messages with a method you choose and a note of what to keep, or drop old tool output, pictures or thinking. During a turn it waits for the turn to end. Settings › omp settings › Context sets the order omp tries by itself.
 - **What fills it** in Session › Context shows where the room went: tool output by tool, and everything else. Click **Tool output** to make room by dropping it.

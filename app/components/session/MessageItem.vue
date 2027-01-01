@@ -12,7 +12,7 @@ import { isInterruptedAbort } from '~/utils/omp/recovery'
 import type { Version } from '~/utils/omp/types'
 import { routeSlash, typedCommand } from '~/utils/omp/slash'
 import { mentionChip } from '~/utils/omp/mentions'
-import { MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
+import { ARTIFACT_TIME, MENTION_CHIPS, keepArtifactNames } from '~/composables/useSessionHere'
 import { editHandled } from '~/composables/useUi'
 import { bubbleMarkdown } from '~/utils/composer-markdown'
 import { vMenu } from '~/utils/menus'
@@ -63,7 +63,10 @@ const chipFor = (path: string) => (props.item.kind === 'user' ? mentionChip(prop
 provide(MENTION_CHIPS, chipFor)
 // What the user wrote stays as written: only omp's words name artifacts by their titles.
 if (props.item.kind === 'user') keepArtifactNames()
-else provideFileLinks(props.session)
+else {
+  provideFileLinks(props.session)
+  if (props.item.kind === 'assistant') provide(ARTIFACT_TIME, () => props.item.kind === 'assistant' ? Date.parse(props.item.time) : NaN)
+}
 const hasChip = (path: string) => !!chipFor(path)
 async function forgetMemory(id: string): Promise<void> {
   try {
@@ -284,7 +287,13 @@ async function arm(e: Event) {
       v-if="item.shell.truncated"
       class="mt-1 text-xs text-dimmed"
     >
-      Cut short: omp kept the end of the output.
+      Cut short<template v-if="item.shell.artifactId && session.sessionFile.value">
+        ·
+        <OutputLog
+          :id="item.shell.artifactId"
+          :file="session.sessionFile.value"
+        />
+      </template>
     </p>
   </div>
   <!-- An advisor's notes (plans/W43-modes.md §3.4): concerns and blockers stand out, nits stay quiet. -->

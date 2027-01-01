@@ -35,6 +35,13 @@ const resumePicker = ref(false)
 /** omp exits at start when no provider gives it a model (`sdk.ts`): "No default model selected",
  *  or none matching `enabledModels`. The way out is signing in, so the alert offers Accounts. */
 const noModel = computed(() => /^No default model selected|^No model available matching/m.test(session.value.exit.value ?? ''))
+/** It couldn't start for want of a usable omp (`omp::discover`, `open_session`). Once there is one
+ *  the session shown starts by itself. */
+const lacksOmp = computed(() => session.value.phase.value === 'exited' && /^omp (not found|\S+ is too old)/.test(session.value.exit.value ?? ''))
+const { need: needsOmp } = useOmpSetup()
+watch(() => lacksOmp.value && !needsOmp.value && !ws.loading.value && tabs.activeId.value === props.tab.id, (ready) => {
+  if (ready) background(() => session.value.ensureRunning(), report)
+})
 
 // Background tabs stay mounted (hidden), so each shortcut checks this is the active tab.
 const report = useReport()()
@@ -170,37 +177,17 @@ function showCrew() {
   openView('agents')
 }
 
-// Where omp compacts, in percent of the window, for the live line's context part. The point comes
-// from the bridge's context breakdown (as Overview's), read after a turn once context is past half
-// the window. ponytail: a bridge call per turn past half; a compaction point in `get_state`
-// would replace it.
-const usage = computed(() => session.value.state.value?.contextUsage)
-const usedPercent = computed(() => (usage.value?.contextWindow ? Math.round((usage.value.tokens / usage.value.contextWindow) * 100) : undefined))
-const compactAt = ref<number>()
-watch([
-  () => (usedPercent.value ?? 0) >= 50,
-  () => usage.value?.contextWindow,
-  () => session.value.phase.value === 'idle',
-  () => session.value.handle.value,
-  () => session.value.state.value?.model?.id,
-  () => session.value.state.value?.model?.provider,
-], async ([past, limit, idle, handle, id, provider], previous, cleanup) => {
-  const s = session.value
-  if (!past || limit !== previous[1] || handle !== previous[3] || id !== previous[4] || provider !== previous[5]) compactAt.value = undefined
-  if (!past || !idle || !s.caps.value.context) return
-  let stale = false
-  cleanup(() => {
-    stale = true
-  })
-  const b = await s.contextBreakdown().catch(() => undefined)
-  if (stale || b?.contextWindow !== limit) return
-  const keep = b && !b.unavailable ? b.autoCompactBufferTokens : 0
-  compactAt.value = b && keep && keep < b.contextWindow ? Math.round(((b.contextWindow - keep) / b.contextWindow) * 100) : undefined
-}, { immediate: true })
-
 // Cached tabs keep running jobs, but only a visible countdown needs a clock.
 const visibility = useDocumentVisibility()
 const visible = computed(() => tabs.activeId.value === props.tab.id && visibility.value === 'visible')
+// Only older sessions need a breakdown to estimate the threshold, and only past half full.
+const figures = computed(() => session.value.figures.value)
+watchEffect(() => {
+  const f = figures.value
+  if (f?.legacy && f.available && visible.value && session.value.phase.value === 'idle' && (f.percent.value ?? 0) >= 50) {
+    void f.breakdown().catch(() => undefined)
+  }
+})
 const liveNow = ref(Date.now())
 watch(() => {
   if (!visible.value || resolved.openAgent.value) return 0
@@ -260,7 +247,7 @@ const live = computed(() => (session.value.openAgent.value
       loop: session.value.loop.value && loopLine(session.value.loop.value, liveNow.value),
       changed: turnChanged.value.length,
       compacting: compacting.value,
-      context: usedPercent.value === undefined ? undefined : { percent: usedPercent.value, compactAt: compactAt.value },
+      context: figures.value?.percent.value === undefined ? undefined : { percent: figures.value.percent.value, compactAt: figures.value.threshold.value?.percent },
       room: !!session.value.roomNext.value,
     })))
 const strip = computed(() => live.value.length > 0)
@@ -418,9 +405,16 @@ watch(
     :ui="{ root: 'min-h-0', body: 'p-0 sm:p-0 overscroll-none overflow-x-hidden [overflow-anchor:none] scroll-pt-[calc(var(--ui-header-height)+1rem)]' }"
   >
     <template #body>
-      <UContainer class="flex flex-1 flex-col gap-4 sm:gap-6">
+      <UContainer
+        class="flex flex-1 flex-col gap-4 sm:gap-6"
+        :class="{ 'max-w-4xl': !atStart }"
+      >
+        <OmpSetup
+          v-if="lacksOmp && needsOmp"
+          class="mt-[calc(var(--ui-header-height)+0.5rem)]"
+        />
         <UAlert
-          v-if="!session.readOnly.value && session.phase.value === 'exited' && session.exit.value"
+          v-else-if="!session.readOnly.value && session.phase.value === 'exited' && session.exit.value"
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
@@ -784,11 +778,13 @@ watch(
   /* Outside the centering calculation: late history and the first keystroke never move the editor. */
   .start-extra { position: absolute; inset: calc(100% - 1rem) 0 auto; margin: 0; }
 }
+/* The conversation is wider than what is written in: these keep the start page's width. */
+.crew, .island { width: 100%; max-width: 44rem; margin-inline: auto; }
 /* The live line begins 36px into the blur, regardless of the editor's height. */
 .live-backdrop { background: linear-gradient(transparent, var(--blur-tint) 36px); }
 .to-end-enter-active, .to-end-leave-active { transition: opacity .15s ease-out, translate .15s ease-out; }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; translate: 0 4px; }
-.crew { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
+.crew { display: flex; align-items: center; gap: 8px; padding: 4px 8px 7px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; color: var(--ui-text-muted); animation: crew-in .18s var(--ease-out); }
 .crew .part { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; text-align: left; white-space: nowrap; transition: color .15s ease-out; }
 .crew .part.lead { flex: 0 1 auto; min-width: auto; }
 :root[data-preset="digitization"] .crew .compress {

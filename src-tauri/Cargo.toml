@@ -1,6 +1,6 @@
 [package]
 name = "ompi"
-version = "1.0.0-beta.4"
+version = "1.0.0-beta.5"
 description = "An app interface for the omp harness."
 edition = "2021"
 rust-version = "1.90"
@@ -54,6 +54,13 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2.4.0"
 portable-pty = "0.9.0"
+
+# Exclusive rename: a destination that appears during an artifact move must never be replaced.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 # omp's browser as web views in ompi's window (plans/W34-browser-pip.md, `src/tern/mac.rs`).
 # The same crates and versions wry already builds the main web view with.

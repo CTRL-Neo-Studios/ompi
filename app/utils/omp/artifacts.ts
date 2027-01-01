@@ -3,7 +3,8 @@
 // title, and which tool calls made or changed one. Versions come from Rust (`artifact_history`).
 import type { AgentStep } from './agents'
 import type { Item, ToolView } from './transcript'
-import { join } from '../paths'
+import type { ArtifactMove } from './host'
+import { baseName, join } from '../paths'
 
 export type ArtifactKind = 'page' | 'document' | 'image' | 'table' | 'code'
 
@@ -11,7 +12,7 @@ const IMAGES: Record<string, true> = { svg: true, png: true, jpg: true, jpeg: tr
 
 /** What an artifact shows as, by its extension. */
 export function kindOf(name: string): ArtifactKind {
-  const ext = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+  const ext = /\.([^./]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
   if (ext === 'html' || ext === 'htm') return 'page'
   if (ext === 'md') return 'document'
   if (IMAGES[ext]) return 'image'
@@ -24,12 +25,13 @@ export const KIND_ICON: Record<ArtifactKind, string> = { page: 'i-lucide-app-win
 
 /** Where an artifact is on disk: the session's folder is its file without `.jsonl` (omp's
  *  layout), its artifacts in `local/artifacts`, joined with the separator the file uses. */
-export const artifactPath = (sessionFile: string, name: string): string => ['local', 'artifacts', name].reduce(join, sessionFile.replace(/\.jsonl$/, ''))
+export const artifactPath = (sessionFile: string, name: string): string => ['local', 'artifacts', ...name.split('/')].reduce(join, sessionFile.replace(/\.jsonl$/, ''))
 
 /** A file name made readable: `theme-token-map.html` → "Theme token map", `REST_vs_GraphQL.md`
  *  → "REST vs GraphQL", `pomodoroTimer.html` → "Pomodoro timer". A word with two capitals or more
  *  stays as written; a camelCase name splits. */
 export function titleOf(name: string): string {
+  name = baseName(name)
   const words = name.replace(/\.[^.]+$/, '').split(/[-_\s]+/).flatMap(w => (/^[a-z][a-z0-9]*[A-Z]/.test(w) ? w.split(/(?=[A-Z])/) : [w])).filter(Boolean)
   const title = words.map(w => (/[A-Z].*[A-Z]/.test(w) ? w : w.toLowerCase())).join(' ')
   return title.charAt(0).toUpperCase() + title.slice(1) || name
@@ -39,7 +41,7 @@ export function titleOf(name: string): string {
 const LANGS: Record<string, string> = { htm: 'html', md: 'markdown', yml: 'yaml', sh: 'bash', zsh: 'bash', mjs: 'js', cjs: 'js', mts: 'ts', cts: 'ts' }
 
 export function languageOf(name: string): string {
-  const ext = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+  const ext = /\.([^./]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
   return LANGS[ext] ?? ext
 }
 
@@ -126,26 +128,52 @@ export function pointPrompt(url: string, el: PickedElement): string {
 const UNWRAPPED: Record<string, true> = { js: true, mjs: true, jsx: true, ts: true, tsx: true, css: true, json: true }
 export const wrapsByDefault = (name: string): boolean => !UNWRAPPED[name.split('.').pop()?.toLowerCase() ?? '']
 
-const plainName = (name: string): string | undefined => (name && !/[/\\]/.test(name) && !name.startsWith('.') ? name : undefined)
+/** Same component rules in Rust, the bridge and the page. Only native results use backslashes. */
+export function artifactName(name: string): string | undefined {
+  if (name.split('/').every(p => p && !p.startsWith('.') && !/[\\:\p{Cc}]/u.test(p))) return name
+}
 
-/** The artifact a `local://` URL names: a plain file directly in `local://artifacts/`. */
+export function relocated(name: string, from: string, to: string): string {
+  return name === from || name.startsWith(`${from}/`) ? to + name.slice(from.length) : name
+}
+
+/** Tool rows use the saved assistant entry id. Inline references use the message's time. */
+export function artifactAt(name: string, moves: readonly ArtifactMove[], entry: string | number): string {
+  for (const m of moves) {
+    if (typeof entry === 'number' ? entry <= m.at : m.calls.includes(entry)) name = relocated(name, m.from, m.to)
+  }
+  return name
+}
+
+/** Page permissions follow the file, never a new file that reuses its old URL. */
+export function permissionKey(file: string, name: string, moves: readonly ArtifactMove[]): string {
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const { from, to } = moves[i]!
+    if (name === from || name.startsWith(`${from}/`)) return JSON.stringify([file, name, i])
+    name = relocated(name, to, from)
+  }
+  return `${file}#${name}`
+}
+
+/** An artifact URL names the exact file, relative to this conversation. */
 export function artifactOfUrl(url: string): string | undefined {
-  return url.startsWith('local://artifacts/') ? plainName(url.slice('local://artifacts/'.length)) : undefined
+  return url.startsWith('local://artifacts/') ? artifactName(url.slice('local://artifacts/'.length)) : undefined
 }
 
 /** The artifact a file in the session folder listing (`local/artifacts/x.html`) is. */
 export function artifactOfListing(name: string): string | undefined {
-  return name.startsWith('local/artifacts/') ? plainName(name.slice('local/artifacts/'.length)) : undefined
+  return name.startsWith('local/artifacts/') ? artifactName(name.slice('local/artifacts/'.length)) : undefined
 }
 
-/** The files a hashline `edit`'s input targets, one per `[path#TAG]` header line. */
+/** Current edit headers and the hashline format in older sessions. */
 export function editTargets(input: string): string[] {
-  return [...input.matchAll(/^\[(.+)#[^#\]]+\]$/gm)].map(m => m[1]!)
+  return [...input.matchAll(/^(?:@@:open (.+)|\[(.+)#[^#\]]+\])$/gm)].map(m => (m[1] ?? m[2])!)
 }
 
 /** Artifacts a `write` or `edit` call targets, from its arguments alone (while it runs too).
  *  A `write` names its path; a hashline `edit` only its input's headers. */
-export function artifactTargets(call: Pick<ToolView, 'name' | 'args'>): string[] {
+export function artifactTargets(call: Pick<ToolView, 'name' | 'args' | 'artifacts'>): string[] {
+  if (call.artifacts) return call.artifacts
   const { path, input } = call.args
   const urls = call.name === 'write' ? [path] : call.name === 'edit' ? [...(typeof input === 'string' ? editTargets(input) : []), path] : []
   return [...new Set(urls.flatMap(u => (typeof u === 'string' ? artifactOfUrl(u) ?? [] : [])))]

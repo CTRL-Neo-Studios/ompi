@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { useSettings } from '~/composables/useSettings'
 import { fit } from './fit'
 import { OwnershipError } from './ownership'
-import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, OwnershipBlock, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
+import type { ComputerPermissions, HostStatus, McpProbe, McpServer, MemoryRow, OmpCandidate, OmpConfigEntry, OmpInfo, OmpSetupState, OwnershipBlock, Scope, SearchHit, SessionMeta, SessionsChanged, StorageReport, Version } from './types'
 import type { CommentEvent } from './comments'
 import type { ModelOverride, ModelWindow } from './model-context'
 import type { CollabAccess, CollabRoom } from './collab'
@@ -50,6 +50,8 @@ export type ArtifactContent
 export interface ArtifactVersion { at: number, agent: string, tool: 'write' | 'edit' | 'user' | 'disk', size: number }
 /** An artifact (a file name in the session's `local/artifacts/`) and its versions, oldest first. */
 export interface ArtifactHistory { name: string, versions: ArtifactVersion[] }
+export interface ArtifactMove { from: string, to: string, calls: string[], at: number }
+export type ArtifactAction = 'create' | 'move' | 'remove'
 
 export type Policy = 'allow' | 'prompt' | 'deny'
 
@@ -57,6 +59,7 @@ export interface Opened {
   handle: number
   /** The executable that started this process, including after a webview reload. */
   ompVersion?: string
+  supportsBashExcludeFromContext?: boolean
   /** The key already had a live process (webview reload); `scope` and `planning` are what it runs with. */
   reattached: boolean
   scope: Scope
@@ -96,9 +99,16 @@ export const host = {
   /** Look for omp again, after it was installed or updated. */
   ompRedetect: () => invoke<OmpInfo>('omp_redetect'),
   ompCheckUpdate: () => invoke<{ kind: 'current' } | { kind: 'available', version: string } | { kind: 'managed', manager: string, latest: string }>('omp_check_update'),
+  /** Where omp would be installed, and its size when known. */
+  ompSetupPlan: () => invoke<{ dir: string, bytes: number | null }>('omp_setup_plan'),
+  /** Install or update omp in the background; joins one that runs already. */
+  ompSetupStart: (kind: 'install' | 'update') => invoke('omp_setup_start', { kind }),
+  ompSetupState: () => invoke<OmpSetupState>('omp_setup_state'),
+  /** Resolves once it has stopped and its unfinished file is gone. */
+  ompSetupStop: () => invoke('omp_setup_stop'),
   /** Every omp install found (PATH, then the usual places), with versions. */
   ompCandidates: () => invoke<OmpCandidate[]>('omp_candidates'),
-  /** Run this omp from now on; `null` goes back to the first on PATH. */
+  /** Run this omp from now on; `null` goes back to the one ompi finds itself. */
   ompChoose: (path: string | null) => invoke<OmpInfo>('omp_choose', { path }),
   /** `deleteEmpty`: also delete sessions nothing was asked in, untouched for a day. */
   sessionList: (deleteEmpty = false) => invoke<SessionMeta[]>('session_list', { deleteEmpty }),
@@ -199,7 +209,11 @@ export const host = {
   ompStats: () => invoke<unknown>('omp_stats'),
   /** A year by day and 30 days by model from omp's `stats.db` (runs `omp stats` first to update it). */
   ompHistory: (daysFrom: number, modelsFrom: number) => invoke<unknown>('omp_history', { daysFrom, modelsFrom }),
+  sessionLog: (file: string, id: string) => invoke<string>('session_log', { file, id }),
   artifacts: (file: string) => invoke<Artifact[]>('session_artifacts', { file }),
+  artifactFolder: (file: string, folder: string, search: boolean) => invoke<{ folders: string[], files: Artifact[], history: ArtifactHistory[] }>('artifact_folder', { file, folder, search }),
+  artifactMoves: (file: string) => invoke<ArtifactMove[]>('artifact_moves', { file }),
+  artifactOrganize: (file: string, action: ArtifactAction, name: string, destination?: string) => invoke<ArtifactMove[]>('artifact_organize', { file, action, name, destination }),
   readArtifact: (file: string, name: string) => invoke<ArtifactContent>('artifact_read', { file, name }),
   /** The start of an artifact, for its tile in the Artifacts view (plans/W19 §3.4). */
   artifactPreview: (file: string, name: string) => invoke<ArtifactContent>('artifact_preview', { file, name }),
@@ -307,4 +321,4 @@ export const host = {
 }
 
 /** What a session needs from the host; tests pass a fake. */
-export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession' | 'allowBrowser'>>
+export type HostApi = Pick<typeof host, 'open' | 'close' | 'status' | 'attach' | 'setVisible' | 'refreshFile' | 'readPlan' | 'sessionPage' | 'setScope' | 'send' | 'request'> & Partial<Pick<typeof host, 'checkSession' | 'verifySession' | 'allowBrowser' | 'artifactMoves' | 'artifactOrganize'>>

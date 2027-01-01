@@ -411,8 +411,11 @@ function onFrame(before: SessionCore, f: Frame, at: number): Step {
       return step({ ...s, compacting: false }, ...(f.result ? [{ type: 'reload' }, { type: 'refresh-state' }] as const : []))
     // A side question (plans/W42 §3.7): omp's record each time its state changes, the answer's
     // text in between. Only the question asked here is followed.
-    case 'btw_record':
-      return step({ ...s, btw: { id: f.record.id, question: f.record.question, answer: f.record.answer, status: f.record.status, inject: f.record.inject, error: f.record.error, closed: s.btw?.id === f.record.id && s.btw.closed } })
+    case 'btw_record': {
+      const { id, followUps } = f.record
+      const { question, answer, status, error } = followUps?.at(-1) ?? f.record
+      return step({ ...s, btw: { id, question, answer, status, error, inject: f.inject, closed: s.btw?.id === id && s.btw.closed } })
+    }
     case 'btw_delta':
       return step(s.btw?.id === f.recordId ? { ...s, btw: { ...s.btw, answer: s.btw.answer + f.delta } } : s)
     case 'auto_retry_start':

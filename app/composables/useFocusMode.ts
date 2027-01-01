@@ -1,6 +1,7 @@
 // Focus mode (plans/W80-focus-mode.md): only the conversation, over the user's layout and without
 // changing it. `ui.focus` is the switch; it counts over a conversation, not on Home or Settings.
-// The pointer resting at the top edge brings the tabs and header back, at the left the sessions.
+// The pointer resting at the top edge brings the tabs and header back, at the left the sessions,
+// and where the details' strip of icons sits, that.
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useTabs } from './useTabs'
@@ -8,6 +9,8 @@ import { useUi } from './useUi'
 
 export const focusing = computed(() => useUi().focus.value && useTabs().active.value?.kind === 'session')
 
+/** The details' strip of icons, at the window's right edge. */
+export const STRIP = 40
 /** The row of tabs, and it with the header under it; the edge, and the sessions with their gap. */
 const TABS = 44
 const HEAD = 86
@@ -45,7 +48,7 @@ export function useEdges(): void {
     timer = setTimeout(() => {
       timer = undefined
       // A menu opened from what is shown reaches out of it.
-      if (!to && document.querySelector('[role="menu"], .nav-surface[data-state="open"]')) return stop()
+      if (!to && document.querySelector('[role="menu"], .nav-surface[data-state="open"], .strip-tab-label')) return stop()
       ui.peek.value = to
     }, to ? REST_MS : LEAVE_MS)
   }
@@ -58,7 +61,7 @@ export function useEdges(): void {
       if (!inSide) return
       held = false
     }
-    aim(y < (at === 'top' ? HEAD : TABS) ? 'top' : inSide ? 'left' : undefined)
+    aim(y < (at === 'top' ? HEAD : TABS) ? 'top' : inSide ? 'left' : x >= innerWidth - STRIP ? 'right' : undefined)
   }, { passive: true })
   useEventListener(document.documentElement, 'pointerleave', () => focusing.value && !held && aim(undefined))
   watch([focusing, tabs.activeId], () => {

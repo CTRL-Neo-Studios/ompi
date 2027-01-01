@@ -28,7 +28,7 @@ pub enum Policy {
 /// Tools that run code or act outside the working tree. Prompted while planning because
 /// omp's plan-mode guard only blocks `write`/`edit`. Not `bash`: the clamped Write mode already
 /// asks before exec-tier commands, and an override would also prompt the read-tier `propose`.
-const PLAN_GATED_TOOLS: &[&str] = &["eval", "browser", "task", "computer"];
+const PLAN_GATED_TOOLS: &[&str] = &["eval", "media", "browser", "task", "computer"];
 
 pub fn dir(app_data: &Path) -> PathBuf {
     app_data.join("overlays")
@@ -61,12 +61,31 @@ fn safe_key(k: &str) -> Result<&str, String> {
     }
 }
 
-/// Per-workspace per-tool policies, e.g. "Always allow bash in this workspace".
-pub fn workspace_body(rules: &BTreeMap<String, Policy>) -> String {
-    serde_json::json!({ "tools": { "approval": rules } }).to_string()
+/// omp merges the overlays in order. Planning can narrow a workspace grant, but its
+/// prompt must never replace a denial. Keep restrictions last, including on live updates.
+pub fn write_workspace(data: &Path, id: &str, rules: &BTreeMap<String, Policy>) -> Result<(PathBuf, PathBuf), String> {
+    let grants = workspace_path(data, id)?;
+    let restrictions = grants.with_extension("restrictions.yml");
+    let mut allow = BTreeMap::new();
+    let mut require = BTreeMap::new();
+    for (tool, policy) in rules {
+        if *policy == Policy::Allow {
+            allow.insert(tool, policy);
+        } else {
+            require.insert(tool.as_str(), *policy);
+        }
+    }
+    // 19.9's single media key covers more than either legacy tool. Ask afresh rather
+    // than extending a grant or silently losing a restriction. Never edit stored rules.
+    if ["generate_image", "tts"].iter().any(|tool| rules.contains_key(*tool)) && !rules.contains_key("media") {
+        require.insert("media", Policy::Prompt);
+    }
+    write_atomic(&grants, &serde_json::json!({ "tools": { "approval": allow } }).to_string())?;
+    write_atomic(&restrictions, &serde_json::json!({ "tools": { "approval": require } }).to_string())?;
+    Ok((grants, restrictions))
 }
 
-/// Per-session mode, loaded after the workspace overlay so it wins.
+/// Per-session mode, loaded between the workspace grants and restrictions.
 /// While planning, Full access is clamped to Write and executable tools are prompted.
 /// `task.structured` is on so omp's reviewers report findings through `yield`, as data ompi
 /// draws (plans/W17-review.md, W17.D8); off, they report in free text.
@@ -124,6 +143,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::Yolo, true, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "write");
         assert_eq!(v["tools"]["approval"]["eval"], "prompt");
+        assert_eq!(v["tools"]["approval"]["media"], "prompt");
         assert!(v["tools"]["approval"].get("bash").is_none(), "an override would prompt `propose` too");
         let v: serde_json::Value = serde_json::from_str(&run_body(Scope::AlwaysAsk, true, false)).unwrap();
         assert_eq!(v["tools"]["approvalMode"], "always-ask", "planning never loosens a stricter scope");
@@ -136,6 +156,21 @@ mod tests {
         assert_eq!(v["tools"]["intentTracing"], true, "each call says what it is for");
         assert_eq!(v["compaction"]["idleEnabled"], false, "the recap's scheduler doesn't compact by itself");
         assert_eq!(v["goal"]["continuationModes"], serde_json::json!(["interactive", "rpc"]), "a goal goes on by itself under ompi");
+    }
+
+    #[test]
+    fn old_media_rules_stay_scoped_and_live_denials_win_over_plan_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rules = BTreeMap::from([("generate_image".into(), Policy::Allow), ("tts".into(), Policy::Deny)]);
+        let (before, after) = write_workspace(dir.path(), "work", &rules).unwrap();
+        let policies = |p: &Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["tools"]["approval"].clone();
+        assert_eq!(policies(&before), serde_json::json!({"generate_image":"allow"}));
+        assert_eq!(policies(&after), serde_json::json!({"media":"prompt", "tts":"deny"}));
+        rules.insert("media".into(), Policy::Deny);
+        write_workspace(dir.path(), "work", &rules).unwrap();
+        assert_eq!(policies(&after)["media"], "deny");
+        write_workspace(dir.path(), "work", &BTreeMap::new()).unwrap();
+        assert_eq!(policies(&after), serde_json::json!({}));
     }
 
     #[test]

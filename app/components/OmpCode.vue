@@ -10,11 +10,12 @@
 import { LazyFilePreview, ProseA, ProseCode } from '#components'
 import MentionChip from '~/components/session/MentionChip.vue'
 import LinkChip from '~/components/session/LinkChip.vue'
-import { titleOf } from '~/utils/omp/artifacts'
+import { artifactAt, titleOf } from '~/utils/omp/artifacts'
+import { ARTIFACT_TIME } from '~/composables/useSessionHere'
 import { copyItem, revealItem, vMenu } from '~/utils/menus'
 import type { MenuItems } from '~/utils/menus'
 import { vLook } from '~/utils/looks'
-import { baseName, isAbsolute, join, sameFolder } from '~/utils/paths'
+import { baseName, isAbsolute, join, parentOf, sameFolder } from '~/utils/paths'
 import { linkPieces } from '~/utils/omp/mention-kinds'
 
 defineOptions({ inheritAttrs: false })
@@ -22,6 +23,12 @@ const props = defineProps<{ math?: string, display?: boolean, mention?: string, 
 const linkPiece = computed(() => (props.link === undefined ? undefined : linkPieces(props.link).find(p => typeof p !== 'string')))
 const known = useArtifactKnown()
 const session = useSessionHere()
+const at = inject(ARTIFACT_TIME, undefined)
+const target = computed(() => {
+  if (!props.artifact) return
+  const name = at && session ? artifactAt(props.artifact, session.artifactMoves.value, at()) : props.artifact
+  return known(name) ? name : undefined
+})
 const links = useFileLinks()
 const named = computed(() => (props.names === undefined ? undefined : links?.(props.names)))
 const overlay = useOverlay()
@@ -83,14 +90,14 @@ watch(() => [props.math, props.display] as const, async ([latex, display]) => {
   />
   <!-- eslint-enable vue/no-v-html -->
   <button
-    v-else-if="artifact !== undefined && known(artifact)"
-    v-menu="() => artifactOpenItems(artifact!)"
+    v-else-if="target"
+    v-menu="() => artifactOpenItems(target!)"
     type="button"
     class="art-link"
-    :title="`Open ${artifact}`"
-    @click="openView('artifact', artifact)"
+    :title="`Open ${target}`"
+    @click="openView('artifact', target)"
   >
-    {{ titleOf(artifact) }}
+    {{ parentOf(target) ? `${parentOf(target)} › ${titleOf(target)}` : titleOf(target) }}
   </button>
   <!-- Not a button: WebKit leaves a button's words out of a selection. -->
   <a

@@ -9,7 +9,7 @@ import type { ContextBreakdown } from '~/utils/omp/types'
 import type { SessionStats } from '~/utils/omp/usage'
 import type { GitStatus } from '~/utils/omp/git'
 import { sameFolder, tilde } from '~/utils/paths'
-import { contextDots, contextParts, messagesSplit } from '~/utils/omp/sidebar'
+import { contextDots, contextParts } from '~/utils/omp/sidebar'
 import type { MessagesSplit } from '~/utils/omp/sidebar'
 import { callsLabel } from '~/utils/omp/tools'
 import { activePath } from '~/utils/omp/transcript'
@@ -19,7 +19,7 @@ import type { LanguageServer } from '~/utils/omp/servers'
 import { openPath } from '@tauri-apps/plugin-opener'
 import { advisorState } from '~/utils/omp/modes'
 
-const props = defineProps<{ session: Session }>()
+const props = defineProps<{ session: Session, active: boolean }>()
 const todo = computed(() => todoSummary(props.session.todos.value))
 const toast = useToast()
 
@@ -28,38 +28,14 @@ const project = computed(() => props.session.target.project?.())
 const workspace = computed(() => ws.byId(props.session.target.workspaceId))
 const folders = useProjectFolders()
 
-const breakdown = ref<ContextBreakdown>()
-const usage = computed(() => props.session.state.value?.contextUsage)
-const model = computed(() => props.session.state.value?.model)
-const capacityHere = computed(() => usage.value?.contextWindow ?? model.value?.contextWindow)
-const revision = useState('omp-model-revision', () => 0)
-watch([revision, () => props.session.handle.value, () => props.session.phase.value, () => props.session.items.value.length,
-  () => props.session.items.value[0]?.entryId,
-  () => model.value?.provider, () => model.value?.id, capacityHere], async (_, __, cleanup) => {
-  const s = props.session
-  breakdown.value = undefined
-  if (!s.caps.value.context || s.handle.value === undefined || s.phase.value !== 'idle') return
-  let stale = false
-  cleanup(() => {
-    stale = true
-  })
-  const result = await s.contextBreakdown().catch(() => undefined)
-  if (!stale && (!capacityHere.value || capacityHere.value === result?.contextWindow)) breakdown.value = result
-}, { immediate: true })
-const detailed = computed(() => (breakdown.value && !breakdown.value.unavailable ? breakdown.value : undefined))
-const capacity = computed(() => capacityHere.value ?? detailed.value?.contextWindow ?? 0)
-const parts = computed(() => (detailed.value ? contextParts(detailed.value) : []))
-const used = computed(() => (detailed.value ? parts.value.reduce((n, p) => n + p.tokens, 0) : usage.value?.tokens ?? 0))
-// Returning to standard context can put the conversation over the limit. Cap the bar, not the number.
-const percent = computed(() => (capacity.value ? Math.round((used.value / capacity.value) * 100) : 0))
-/** Where omp compacts on its own: the window less the room it keeps for that. */
-const compactAt = computed(() => {
-  const keep = detailed.value?.autoCompactBufferTokens
-  if (!keep || !capacity.value || keep >= capacity.value) return undefined
-  const tokens = capacity.value - keep
-  return { tokens, percent: Math.round((tokens / capacity.value) * 100) }
-})
-const dots = computed(() => contextDots(parts.value.length ? parts.value : [{ tokens: used.value }], capacity.value))
+const figures = computed(() => props.session.figures.value)
+const capacity = computed(() => figures.value?.capacity)
+const used = computed(() => figures.value?.used.value)
+const percent = computed(() => figures.value?.percent.value)
+const compactAt = computed(() => figures.value?.threshold.value)
+const detailed = shallowRef<ContextBreakdown>()
+const parts = computed(() => detailed.value ? contextParts(detailed.value) : [])
+const dots = computed(() => contextDots(parts.value.length ? parts.value : [{ tokens: used.value! }], capacity.value!))
 // Each filled dot takes the field's colour where it sits, the newest hottest (§5).
 const field = useField()
 const filledCount = computed(() => dots.value.filter(d => d.filled).length)
@@ -72,18 +48,31 @@ const dotColour = (i: number) => {
 const pick = ref<number>()
 /** The breakdown rows are reference: shown on request. */
 const breakdownShown = ref(false)
-/** What Messages hold, asked for only while the rows are open (plans/W83). */
-const split = ref<MessagesSplit>()
-watch([detailed, breakdownShown], async ([b, shown], _, cleanup) => {
-  split.value = undefined
-  if (!b || !shown) return
+const split = shallowRef<MessagesSplit>()
+// omp may scale the public total to the provider's usage but not the individual tools.
+const output = computed(() => detailed.value?.toolOutput ?? split.value?.output)
+const unavailable = ref('')
+// The panel stays mounted when hidden. Folding Context unmounts its slot, including Make room.
+const roomButton = useTemplateRef<{ $el: HTMLElement }>('roomButton')
+watch([figures, () => props.active && !!roomButton.value, () => props.session.phase.value, breakdownShown], async ([f, active, phase, shown], _, cleanup) => {
+  detailed.value = split.value = undefined
+  unavailable.value = ''
+  if (!active || !f?.available || phase !== 'idle' || (!shown && !f.legacy)) return
   let stale = false
   cleanup(() => {
     stale = true
   })
-  const more = await props.session.contextBreakdown(true).catch(() => undefined)
-  if (!stale && more) split.value = messagesSplit(more)
-})
+  try {
+    const b = await f.breakdown()
+    if (stale || !shown) return
+    detailed.value = b
+    const more = await f.split(b).catch(() => undefined)
+    if (!stale) split.value = more
+  }
+  catch (e) {
+    if (!stale) unavailable.value = errorText(e)
+  }
+}, { immediate: true })
 const compactions = computed(() => (breakdownShown.value ? activePath(props.session.tree.value, props.session.leafId.value).filter(e => e.type === 'compaction') : []))
 const jobs = computed(() => props.session.jobs.value)
 const agentsRunning = computed(() => props.session.agents.value.filter(a => a.status === 'running').length)
@@ -113,7 +102,6 @@ const roomOpen = ref(false)
 /** What Make room opens to drop. */
 const roomDrop = ref<string>()
 watch(roomOpen, open => open || (roomDrop.value = undefined))
-const roomButton = useTemplateRef<{ $el: HTMLElement }>('roomButton')
 function dropOutput() {
   // The form hangs from this button, and would leave a small window along with it.
   roomButton.value?.$el.scrollIntoView({ block: 'nearest' })
@@ -236,7 +224,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 
     <ContextActions :session="session">
       <div
-        v-if="capacity"
+        v-if="capacity && used !== undefined && percent !== undefined"
         class="plain"
       >
         <div class="kv">
@@ -252,7 +240,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
         </div>
       </div>
       <div
-        v-if="capacity"
+        v-if="capacity && used !== undefined && percent !== undefined"
         class="micro"
       >
         <div class="big">
@@ -267,11 +255,17 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           <i
             v-for="(d, i) in dots"
             :key="i"
-            :class="{ f: d.filled, at: compactAt && i === compactAt.percent - 1 }"
+            :class="{ f: d.filled, at: compactAt && i === Math.round(compactAt.percent) - 1 }"
             :data-part="d.part"
             :style="d.filled && field.on.value ? { background: dotColour(i) } : undefined"
           />
         </div>
+      </div>
+      <div
+        v-else-if="capacity || used !== undefined"
+        class="num text-dimmed"
+      >
+        {{ capacity ? `${k(capacity)} input limit` : `${k(used!)} used` }}
       </div>
       <template v-if="detailed && breakdownShown">
         <template
@@ -285,24 +279,24 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           >
             <span>{{ p.label }}</span><span class="num">{{ k(p.tokens) }}</span>
           </div>
-          <template v-if="split && p.label === 'Messages'">
+          <template v-if="output && p.label === 'Messages'">
             <button
               type="button"
               class="kv sub hover:text-highlighted"
               title="Make room by dropping old tool output"
               @click="dropOutput"
             >
-              <span>Tool output</span><span class="num">≈ {{ k(split.output) }}</span>
+              <span>Tool output</span><span class="num">≈ {{ k(output) }}</span>
             </button>
             <div
-              v-for="t in split.tools"
+              v-for="t in split?.tools"
               :key="t.name"
               class="kv sub deep text-dimmed"
             >
               <span class="truncate">{{ callsLabel(t.name) }} · <span class="num">{{ t.calls }}</span></span><span class="num">{{ k(t.tokens) }}</span>
             </div>
             <div
-              v-if="split.others"
+              v-if="split?.others"
               class="kv sub deep text-dimmed"
             >
               <span>{{ split.others.count }} more tools</span><span class="num">{{ k(split.others.tokens) }}</span>
@@ -311,24 +305,10 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
               class="kv sub"
               title="Your messages, omp’s replies, its thinking and its calls"
             >
-              <span>Everything else</span><span class="num">≈ {{ k(split.rest) }}</span>
+              <span>Everything else</span><span class="num">≈ {{ k(p.tokens - output) }}</span>
             </div>
           </template>
         </template>
-        <div
-          v-if="compactAt"
-          class="kv text-dimmed"
-          title="omp summarises the conversation on its own when the context reaches this. Change it in Settings › omp settings."
-        >
-          <span>Compacts at</span><span class="num">{{ k(compactAt.tokens) }} · {{ compactAt.percent }}%</span>
-        </div>
-        <div
-          v-else-if="detailed.autoCompactBufferTokens"
-          class="kv text-dimmed"
-          title="Kept free so omp can compact the conversation before the window fills"
-        >
-          <span>Kept for compaction</span><span class="num">{{ k(detailed.autoCompactBufferTokens) }}</span>
-        </div>
         <div class="kv">
           <span>Free</span><span class="num">{{ k(detailed.freeTokens) }}</span>
         </div>
@@ -342,8 +322,21 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           Compacted {{ compactions.length === 1 ? 'once' : `${compactions.length} times` }}{{ session.partial.value ? ' or more' : '' }}
         </button>
       </template>
+      <div
+        v-if="compactAt && breakdownShown"
+        class="kv text-dimmed"
+        title="At this threshold omp may compact the conversation or switch to a larger model."
+      >
+        <span>Threshold</span><span class="num">{{ k(compactAt.tokens) }} · {{ compactAt.percent }}%</span>
+      </div>
+      <p
+        v-if="breakdownShown && !detailed && figures?.available"
+        class="side-note mt-1"
+      >
+        {{ unavailable ? `No breakdown: ${unavailable}` : session.phase.value === 'idle' ? 'Reading context…' : 'Available after this turn.' }}
+      </p>
       <button
-        v-if="detailed"
+        v-if="figures?.available"
         type="button"
         class="side-note mt-1 flex items-center gap-1 hover:text-highlighted"
         :aria-expanded="breakdownShown"
@@ -355,12 +348,6 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
           :class="{ 'rotate-90': breakdownShown }"
         />
       </button>
-      <p
-        v-else-if="breakdown?.unavailable"
-        class="side-note mt-1"
-      >
-        No breakdown: {{ breakdown.unavailable }}
-      </p>
       <UPopover
         v-model:open="roomOpen"
         :content="{ align: 'start' }"
@@ -545,7 +532,7 @@ const SERVER_DOT = { ok: 'bg-success', busy: 'bg-info', off: 'bg-(--ui-border-ac
 .kv.sub.deep { padding-left: 24px; font-size: 12.5px; }
 .kv.part:hover > :first-child { color: var(--ui-text-highlighted); }
 .meter { position: relative; height: 4px; margin: 6px 0 8px; border-radius: 2px; background: var(--ui-bg-accented); }
-/* Where omp compacts: a tick on the bar, a ring on that percent's dot. */
+/* The threshold: a tick on the bar, a ring on that percent's dot. */
 .meter s { position: absolute; top: -3px; bottom: -3px; width: 1.5px; border-radius: 1px; background: var(--ui-text-muted); }
 .matrix i.at { box-shadow: 0 0 0 1.5px var(--ui-bg), 0 0 0 2.5px var(--ui-text-muted); }
 .meter i { display: block; height: 100%; border-radius: 2px; background: var(--ui-text-highlighted); transition: width .22s var(--ease-out); }

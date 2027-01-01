@@ -3,7 +3,6 @@
 // Context, and from the live line's context part.
 import type { Session } from '~/composables/useSession'
 import { roomDrops, roomMethods } from '~/utils/omp/room'
-import { messagesSplit } from '~/utils/omp/sidebar'
 import { errorText } from '~/utils/background'
 import { openView } from '~/composables/useUi'
 
@@ -28,9 +27,16 @@ const wait = computed(() => !props.session.roomFree.value)
 // How much tool output there is, not what a drop frees: that can be more, with the thinking around
 // it, or less (plans/W83-what-fills-the-context.md §10). Thinking and pictures have no figure that holds.
 const output = ref<number>()
-if (props.session.caps.value.context) {
-  void props.session.contextBreakdown(true).then(b => (output.value = messagesSplit(b)?.output), () => undefined)
-}
+watch([() => props.session.figures.value, how, what], async ([f, mode, choice], _, cleanup) => {
+  output.value = undefined
+  if (!f?.available || mode !== 'drop' || choice !== 'elide') return
+  let stale = false
+  cleanup(() => {
+    stale = true
+  })
+  const result = await f.output().catch(() => undefined)
+  if (!stale) output.value = result
+}, { immediate: true })
 const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 0 })
 const dropHelp = computed(() => (what.value === 'elide' && output.value ? `${dropped.value?.description} Tool output is about ${tokens.format(output.value).toLowerCase()} tokens now.` : dropped.value?.description))
 

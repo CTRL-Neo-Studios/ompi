@@ -11,6 +11,7 @@ W67. [§8](#8-slash-commands-where-each-one-goes) is the new command inventory. 
 notes used 19.4.5 and 19.4.7; the dated findings below describe those versions unless updated.
 This is a backlog, not the order of work. That lives in [the roadmap](../ROADMAP.md).
 W81 ran the contract tests on 19.8.12 and read the release notes since 19.8.4.
+[W85](../plans/W85-omp-19-9-1.md) checks compatibility through 19.9.1, including approvals, context and saved shell output. Switching a running session's model preset remains separate from editing defaults in Settings.
 
 **Where to look for more:** <https://omp.sh/docs> (added at the user's word, 6 December 2026),
 source at <https://github.com/can1357/oh-my-pi/tree/main/docs>. It covers everything omp does,
@@ -42,8 +43,8 @@ Smaller requests that aren't missing omp features have plans of their own: `plan
   the chat, each in a sidebar tab of its own (W20), with every version, and each kind has its
   tool: a Markdown editor with comments both
   ways, a grid, a page's sizes, console and Point at…, an image's zoom and PNG export, a code
-  editor. The user's edits are saved, versioned and told to omp. The Artifacts tab is a grid of
-  them with previews, then every other file in the session's folder.
+  editor. The user's edits are saved, versioned and told to omp. [W86](../plans/W86-artifact-folders.md)
+  adds folders with search, moves and previews. Other session files stay separate at the root.
 - **Missing:** publishing and share links; a library across sessions; artifacts of several
   files; pages that need a build step, call the model or store data; comments on tables, pages
   and images; artifacts a subagent made as tiles (`plans/W14-artifacts.md`, "Not in W14";
@@ -425,7 +426,8 @@ Agent Hub is §3.
 
 | What | In omp | In ompi today | Missing |
 |---|---|---|---|
-| Updating omp | `omp update`, `--check`, channels stable and canary; `update.auto`. | About checks for omp updates and names the package manager or tells you how to update. | Install the update where supported; choose a channel. |
+| Updating omp | `omp update`, `--check`, channels stable and canary; `update.auto`. | About checks for omp updates and installs them, or names the program that owns omp ([W84](../plans/W84-install-omp.md)). | Choose a channel. |
+| A project folder that is gone | omp needs its folder. | A new session there says "failed to start omp: No such file or directory", which reads as if omp were missing (seen 31 December 2026). | Say that the folder is gone, and offer Folders…. |
 | What changed | `/changelog` (RPC). | Sent as typed. | Release notes after an update. |
 | Optional parts | `omp setup python`, `omp setup speech`, with `--check`. | Nothing. | Their state and "install". |
 | Diagnostics | `/debug`: logs, system information, report bundles; `/dump anon` (RPC) writes a redacted session for a bug report. | `/debug` is "TUI only". | "Report a problem" that gathers them. |

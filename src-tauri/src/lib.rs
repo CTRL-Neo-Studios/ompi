@@ -17,6 +17,7 @@ mod model_context;
 mod nets;
 mod noproject;
 mod omp;
+mod omp_setup;
 mod ompcfg;
 mod open_in;
 mod overlays;
@@ -135,6 +136,10 @@ pub fn run() {
             commands::omp_blob,
             commands::omp_redetect,
             commands::omp_check_update,
+            commands::omp_setup_plan,
+            commands::omp_setup_start,
+            commands::omp_setup_state,
+            commands::omp_setup_stop,
             commands::collab_list,
             commands::collab_link,
             commands::omp_candidates,
@@ -148,6 +153,9 @@ pub fn run() {
             commands::session_artifacts,
             commands::artifact_read,
             commands::artifact_preview,
+            commands::artifact_folder,
+            commands::artifact_moves,
+            commands::artifact_organize,
             commands::artifact_history,
             commands::artifact_version,
             commands::artifact_save,
@@ -166,6 +174,7 @@ pub fn run() {
             commands::session_attach,
             commands::session_detach,
             commands::session_status,
+            commands::session_log,
             commands::session_live,
             commands::session_send,
             commands::session_visible,
@@ -321,7 +330,7 @@ pub fn run() {
         // Close every omp stdin so sessions shut down cleanly before the app exits.
         if let tauri::RunEvent::ExitRequested { .. } = event {
             let host = handle.state::<Arc<Host>>().inner().clone();
-            tauri::async_runtime::block_on(host.close_all());
+            tauri::async_runtime::block_on(async { tokio::join!(host.close_all(), omp_setup::stop()) });
         }
     });
 }

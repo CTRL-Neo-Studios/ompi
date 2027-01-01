@@ -53,6 +53,8 @@ Found while testing. In a conversation without a project there was nowhere to ke
 
 **Checked in the real window**, with a page whose clock ticks: live when small, enlarged, enlarged after the turn, in the sidebar, at full width after approvals, and in focus; a picture while the sessions slide over it.
 
+**Changed 26 December.** The tabs, sessions and details slide in and out over 0.24 s on ompi's one easing, instead of appearing; a live page shows its still while something slides over it. The conversation behind the details is no longer dimmed: the tint ended in a line under the top row. The conversation's column is 896 px wide where there is room (it was 768), and the composer keeps its 704. Resting the pointer where the details' strip sits (the right 40 px) brings the strip over the conversation; a view opened from it unrolls from there.
+
 **Limits**
 
 - omp rereads its rules after a short pause. A tool used again within about a second of **Always allow here** can ask once more.

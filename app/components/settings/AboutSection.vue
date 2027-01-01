@@ -77,20 +77,32 @@ async function look() {
 onMounted(look)
 
 const items = computed(() => {
-  const first = candidates.value?.find(c => c.onPath)
+  const first = candidates.value?.find(c => c.automatic)
   return [
-    { label: 'First on PATH', value: AUTO, description: first ? `${first.source} · ${first.version ?? 'unknown version'}` : 'none found' },
+    { label: 'Automatic', value: AUTO, description: first ? `${first.source} · ${first.version ?? 'unknown version'}` : 'none found' },
     ...(candidates.value ?? []).map(c => ({ label: `${c.source} · ${c.version ?? 'unknown version'}`, value: c.path, description: c.path })),
   ]
 })
 const selected = computed(() => (ws.omp.value?.pickedBy === 'chosen' ? ws.omp.value.path : AUTO))
+const setup = useOmpSetup()
+const updating = computed(() => setup.running.value && !setup.need.value)
+/** A newer omp that `omp update` can fetch. */
+const newer = ref<string>()
 const switching = ref(false)
 const checkingOmp = ref(false)
 const ompNote = ref<string>()
 watch(ws.omp, () => {
   checkingOmp.value = false
   ompNote.value = undefined
+  newer.value = undefined
 })
+async function updateOmp() {
+  ompNote.value = 'Updating omp…'
+  await setup.start('update')
+  // A new version clears the note itself.
+  const end = setup.state.value
+  if (ompNote.value) ompNote.value = end.phase === 'failed' ? `Couldn’t update omp: ${end.text}` : undefined
+}
 
 async function checkOmp() {
   const install = ws.omp.value
@@ -103,7 +115,10 @@ async function checkOmp() {
       const status = result.latest === install?.version ? 'omp is up to date.' : `Latest stable omp: ${result.latest}.`
       ompNote.value = `${status} Updates are managed by ${result.manager}.`
     }
-    else if (result.kind === 'available') ompNote.value = `omp ${result.version} is available. Run “omp update” in a terminal for this installation, then click Check again.`
+    else if (result.kind === 'available') {
+      newer.value = result.version
+      ompNote.value = `omp ${result.version} is available. Open sessions keep the omp they started with.`
+    }
     else ompNote.value = 'omp is up to date.'
   }
   catch (e) {
@@ -146,8 +161,9 @@ async function choose(v: string) {
         @click="ws.recheck(); look()"
       />
     </template>
+    <OmpSetup v-if="setup.need.value" />
     <UAlert
-      v-if="ws.ompError.value"
+      v-else-if="ws.ompError.value"
       color="error"
       variant="subtle"
       icon="i-lucide-circle-alert"
@@ -218,11 +234,27 @@ async function choose(v: string) {
         <SettingRow
           id="omp-version"
           label="Version"
-          :description="ws.omp.value.supported ? ompNote : `Too old: ompi needs ${ws.omp.value.minVersion} or later. Run omp update.`"
+          :description="ompNote"
         >
           <span class="num text-sm text-muted">{{ ws.omp.value.version }}</span>
           <UButton
-            v-if="ws.omp.value.supported"
+            v-if="updating"
+            label="Stop"
+            size="sm"
+            color="neutral"
+            variant="outline"
+            @click="background(setup.stop, report('stop'))"
+          />
+          <UButton
+            v-else-if="newer"
+            label="Update omp"
+            icon="i-lucide-download"
+            size="sm"
+            :disabled="switching"
+            @click="updateOmp"
+          />
+          <UButton
+            v-else-if="ws.omp.value.supported"
             label="Check for omp updates"
             size="sm"
             color="neutral"
@@ -240,6 +272,17 @@ async function choose(v: string) {
             class="max-w-72 truncate font-mono text-xs text-muted"
             :title="ws.omp.value.path"
           >{{ ws.omp.value.path }}</span>
+        </SettingRow>
+        <SettingRow
+          v-if="ws.omp.value.terminalLine"
+          id="omp-terminal"
+          label="omp in a terminal"
+          description="A terminal doesn’t find omp yet. Run this in one, then open a new terminal."
+        >
+          <CopyLine
+            :text="ws.omp.value.terminalLine"
+            class="w-72"
+          />
         </SettingRow>
         <SettingRow
           id="omp-data"

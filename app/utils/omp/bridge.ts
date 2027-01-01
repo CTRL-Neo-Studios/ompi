@@ -34,6 +34,11 @@ export function createBridge(sendPrompt: (message: string) => Promise<unknown>, 
         waiters.delete(req)
       }
     },
+    /** A successful prompt acknowledgement can precede an exit without a notify frame. */
+    disconnect() {
+      for (const [req, resolve] of waiters) resolve({ req, ok: false, error: 'omp exited before replying.' })
+      waiters.clear()
+    },
     /** Route a notify message. Returns false when it isn't a bridge reply. */
     onNotify(message: string): boolean {
       if (!message.startsWith('ompi:')) return false

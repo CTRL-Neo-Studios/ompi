@@ -57,7 +57,15 @@ function fakeHost(o: Options = {}) {
     set_session_name: () => undefined,
     set_model: () => undefined,
     fork: () => ({ cancelled: o.fail?.includes('fork-cancel') ?? false }),
-    get_available_commands: () => ({ commands: o.noBridge ? [] : [{ name: 'ompi', source: 'extension' }] }),
+    get_available_commands: () => ({
+      commands: o.noBridge
+        ? []
+        : [
+            { name: 'ompi', source: 'extension' },
+            { name: 'review', source: 'custom' },
+            { name: 'reload', source: 'builtin', aliases: ['refresh'] },
+          ],
+    }),
     prompt(cmd) {
       const message = String(cmd.message)
       if (!message.startsWith('/ompi ')) {
@@ -157,6 +165,70 @@ const target = { cwd: '/work/project', workspaceId: 'ws' }
 const settle = () => new Promise(r => setTimeout(r, 5))
 const delta = (messageId: string, text: string) => ({
   type: 'message_update', messageId, assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text },
+})
+
+test('a reattached approval can answer during startup; a cancelled card cannot answer a later request with the same id', async () => {
+  const reading = Promise.withResolvers<unknown>()
+  const attached = Promise.withResolvers<undefined>()
+  const h = fakeHost({ opened: { reattached: true }, state: () => reading.promise })
+  const sent: unknown[] = []
+  h.api.send = async (_handle, frame) => {
+    sent.push(frame)
+  }
+  const attach = h.api.attach
+  const request = { type: 'extension_ui_request', method: 'select', id: 'd', title: 'Allow tool: eval', options: ['Approve', 'Deny'] }
+  h.api.attach = async (handle, receive) => {
+    await attach(handle, receive)
+    receive(request)
+    receive(request)
+    attached.resolve(undefined)
+  }
+  const s = createSession(target, 'write', 'reattach', h.api)
+  const starting = s.start()
+  await attached.promise
+  await settle()
+  expect(s.dialogs.value).toHaveLength(1)
+  const old = s.dialogs.value[0]!
+  await s.answer(old, { value: 'Deny' })
+  expect(s.dialogs.value).toEqual([])
+  reading.resolve({ sessionId: 'original' })
+  await starting
+  h.frame(request)
+  await settle()
+  const cancelled = s.dialogs.value[0]!
+  h.frame({ type: 'extension_ui_request', method: 'cancel', id: 'cancel', targetId: request.id })
+  h.frame({ ...request, title: 'Allow tool: write' })
+  await settle()
+  await expect(s.answer(cancelled, { value: 'Approve' })).rejects.toThrow('no longer waiting')
+  expect(s.dialogs.value).toMatchObject([{ title: 'Allow tool: write' }])
+  expect(sent).toEqual([{ type: 'extension_ui_response', id: 'd', value: 'Deny' }])
+})
+
+test('moving a folder waits for nested editors and refuses conflicts or failed saves', async () => {
+  const h = fakeHost({ state: async () => ({ sessionId: 's1', sessionFile: '/session.jsonl' }) })
+  const actions: string[] = []
+  h.api.artifactOrganize = async (_, action) => {
+    actions.push(action)
+    return []
+  }
+  const s = createSession(target, 'write', 'move', h.api)
+  await s.start()
+  const table = 'old/a.csv'
+  s.artifactSaves.set(table, async () => {
+    actions.push('failed')
+  })
+  const move = () => s.organizeArtifact('move', 'old', 'new')
+  await expect(move()).rejects.toThrow('Resolve unsaved edits')
+  s.artifactSaves.set(table, async () => {
+    actions.push('commit cell')
+    s.artifactSaves.delete(table)
+    s.artifactConflicts.add(table)
+  })
+  await expect(move()).rejects.toThrow('Resolve unsaved edits')
+  s.artifactConflicts.clear()
+  await move()
+  expect(actions).toEqual(['failed', 'commit cell', 'move'])
+  await s.stop()
 })
 
 describe('live queue and draft recovery', () => {
@@ -614,6 +686,25 @@ describe('live queue and draft recovery', () => {
 })
 
 describe('command delivery', () => {
+  test('!! needs this process’s explicit startup flag, even after reattachment; a refusal keeps the draft', async () => {
+    for (const flag of [undefined, false, true]) {
+      const h = fakeHost({ opened: { reattached: true, ompVersion: '19.9.1', supportsBashExcludeFromContext: flag } })
+      const s = createSession(target, 'write', 'shell', h.api)
+      s.draft.text.value = '!!echo local'
+      if (flag) {
+        await s.shell('echo local', true)
+        expect(h.requests.filter(r => r.type === 'bash')).toEqual([{ type: 'bash', command: 'echo local', excludeFromContext: true }])
+      }
+      else {
+        await expect(s.shell('echo local', true)).rejects.toThrow('Nothing was run or sent')
+        expect(h.count('bash')).toBe(0)
+        expect(h.prompts).toEqual([])
+        expect(s.draft.text.value).toBe('!!echo local')
+        expect(s.shellRunning.value).toBe(false)
+      }
+    }
+  })
+
   test('context controls never become prompts through a forwarded destination', async () => {
     const h = fakeHost()
     const s = createSession(target, 'write', 'context-commands', h.api)
@@ -625,6 +716,22 @@ describe('command delivery', () => {
     }
     expect(h.requests.slice(before)).toEqual([])
   })
+  test('reload is never forwarded or sent against a stale command list', async () => {
+    const h = fakeHost()
+    const s = createSession(target, 'write', 'live-commands', h.api)
+    await s.ensureRunning()
+    await expect(s.scheduleSend('/refresh keep', 'reset')).rejects.toThrow()
+    await expect(s.askSide('/reload')).rejects.toThrow()
+    h.frame({ type: 'available_commands_update', commands: [{ name: 'reload-plugins', source: 'builtin' }] })
+    await settle()
+    s.draft.text.value = '/reload keep'
+    await expect(s.submitDraft(s.draft.text.value, () => true)).rejects.toThrow('Not sent')
+    expect(s.draft.text.value).toBe('/reload keep')
+    expect(h.prompts).toEqual([])
+    expect(h.count('btw')).toBe(0)
+    expect(h.ops).not.toContain('schedule.add')
+  })
+
   test('an acknowledged local builtin needs no later result; a real turn stays pending', async () => {
     const options = { promptReply: { agentInvoked: false } }
     const h = fakeHost(options)
