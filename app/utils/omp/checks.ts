@@ -91,7 +91,7 @@ function commandOf(argv: string[]): Command | undefined {
     const target = words.find(checkScript)
     return target ? scope(`${bin} ${target}`, args.filter(a => a !== target && a !== 'run')) : undefined
   }
-  if (bin in SUBCOMMANDS) {
+  if (Object.hasOwn(SUBCOMMANDS, bin)) {
     const rest = args[0]?.startsWith('+') ? args.slice(1) : args
     return SUBCOMMANDS[bin]!.includes(rest[0]!) ? scope(`${bin} ${rest[0]}`, rest.slice(1)) : undefined
   }

@@ -49,6 +49,10 @@ describe('how a check ended', () => {
   test('two checks: failures first, then the newest', () => {
     expect(said(edit(), shell(['bunx eslint .', 1], ['bun test', 0], ['cargo clippy', 0]))).toEqual(['eslint failed', 'cargo clippy passed', 'bun test passed'])
   })
+  test('commands named like inherited properties leave the real checks visible', () => {
+    expect(said(edit(), shell(['constructor', 1], ['cargo test', 0], ['__proto__', 0]))).toEqual(['cargo test passed'])
+    expect(said(edit(), call('bash', { command: 'toString' }, {}))).toEqual([])
+  })
   test('nothing for a turn without one', () => {
     expect(said(edit(), shell(['git status', 0], ['bun install', 0], ['rg test', 0], ['cat build', 0]))).toEqual([])
   })
